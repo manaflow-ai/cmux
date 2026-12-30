@@ -294,7 +294,10 @@ fn head_starts_a_word(
         FoldedChars::Ascii(bytes) => {
             if let Some(tb) = token_bytes {
                 let head = tb.get(..MINIMUM_STEM).unwrap_or(tb);
-                return head.first().is_some_and(|&f| title.initials_contains_byte(f))
+                let first_ok = head.first().is_some_and(|&f| {
+                    f.is_ascii_lowercase() || f.is_ascii_digit() || title.initials_contains_byte(f)
+                });
+                return first_ok
                     && substring_start_bytes(head, bytes, &title.bonus, true).is_some();
             }
             let Some(buf) = chars_to_ascii(token.get(..MINIMUM_STEM).unwrap_or(token)) else {
@@ -443,10 +446,8 @@ fn is_whole_word(token: &[char], token_bytes: Option<&[u8]>, text: &FoldedText) 
     }
 }
 
-fn starts_with_whole_words(query: &Query, text: &FoldedText) -> bool {
-    if !text.has_phrase_prefix(query) {
-        return false;
-    }
+#[inline]
+fn ends_at_word_boundary(query: &Query, text: &FoldedText) -> bool {
     match text.bonus.get(query.phrase.len()) {
         None => true,
         Some(&b) => (b & DELIMITER_FLAG != 0) || bonus_val(b) >= 7,
@@ -475,7 +476,7 @@ pub(crate) struct TierMatch<'q> {
 /// The original query or an owned corrected one.
 pub(crate) enum QueryRef<'q> {
     Original(&'q Query),
-    Corrected(Query),
+    Corrected(Box<Query>),
 }
 
 impl QueryRef<'_> {
@@ -508,7 +509,8 @@ fn text_tier<'q>(
     }
     let mut title_levels = [u8::MAX; 8];
     if title_has_letters {
-        if starts_with_whole_words(query, title) {
+        let phrase_prefix = title.has_phrase_prefix(query);
+        if phrase_prefix && ends_at_word_boundary(query, title) {
             return tiered(match_tier::TITLE_PREFIX);
         }
         if query.tokens.iter().enumerate().all(|(idx, token)| {
@@ -517,7 +519,7 @@ fn text_tier<'q>(
         }) {
             return tiered(match_tier::WHOLE_WORDS);
         }
-        if title.has_phrase_prefix(query) {
+        if phrase_prefix {
             return tiered(match_tier::TITLE_PARTIAL_PREFIX);
         }
         if (0..query.tokens.len())
@@ -530,7 +532,7 @@ fn text_tier<'q>(
     if allows_stem && let Some(corrected) = stem_match(entry, query, fields, &mut title_levels) {
         return Some(TierMatch {
             tier: match_tier::TITLE_WORDS,
-            query: QueryRef::Corrected(corrected),
+            query: QueryRef::Corrected(Box::new(corrected)),
         });
     }
     if query.tokens.len() == 1 && query.joined.len() >= 2 && title.initials_has_prefix(query) {
@@ -552,7 +554,10 @@ fn text_tier<'q>(
         && reached_tier < match_tier::TYPO
         && let Some(corrected) = typo_correction(query, title, &mut title_levels)
     {
-        return Some(TierMatch { tier: match_tier::TYPO, query: QueryRef::Corrected(corrected) });
+        return Some(TierMatch {
+            tier: match_tier::TYPO,
+            query: QueryRef::Corrected(Box::new(corrected)),
+        });
     }
     if reached_tier < 0 { None } else { tiered(reached_tier) }
 }
@@ -689,6 +694,6 @@ pub(crate) fn match_quality(query: &Query, fields: &[Field]) -> i64 {
     let quality = total
         .saturating_add(bonus)
         .saturating_add(initials_bonus)
-        .saturating_sub((title.len() / 6) as i64);
+        .saturating_sub(i64::try_from(title.len() / 6).unwrap_or(i64::MAX));
     quality.clamp(0, MAXIMUM_QUALITY)
 }

@@ -54,11 +54,14 @@ export function newestRevision(entries: readonly DurableEntry[] | null): number 
   return entries?.[0]?.revision ?? 0;
 }
 
-function undoneRevisions(entries: readonly DurableEntry[]): Set<number> {
-  const undone = new Set<number>();
+function undoneRevisions(entries: readonly DurableEntry[]): Set<number> | undefined {
+  let undone: Set<number> | undefined;
   for (let i = 0; i < entries.length; i += 1) {
     const rev = entries[i]!.undoes;
-    if (rev !== null) undone.add(rev);
+    if (rev !== null) {
+      if (!undone) undone = new Set<number>();
+      undone.add(rev);
+    }
   }
   return undone;
 }
@@ -70,7 +73,7 @@ export function nextDurableUndo(entries: readonly DurableEntry[]): DurableEntry 
   const undone = undoneRevisions(entries);
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
-    if (entry.undoes === null && !undone.has(entry.revision)) return entry;
+    if (entry.undoes === null && !undone?.has(entry.revision)) return entry;
   }
   return null;
 }
@@ -79,12 +82,22 @@ export function nextDurableUndo(entries: readonly DurableEntry[]): DurableEntry 
  * before): no look of its own, so it is no step. The page writes it beside a background change and
  * again when an undo leaves a mode; the bar passes over it, and an undo takes it back on the way. */
 export function isBookkeeping(entry: DurableEntry): boolean {
-  return entry.keys.length > 0 && entry.keys.every((key) => UNTRACKED_KEYS.has(key));
+  const keys = entry.keys;
+  if (keys.length === 0) return false;
+  for (let i = 0; i < keys.length; i += 1) {
+    if (!UNTRACKED_KEYS.has(keys[i]!)) return false;
+  }
+  return true;
 }
 
 /** The newest revision that is a look's change (bookkeeping passed over), 0 for none. */
 export function newestLookRevision(entries: readonly DurableEntry[] | null): number {
-  return entries?.find((entry) => !isBookkeeping(entry))?.revision ?? 0;
+  if (!entries) return 0;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!isBookkeeping(entry)) return entry.revision;
+  }
+  return 0;
 }
 
 /** What the bar's Undo takes back: the newest change settings.undo would reach that is a look's,
@@ -93,7 +106,7 @@ export function nextLookUndo(entries: readonly DurableEntry[]): DurableEntry | n
   const undone = undoneRevisions(entries);
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
-    if (entry.undoes === null && !undone.has(entry.revision) && !isBookkeeping(entry)) return entry;
+    if (entry.undoes === null && !undone?.has(entry.revision) && !isBookkeeping(entry)) return entry;
   }
   return null;
 }
@@ -104,12 +117,15 @@ export function nextLookUndo(entries: readonly DurableEntry[]): DurableEntry | n
  * durable history); null, nothing to undo. */
 export type UndoPlan = { kind: "step" } | { kind: "foreign"; pick: DurableEntry } | { kind: "memory" } | null;
 
+const PLAN_STEP: UndoPlan = { kind: "step" };
+const PLAN_MEMORY: UndoPlan = { kind: "memory" };
+
 export function planUndo(top: HistoryEntry | null, entries: readonly DurableEntry[] | null): UndoPlan {
-  if (entries === null) return top ? { kind: "memory" } : null;
+  if (entries === null) return top ? PLAN_MEMORY : null;
   const pick = nextLookUndo(entries);
-  if (top && pick && top.revisions?.includes(pick.revision)) return { kind: "step" };
+  if (top && pick && top.revisions?.includes(pick.revision)) return PLAN_STEP;
   if (pick && (!top || pick.revision > (top.head ?? 0))) return { kind: "foreign", pick };
-  return top ? { kind: "memory" } : null;
+  return top ? PLAN_MEMORY : null;
 }
 
 /** Whether a change was the person's own (the app's writes, a declared `--origin user`). */

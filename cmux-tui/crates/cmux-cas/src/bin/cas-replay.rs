@@ -54,7 +54,7 @@ fn main() -> Result<()> {
         let want = plan::want_after(next, &[previous]);
         let want_raw: u64 = want.iter().map(|c| u64::from(c.len)).sum();
         let want_wire = want.iter().try_fold(0u64, |total, c| -> Result<u64> {
-            Ok(total + wire.get(&c.id).ok_or("missing wanted chunk size")?)
+            Ok(total.saturating_add(*wire.get(&c.id).ok_or("missing wanted chunk size")?))
         })?;
         // One pack of the newest tree's chunks, in manifest order, as the floor would publish it.
         let mut placed = 0u64;
@@ -62,7 +62,7 @@ fn main() -> Result<()> {
         for c in next.distinct_chunks() {
             let len = *wire.get(&c.id).ok_or("missing packed chunk size")?;
             idx.entries.push(pack::Entry { id: c.id, offset: placed, len: u32::try_from(len)? });
-            placed += len;
+            placed = placed.saturating_add(len);
         }
         let (ranges, missing) = pack::ranges(&[idx], &want, pack::GAP);
         if !missing.is_empty() {
@@ -73,7 +73,7 @@ fn main() -> Result<()> {
         println!(
             "{}",
             serde_json::json!({
-                "behind": to - from, "from": from_dir, "to": to_dir, "full": full, "tree": next.size(),
+                "behind": to.saturating_sub(from), "from": from_dir, "to": to_dir, "full": full, "tree": next.size(),
                 "want_raw": want_raw, "want_wire": want_wire, "ranges": ranges.len(),
                 "range_bytes": range_bytes, "pct_of_full": (range_bytes as f64) * 100.0 / (full as f64),
                 "ms": t,
@@ -86,11 +86,14 @@ fn main() -> Result<()> {
     }
     for &k in &behind {
         for i in k.max(1)..dirs.len() {
-            row(i - k.max(1), i)?;
+            row(i.saturating_sub(k.max(1)), i)?;
         }
     }
-    if dirs.len() > 2 && !behind.contains(&(dirs.len() - 1)) {
-        row(0, dirs.len() - 1)?;
+    if let Some(last) = dirs.len().checked_sub(1)
+        && dirs.len() > 2
+        && !behind.contains(&last)
+    {
+        row(0, last)?;
     }
     Ok(())
 }

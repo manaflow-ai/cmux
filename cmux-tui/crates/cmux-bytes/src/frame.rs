@@ -43,44 +43,62 @@ struct ZstdCompressSlot {
 
 thread_local! {
     static ZSTD_COMPRESSOR: RefCell<Option<ZstdCompressSlot>> = const { RefCell::new(None) };
+    static ZSTD_DICT_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static ZSTD_DECOMPRESSOR: RefCell<Option<zstd::bulk::Decompressor<'static>>> =
         const { RefCell::new(None) };
 }
 
+/// Converts a non-negative finite `f64` to `usize` by truncation, saturating at `0` / `usize::MAX`.
+#[inline]
+fn f64_to_usize_trunc(v: f64) -> usize {
+    const MANT_MASK: u64 = 0x000f_ffff_ffff_ffff;
+    const MANT_LEAD: u64 = 1u64 << 52;
+    if v.is_nan() || v < 1.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff).wrapping_sub(1023);
+    if exp >= 63 {
+        return usize::MAX;
+    }
+    let mant = (bits & MANT_MASK) | MANT_LEAD;
+    let val =
+        if exp >= 52 { mant << exp.wrapping_sub(52) } else { mant >> 52u64.wrapping_sub(exp) };
+    usize::try_from(val).unwrap_or(usize::MAX)
+}
+
 #[inline]
 fn varint_len(mut v: u64) -> usize {
-    let mut n = 1;
+    let mut n = 1usize;
     while v >= 0x80 {
         v >>= 7;
-        n += 1;
+        n = n.wrapping_add(1);
     }
     n
 }
 
 #[inline]
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
-    if v < 0x80 {
-        out.push(v as u8);
-        return;
-    }
     while v >= 0x80 {
-        out.push((v as u8) | 0x80);
+        let [lo, ..] = v.to_le_bytes();
+        out.push(lo | 0x80);
         v >>= 7;
     }
-    out.push(v as u8);
+    let [lo, ..] = v.to_le_bytes();
+    out.push(lo);
 }
 
 #[inline]
 fn get_varint(buf: &[u8], at: &mut usize) -> io::Result<u64> {
     let first = *buf.get(*at).ok_or_else(short)?;
-    *at += 1;
+    *at = at.wrapping_add(1);
     if first < 0x80 {
         return Ok(u64::from(first));
     }
     let mut v = u64::from(first & 0x7f);
     for shift in (7..70).step_by(7) {
         let b = *buf.get(*at).ok_or_else(short)?;
-        *at += 1;
+        *at = at.wrapping_add(1);
         v |= u64::from(b & 0x7f) << shift;
         if b < 0x80 {
             return Ok(v);
@@ -106,8 +124,9 @@ fn encode_zstd_if_smaller(raw: &[u8], level: i32, limit: usize) -> Option<Vec<u8
             if payload.len() >= limit {
                 return None;
             }
-            let len = raw.len() as u64;
-            let mut out = Vec::with_capacity(1 + varint_len(len) + payload.len());
+            let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+            let cap = 1usize.saturating_add(varint_len(len)).saturating_add(payload.len());
+            let mut out = Vec::with_capacity(cap);
             out.push(TAG_ZSTD);
             put_varint(&mut out, len);
             out.extend_from_slice(&payload);
@@ -130,8 +149,9 @@ fn encode_zstd_if_smaller(raw: &[u8], level: i32, limit: usize) -> Option<Vec<u8
                 return None;
             }
             let payload = slot.scratch.get(..n)?;
-            let len = raw.len() as u64;
-            let mut out = Vec::with_capacity(1 + varint_len(len) + n);
+            let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+            let cap = 1usize.saturating_add(varint_len(len)).saturating_add(n);
+            let mut out = Vec::with_capacity(cap);
             out.push(TAG_ZSTD);
             put_varint(&mut out, len);
             out.extend_from_slice(payload);
@@ -139,6 +159,56 @@ fn encode_zstd_if_smaller(raw: &[u8], level: i32, limit: usize) -> Option<Vec<u8
         });
         if slot.scratch.capacity() > MAX_RETAINED_SCRATCH {
             slot.scratch = Vec::new();
+        }
+        result
+    })
+}
+
+/// Compresses `raw` with dictionary `id` into a thread-local scratch buffer, returning a
+/// fully-framed `TAG_ZSTD_DICT` packet iff the compressed size is strictly below `limit`.
+fn encode_zstd_dict_if_smaller(
+    raw: &[u8],
+    level: i32,
+    id: u32,
+    limit: usize,
+    dicts: &dyn Dicts,
+) -> Option<Vec<u8>> {
+    ZSTD_DICT_SCRATCH.with(|cell| {
+        let Ok(mut scratch) = cell.try_borrow_mut() else {
+            let payload = dicts.compress(id, level, raw)?;
+            if payload.len() >= limit {
+                return None;
+            }
+            let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+            let cap = 5usize.saturating_add(varint_len(len)).saturating_add(payload.len());
+            let mut out = Vec::with_capacity(cap);
+            out.push(TAG_ZSTD_DICT);
+            put_varint(&mut out, len);
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&payload);
+            return Some(out);
+        };
+        let bound = zstd::zstd_safe::compress_bound(raw.len());
+        if scratch.len() < bound {
+            scratch.resize(bound, 0);
+        }
+        let written = dicts.compress_into(id, level, raw, scratch.as_mut_slice());
+        let result = written.and_then(|n| {
+            if n >= limit {
+                return None;
+            }
+            let payload = scratch.get(..n)?;
+            let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+            let cap = 5usize.saturating_add(varint_len(len)).saturating_add(n);
+            let mut out = Vec::with_capacity(cap);
+            out.push(TAG_ZSTD_DICT);
+            put_varint(&mut out, len);
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(payload);
+            Some(out)
+        });
+        if scratch.capacity() > MAX_RETAINED_SCRATCH {
+            *scratch = Vec::new();
         }
         result
     })
@@ -169,6 +239,15 @@ pub trait Dicts {
             .ok()
     }
 
+    /// Compresses `raw` with dictionary `id` directly into caller-provided `dst`, avoiding a
+    /// temporary `Vec<u8>` allocation when implemented by a dictionary cache.
+    fn compress_into(&self, id: u32, level: i32, raw: &[u8], dst: &mut [u8]) -> Option<usize> {
+        let payload = self.compress(id, level, raw)?;
+        let slot = dst.get_mut(..payload.len())?;
+        slot.copy_from_slice(&payload);
+        Some(payload.len())
+    }
+
     fn decompress(&self, id: u32, payload: &[u8], raw_len: usize) -> io::Result<Vec<u8>> {
         let dict = self
             .get(id)
@@ -192,15 +271,16 @@ pub fn encode(
     keep_ratio: f64,
     dicts: &dyn Dicts,
 ) -> (Vec<u8>, Encoding) {
-    let len = raw.len() as u64;
+    let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
     if want == Encoding::Ref {
-        let mut out = Vec::with_capacity(1 + varint_len(len) + 32);
+        let cap = 33usize.saturating_add(varint_len(len));
+        let mut out = Vec::with_capacity(cap);
         out.push(TAG_REF);
         put_varint(&mut out, len);
         out.extend_from_slice(blake3::hash(raw).as_bytes());
         return (out, Encoding::Ref);
     }
-    let limit = ((raw.len() as f64) * keep_ratio.min(1.0)) as usize;
+    let limit = f64_to_usize_trunc((raw.len() as f64) * keep_ratio.min(1.0));
     match want {
         Encoding::Zstd(level) => {
             if let Some(out) = encode_zstd_if_smaller(raw, level, limit) {
@@ -208,20 +288,14 @@ pub fn encode(
             }
         }
         Encoding::ZstdDict(level, id) => {
-            if let Some(payload) = dicts.compress(id, level, raw)
-                && payload.len() < limit
-            {
-                let mut out = Vec::with_capacity(1 + varint_len(len) + 4 + payload.len());
-                out.push(TAG_ZSTD_DICT);
-                put_varint(&mut out, len);
-                out.extend_from_slice(&id.to_le_bytes());
-                out.extend_from_slice(&payload);
+            if let Some(out) = encode_zstd_dict_if_smaller(raw, level, id, limit, dicts) {
                 return (out, want);
             }
         }
         Encoding::Store | Encoding::Ref => {}
     }
-    let mut out = Vec::with_capacity(1 + varint_len(len) + raw.len());
+    let cap = 1usize.saturating_add(varint_len(len)).saturating_add(raw.len());
+    let mut out = Vec::with_capacity(cap);
     out.push(TAG_STORE);
     put_varint(&mut out, len);
     out.extend_from_slice(raw);
@@ -241,38 +315,41 @@ pub enum Decoded {
 /// Decodes one frame; `raw_len` bounds the output so a hostile frame cannot balloon memory.
 pub fn decode(frame: &[u8], dicts: &dyn Dicts) -> io::Result<Decoded> {
     let tag = *frame.first().ok_or_else(short)?;
-    let mut at = 1;
+    let mut at = 1usize;
     let raw_len = get_varint(frame, &mut at)?;
     let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
     if raw_len > 1 << 31 {
         return Err(bad("chunk too large"));
     }
+    let raw_len_usize = usize::try_from(raw_len).map_err(|_| bad("chunk too large"))?;
     match tag {
         TAG_STORE => {
             let body = frame.get(at..).ok_or_else(short)?;
-            if body.len() as u64 != raw_len {
+            if u64::try_from(body.len()).unwrap_or(u64::MAX) != raw_len {
                 return Err(bad("stored length mismatch"));
             }
             Ok(Decoded::Bytes(body.to_vec()))
         }
         TAG_ZSTD => {
-            let out = zstd_decompress(frame.get(at..).ok_or_else(short)?, raw_len as usize)?;
-            if out.len() as u64 != raw_len {
+            let out = zstd_decompress(frame.get(at..).ok_or_else(short)?, raw_len_usize)?;
+            if u64::try_from(out.len()).unwrap_or(u64::MAX) != raw_len {
                 return Err(bad("zstd length mismatch"));
             }
             Ok(Decoded::Bytes(out))
         }
         TAG_ZSTD_DICT => {
-            let id = u32::from_le_bytes(array(frame.get(at..at + 4).ok_or_else(short)?)?);
-            at += 4;
-            let out = dicts.decompress(id, frame.get(at..).ok_or_else(short)?, raw_len as usize)?;
-            if out.len() as u64 != raw_len {
+            let id_end = at.saturating_add(4);
+            let id = u32::from_le_bytes(array(frame.get(at..id_end).ok_or_else(short)?)?);
+            at = id_end;
+            let out = dicts.decompress(id, frame.get(at..).ok_or_else(short)?, raw_len_usize)?;
+            if u64::try_from(out.len()).unwrap_or(u64::MAX) != raw_len {
                 return Err(bad("zstd length mismatch"));
             }
             Ok(Decoded::Bytes(out))
         }
         TAG_REF => {
-            let hash: [u8; 32] = array(frame.get(at..at + 32).ok_or_else(short)?)?;
+            let hash_end = at.saturating_add(32);
+            let hash: [u8; 32] = array(frame.get(at..hash_end).ok_or_else(short)?)?;
             Ok(Decoded::Ref { hash, len: raw_len })
         }
         _ => Err(bad("unknown frame tag")),

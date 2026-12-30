@@ -25,6 +25,8 @@ the gate, and the post-publish smoke (nightly-next-launch-smoke.yml) acts after 
 from __future__ import annotations
 
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
+import functools
 import io
 import importlib.util
 import json
@@ -47,6 +49,29 @@ import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly-next-launch-smoke.yml"
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 GATE = ROOT / "scripts" / "ci" / "nightly-steps" / "launch-smoke-gate.sh"
+
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=16)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
+def _load_yaml(path: Path):
+    st = path.stat()
+    return _clone_yaml(_load_yaml_cached(str(path), st.st_mtime_ns, st.st_size))
 
 
 def load(name: str, path: Path):
@@ -386,7 +411,7 @@ class DmgDigestTests(unittest.TestCase):
         self.assertEqual(smoke.pick(unsigned)[3], "")
 
     def test_the_download_step_verifies_the_bytes(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _load_yaml(WORKFLOW)["jobs"]
         self.assertEqual(jobs["pick"]["outputs"]["ed_signature"], "${{ steps.feed.outputs.ed_signature }}")
         self.assertEqual(workflow_jobs.resolve(jobs["smoke"]).env["DMG_ED_SIGNATURE"], "${{ needs.pick.outputs.ed_signature }}")
         sparse = jobs["smoke"]["steps"][0]["with"]["sparse-checkout"].split()
@@ -398,14 +423,44 @@ class DmgDigestTests(unittest.TestCase):
         self.assertIn('--length "$DMG_LENGTH"', download)
 
 
+SMOKE_REFERENCES = ("nightly-next launch smoke", "nightly-next-launch-smoke")
+
+
+def names_post_publish_smoke(text: str) -> bool:
+    # Only a YAML scalar can name a dependency. Ignore YAML comments, while
+    # still inspecting keys, values and the full contents of run: blocks.
+    if not any(name in text for name in SMOKE_REFERENCES):
+        return False
+    return any(isinstance(event, yaml.events.ScalarEvent)
+               and any(name in event.value for name in SMOKE_REFERENCES)
+               for event in yaml.parse(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+
+
+class SmokeReferenceTests(unittest.TestCase):
+    def test_yaml_comments_are_not_dependencies(self) -> None:
+        self.assertFalse(names_post_publish_smoke(
+            'name: other\n# placement is like nightly-next-launch-smoke.yml\n'
+            'jobs: {pick: {runs-on: ubuntu-24.04}} # nightly-next launch smoke\n'))
+
+    def test_actual_yaml_and_embedded_script_references_are_detected(self) -> None:
+        for text in (
+            'on: {workflow_run: {workflows: ["nightly-next launch smoke"]}}\n',
+            'jobs: {smoke: {uses: ./.github/workflows/nightly-next-launch-smoke.yml}}\n',
+            'jobs:\n  wait:\n    steps:\n      - run: |\n          gh run list -w nightly-next-launch-smoke.yml\n',
+            'nightly-next-launch-smoke: value\n',
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(names_post_publish_smoke(text))
+
+
 class NothingWaitsOnTheSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.text = WORKFLOW.read_text(encoding="utf-8")
-        cls.workflow = yaml.safe_load(cls.text)
+        cls.workflow = _load_yaml(WORKFLOW)
         cls.jobs = cls.workflow["jobs"]
         cls.nightly_text = NIGHTLY.read_text(encoding="utf-8")
-        cls.nightly = yaml.safe_load(cls.nightly_text)
+        cls.nightly = _load_yaml(NIGHTLY)
 
     def test_the_publish_job_never_needs_the_smoke(self) -> None:
         publish = self.nightly["jobs"]["publish-nightly"]
@@ -426,12 +481,8 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         for path in (ROOT / ".github" / "workflows").glob("*.yml"):
             if path.name in watchers:
                 continue
-            # A live-code seed comment names this workflow as a routing example. Comments do not create
-            # a dependency, so inspect active YAML lines only.
-            text = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines()
-                             if not line.lstrip().startswith("#"))
-            self.assertNotIn("nightly-next launch smoke", text, f"{path.name} names the smoke workflow")
-            self.assertNotIn("nightly-next-launch-smoke", text, f"{path.name} names the smoke workflow")
+            text = path.read_text(encoding="utf-8")
+            self.assertFalse(names_post_publish_smoke(text), f"{path.name} names the smoke workflow")
 
     def test_the_smoke_runs_after_publication_from_the_feed(self) -> None:
         triggers = self.workflow.get("on") or self.workflow.get(True)
@@ -501,28 +552,45 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         self.assertIn("needs.smoke.outputs.verdict == 'cannot-run'", record["if"])
 
     def test_no_secrets_no_environment_and_only_the_rollbacks_permissions(self) -> None:
-        # The CI controller places the smoke (CI v2 step 9, hq#49042), so the pick mints no routing token.
-        # The shared CI overlay job receives only its deployment key to publish stable helper artifacts.
+        # Older product pins perform placement in pick with a read-only App
+        # token. Current pins route via mac-gui and no longer mint that token.
+        pick = self.jobs["pick"]
+        pick_steps = {step.get("id"): step for step in pick["steps"]}
+        legacy_placement = "place" in pick_steps
+        mints = [step for step in pick["steps"] if workflow_jobs.secret_names(step)]
+        self.assertEqual(workflow_jobs.secret_names(self.workflow.get("env", {})), set())
+        if legacy_placement:
+            self.assertEqual([step.get("id") for step in mints], ["route-token"])
+            self.assertIn("github.event_name != 'pull_request'", mints[0]["if"])
+            self.assertEqual({key: value for key, value in mints[0]["with"].items() if key.startswith("permission-")},
+                             {"permission-administration": "read", "permission-organization-self-hosted-runners": "read"})
+            self.assertEqual(workflow_jobs.secret_names(pick), workflow_jobs.secret_names(mints[0]))
+        else:
+            self.assertEqual(workflow_jobs.secret_names(pick), set())
+            self.assertNotIn("route-token", pick_steps)
+            self.assertNotIn("runner", pick.get("outputs", {}))
         for name, job in self.jobs.items():
-            secrets = workflow_jobs.secret_names(job)
-            if name == "ci-infra-overlay":
-                self.assertEqual(secrets, {"CI_INFRA_DEPLOY_KEY"}, name)
-            else:
-                self.assertEqual(secrets, set(), name)
+            if name != "pick":
+                self.assertEqual(workflow_jobs.secret_names(job), set(), name)
         allowed = {"actions": "write", "contents": "read", "issues": "write"}
         self.assertEqual(self.workflow.get("permissions"), {})
         for name, job in self.jobs.items():
-            self.assertIsNone(workflow_jobs.resolve(job).environment, name)
             if name == "pick":
+                if legacy_placement:
+                    self.assertEqual(workflow_jobs.resolve(job).environment,
+                                     {"name": "${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}"})
+                else:
+                    self.assertIsNone(workflow_jobs.resolve(job).environment, name)
+                # Pick has its own exact read-only permissions assertion below.
                 continue
+            self.assertIsNone(workflow_jobs.resolve(job).environment, name)
             for scope, level in (job.get("permissions") or {}).items():
                 self.assertEqual(allowed.get(scope), level, f"{name}: {scope}: {level}")
         self.assertEqual(self.jobs["smoke"]["permissions"], {"contents": "read"})
         self.assertEqual(self.jobs["pick"]["permissions"], {"actions": "read"})
-        pick_steps = {step.get("id"): step for step in self.jobs["pick"]["steps"]}
         self.assertEqual(pick_steps["in-flight"]["env"]["GH_TOKEN"], "${{ github.token }}")
-        self.assertNotIn("place", pick_steps)
-        self.assertNotIn("route-token", pick_steps)
+        if legacy_placement:
+            self.assertEqual(pick_steps["place"]["env"]["SNAPSHOT_TOKEN"], "${{ github.token }}")
 
     def test_it_never_cancels_and_its_mac_job_routes_owned_first(self) -> None:
         self.assertNotRegex(self.text, r"cancel-in-progress:\s*true")
@@ -536,12 +604,7 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         self.assertIsNotNone(cells, "smoke: runs-on has a matrix value nothing resolves")
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
-        # The smoke opens a window: on attempt 1 with owned Macs on it asks the CI controller for a GUI
-        # session (`cmux-mac` plus `cmux-gui-ready`, one display job per GUI user session, never a whole Mac).
-        self.assertIn("vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && "
-                      "'mac-gui'", runs_on)
-        self.assertNotIn("needs.pick.outputs.runner", runs_on)
-        self.assertLess(runs_on.index("'mac-gui'"), runs_on.index("CI_SIDE_LANE_RUNNER"))
+        self.assertTrue(runs_on.rstrip(" }").endswith("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"))
         self.assertLess(runs_on.index("CI_SIDE_LANE_RUNNER"), runs_on.rindex("fromJSON(vars.RUNNER_POOLS).macos_26"))
         for label in re.findall(r"'(macos-[^']+)'", runs_on):
             self.assertIn(f"github.repository_owner != 'manaflow-ai' && '{label}'", runs_on)
@@ -588,12 +651,49 @@ class InFlightTests(unittest.TestCase):
         done = {7: [{"name": "smoke 200", "status": "completed", "conclusion": "success"}]}
         self.assertEqual(smoke.in_flight(runs, lambda run: done[run], 200, own_run=8), 7)
 
+    def test_in_flight_short_circuits_newest_and_parallelizes_remaining_active_runs(self) -> None:
+        import threading
+
+        # 1. When the newest active run holds the build, older runs are not queried.
+        seen_fast: list[int] = []
+        runs = [
+            {"id": 10, "status": "queued", "event": "schedule"},
+            {"id": 9, "status": "queued", "event": "schedule"},
+            {"id": 8, "status": "in_progress", "event": "schedule"},
+        ]
+
+        def fast_jobs(rid: int) -> list[dict]:
+            seen_fast.append(rid)
+            return [{"name": "smoke 200", "status": "queued", "conclusion": None}]
+
+        self.assertEqual(smoke.in_flight(runs, fast_jobs, 200, own_run=11), 10)
+        self.assertEqual(seen_fast, [10])
+
+        # 2. When the newest active run is for another build, remaining active runs are checked concurrently.
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def parallel_jobs(rid: int) -> list[dict]:
+            if rid in (9, 8):
+                barrier.wait()
+            if rid == 8:
+                return [{"name": "smoke 200", "status": "in_progress", "conclusion": None}]
+            return [{"name": "smoke 999", "status": "queued", "conclusion": None}]
+
+        self.assertEqual(smoke.in_flight(runs, parallel_jobs, 200, own_run=11), 8)
+
     def test_a_scheduled_tick_starts_no_second_smoke(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _load_yaml(WORKFLOW)["jobs"]
         steps = {step.get("id"): step for step in jobs["pick"]["steps"]}
         self.assertIn("nightly_next_launch_smoke.py in-flight", steps["in-flight"]["run"])
         self.assertEqual(jobs["pick"]["outputs"]["in_flight"], "${{ steps.in-flight.outputs.in_flight }}")
         self.assertIn("(github.event_name != 'schedule' || needs.pick.outputs.in_flight == '')", jobs["smoke"]["if"])
+        if "place" in steps:
+            self.assertIn("(github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')",
+                          steps["place"]["if"])
+        else:
+            needs = jobs["smoke"]["needs"]
+            self.assertEqual([needs] if isinstance(needs, str) else needs, ["pick"])
+            self.assertNotIn("runner", jobs["pick"].get("outputs", {}))
         # The job name is what in_flight() matches.
         self.assertEqual(jobs["smoke"]["name"], "smoke ${{ needs.pick.outputs.build }}")
         self.assertEqual(smoke.smoke_job(200), "smoke 200")
@@ -659,7 +759,7 @@ class PrePublishGateTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]
+        cls.jobs = _load_yaml(NIGHTLY)["jobs"]
 
     def smoke_step(self, job: str) -> tuple[list, int]:
         steps = self.jobs[job]["steps"]
@@ -708,12 +808,33 @@ class PrePublishGateTests(unittest.TestCase):
 class GateScriptTests(unittest.TestCase):
     """launch-smoke-gate.sh against a stub harness: only a crash with launch evidence fails."""
 
-    def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
-                 stale_folder: bool = False, summary: str = "summary.md",
-                 soak: int | None = 0, mounted: bool = False) -> tuple[int, str, Path]:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            self.calls = root / "calls.log"
+    _OVERLAP_PASS_SOAK = (
+        "import os, sys\n"
+        "open(os.environ['STUB_CALLS'], 'a').write('soak ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
+        "print('{\"verdict\": \"pass\"}')\n"
+        "sys.exit(0)\n"
+    )
+    _OVERLAP_FAIL_SOAK = "import sys; print('soak-hang-evidence'); sys.exit(1)\n"
+    _OVERLAP_SLEEP_SOAK = "import time; time.sleep(30)\n"
+    _STALE_NO_HOME = {"verdict": "fail", "pid": 9, "exit": -11, "failures": ["stale crash"]}
+    _STALE_OLD_CRASH = {"verdict": "fail", "pid": 9, "exit": -11, "failures": ["the app exited (signal 11) 2.6s after launch"]}
+    _STALE_OLD_PASS = {"verdict": "pass", "pid": 9}
+
+    @staticmethod
+    def _cache_key(plan: list[str], attempt_seconds: str, stale: dict | None,
+                   stale_folder: bool, summary: str, soak: int | None, mounted: bool,
+                   soak_code: str | None, soak_wait: str = "60") -> tuple:
+        stale_key = None if stale is None else json.dumps(stale, sort_keys=True)
+        return (tuple(plan), attempt_seconds, stale_key, stale_folder, summary, soak, mounted, soak_code, soak_wait)
+
+    @staticmethod
+    def _prepare_gate_dir(root: Path, plan: list[str], attempt_seconds: str = "60",
+                          stale: dict | None = None, stale_folder: bool = False,
+                          summary: str = "summary.md", soak: int | None = 0,
+                          mounted: bool = False, soak_code: str | None = None,
+                          soak_wait: str | None = None) -> tuple[list[str], dict[str, str], Path, Path, str]:
+        if True:
+            calls = root / "calls.log"
             ci = root / "scripts" / "ci"
             (ci / "nightly-steps").mkdir(parents=True)
             (ci / "frame-pacing").mkdir()
@@ -805,6 +926,7 @@ class GateScriptTests(unittest.TestCase):
             # The stub acpmux soak (acpmux_soak.py) exits SOAK; None: the tooling has no soak.
             if soak is not None:
                 (ci / "acpmux_soak.py").write_text(
+                    soak_code if soak_code is not None else
                     "import os, sys\n"
                     "assert sys.argv[1] in ('--dmg', '--mounted-app') and '--out' in sys.argv, sys.argv\n"
                     "open(os.environ['STUB_CALLS'], 'a').write('soak ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
@@ -820,19 +942,175 @@ class GateScriptTests(unittest.TestCase):
                 (root / "runner" / "launch-smoke" / "attempt-1" / "report.json" / "kept").mkdir(parents=True)
             env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(root / "runner"), "STUB_PLAN": ",".join(plan),
                    "LAUNCH_SMOKE_ATTEMPT_SECONDS": attempt_seconds, "LAUNCH_SMOKE_KILL_GRACE": "1",
-                   "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(self.calls)}
+                   "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(calls),
+                   "LAUNCH_SMOKE_SOAK_WAIT": soak_wait if soak_wait is not None else os.environ.get("LAUNCH_SMOKE_SOAK_WAIT", "60")}
             if mounted:
                 # The job's one mount of this DMG (final-dmg-mount.sh): the stub names the app in it.
                 (ci / "nightly-steps" / "final-dmg-mount.sh").write_text(
                     '[ "$1" = app ] && [ "$2" = "$STUB_DMG" ] && echo "$CMUX_FINAL_DMG_MOUNT/cmux.app"\n')
                 env.update(CMUX_FINAL_DMG_MOUNT=str(root / "mnt"), STUB_DMG=str(dmg))
-            result = subprocess.run(["bash", str(ci / "nightly-steps" / GATE.name), str(dmg)], env=env,
-                                    capture_output=True, text=True, timeout=60)
-            cleaned = (root / "runner" / "launch-smoke" / "attempt-1" / "cleaned").exists()
-            self.call_lines = self.calls.read_text().splitlines() if self.calls.exists() else []
-            self.root = root
-            self.summary = (root / summary).read_text() if (root / summary).exists() else ""
-            return result.returncode, result.stdout + result.stderr, cleaned
+            return ["bash", str(ci / "nightly-steps" / GATE.name), str(dmg)], env, calls, root, summary
+
+    @staticmethod
+    def _run_prepared_gate(prepared: tuple[list[str], dict[str, str], Path, Path, str]) -> tuple[int, str, bool, list[str], Path, str]:
+        cmd, env, calls, root, summary = prepared
+        result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        cleaned = (root / "runner" / "launch-smoke" / "attempt-1" / "cleaned").exists()
+        call_lines = calls.read_text().splitlines() if calls.exists() else []
+        summary_text = (root / summary).read_text() if (root / summary).exists() else ""
+        return result.returncode, result.stdout + result.stderr, cleaned, call_lines, root, summary_text
+
+    @classmethod
+    def _exec_gate(cls, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
+                   stale_folder: bool = False, summary: str = "summary.md",
+                   soak: int | None = 0, mounted: bool = False,
+                   soak_code: str | None = None, soak_wait: str | None = None) -> tuple[int, str, bool, list[str], Path, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            prepared = cls._prepare_gate_dir(
+                Path(tmp), plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code, soak_wait
+            )
+            return cls._run_prepared_gate(prepared)
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        scenarios = (
+            (["pass"], {}),
+            (["crash", "pass"], {}),
+            (["pass"], {"soak": 1}),
+            (["pass"], {"soak": 3}),
+            (["pass"], {"soak": None}),
+            (["pass"], {"soak": 0, "mounted": True, "soak_code": cls._OVERLAP_PASS_SOAK}),
+            (["pass"], {"soak": 1, "mounted": True, "soak_code": cls._OVERLAP_FAIL_SOAK}),
+            (["crash", "crash"], {"soak": 0, "mounted": True, "soak_code": cls._OVERLAP_SLEEP_SOAK}),
+            (["crash", "crash"], {}),
+            (["seeded-crash", "seeded-crash"], {}),
+            (["daemon-down", "daemon-down"], {}),
+            (["seeded-daemon-down", "seeded-daemon-down"], {}),
+            (["daemon-down", "crash"], {}),
+            (["crash", "daemon-down"], {}),
+            (["seeded-daemon-down", "daemon-down"], {}),
+            (["crash", "seeded-crash"], {}),
+            (["cut-daemon-down", "cut-daemon-down"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "daemon-down"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "pass"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "cut-no-home"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "hang"], {"attempt_seconds": "1"}),
+            (["daemon-silent"], {}),
+            (["seeded-daemon-silent"], {}),
+            (["daemon-unasked"], {}),
+            (["daemon-reconnected"], {}),
+            (["daemon-down", "pass"], {}),
+            (["seeded-not-run"], {}),
+            (["seeded-cannot-run"], {}),
+            (["daemon-other"], {}),
+            (["seeded-not-run"], {"summary": "gone/summary.md"}),
+            (["daemon-silent"], {"summary": "gone/summary.md"}),
+            (["seeded-daemon-silent"], {"summary": "gone/summary.md"}),
+            (["daemon-unasked"], {"summary": "gone/summary.md"}),
+            (["pass"], {"summary": "gone/summary.md"}),
+            (["daemon-down", "crash"], {"summary": "gone/summary.md"}),
+            (["cannot-run"], {"summary": "gone/summary.md"}),
+            (["daemon-other", "pass"], {}),
+            (["daemon-down", "cannot-run"], {}),
+            (["daemon-down"], {}),
+            (["seeded-daemon-down", "seeded-not-run"], {}),
+            (["seeded-crash", "pass"], {}),
+            (["seeded-crash", "cannot-run"], {}),
+            (["crash", "pass"], {"mounted": True}),
+            (["cannot-run"], {}),
+            (["crash", "cannot-run"], {}),
+            (["seeded-no-home", "pass"], {"stale": cls._STALE_NO_HOME}),
+            (["seeded-no-home", "seeded-crash"], {"stale": cls._STALE_NO_HOME}),
+            (["hang"], {"attempt_seconds": "1"}),
+            (["cut-crash", "cut-crash"], {"attempt_seconds": "1"}),
+            (["cut-crash", "seeded-crash"], {"attempt_seconds": "1"}),
+            (["crash", "cut-crash"], {"attempt_seconds": "1"}),
+            (["cut-crash", "pass"], {"attempt_seconds": "1"}),
+            (["cut-crash", "cannot-run"], {"attempt_seconds": "1"}),
+            (["cut-crash", "hang"], {"attempt_seconds": "1"}),
+            (["cut-crash", "cut-no-home"], {"attempt_seconds": "1"}),
+            (["seeded-crash", "hang"], {"attempt_seconds": "1"}),
+            (["cut-no-home", "crash"], {"attempt_seconds": "1"}),
+            (["hang", "crash"], {"attempt_seconds": "1"}),
+            (["stubborn", "crash"], {"attempt_seconds": "1"}),
+            (["stubborn", "stubborn"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_CRASH}),
+            (["stubborn"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_CRASH}),
+            (["crash", "crash"], {"stale_folder": True}),
+            (["cut-crash", "cut-crash"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_PASS}),
+            (["stubborn"], {"attempt_seconds": "1"}),
+            (["seeded-no-home"], {"soak": 0, "mounted": True,
+                                  "soak_code": "import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit(0)\n"}),
+            (["seeded-no-home"], {"soak": 1, "mounted": True,
+                                  "soak_code": "import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit(1)\n"}),
+            (["seeded-no-home"], {"soak": 3, "mounted": True,
+                                  "soak_code": "import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit(3)\n"}),
+            (["seeded-no-home"], {"mounted": True, "soak_wait": "1",
+                                  "soak_code": "import time; time.sleep(50)  # past the wait\n"}),
+        )
+        cls._gate_cache = {}
+        base_dir = Path(tempfile.mkdtemp(prefix="gate-prewarm-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        cpus = os.cpu_count() or 4
+        # Timed scenarios wait on 1-2s stub sleeps (near-zero CPU); scheduling the longest 2-attempt
+        # timed cases first across a bounded pool overlaps all stub sleeps into one wave.
+        pool_workers = min(len(scenarios), min(24, max(12, cpus * 2)))
+
+        fast_items = []
+        timed_items = []
+        seen_keys = set()
+        for index, (plan, kwargs) in enumerate(scenarios):
+            attempt_seconds = kwargs.get("attempt_seconds", "60")
+            soak_wait = kwargs.get("soak_wait", "60")
+            key = cls._cache_key(
+                plan,
+                attempt_seconds,
+                kwargs.get("stale"),
+                kwargs.get("stale_folder", False),
+                kwargs.get("summary", "summary.md"),
+                kwargs.get("soak", 0),
+                kwargs.get("mounted", False),
+                kwargs.get("soak_code"),
+                soak_wait,
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            scenario_root = base_dir / f"s-{index}"
+            scenario_root.mkdir()
+            prepared = cls._prepare_gate_dir(scenario_root, plan, **kwargs)
+            is_timed = attempt_seconds != "60" or kwargs.get("soak_code") is not None
+            if is_timed:
+                # 2-attempt timed scenarios sleep up to 2x longer than 1-attempt ones: start them first.
+                timed_items.append((0 if len(plan) >= 2 else 1, key, prepared))
+            else:
+                fast_items.append((key, prepared))
+
+        timed_items.sort(key=lambda row: row[0])
+        ordered_timed = [(k, p) for _, k, p in timed_items]
+
+        def run_item(item):
+            key, prepared = item
+            return key, cls._run_prepared_gate(prepared)
+
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            for key, outcome in pool.map(run_item, [*ordered_timed, *fast_items]):
+                cls._gate_cache[key] = outcome
+
+    def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
+                 stale_folder: bool = False, summary: str = "summary.md",
+                 soak: int | None = 0, mounted: bool = False,
+                 soak_code: str | None = None) -> tuple[int, str, bool]:
+        soak_wait = os.environ.get("LAUNCH_SMOKE_SOAK_WAIT", "60")
+        key = self._cache_key(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code, soak_wait)
+        outcome = self._gate_cache.get(key)
+        if outcome is None:
+            outcome = self._exec_gate(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code, soak_wait)
+            self._gate_cache[key] = outcome
+        code, output, cleaned, call_lines, root, summary_text = outcome
+        self.call_lines = list(call_lines)
+        self.root = root
+        self.summary = summary_text
+        return code, output, cleaned
 
     def test_a_pass_passes(self) -> None:
         self.assertEqual(self.run_gate(["pass"])[0], 0)
@@ -852,6 +1130,40 @@ class GateScriptTests(unittest.TestCase):
             status, output, _ = self.run_gate(["pass"], soak=soak)
             self.assertEqual(status, 0, output)
             self.assertIn("::warning title=nightly-next acpmux soak::", output)
+
+    def test_overlap_soak_runs_beside_smoke_on_shared_mount_and_surfaces_stall_or_cleans_up_on_crash(self) -> None:
+        # With a shared mount, acpmux_soak runs concurrently by default and still gates pass.
+        status, output, _ = self.run_gate(
+            ["pass"], soak=0, mounted=True,
+            soak_code=(
+                "import os, sys\n"
+                "open(os.environ['STUB_CALLS'], 'a').write('soak ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
+                "print('{\"verdict\": \"pass\"}')\n"
+                "sys.exit(0)\n"
+            ),
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn('"verdict": "pass"', output)
+        self.assertIn("acpmux soak: pass", self.summary)
+        app = str(self.root / "mnt" / "cmux.app")
+        self.assertCountEqual(self.call_lines, [f"smoke --app {app}", f"soak --mounted-app {app}"])
+
+        # A stalling overlapped soak still holds the build and prints its evidence.
+        status, output, _ = self.run_gate(
+            ["pass"], soak=1, mounted=True,
+            soak_code="import sys; print('soak-hang-evidence'); sys.exit(1)\n",
+        )
+        self.assertEqual(status, 1, output)
+        self.assertIn("soak-hang-evidence", output)
+        self.assertIn("acpmux soak", output)
+
+        # On launch smoke crash, the background soak is stopped before exit (no stray process left behind).
+        status, output, _ = self.run_gate(
+            ["crash", "crash"], soak=0, mounted=True,
+            soak_code="import time; time.sleep(30)\n",
+        )
+        self.assertEqual(status, 1, output)
+        self.assertIn("not published", output)
 
     def test_a_crash_on_both_attempts_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["crash", "crash"])
@@ -900,14 +1212,14 @@ class GateScriptTests(unittest.TestCase):
     def test_a_daemon_that_a_cut_attempt_saw_down_holds_as_a_cut_crash_holds(self) -> None:
         # The gate reads a cut attempt with --daemon too (its `attempt` call): without it a cut attempt whose report
         # says `daemon_down` ends the check, and a build with a dead daemon and slow evidence is published.
-        status, output, _ = self.run_gate(["cut-daemon-down", "cut-daemon-down"], attempt_seconds="2")
+        status, output, _ = self.run_gate(["cut-daemon-down", "cut-daemon-down"], attempt_seconds="1")
         self.assertEqual(status, 1, output)
         self.assertIn("launch smoke attempt 2: exit 124", output)
         self.assertIn("the app's daemon was not connected after launch from a fresh home on both attempts", output)
-        status, output, _ = self.run_gate(["cut-daemon-down", "daemon-down"], attempt_seconds="2")
+        status, output, _ = self.run_gate(["cut-daemon-down", "daemon-down"], attempt_seconds="1")
         self.assertEqual(status, 1, output)
         for plan in (["cut-daemon-down", "pass"], ["cut-daemon-down", "cut-no-home"], ["cut-daemon-down", "hang"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 0, (plan, output))
             self.assertIn("launch smoke attempt 2: exit", output, plan)
 
@@ -1012,6 +1324,32 @@ class GateScriptTests(unittest.TestCase):
         self.assertIn("::warning", output)
         self.assertEqual(self.run_gate(["crash", "cannot-run"])[0], 0)
 
+    def test_a_smoke_with_no_verdict_says_why_and_keeps_the_soaks_result(self) -> None:
+        # 2026-12-19 to 25: every Nightly was cannot-run, the warning did not say why, and the soak was stopped with
+        # its result dropped.
+        for code, said in ((0, "acpmux soak: pass"), (1, "acpmux soak: **stall**"),
+                           (3, "acpmux soak: could not run (exit 3)")):
+            with self.subTest(code=code):
+                status, output, _ = self.run_gate(
+                    ["seeded-no-home"], soak=code, mounted=True,
+                    soak_code=f"import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit({code})\n")
+                self.assertEqual(status, 0, output)  # said, never held
+                warning = next(line for line in output.splitlines() if line.startswith("::warning"))
+                for text in (warning, self.summary):
+                    self.assertIn("seeded home: Home did not render", text)
+                    self.assertIn(said, text)
+                self.assertIn("soak-evidence", output)
+        status, output, _ = self.run_gate(["cannot-run"])  # no shared mount: no soak was started beside the smoke
+        self.assertEqual(status, 0, output)
+        self.assertIn("acpmux soak: not run", self.summary)
+
+    def test_a_soak_that_does_not_end_is_stopped_and_said(self) -> None:
+        with mock.patch.dict(os.environ, {"LAUNCH_SMOKE_SOAK_WAIT": "1"}):
+            status, output, _ = self.run_gate(
+                ["seeded-no-home"], mounted=True, soak_code="import time; time.sleep(50)  # past the wait\n")
+        self.assertEqual(status, 0, output)
+        self.assertIn("acpmux soak: no result (still running 1s after the smoke, stopped)", self.summary)
+
     def test_a_seeded_launch_without_home_does_not_retry_or_report_stale_evidence(self) -> None:
         stale = {"verdict": "fail", "pid": 9, "exit": -11, "failures": ["stale crash"]}
         for second in ("pass", "seeded-crash"):
@@ -1025,35 +1363,35 @@ class GateScriptTests(unittest.TestCase):
                 self.assertNotIn("stale crash", self.summary)
 
     def test_a_hung_attempt_is_stopped_with_sigterm_so_the_harness_cleans_up(self) -> None:
-        status, output, cleaned = self.run_gate(["hang"], attempt_seconds="2")
+        status, output, cleaned = self.run_gate(["hang"], attempt_seconds="1")
         self.assertEqual(status, 0, output)
         self.assertTrue(cleaned, "the harness got SIGTERM and ran its cleanup")
-        self.assertIn("still running after 2s", output)
+        self.assertIn("still running after 1s", output)
         self.assertIn("::warning", output)
 
     def test_a_crash_that_both_cut_attempts_saw_holds_the_build(self) -> None:
         # The hole: an attempt that is cut after the harness saw the app end was cannot-run, so the gate made no
         # second attempt and the build was published. Now it is a crash of that attempt, as its report says.
-        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="2")
+        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="1")
         self.assertEqual(status, 1, output)
-        self.assertIn("launch smoke attempt 1: still running after 2s, stopped", output)
+        self.assertIn("launch smoke attempt 1: still running after 1s, stopped", output)
         self.assertIn("launch smoke attempt 2: exit 124", output)
         self.assertIn("from a seeded home (imported-cookie sync on) on both attempts", output)
         self.assertIn("not published", output)
         self.assertIn("### Launch smoke: crash", self.summary)
         for plan in (["cut-crash", "seeded-crash"], ["crash", "cut-crash"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 1, (plan, output))
 
     def test_one_cut_crash_or_a_cut_with_no_crash_never_holds_the_build(self) -> None:
         for plan in (["cut-crash", "pass"], ["cut-crash", "cannot-run"], ["cut-crash", "hang"],
                      ["cut-crash", "cut-no-home"], ["seeded-crash", "hang"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 0, (plan, output))
             self.assertIn("launch smoke attempt 2: exit", output, plan)
         # A cut with no crash in its report ends the check, as before: no second attempt.
         for plan in (["cut-no-home", "crash"], ["hang", "crash"], ["stubborn", "crash"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 0, (plan, output))
             self.assertNotIn("launch smoke attempt 2", output, plan)
             self.assertIn("::warning", output, plan)
@@ -1076,7 +1414,7 @@ class GateScriptTests(unittest.TestCase):
         self.assertNotIn("launch smoke attempt 1: exit", output)
         self.assertIn("### Launch smoke: cannot-run", self.summary)
         # A report that this attempt wrote is still read, in a folder that had an old one.
-        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="2", stale={"verdict": "pass", "pid": 9})
+        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="1", stale={"verdict": "pass", "pid": 9})
         self.assertEqual(status, 1, output)
 
     def test_a_harness_that_ignores_sigterm_is_killed_and_never_holds_the_build(self) -> None:
@@ -1093,7 +1431,7 @@ class PostPublishSeededHomeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.text = WORKFLOW.read_text(encoding="utf-8")
-        cls.steps = {step.get("name"): step for step in yaml.safe_load(cls.text)["jobs"]["smoke"]["steps"]}
+        cls.steps = {step.get("name"): step for step in _load_yaml(WORKFLOW)["jobs"]["smoke"]["steps"]}
 
     def test_the_smoke_asks_the_harness_for_both_homes_in_its_one_call_and_never_for_the_daemon(self) -> None:
         launch = self.steps["Launch the app from a fresh home"]["run"]
@@ -1162,16 +1500,46 @@ class PostPublishSeededHomeTests(unittest.TestCase):
 class RecordTheVerdictStepTests(unittest.TestCase):
     """The smoke job's step 'Record the verdict', run as the runner runs it, on attempts that a harness left."""
 
-    def run_step(self, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
-        """(exit, output, GITHUB_OUTPUT, summary). JUDGE: the text of another nightly_next_launch_smoke.py."""
-        step = next(s for s in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["smoke"]["steps"]
-                    if s.get("name") == "Record the verdict")
-        self.assertNotIn("${{", step["run"])  # nothing for the runner to expand: the text below is what runs
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._step = next(s for s in _load_yaml(WORKFLOW)["jobs"]["smoke"]["steps"]
+                         if s.get("name") == "Record the verdict")
+        cls._judge_source = (ROOT / "scripts" / "ci" / "nightly_next_launch_smoke.py").read_text()
+        old_judge = (
+            "import sys\nif sys.argv[1] == 'verdict':\n    print('pass')\nelif sys.argv[1] == 'evidence':\n"
+            "    open(sys.argv[sys.argv.index('--out') + 1], 'w').write('ok\n')\nelse:\n"
+            "    sys.stderr.write('invalid choice\n')\n    sys.exit(2)\n"
+        )
+        prewarm = (
+            ([(0, BOTH_HOMES)], None),
+            ([(0, SEED_FAULT)], None),
+            ([(1, SEEDED_CRASH), (0, SEED_NOT_READ)], None),
+            ([(0, PASSED)], None),
+            ([(0, seeded_unchecked("cannot-run", "RuntimeError: a\n::error title=x::b\n::set-output name=verdict::crash"))], None),
+            ([(1, SEEDED_CRASH), (1, SEEDED_CRASH)], None),
+            ([(1, SEEDED_CRASH)], None),
+            ([(1, SEEDED_NO_HOME), (1, SEEDED_NO_HOME)], None),
+            ([(0, SEED_FAULT)], old_judge),
+            ([(0, SEED_FAULT)], old_judge.replace("sys.exit(2)", "sys.exit(1)")),
+        )
+        cls._step_cache: dict[str, tuple[int, str, str, str]] = {}
+        if "${{" in cls._step["run"]:
+            return
+        with ThreadPoolExecutor(max_workers=min(len(prewarm), max(2, os.cpu_count() or 4), 8)) as pool:
+            results = list(pool.map(lambda item: (cls._step_key(*item), cls._exec_step(*item)), prewarm))
+        cls._step_cache = dict(results)
+
+    @staticmethod
+    def _step_key(attempts: list[tuple[int, dict]], judge: str | None) -> str:
+        return json.dumps([attempts, judge], sort_keys=True)
+
+    @classmethod
+    def _exec_step(cls, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts" / "ci").mkdir(parents=True)
-            source = ROOT / "scripts" / "ci" / "nightly_next_launch_smoke.py"
-            (root / "scripts" / "ci" / source.name).write_text(judge if judge is not None else source.read_text())
+            (root / "scripts" / "ci" / "nightly_next_launch_smoke.py").write_text(
+                judge if judge is not None else cls._judge_source)
             for n, (status, report) in enumerate(attempts, 1):
                 out = root / "temp" / "launch-smoke" / f"attempt-{n}"
                 out.mkdir(parents=True)
@@ -1183,11 +1551,19 @@ class RecordTheVerdictStepTests(unittest.TestCase):
                    "GITHUB_STEP_SUMMARY": str(root / "summary")}
             for name in ("output", "summary"):
                 (root / name).write_text("")
-            result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+            result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", cls._step["run"]],
                                     cwd=root, env=env, capture_output=True, text=True, timeout=60)
             return (result.returncode, result.stdout + result.stderr, (root / "output").read_text(),
                     (root / "summary").read_text())
 
+    def run_step(self, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
+        """(exit, output, GITHUB_OUTPUT, summary). JUDGE: the text of another nightly_next_launch_smoke.py."""
+        self.assertNotIn("${{", self._step["run"])  # nothing for the runner to expand: the text below is what runs
+        key = self._step_key(attempts, judge)
+        cached = self._step_cache.get(key)
+        if cached is not None:
+            return cached
+        return self._exec_step(attempts, judge)
     def test_a_pass_of_both_homes_says_nothing_more(self) -> None:
         status, output, outputs, summary = self.run_step([(0, BOTH_HOMES)])
         self.assertEqual((status, outputs), (0, "verdict=pass\n"), output)

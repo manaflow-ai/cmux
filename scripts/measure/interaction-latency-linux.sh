@@ -32,7 +32,7 @@ if [ -n "$head_sha" ] && ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || exit 2
-cache="${CMUX_CI_CACHE_DIR:-$HOME/.cache/cmux-ci}"
+cache="${CMUX_CI_CACHE_DIR:-${CI_SHARED_CACHE_DIR:-$HOME/.cache/cmux-ci}}"
 tools="$cache/tools"
 out="$root/artifacts/interaction-latency"
 work="$(mktemp -d)"

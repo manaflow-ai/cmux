@@ -68,7 +68,7 @@ impl ConversationStore {
                 conversation: conversation.to_string(),
                 record,
                 pieces: pending,
-                deadline: now + UPLOAD_TTL,
+                deadline: now.checked_add(UPLOAD_TTL).unwrap_or(now),
                 cloud,
             },
         );
@@ -101,7 +101,8 @@ impl ConversationStore {
         if offset != pending.received {
             return Err(refused("bad_offset"));
         }
-        let received = pending.received + data.len() as u64;
+        let received =
+            pending.received.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
         if received > pending.byte_count {
             return Err(refused("too_large"));
         }
@@ -221,7 +222,8 @@ impl ConversationStore {
         }
         let length = length.min(MAX_CHUNK_BYTES);
         let data = self.attachments.read_blob(&hash, offset, length)?;
-        let eof = offset + data.len() as u64 >= byte_count;
+        let eof =
+            offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX)) >= byte_count;
         Ok(ReadReply { hash, mime_type, byte_count, offset, data, eof })
     }
 

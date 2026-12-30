@@ -18,7 +18,14 @@ function useDirectory(sheets: HomeSheets, exclude: readonly string[] = []) {
     let live = true;
     void sheets.directory().then(
       (found) => {
-        if (live) setPeople(found.filter((person) => !exclude.includes(person.id)));
+        if (live) {
+          if (exclude.length === 0) {
+            setPeople(found);
+          } else {
+            const excluded = new Set(exclude);
+            setPeople(found.filter((person) => !excluded.has(person.id)));
+          }
+        }
       },
       () => {
         if (live) setPeople([]);

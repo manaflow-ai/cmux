@@ -61,12 +61,34 @@ launches it from an empty home and then from a seeded home, the home of a person
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
 import sys
+import threading
 import urllib.error
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
+    return _HTTP_POOL
 from pathlib import Path
 from signal import SIGTERM
 from typing import Callable, Mapping
@@ -320,12 +342,30 @@ def in_flight(runs: list[dict], jobs_of: Callable[[int], list[dict]], build: int
     pass or cannot-run then stops in pick and a crash does not (it is retried until its rollback lands).
     """
     name = smoke_job(build)
-    for run in runs:
-        if run.get("status") == "completed" or int(run.get("id") or 0) == own_run:
-            continue
-        for job in jobs_of(int(run["id"])):
-            if job.get("name") == name and job.get("conclusion") != "skipped":
-                return int(run["id"])
+    active_ids = [
+        int(run["id"]) for run in runs
+        if run.get("status") != "completed" and int(run.get("id") or 0) != own_run
+    ]
+    if not active_ids:
+        return None
+
+    def _matches(jobs: list[dict]) -> bool:
+        return any(job.get("name") == name and job.get("conclusion") != "skipped" for job in jobs)
+
+    # Probe the newest active run first (common case: 1 API call instead of fanning out).
+    if _matches(jobs_of(active_ids[0])):
+        return active_ids[0]
+    rest = active_ids[1:]
+    for start in range(0, len(rest), 4):
+        batch = rest[start:start + 4]
+        if len(batch) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                results = list(pool.map(jobs_of, batch))
+        else:
+            results = [jobs_of(batch[0])]
+        for run_id, jobs in zip(batch, results):
+            if _matches(jobs):
+                return run_id
     return None
 
 
@@ -357,7 +397,12 @@ def read_in_flight(build: int | str, env: Mapping[str, str]) -> int | None:
 
         def get(path: str, headers: dict = headers) -> dict:
             request = urllib.request.Request(f"{API}/repos/{repo}{path}", headers=headers)
-            with urllib.request.urlopen(request, timeout=20) as response:
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                _, raw, _ = pool.request(request, 20, raise_errors=True)
+                return json.loads(raw)
+            with opener(request, timeout=20) as response:
                 return json.load(response)
 
         try:
