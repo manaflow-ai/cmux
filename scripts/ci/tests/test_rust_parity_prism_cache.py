@@ -508,6 +508,53 @@ class RustParityPrismCacheTests(unittest.TestCase):
             self.assertFalse(ctv.prism_parity_check(repo, "rust-check", "", state, extra=ex_clippy, env=env))
 
 
+    def test_mode_scoped_overlay_survives_unrelated_ci_infra_churn_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ctv-scope-") as td:
+            root = Path(td)
+            repo, base1, _head1 = self._init_repo(root / "repo")
+            (repo / "scripts" / "ci" / "cmux-tui-rust-check.sh").write_text("#!/bin/bash\n# v1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "unrelated_tool.py").write_text("v = 1\n", encoding="utf-8")
+            (repo / "tests").mkdir(exist_ok=True)
+            (repo / "tests" / "test_unrelated.py").write_text("t = 1\n", encoding="utf-8")
+            _commit(repo, "seed scripts")
+            sock = root / "p.sock"
+            srv = _FakePrismd(sock)
+            self.addCleanup(srv.close)
+            env = {"PRISM_DAEMON_SOCKET": str(sock)}
+            state = root / "state.json"
+
+            # Simulate CI_INFRA_SHA #1: unrelated scripts/ci + tests/ files overlaid.
+            (repo / "scripts" / "ci" / "unrelated_tool.py").write_text("v = 2\n", encoding="utf-8")
+            (repo / "tests" / "test_unrelated.py").write_text("t = 2\n", encoding="utf-8")
+            for mode, bsha in (("clippy-changed", base1), ("compile-rust", base1), ("rust-check", "")):
+                self.assertFalse(ctv.prism_parity_check(repo, mode, bsha, state, env=env))
+                self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+
+            # Simulate CI_INFRA_SHA #2: unrelated overlay churn MUST still hit across ALL modes!
+            (repo / "scripts" / "ci" / "unrelated_tool.py").write_text("v = 3\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "brand_new_unrelated.py").write_text("z = 1\n", encoding="utf-8")
+            (repo / "tests" / "test_unrelated.py").write_text("t = 3\n", encoding="utf-8")
+            for mode, bsha in (("clippy-changed", base1), ("compile-rust", base1), ("rust-check", "")):
+                self.assertTrue(ctv.prism_parity_check(repo, mode, bsha, state, env=env), f"{mode} missed on unrelated overlay churn")
+
+            # Symlink ANYWHERE under scripts/ci (even outside mode scope) MUST fail closed!
+            evil = repo / "scripts" / "ci" / "unrelated_symlink.sh"
+            os.symlink(str(repo / "docs" / "note.md"), str(evil))
+            self.assertIsNone(ctv._prism_repo_overlay_digest(repo, relevant_paths=ctv._prism_mode_overlay_paths("rust-check")))
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-check", "", state, env=env))
+            evil.unlink()
+
+            # Mutating cmux-tui-rust-check.sh MUST invalidate rust-check, while NOT invalidating clippy-changed!
+            (repo / "scripts" / "ci" / "cmux-tui-rust-check.sh").write_text("#!/bin/bash\n# v2\n", encoding="utf-8")
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-check", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_check(repo, "clippy-changed", base1, state, env=env))
+
+            # Mutating feat-parity-check.sh MUST invalidate clippy-changed & compile-rust!
+            (repo / "scripts" / "ci" / "feat-parity-check.sh").write_text("#!/bin/bash\n# v2\n", encoding="utf-8")
+            self.assertFalse(ctv.prism_parity_check(repo, "clippy-changed", base1, state, env=env))
+            self.assertFalse(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+
+
 def _run_one_parallel_case(item):
     cls_name, method_name = item
     cls = globals()[cls_name]

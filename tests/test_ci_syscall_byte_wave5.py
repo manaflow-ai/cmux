@@ -1506,6 +1506,95 @@ class ReuseReleaseProductWave153Tests(unittest.TestCase):
             self.assertEqual(res["outcome"], "exact_restore")
 
 
+class CargoLocksAndProductIdentityWave155Tests(unittest.TestCase):
+    """Wave 155: fast_gate_cargo_locks.py overlay-aware prismd AC & lazy base_key + product_input_identity.py parallel local_identity."""
+
+    def test_fast_gate_cargo_locks_overlay_aware_clean_and_lazy_base_key(self) -> None:
+        cl = _load_script("fast_gate_cargo_locks_w155", "fast_gate_cargo_locks.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "crate").mkdir(parents=True)
+            (repo / "scripts/ci").mkdir(parents=True)
+            (repo / "crate/Cargo.toml").write_text('[package]\nname="a"\nversion="0.1.0"\n', encoding="utf-8")
+            (repo / "crate/Cargo.lock").write_text("ok\n", encoding="utf-8")
+            (repo / "scripts/ci/helper.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"],
+                check=True,
+            )
+            base_sha = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            # Overlay edit under scripts/ci/ must still be considered clean with allow_overlay=True,
+            # while a non-overlay edit (crate/Cargo.toml) fails closed.
+            (repo / "scripts/ci/helper.py").write_text("x = 2\n", encoding="utf-8")
+            self.assertFalse(cl._prism_repo_is_clean(repo, allow_overlay=False))
+            self.assertTrue(cl._prism_repo_is_clean(repo, allow_overlay=True))
+
+            # On clean head (code == 0), base_key must NOT be built (only 1 _prism_build_lock_key call for HEAD).
+            built_revs: list[str] = []
+            real_build = cl._prism_build_lock_key
+
+            def spy_build(r, rev, script, **kw):
+                built_revs.append(rev)
+                return real_build(r, rev, script, **kw)
+
+            script = Path(tmp) / "fake.py"
+            script.write_text("print('ok')\n", encoding="utf-8")
+            with mock.patch.object(cl, "_prism_resolve_socket", return_value="/tmp/fake.sock"), \
+                    mock.patch.object(cl, "_prism_build_lock_key", new=spy_build), \
+                    mock.patch.object(cl, "_prism_ac_has", return_value=set()), \
+                    mock.patch.object(cl, "_prism_ac_put", return_value=True), \
+                    mock.patch.object(cl, "stale_locks", return_value=(0, set(), "ok\n")):
+                rc = cl.main(["--repo", str(repo), "--base", base_sha, "--script", str(script)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(built_revs, [base_sha])  # HEAD only; lazy base_key skipped on code == 0
+
+            # Dirty non-overlay file fails closed even with allow_overlay=True.
+            (repo / "crate/Cargo.toml").write_text('[package]\nname="dirty"\nversion="0.1.0"\n', encoding="utf-8")
+            self.assertFalse(cl._prism_repo_is_clean(repo, allow_overlay=True))
+
+    def test_product_input_identity_overlaps_local_identity_and_matches_source_fingerprint(self) -> None:
+        pii = _load_script("product_input_identity_w155", "product_input_identity.py")
+        oid_a = "a" * 40
+        oid_b = "b" * 40
+        oid_c = "c" * 40
+        tree_text = (
+            f"100644 blob {oid_a}\tSources/App.swift\n"
+            f"100644 blob {oid_b}\tdocs/README.md\n"
+            f"100644 blob {oid_c}\t./Packages/Core/Lib.swift\n"
+        )
+        req_env = "\n".join(f"      {k}: val" for k in sorted(pii.REQUIRED_PRODUCT_JOB_ENV_KEYS))
+        wf_text = (
+            "jobs:\n"
+            f"  {pii.MACOS_ADMISSION_JOB}:\n"
+            "    env:\n"
+            f"{req_env}\n"
+            "    steps:\n"
+            "      - name: Compile\n"
+            "        run: echo build\n"
+        )
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_check_output(cmd, **kw):
+            barrier.wait()
+            if "ls-tree" in cmd:
+                return tree_text
+            if "show" in cmd:
+                return wf_text
+            raise AssertionError(cmd)
+
+        with mock.patch.object(pii.subprocess, "check_output", new=fake_check_output):
+            ident = pii.local_identity("HEAD")
+        expected_src = hashlib.sha256(
+            f"100644 blob {oid_a}\tSources/App.swift\n100644 blob {oid_c}\tPackages/Core/Lib.swift\n".encode()
+        ).hexdigest()
+        self.assertEqual(ident["source"], expected_src)
+        self.assertEqual(ident["algorithm"], pii.algorithm_fingerprint())
+
+
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
 

@@ -24,6 +24,7 @@ Clock: certificate expiry is judged against CMUX_NOW_EPOCH when it is set, else 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import importlib.util
 import json
@@ -98,22 +99,30 @@ def utc_now() -> dt.datetime:
 
 def lookup(asc, bundle_id: str, profile_name: str, now: dt.datetime):
     """(bundle, certificates, profiles) or an error string."""
-    status, body = asc("GET", "/v1/bundleIds?" + urllib.parse.urlencode(
-        {"filter[identifier]": bundle_id, "filter[platform]": "MAC_OS", "limit": 200}))
-    if status != 200:
-        return f"{_error(status, body)}: this key cannot read Certificates, Identifiers & Profiles"
+    paths = (
+        "/v1/bundleIds?" + urllib.parse.urlencode(
+            {"filter[identifier]": bundle_id, "filter[platform]": "MAC_OS", "limit": 200}
+        ),
+        "/v1/certificates?" + urllib.parse.urlencode(
+            {"filter[certificateType]": ",".join(CERT_TYPES), "limit": 200}
+        ),
+        "/v1/profiles?" + urllib.parse.urlencode(
+            {"filter[name]": profile_name, "filter[profileType]": "MAC_APP_DIRECT", "limit": 200}
+        ),
+    )
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda path: asc("GET", path), paths))
+    (b_status, b_body), (c_status, c_body), (p_status, p_body) = results
+    if b_status != 200:
+        return f"{_error(b_status, b_body)}: this key cannot read Certificates, Identifiers & Profiles"
     # filter[identifier] also matches longer identifiers with the same prefix.
-    bundle = next((b for b in body.get("data", []) if b["attributes"]["identifier"] == bundle_id), None)
-    status, body = asc("GET", "/v1/certificates?" + urllib.parse.urlencode(
-        {"filter[certificateType]": ",".join(CERT_TYPES), "limit": 200}))
-    if status != 200:
-        return f"{_error(status, body)}: this key cannot read certificates"
-    certificates = [c for c in body.get("data", []) if _parse_date(c["attributes"]["expirationDate"]) > now]
-    status, body = asc("GET", "/v1/profiles?" + urllib.parse.urlencode(
-        {"filter[name]": profile_name, "filter[profileType]": "MAC_APP_DIRECT", "limit": 200}))
-    if status != 200:
-        return f"{_error(status, body)}: this key cannot read profiles"
-    profiles = [p for p in body.get("data", []) if p["attributes"]["name"] == profile_name]
+    bundle = next((b for b in b_body.get("data", []) if b["attributes"]["identifier"] == bundle_id), None)
+    if c_status != 200:
+        return f"{_error(c_status, c_body)}: this key cannot read certificates"
+    certificates = [c for c in c_body.get("data", []) if _parse_date(c["attributes"]["expirationDate"]) > now]
+    if p_status != 200:
+        return f"{_error(p_status, p_body)}: this key cannot read profiles"
+    profiles = [p for p in p_body.get("data", []) if p["attributes"]["name"] == profile_name]
     return bundle, certificates, profiles
 
 

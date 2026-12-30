@@ -45,7 +45,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import Mapping
+from typing import Collection, Mapping
 try:
     import pwd
 except ImportError:  # Windows
@@ -1231,6 +1231,63 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/ci/cargo_test_verdict.py",
     ),
 }
+# Per-mode overlay script closures under `_PRISM_OVERLAY_ROOTS` so unrelated `cmux-infra`
+# overlay churn (bumps to `CI_INFRA_SHA` touching unrelated scripts/tests) does not
+# wipe Rust parity prismd L1 Action Cache keys across modes. Unknown modes fail safe to
+# hashing every overlaid file under `_PRISM_OVERLAY_ROOTS`.
+_PRISM_MODE_OVERLAY_COMMON = (
+    "scripts/ci/cargo_test_verdict.py",
+    "scripts/ci/ci_process_tree.py",
+    "scripts/ci/crate_results.py",
+    "scripts/ci/git_tree.py",
+    "scripts/ci/test_reds.py",
+    "scripts/ci/cargo-mem-env.sh",
+    "scripts/ci/cargo-mem-jobs.sh",
+    "scripts/ci/init-submodule.sh",
+    "scripts/ci/install-zig-ci.sh",
+    "scripts/ci/zig-tarballs.sha256",
+    "scripts/ci/fleet-rust-cache.sh",
+    "scripts/ci/hashlib.sh",
+)
+_PRISM_MODE_OVERLAY_EXTRA: dict[str, tuple[str, ...]] = {
+    "clippy-changed": ("scripts/ci/clippy-base-seed.sh",),
+    "compile-rust": ("scripts/ci/clippy-base-seed.sh", "scripts/ci/head_compile.py"),
+    "head-check": ("scripts/ci/head_compile.py",),
+    "member-tests": (
+        "scripts/ci/install-nextest.sh",
+        "scripts/ci/acpmux-build-features.sh",
+        "scripts/ci/rust-targets.sh",
+    ),
+    "daemon-tests": (
+        "scripts/ci/install-nextest.sh",
+        "scripts/ci/acpmux-build-features.sh",
+        "scripts/ci/rust-targets.sh",
+        "scripts/ci/cmux-tui-rust-check.sh",
+    ),
+    "rust-check": (
+        "scripts/ci/acpmux-build-features.sh",
+        "scripts/ci/cargo_affected.py",
+        "scripts/ci/cmux_tui_tree_key.py",
+        "scripts/ci/install-nextest.sh",
+        "scripts/ci/rust-targets.sh",
+        "scripts/ci/tailnet-go.sh",
+        "scripts/ci/acpmux-test-shards.py",
+        "scripts/ci/cmux-next-daemon-test-packages.sh",
+        "scripts/ci/cmux-next-daemon-tests.sh",
+    ),
+    "notices": ("scripts/ci/r2-cache.sh",),
+    "web": ("scripts/ci/ensure-web-bundles.sh", "scripts/ci/r2-cache.sh"),
+}
+
+
+def _prism_mode_overlay_paths(mode: str) -> frozenset[str] | None:
+    inputs = _PRISM_PARITY_INPUTS.get(mode)
+    if not inputs:
+        return None
+    scoped = [p for p in inputs if _prism_is_overlay_rel(p)]
+    scoped.extend(_PRISM_MODE_OVERLAY_COMMON)
+    scoped.extend(_PRISM_MODE_OVERLAY_EXTRA.get(mode, ()))
+    return frozenset(scoped)
 
 
 class _PrismUnixConn(http.client.HTTPConnection):
@@ -1333,9 +1390,14 @@ def _prism_is_pycache_rel(rel: str) -> bool:
     return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
 
 
-def _prism_repo_overlay_digest(repo: Path) -> str | None:
-    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
-    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
+def _prism_repo_overlay_digest(
+    repo: Path,
+    *,
+    relevant_paths: Collection[str] | None = None,
+) -> str | None:
+    """Return '' when clean (or when only unrelated overlay files are dirty under `relevant_paths`),
+    a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`) are modified/untracked/deleted
+    (regular files only, no symlinks), or None on any other dirty path/symlink/error."""
     if not (repo / ".git").exists():
         return None
     try:
@@ -1382,7 +1444,9 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
         repo_real = os.path.realpath(str(repo))
     except OSError:
         return None
+    relevant_set = None if relevant_paths is None else frozenset(relevant_paths)
     verified_parents: set[str] = set()
+    hashed_any = False
     h = hashlib.sha256()
     for rel in sorted(records):
         code = records[rel]
@@ -1397,20 +1461,26 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
                 return None
             verified_parents.add(parent_rel)
         full = repo / rel
+        in_scope = relevant_set is None or rel in relevant_set
         try:
             st = os.lstat(full)
         except FileNotFoundError:
-            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            if in_scope:
+                hashed_any = True
+                h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
             continue
         except OSError:
             return None
         if not stat.S_ISREG(st.st_mode):
             return None
+        if not in_scope:
+            continue
         try:
             file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
         except OSError:
             return None
         mode_str = f"{stat.S_IMODE(st.st_mode):04o}"
+        hashed_any = True
         h.update(
             rel.encode("utf-8")
             + b"\0"
@@ -1421,7 +1491,7 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
             + file_dig.encode("ascii")
             + b"\n"
         )
-    return h.hexdigest()
+    return h.hexdigest() if hashed_any else ""
 
 
 def _prism_write_allowed(env: Mapping[str, str] | None = None) -> bool:
@@ -1489,19 +1559,18 @@ def _prism_cargo_manifests_digest(repo: Path, ref: str) -> str | None:
     if proc.returncode != 0:
         return None
     entries: list[tuple[str, str]] = []
+    cargo_suffixes = (b"/Cargo.toml", b"\tCargo.toml", b"/Cargo.lock", b"\tCargo.lock")
     for item in proc.stdout.split(b"\0"):
-        if not item:
+        if not item or not item.endswith(cargo_suffixes):
             continue
         sep = item.find(b"\t")
         if sep < 0:
             continue
         meta = item[:sep].decode("ascii", "replace").split()
-        rel = os.fsdecode(item[sep + 1 :])
         if len(meta) < 3:
             continue
-        base = posixpath.basename(rel)
-        if base in ("Cargo.toml", "Cargo.lock"):
-            entries.append((rel, f"{meta[0]}:{meta[1]}:{meta[2]}"))
+        rel = os.fsdecode(item[sep + 1 :])
+        entries.append((rel, f"{meta[0]}:{meta[1]}:{meta[2]}"))
     entries.sort()
     h = hashlib.sha256()
     for rel, sig in entries:
@@ -1512,6 +1581,50 @@ def _prism_cargo_manifests_digest(repo: Path, ref: str) -> str | None:
 _PRISM_TOML_PATH_DEP_RE = re.compile(r"""(?:^|[,{\s])path\s*=\s*["']([^"']+)["']""")
 
 
+def _prism_batch_read_blobs(repo: Path, oids: list[str]) -> list[bytes] | None:
+    """Fetch multiple git blob objects by OID in one `git cat-file --batch` subprocess."""
+    if not oids:
+        return []
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "cat-file", "--batch"],
+            input=("\n".join(oids) + "\n").encode("ascii"),
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout
+    pos = 0
+    total = len(raw)
+    blobs: list[bytes] = []
+    for _ in oids:
+        nl = raw.find(b"\n", pos)
+        if nl == -1:
+            return None
+        header = raw[pos:nl]
+        pos = nl + 1
+        if header.endswith(b" missing") or header.endswith(b" ambiguous"):
+            return None
+        parts = header.split()
+        if len(parts) != 3 or parts[1] != b"blob":
+            return None
+        try:
+            size = int(parts[2])
+        except ValueError:
+            return None
+        if size < 0 or pos + size > total:
+            return None
+        blobs.append(raw[pos : pos + size])
+        pos += size
+        if pos < total and raw[pos : pos + 1] == b"\n":
+            pos += 1
+    return blobs
+
+
 def _prism_workspace_closure(repo: Path, workspace_root: str) -> list[str] | None:
     """Resolve WORKSPACE_ROOT plus any transitive local path-dependency directories at HEAD."""
     norm = posixpath.normpath(workspace_root.strip().rstrip("/"))
@@ -1519,6 +1632,7 @@ def _prism_workspace_closure(repo: Path, workspace_root: str) -> list[str] | Non
         return None
     seen_dirs: set[str] = set()
     frontier: list[str] = [norm]
+    cargo_suffixes = (b"/Cargo.toml", b"\tCargo.toml")
     while frontier:
         cur_dir = frontier.pop()
         if cur_dir in seen_dirs:
@@ -1535,31 +1649,27 @@ def _prism_workspace_closure(repo: Path, workspace_root: str) -> list[str] | Non
             return None
         if ls_proc.returncode != 0:
             return None
-        manifest_rels: list[str] = []
+        manifests: list[tuple[str, str]] = []
         for rec in ls_proc.stdout.split(b"\0"):
-            if not rec:
+            if not rec or not rec.endswith(cargo_suffixes):
                 continue
             tab = rec.find(b"\t")
             if tab < 0:
                 continue
+            meta = rec[:tab].decode("ascii", "replace").split()
+            if len(meta) < 3 or meta[1] != "blob":
+                continue
             rel = os.fsdecode(rec[tab + 1 :])
-            if posixpath.basename(rel) == "Cargo.toml":
-                manifest_rels.append(rel)
-        for mrel in manifest_rels:
-            try:
-                blob = run_bounded(
-                    ["git", "-C", str(repo), "show", f"HEAD:{mrel}"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-            except (OSError, subprocess.SubprocessError):
-                return None
-            if blob.returncode != 0:
-                return None
+            manifests.append((rel, meta[2]))
+        if not manifests:
+            continue
+        blobs = _prism_batch_read_blobs(repo, [oid for _, oid in manifests])
+        if blobs is None:
+            return None
+        for (mrel, _oid), raw_blob in zip(manifests, blobs):
             mdir = posixpath.dirname(mrel)
-            for match in _PRISM_TOML_PATH_DEP_RE.finditer(blob.stdout):
+            text = raw_blob.decode("utf-8", errors="replace")
+            for match in _PRISM_TOML_PATH_DEP_RE.finditer(text):
                 dep_raw = match.group(1).strip()
                 if not dep_raw:
                     continue
@@ -1798,7 +1908,7 @@ def prism_parity_check(
     sock_path = _prism_resolve_socket(env)
     if not sock_path:
         return False
-    overlay_digest = _prism_repo_overlay_digest(repo)
+    overlay_digest = _prism_repo_overlay_digest(repo, relevant_paths=_prism_mode_overlay_paths(mode))
     if overlay_digest is None:
         return False
     key = _prism_parity_key(repo, mode, base_sha, overlay_digest, env=env, extra=extra)
@@ -1860,7 +1970,7 @@ def prism_parity_record(
     expected_overlay = state.get("overlay_digest")
     if not isinstance(mode, str) or not isinstance(key, str) or not isinstance(expected_overlay, str):
         return False
-    current_overlay = _prism_repo_overlay_digest(repo)
+    current_overlay = _prism_repo_overlay_digest(repo, relevant_paths=_prism_mode_overlay_paths(mode))
     if current_overlay is None or current_overlay != expected_overlay:
         return False
     verdict_line = ""

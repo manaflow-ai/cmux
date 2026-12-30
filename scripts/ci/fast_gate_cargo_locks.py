@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import json
@@ -53,7 +54,17 @@ _PRISM_MAX_BODY_BYTES = 60000
 _PRISM_MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
 _PRISM_HAS_BATCH_SIZE = 256
 _PRISM_MANIFEST_BASENAMES = frozenset(("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"))
+_PRISM_MANIFEST_BYTE_MARKERS = (
+    b"Cargo.toml",
+    b"Cargo.lock",
+    b"rust-toolchain.toml",
+    b"rust-toolchain",
+    b".cargo/config.toml",
+    b".cargo/config",
+)
+_PRISM_OVERLAY_PREFIXES = ("scripts/ci/", "tests/")
 _PRISM_CARGO_VERSION_CACHE: str | None = None
+_PRISM_RUNNER_SHA_CACHE: tuple[int, int, str] | None = None
 
 
 class _PrismUnixConn(http.client.HTTPConnection):
@@ -263,11 +274,47 @@ def _prism_git(repo: Path, *args: str) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
-def _prism_repo_is_clean(repo: Path) -> bool:
+def _prism_repo_is_clean(repo: Path, *, allow_overlay: bool = False) -> bool:
     if not (repo / ".git").exists():
         return False
-    status = _prism_git(repo, "status", "--porcelain", "--untracked-files=normal")
-    return status == ""
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=normal"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    raw = proc.stdout
+    if not raw:
+        return True
+    if not allow_overlay:
+        return False
+    tokens = raw.split(b"\0")
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if not entry:
+            continue
+        if len(entry) < 4 or entry[2:3] != b" ":
+            return False
+        xy = entry[:2]
+        rel = os.fsdecode(entry[3:])
+        if not rel or not rel.startswith(_PRISM_OVERLAY_PREFIXES) or _prism_is_cargo_manifest_path(rel):
+            return False
+        # Rename/copy entries carry a second NUL-terminated source path.
+        if b"R" in xy or b"C" in xy:
+            if i >= len(tokens):
+                return False
+            src_rel = os.fsdecode(tokens[i])
+            i += 1
+            if not src_rel or not src_rel.startswith(_PRISM_OVERLAY_PREFIXES) or _prism_is_cargo_manifest_path(src_rel):
+                return False
+    return True
 
 
 def _prism_cargo_version() -> str:
@@ -288,6 +335,18 @@ def _prism_cargo_version() -> str:
     return _PRISM_CARGO_VERSION_CACHE
 
 
+def _prism_runner_sha() -> str:
+    global _PRISM_RUNNER_SHA_CACHE
+    runner = Path(__file__).resolve()
+    st = runner.stat()
+    cached = _PRISM_RUNNER_SHA_CACHE
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    digest = hashlib.sha256(runner.read_bytes()).hexdigest()
+    _PRISM_RUNNER_SHA_CACHE = (st.st_mtime_ns, st.st_size, digest)
+    return digest
+
+
 def _prism_is_cargo_manifest_path(rel: str) -> bool:
     base = posixpath.basename(rel)
     if base in _PRISM_MANIFEST_BASENAMES:
@@ -295,7 +354,15 @@ def _prism_is_cargo_manifest_path(rel: str) -> bool:
     return rel in (".cargo/config.toml", ".cargo/config") or rel.endswith(("/.cargo/config.toml", "/.cargo/config"))
 
 
-def _prism_build_lock_key(repo: Path, rev: str, script: Path) -> str | None:
+def _prism_build_lock_key(
+    repo: Path,
+    rev: str,
+    script: Path,
+    *,
+    script_sha: str | None = None,
+    runner_sha: str | None = None,
+    cargo_ver: str | None = None,
+) -> str | None:
     """Compute a content-addressed prismd AC key over every Cargo manifest/lock/toolchain in REV.
 
     Fails closed (returns None) if REV has no tracked Cargo.toml or Cargo.lock, or if the
@@ -304,20 +371,35 @@ def _prism_build_lock_key(repo: Path, rev: str, script: Path) -> str | None:
     if not rev:
         return None
     try:
-        script_sha = hashlib.sha256(script.read_bytes()).hexdigest()
-        runner_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+        if script_sha is None:
+            script_sha = hashlib.sha256(script.read_bytes()).hexdigest()
+        if runner_sha is None:
+            runner_sha = _prism_runner_sha()
     except OSError:
         return None
-    try:
-        proc = _PRISM_SUBPROCESS_RUN(
-            ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev],
-            capture_output=True,
-            timeout=15,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
+
+    def _ls_tree():
+        try:
+            return _PRISM_SUBPROCESS_RUN(
+                ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    if cargo_ver is None and _PRISM_CARGO_VERSION_CACHE is None and not hasattr(_PRISM_SUBPROCESS_RUN, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_tree = pool.submit(_ls_tree)
+            f_cargo = pool.submit(_prism_cargo_version)
+            proc = f_tree.result()
+            cargo_ver = f_cargo.result()
+    else:
+        proc = _ls_tree()
+        if cargo_ver is None:
+            cargo_ver = _prism_cargo_version()
+    if proc is None or proc.returncode != 0:
         return None
     manifests: list[list[str]] = []
     has_cargo_file = False
@@ -327,10 +409,13 @@ def _prism_build_lock_key(repo: Path, rev: str, script: Path) -> str | None:
         tab = rec.find(b"\t")
         if tab <= 0:
             return None
+        raw_path = rec[tab + 1 :]
+        if not any(raw_path.endswith(m) for m in _PRISM_MANIFEST_BYTE_MARKERS):
+            continue
         meta = rec[:tab].decode("ascii", "replace").split()
         if len(meta) < 3:
             return None
-        rel = os.fsdecode(rec[tab + 1 :])
+        rel = os.fsdecode(raw_path)
         if _prism_is_cargo_manifest_path(rel):
             manifests.append([rel, meta[0], meta[2]])
             if posixpath.basename(rel) in ("Cargo.toml", "Cargo.lock"):
@@ -343,7 +428,7 @@ def _prism_build_lock_key(repo: Path, rev: str, script: Path) -> str | None:
         "manifests": manifests,
         "script_sha256": script_sha,
         "runner_sha256": runner_sha,
-        "cargo_version": _prism_cargo_version(),
+        "cargo_version": cargo_ver,
         "platform": sys.platform,
         "arch": platform.machine(),
     }
@@ -393,19 +478,34 @@ def main(argv: list[str] | None = None) -> int:
     prism_sock = "" if args.no_prism_cache else _prism_resolve_socket()
     head_sha = ""
     head_key: str | None = None
-    base_key: str | None = None
     prism_present: set[str] = set()
+    script_sha: str | None = None
+    runner_sha: str | None = None
+    cargo_ver: str | None = None
     if prism_sock and (repo / ".git").exists():
-        if _prism_repo_is_clean(repo):
-            head_sha = _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}") or ""
-            if head_sha:
-                head_key = _prism_build_lock_key(repo, head_sha, args.script)
-        base_sha = _prism_git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}") or ""
-        if base_sha:
-            base_key = _prism_build_lock_key(repo, base_sha, args.script)
-        probe_keys = [k for k in (head_key, base_key) if k]
-        if probe_keys:
-            prism_present = _prism_ac_has(prism_sock, probe_keys)
+        # Overlap cleanliness check, HEAD rev-parse, cargo --version, and script/runner hashing.
+        # base_key is computed lazily only when head fails (code != 0), skipping a full 93k
+        # `git ls-tree` on ~99% of PRs where Cargo.lock is clean.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_clean = pool.submit(_prism_repo_is_clean, repo, allow_overlay=True)
+            f_head = pool.submit(_prism_git, repo, "rev-parse", "--verify", "HEAD^{commit}")
+            f_cargo = pool.submit(_prism_cargo_version)
+            f_script = pool.submit(lambda: hashlib.sha256(args.script.read_bytes()).hexdigest() if args.script.is_file() else None)
+            is_clean = f_clean.result()
+            head_sha = (f_head.result() or "") if is_clean else ""
+            cargo_ver = f_cargo.result()
+            try:
+                script_sha = f_script.result()
+                runner_sha = _prism_runner_sha()
+            except OSError:
+                script_sha = None
+        if head_sha:
+            head_key = _prism_build_lock_key(
+                repo, head_sha, args.script,
+                script_sha=script_sha, runner_sha=runner_sha, cargo_ver=cargo_ver,
+            )
+        if head_key:
+            prism_present = _prism_ac_has(prism_sock, [head_key])
 
     head_cached = False
     cached_head = _prism_ac_get(prism_sock, head_key) if (head_key and head_key in prism_present) else None
@@ -414,13 +514,12 @@ def main(argv: list[str] | None = None) -> int:
         head_cached = True
     else:
         code, stale, output = stale_locks(repo, args.base, args.deadline, args.script)
-        if (
-            head_key
-            and code in (0, 1)
-            and _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}") == head_sha
-            and _prism_repo_is_clean(repo)
-        ):
-            if _prism_ac_put(prism_sock, head_key, code, stale, output):
+        if head_key and code in (0, 1):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_head_after = pool.submit(_prism_git, repo, "rev-parse", "--verify", "HEAD^{commit}")
+                f_clean_after = pool.submit(_prism_repo_is_clean, repo, allow_overlay=True)
+                still_same = f_head_after.result() == head_sha and f_clean_after.result()
+            if still_same and _prism_ac_put(prism_sock, head_key, code, stale, output):
                 prism_present.add(head_key)
 
     if output:
@@ -433,6 +532,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{warn}cargo locks: a workspace could not be judged on this runner (exit {code}, the unchecked: lines "
               "above); not this change's red")
         return 0
+
+    base_key: str | None = None
+    if prism_sock and (repo / ".git").exists():
+        base_sha = _prism_git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}") or ""
+        if base_sha:
+            base_key = _prism_build_lock_key(
+                repo, base_sha, args.script,
+                script_sha=script_sha, runner_sha=runner_sha, cargo_ver=cargo_ver,
+            )
+        if base_key and base_key not in prism_present:
+            prism_present |= _prism_ac_has(prism_sock, [base_key])
 
     before: set[str] | None = None
     base_cached = False

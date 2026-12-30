@@ -17,6 +17,7 @@ Why: 2026-12-10, source 3422f101ec28. Owner run 48591556095's signer job was ref
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -78,7 +79,11 @@ def find(repo, head, wait, poll, sleep=time.sleep, clock=time.monotonic):
         return None
     deadline = clock() + wait
     while True:
-        states = {run_id: run_state(repo, run_id) for run_id in runs}
+        if len(runs) == 1:
+            states = {runs[0]: run_state(repo, runs[0])}
+        else:
+            with ThreadPoolExecutor(max_workers=min(6, len(runs))) as pool:
+                states = dict(zip(runs, pool.map(lambda rid: run_state(repo, rid), runs)))
         if "live" in states.values():
             return None
         if all(state == "duplicate" for state in states.values()):

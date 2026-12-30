@@ -297,5 +297,121 @@ class SelectPackageTestsWave2(unittest.TestCase):
         self.assertEqual(sel._GLOBAL_INPUTS_SET, frozenset(sel.GLOBAL_INPUTS))
 
 
+class Wave155NightlyVersionHandoffAndAscParallelTests(unittest.TestCase):
+    def test_nightly_version_check_build_reads_feeds_concurrently(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        nv = _load_hyphenated("wave155_nightly_version", "nightly_version.py")
+        barrier = threading.Barrier(3)
+
+        def fake_read(source: str):
+            barrier.wait(timeout=5.0)
+            if source == "optional-missing":
+                raise nv.Missing("404")
+            return ET.fromstring(
+                '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+                "<channel><item><sparkle:version>100</sparkle:version></item></channel></rss>"
+            )
+
+        with mock.patch.object(nv, "read_feed", side_effect=fake_read), mock.patch("builtins.print"):
+            self.assertFalse(nv.check_build("200", ["feed-a", "feed-b"], optional_feeds=("optional-missing",)))
+
+    def test_nightly_next_same_sha_run_reads_candidate_jobs_concurrently(self) -> None:
+        ssr = _load_hyphenated("wave155_same_sha_run", "nightly_next_same_sha_run.py")
+        sha = "a" * 40
+        barrier = threading.Barrier(2)
+
+        def fake_api(path: str):
+            if "/actions/workflows/nightly.yml/runs?" in path:
+                return {
+                    "workflow_runs": [
+                        {"id": 10, "head_sha": sha, "head_branch": "nightly-next"},
+                        {"id": 20, "head_sha": sha, "head_branch": "nightly-next"},
+                    ]
+                }
+            barrier.wait(timeout=5.0)
+            if "/runs/20/jobs" in path:
+                return {"jobs": [{"name": "nightly-next-one", "steps": [{"name": ssr.APPCAST, "conclusion": "success"}]}]}
+            return {"jobs": []}
+
+        with mock.patch.object(ssr, "api", side_effect=fake_api):
+            self.assertEqual(ssr.find("o/r", sha, "99", True), "published 20")
+
+    def test_nightly_next_head_handoff_checks_runs_concurrently(self) -> None:
+        hh = _load_hyphenated("wave155_head_handoff", "nightly_next_head_handoff.py")
+        sha = "b" * 40
+        barrier = threading.Barrier(2)
+
+        def fake_api(path: str):
+            return {
+                "workflow_runs": [
+                    {"id": 11, "head_sha": sha, "head_branch": "nightly-next"},
+                    {"id": 22, "head_sha": sha, "head_branch": "nightly-next"},
+                ]
+            }
+
+        def fake_state(_repo: str, _rid: int) -> str:
+            barrier.wait(timeout=5.0)
+            return "duplicate"
+
+        with mock.patch.object(hh, "api", side_effect=fake_api), \
+                mock.patch.object(hh, "run_state", side_effect=fake_state):
+            self.assertEqual(hh.find("o/r", sha, wait=0, poll=1), [11, 22])
+
+    def test_asc_developer_id_app_lookup_overlaps_all_three_gets(self) -> None:
+        import datetime as dt
+
+        asc = _load_hyphenated("wave155_asc_dev_id", "asc_developer_id_app.py")
+        barrier = threading.Barrier(3)
+
+        def fake_asc(method: str, path: str, body=None):
+            self.assertEqual(method, "GET")
+            barrier.wait(timeout=5.0)
+            if path.startswith("/v1/bundleIds"):
+                return 200, {"data": [{"id": "B1", "attributes": {"identifier": "com.cmuxterm.app.next"}}]}
+            if path.startswith("/v1/certificates"):
+                return 200, {"data": [{"id": "C1", "attributes": {"expirationDate": "2031-01-01T00:00:00.000+0000"}}]}
+            return 200, {"data": [{"id": "P1", "attributes": {"name": "prof", "profileState": "ACTIVE"}}]}
+
+        bundle, certs, profs = asc.lookup(
+            fake_asc, "com.cmuxterm.app.next", "prof", dt.datetime(2026, 6, 1, tzinfo=dt.timezone.utc)
+        )
+        self.assertEqual(bundle["id"], "B1")
+        self.assertEqual([c["id"] for c in certs], ["C1"])
+        self.assertEqual([p["id"] for p in profs], ["P1"])
+
+    def test_screen_sharing_helper_record_hashes_zip_once_only(self) -> None:
+        import argparse
+        import json as _json
+
+        shr = _load_hyphenated("wave155_screen_helper", "screen_sharing_helper_release.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            z = root / "helper.zip"
+            z.write_bytes(b"zip-payload" * 1024)
+            out = root / "helper.json"
+            hash_calls = []
+            real_sha = shr.sha256_file
+
+            def counting_sha(path: Path) -> str:
+                hash_calls.append(path)
+                return real_sha(path)
+
+            args = argparse.Namespace(
+                key="0123456789abcdef",
+                commit="a" * 40,
+                helper=str(root / "dummy.app"),
+                team=shr.TEAM,
+                zip=str(z),
+                out=str(out),
+            )
+            with mock.patch.object(shr, "check_helper", return_value=shr.requirement(shr.BUNDLE_ID, shr.TEAM)), \
+                    mock.patch.object(shr, "sha256_file", side_effect=counting_sha):
+                self.assertEqual(shr.record(args), 0)
+            self.assertEqual(len(hash_calls), 1)
+            doc = _json.loads(out.read_text())
+            self.assertEqual(doc["sha256"], hashlib.sha256(z.read_bytes()).hexdigest())
+
+
 if __name__ == "__main__":
     unittest.main()

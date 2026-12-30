@@ -352,6 +352,57 @@ class VerifyLocalPrismCacheTests(unittest.TestCase):
             self.assertNotIn("cached (prismd)", out_d.getvalue())
 
 
+    def test_base_key_skips_overlay_walk_when_check_patterns_exclude_overlay_roots(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="fgvl-scope-") as td:
+            root = Path(td)
+            repo = root / "repo"
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "Packages" / "Demo").mkdir(parents=True)
+            (repo / "scripts" / "check_demo.py").write_text("print('ok')\n", encoding="utf-8")
+            (repo / "Packages" / "Demo" / "a.swift").write_text("let a = 1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "unrelated.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                [
+                    "git", "-C", str(repo),
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "init",
+                ],
+                check=True,
+            )
+            rev = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            by_name = {"demo": ["python3", "scripts/check_demo.py"]}
+            inputs = {"demo": ("Packages/Demo/**",)}
+
+            called = []
+            def fail_if_walked() -> str:
+                called.append(True)
+                return mod._prism_base_overlay_digest(repo)
+
+            k1 = mod._prism_build_check_keys(
+                repo, rev, ["demo"], by_name, inputs, mode="base", overlay_digest_fn=fail_if_walked
+            )
+            self.assertIn("demo", k1)
+            self.assertEqual(called, [], "non-overlay check must not walk scripts/ci and tests")
+
+            # Check declaring tests/** MUST invoke lazy overlay digest and reflect overlay edits.
+            by_name_t = {"test-check": ["python3", "scripts/check_demo.py"]}
+            inputs_t = {"test-check": ("tests/**",)}
+            kt1 = mod._prism_build_check_keys(
+                repo, rev, ["test-check"], by_name_t, inputs_t, mode="base", overlay_digest_fn=fail_if_walked
+            )
+            self.assertIn("test-check", kt1)
+            self.assertEqual(len(called), 1)
+            (repo / "tests" / "overlay_edit.py").write_text("y = 2\n", encoding="utf-8")
+            kt2 = mod._prism_build_check_keys(
+                repo, rev, ["test-check"], by_name_t, inputs_t, mode="base", overlay_digest_fn=fail_if_walked
+            )
+            self.assertNotEqual(kt1["test-check"], kt2["test-check"])
+
 
 def _run_one_parallel_case(item):
     cls_name, method_name = item

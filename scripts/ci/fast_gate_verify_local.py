@@ -337,6 +337,19 @@ def _prism_base_overlay_digest(repo: Path) -> str:
     return h.hexdigest()
 
 
+def _prism_patterns_need_overlay(pats: tuple[str, ...]) -> bool:
+    for pat in pats:
+        norm = pat.lstrip("./")
+        if (
+            norm.startswith(("scripts/ci", "tests", "*", "?", "["))
+            or "scripts/ci" in norm
+            or norm == "scripts"
+            or norm.startswith("scripts/*")
+        ):
+            return True
+    return False
+
+
 def _prism_build_check_keys(
     repo: Path,
     rev: str,
@@ -346,6 +359,7 @@ def _prism_build_check_keys(
     *,
     mode: str,
     overlay_digest: str = "",
+    overlay_digest_fn=None,
 ) -> dict[str, str]:
     """Compute per-check cross-commit content-addressed prismd AC keys for REV.
 
@@ -375,11 +389,16 @@ def _prism_build_check_keys(
         "schema": _PRISM_AC_SCHEMA,
         "mode": mode,
         "runner_sha256": runner_sha,
-        "overlay_digest": overlay_digest,
         "py": f"{sys.version_info.major}.{sys.version_info.minor}",
         "platform": sys.platform,
         "arch": platform.machine(),
     }
+    lazy_overlay: list[str | None] = [overlay_digest if overlay_digest else None]
+
+    def _get_overlay() -> str:
+        if lazy_overlay[0] is None:
+            lazy_overlay[0] = overlay_digest_fn() if overlay_digest_fn is not None else ""
+        return lazy_overlay[0]
 
     keys: dict[str, str] = {}
     for name in names:
@@ -398,6 +417,12 @@ def _prism_build_check_keys(
         if not script_text or _PRISM_DIFF_OR_HISTORY_RE.search(script_text):
             continue
 
+        check_overlay = ""
+        if mode == "base" and _prism_patterns_need_overlay(pats):
+            check_overlay = _get_overlay()
+            if not check_overlay:
+                continue
+
         matched: list[list[str]] = []
         for rel, fmode, oid in entries:
             if mode == "base" and (rel.startswith("scripts/ci/") or rel.startswith("tests/")):
@@ -407,6 +432,7 @@ def _prism_build_check_keys(
         matched.sort()
         key_doc = {
             **base_doc,
+            "overlay_digest": check_overlay,
             "name": name,
             "argv": argv,
             "scripts": scripts_entries,
@@ -453,9 +479,12 @@ def run_check(argv: list[str], cwd: Path) -> tuple[int, str]:
 
 def base_worktree(repo: Path, base: str, patterns: list[str], into: Path) -> bool:
     """A sparse worktree of BASE holding PATTERNS and scripts/, tests/; False when git cannot make one."""
-    steps = [["git", "-C", str(repo), "worktree", "add", "--no-checkout", "--detach", str(into), base],
+    steps = [["git", "-C", str(repo), "-c", "checkout.workers=0", "-c", "gc.auto=0",
+              "-c", "maintenance.auto=false", "-c", "core.fsync=none",
+              "worktree", "add", "--no-checkout", "--detach", str(into), base],
              ["git", "-C", str(into), "sparse-checkout", "set", "--no-cone", "scripts/", "tests/", *patterns],
-             ["git", "-C", str(into), "checkout", "--detach", base]]
+             ["git", "-C", str(into), "-c", "checkout.workers=0", "-c", "core.fsync=none",
+              "checkout", "--detach", base]]
     for step in steps:
         if subprocess.run(step, capture_output=True, text=True).returncode != 0:
             return False
@@ -548,10 +577,15 @@ def main(argv: list[str] | None = None) -> int:
     base_hits: dict[str, tuple[int, str]] = {}
     if prism_sock and (repo / ".git").exists():
         base_sha = _prism_git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}") or ""
-        ov = _prism_base_overlay_digest(repo) if base_sha else ""
-        if base_sha and ov:
+        if base_sha:
             base_keys = _prism_build_check_keys(
-                repo, base_sha, failed_names, by_name, inputs, mode="base", overlay_digest=ov
+                repo,
+                base_sha,
+                failed_names,
+                by_name,
+                inputs,
+                mode="base",
+                overlay_digest_fn=lambda: _prism_base_overlay_digest(repo),
             )
             if base_keys:
                 present_base = _prism_ac_has(prism_sock, list(base_keys.values()))

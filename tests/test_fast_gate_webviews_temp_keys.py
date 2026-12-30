@@ -1110,6 +1110,57 @@ def _run_parallel_main() -> bool:
     return True
 
 
+
+class LazyOverlayDigestTests(unittest.TestCase):
+    def test_lazy_overlay_digest_skipped_for_scoped_checks_and_single_git_status_handles_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="fgwc-ovl-") as td:
+            repo = Path(td) / "repo"
+            (repo / "webviews" / "src").mkdir(parents=True)
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "webviews" / "src" / "a.ts").write_text("export const a = 1;\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "helper.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                [
+                    "git", "-C", str(repo),
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "init",
+                ],
+                check=True,
+            )
+
+            called: list[bool] = []
+            def _spy_overlay() -> str:
+                called.append(True)
+                return checks._prism_overlay_digest(repo)
+
+            pure_check = next(iter(checks._PRISM_PURE_WEBVIEWS_CHECKS))
+            keys = checks._prism_build_head_cache_keys(
+                repo, repo / "webviews", [pure_check], fixit=True, overlay_digest_fn=_spy_overlay
+            )
+            self.assertIn(pure_check, keys)
+            self.assertEqual(called, [], "scoped webviews checks must not invoke _prism_overlay_digest")
+
+            # Fallback tier ("repo-tree") invokes lazy overlay digest once.
+            keys_fb = checks._prism_build_head_cache_keys(
+                repo, repo / "webviews", ["__unknown_fallback_check__"], fixit=True, overlay_digest_fn=_spy_overlay
+            )
+            self.assertIn("__unknown_fallback_check__", keys_fb)
+            self.assertEqual(len(called), 1)
+
+            # Single-process _prism_overlay_digest detects edits, ignores __pycache__, and fails closed on symlinks.
+            d_clean = checks._prism_overlay_digest(repo)
+            self.assertTrue(d_clean)
+            (repo / "scripts" / "ci" / "__pycache__").mkdir()
+            (repo / "scripts" / "ci" / "__pycache__" / "x.pyc").write_bytes(b"pyc")
+            self.assertEqual(checks._prism_overlay_digest(repo), d_clean)
+            (repo / "scripts" / "ci" / "helper.sh").write_text("#!/bin/sh\n# v2\n", encoding="utf-8")
+            d_mod = checks._prism_overlay_digest(repo)
+            self.assertTrue(d_mod and d_mod != d_clean)
+            os.symlink(str(repo / "webviews" / "src" / "a.ts"), str(repo / "scripts" / "ci" / "bad_link"))
+            self.assertEqual(checks._prism_overlay_digest(repo), "")
+
 if __name__ == "__main__":
     if not _run_parallel_main():
         unittest.main()

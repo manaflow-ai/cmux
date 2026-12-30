@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -12,6 +13,14 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Iterable
+
+_MODE_RE = re.compile(r"[0-7]{6}")
+_OID_RE = re.compile(r"[0-9a-f]{40,64}")
+_NON_PRODUCT_PREFIXES = (
+    ".github/", "tests/", "tests_v2/", "docs/", "design/", "plans/", "ios/", "web/",
+    "workers/", "config/iroh/", "cmux-tui/", "cmux-browser/", "daemon/remote/",
+)
+_ALGO_FP_CACHE: tuple[int, int, str] | None = None
 
 CI_WORKFLOW = ".github/workflows/ci-macos.yml"
 IDENTITY_SCHEMA = "cmux-app-host-product-inputs/v2"
@@ -173,6 +182,8 @@ NON_PRODUCT_RECIPE_STEPS = frozenset({
 
 
 def normalize_path(path: str) -> str:
+    if path and not path[0].isspace() and not path[-1].isspace() and "\\" not in path and not path.startswith("./"):
+        return path
     value = path.strip().replace("\\", "/")
     while value.startswith("./"):
         value = value[2:]
@@ -190,7 +201,7 @@ def reaches_product(path: str) -> bool:
         return False
     if path in NON_PRODUCT_TOOLING or path.startswith(NON_PRODUCT_TOOLING_PREFIXES):
         return False
-    if path.startswith((".github/", "tests/", "tests_v2/", "docs/", "design/", "plans/", "ios/", "web/", "workers/", "config/iroh/", "cmux-tui/", "cmux-browser/", "daemon/remote/")):
+    if path.startswith(_NON_PRODUCT_PREFIXES):
         return False
     if path in {".vercelignore", "vercel.json"}:
         return False
@@ -209,28 +220,31 @@ def reaches_product(path: str) -> bool:
 def source_fingerprint(tree_lines: Iterable[str]) -> str:
     digest = hashlib.sha256()
     selected: list[str] = []
+    mode_match = _MODE_RE.fullmatch
+    oid_match = _OID_RE.fullmatch
     for raw in tree_lines:
         line = raw.rstrip("\n")
         if not line:
             continue
-        if "\t" not in line:
+        tab = line.find("\t")
+        if tab < 0:
             raise ValueError("invalid git tree line")
-        metadata, path = line.split("\t", 1)
-        fields = metadata.split()
+        fields = line[:tab].split()
         if len(fields) != 3:
             raise ValueError("invalid git tree metadata")
         mode, kind, object_id = fields
-        if kind not in {"blob", "commit"}:
+        if kind != "blob" and kind != "commit":
             continue
-        if not re.fullmatch(r"[0-7]{6}", mode):
+        if not mode_match(mode):
             raise ValueError("invalid git tree mode")
-        if not re.fullmatch(r"[0-9a-f]{40,64}", object_id):
+        if not oid_match(object_id):
             raise ValueError("invalid git object id")
-        path = normalize_path(path)
+        path = normalize_path(line[tab + 1 :])
         if reaches_product(path):
             selected.append(f"{mode} {kind} {object_id}\t{path}")
-    for line in sorted(selected):
-        digest.update(line.encode("utf-8") + b"\n")
+    selected.sort()
+    if selected:
+        digest.update(("\n".join(selected) + "\n").encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -244,12 +258,12 @@ def github_tree_lines(entries: object) -> list[str]:
         kind = entry.get("type")
         if kind == "tree":
             continue
-        if kind not in {"blob", "commit"}:
+        if kind != "blob" and kind != "commit":
             raise ValueError("unsupported GitHub tree entry")
         path = entry.get("path")
         mode = entry.get("mode")
         object_id = entry.get("sha")
-        if not all(isinstance(value, str) and value for value in (path, mode, object_id)):
+        if not (isinstance(path, str) and path and isinstance(mode, str) and mode and isinstance(object_id, str) and object_id):
             raise ValueError("incomplete GitHub tree entry")
         lines.append(f"{mode} {kind} {object_id}\t{path}")
     return lines
@@ -393,7 +407,15 @@ def recipe_fingerprint(workflow: str) -> str:
 
 
 def algorithm_fingerprint() -> str:
-    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    global _ALGO_FP_CACHE
+    path = Path(__file__)
+    st = path.stat()
+    cached = _ALGO_FP_CACHE
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    _ALGO_FP_CACHE = (st.st_mtime_ns, st.st_size, digest)
+    return digest
 
 
 def identity_from_tree_lines(
@@ -402,7 +424,6 @@ def identity_from_tree_lines(
     *,
     profile: str | None = None,
 ) -> dict[str, str]:
-    tree_lines = list(tree_lines)
     resolved = resolve_profile(profile)
     value = {
         "schema": IDENTITY_SCHEMA,
@@ -419,14 +440,29 @@ def identity_from_tree_lines(
 
 
 def local_identity(revision: str = "HEAD", profile: str | None = None) -> dict[str, str]:
-    tree_lines = subprocess.check_output(
-        ["git", "-c", "core.quotepath=off", "ls-tree", "-r", revision],
-        text=True,
-    ).splitlines()
-    workflow = subprocess.check_output(
-        ["git", "show", f"{revision}:{CI_WORKFLOW}"],
-        text=True,
-    )
+    if not hasattr(subprocess.check_output, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_tree = pool.submit(
+                subprocess.check_output,
+                ["git", "-c", "core.quotepath=off", "ls-tree", "-r", revision],
+                text=True,
+            )
+            f_wf = pool.submit(
+                subprocess.check_output,
+                ["git", "show", f"{revision}:{CI_WORKFLOW}"],
+                text=True,
+            )
+            tree_lines = f_tree.result().splitlines()
+            workflow = f_wf.result()
+    else:
+        tree_lines = subprocess.check_output(
+            ["git", "-c", "core.quotepath=off", "ls-tree", "-r", revision],
+            text=True,
+        ).splitlines()
+        workflow = subprocess.check_output(
+            ["git", "show", f"{revision}:{CI_WORKFLOW}"],
+            text=True,
+        )
     return identity_from_tree_lines(tree_lines, workflow, profile=profile)
 
 

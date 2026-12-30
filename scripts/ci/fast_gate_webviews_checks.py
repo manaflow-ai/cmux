@@ -60,6 +60,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import Callable
 
 try:
     import fcntl
@@ -1663,39 +1664,46 @@ def _prism_file_sha256(path: Path) -> str:
 def _prism_overlay_digest(repo: Path) -> str:
     """Hash modified/untracked/deleted files under ci-stable overlay roots (`scripts/ci`, `tests`)."""
     try:
-        listed = subprocess.run(
-            ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", *_PRISM_OVERLAY_ROOTS],
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all", "--", *_PRISM_OVERLAY_ROOTS],
             capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-        deleted = subprocess.run(
-            ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=D", "HEAD", "--", *_PRISM_OVERLAY_ROOTS],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-        untracked = subprocess.run(
-            ["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--", *_PRISM_OVERLAY_ROOTS],
-            capture_output=True,
-            text=True,
             timeout=10,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return ""
-    if listed.returncode != 0 or deleted.returncode != 0 or untracked.returncode != 0:
+    if proc.returncode != 0:
         return ""
+    raw_set: set[str] = set()
+    del_set: set[str] = set()
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return ""
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return ""
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if code[0] == "R" or code[1] == "R":
+                del_set.add(orig)
+        if code == "??":
+            if "__pycache__" in rel.rstrip("/").split("/") or rel.endswith((".pyc", ".pyo")):
+                continue
+            raw_set.add(rel)
+        elif "D" in code:
+            del_set.add(rel)
+        else:
+            raw_set.add(rel)
     h = hashlib.sha256()
-    untracked_rels = [
-        rel for rel in filter(None, untracked.stdout.split("\0"))
-        if "__pycache__" not in rel.rstrip("/").split("/") and not rel.endswith((".pyc", ".pyo"))
-    ]
-    raw_rels = sorted(set(filter(None, listed.stdout.split("\0"))) | set(untracked_rels))
-    del_rels = sorted(set(filter(None, deleted.stdout.split("\0"))))
-    for rel in raw_rels:
+    for rel in sorted(raw_set):
         p = repo / rel
         if p.is_symlink():
             return ""
@@ -1705,7 +1713,7 @@ def _prism_overlay_digest(repo: Path) -> str:
             except OSError:
                 return ""
             h.update(rel.encode("utf-8") + b"\0" + dig.encode("ascii") + b"\n")
-    for rel in del_rels:
+    for rel in sorted(del_set):
         h.update(rel.encode("utf-8") + b"\0deleted\n")
     return h.hexdigest()
 
@@ -1786,6 +1794,7 @@ def _prism_build_head_cache_keys(
     *,
     fixit: bool = True,
     overlay_digest: str = "",
+    overlay_digest_fn: Callable[[], str] | None = None,
 ) -> dict[str, str]:
     """Compute sound content-addressed prismd AC keys for clean-tree webviews HEAD checks."""
     head_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^{tree}")
@@ -1845,20 +1854,28 @@ def _prism_build_head_cache_keys(
         if len(ci_shas) == len(_PRISM_BUNDLE_MATRIX_CI_SCRIPTS):
             bundle_matrix_ci_shas = ci_shas
 
+    resolved_overlay: list[str | None] = [overlay_digest if overlay_digest else None]
+
+    def _need_overlay() -> str:
+        if resolved_overlay[0] is None:
+            resolved_overlay[0] = overlay_digest_fn() if overlay_digest_fn is not None else ""
+        return resolved_overlay[0]
+
     keys: dict[str, str] = {}
     for check in checks:
         if check in _PRISM_PURE_WEBVIEWS_CHECKS:
             key_doc = {**base_meta, "tier": "webviews-scoped", "check": check, "webviews_trees": webviews_trees}
         elif check == "typecheck":
             if typecheck_extra is None or shared_xcstrings is None or gen_strings_sha is None:
-                if not overlay_digest:
+                ov = _need_overlay()
+                if not ov:
                     continue
                 key_doc = {
                     **base_meta,
                     "tier": "repo-tree",
                     "check": check,
                     "head_tree": head_tree,
-                    "overlay_digest": overlay_digest,
+                    "overlay_digest": ov,
                 }
             else:
                 key_doc = {
@@ -1876,14 +1893,15 @@ def _prism_build_head_cache_keys(
                 or gen_strings_sha is None
                 or bundle_matrix_ci_shas is None
             ):
-                if not overlay_digest:
+                ov = _need_overlay()
+                if not ov:
                     continue
                 key_doc = {
                     **base_meta,
                     "tier": "repo-tree",
                     "check": check,
                     "head_tree": head_tree,
-                    "overlay_digest": overlay_digest,
+                    "overlay_digest": ov,
                 }
             else:
                 key_doc = {
@@ -1896,14 +1914,15 @@ def _prism_build_head_cache_keys(
                     "ci_scripts": bundle_matrix_ci_shas,
                 }
         else:
-            if not overlay_digest:
+            ov = _need_overlay()
+            if not ov:
                 continue
             key_doc = {
                 **base_meta,
                 "tier": "repo-tree",
                 "check": check,
                 "head_tree": head_tree,
-                "overlay_digest": overlay_digest,
+                "overlay_digest": ov,
             }
         keys[check] = hashlib.sha256(
             json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -1960,7 +1979,8 @@ def main(argv: list[str] | None = None) -> int:
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
         prism_sock = ""
         prism_head_sha = ""
-        prism_overlay_digest = ""
+        prism_overlay_digest: str | None = None
+        prism_bundle_ci_shas: list[tuple[str, str]] = []
         prism_keys: dict[str, str] = {}
         prism_cached_results: dict[str, tuple[int, str]] = {}
         prism_clean_scope: tuple[str, ...] = ("webviews",) if (checks and all(c in _PRISM_PURE_WEBVIEWS_CHECKS for c in checks)) else ()
@@ -1968,10 +1988,17 @@ def main(argv: list[str] | None = None) -> int:
             prism_sock = _prism_resolve_socket()
             if prism_sock and _prism_repo_is_clean(repo, prism_clean_scope):
                 prism_head_sha = _prism_git(repo, "rev-parse", "--verify", "HEAD") or ""
-                prism_overlay_digest = _prism_overlay_digest(repo) if prism_head_sha else ""
-                if prism_head_sha and prism_overlay_digest:
+                if prism_head_sha:
+                    def _lazy_overlay() -> str:
+                        nonlocal prism_overlay_digest
+                        if prism_overlay_digest is None:
+                            prism_overlay_digest = _prism_overlay_digest(repo)
+                        return prism_overlay_digest
+
+                    if "check:bundle-matrix" in checks:
+                        prism_bundle_ci_shas = [(rel, _prism_file_sha256(repo / rel)) for rel in _PRISM_BUNDLE_MATRIX_CI_SCRIPTS]
                     prism_keys = _prism_build_head_cache_keys(
-                        repo, webviews, checks, fixit=True, overlay_digest=prism_overlay_digest
+                        repo, webviews, checks, fixit=True, overlay_digest_fn=_lazy_overlay
                     )
                     if prism_keys:
                         present = _prism_ac_has_batch(prism_sock, list(dict.fromkeys(prism_keys.values())))
@@ -2092,11 +2119,16 @@ def main(argv: list[str] | None = None) -> int:
                 and not merge_judged[check][2]
                 and len(merge_judged[check][1].encode("utf-8", errors="replace")) <= _PRISM_MAX_OUTPUT_BYTES
             ]
+            overlay_ok = (
+                (_prism_overlay_digest(repo) == prism_overlay_digest)
+                if prism_overlay_digest is not None
+                else all(_prism_file_sha256(repo / rel) == sha for rel, sha in prism_bundle_ci_shas)
+            )
             if (
                 to_put
                 and _prism_repo_is_clean(repo, prism_clean_scope)
                 and _prism_git(repo, "rev-parse", "--verify", "HEAD") == prism_head_sha
-                and _prism_overlay_digest(repo) == prism_overlay_digest
+                and overlay_ok
             ):
                 for ck, out_text in to_put:
                     _prism_ac_put(
