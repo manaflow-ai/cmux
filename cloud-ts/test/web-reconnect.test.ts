@@ -20,7 +20,9 @@ function page(cache = new Map<string, string>()) {
   }) as unknown as WebSocket;
   let line: WebSocket;
   let redial: () => void;
-  const live = client.live((m) => store.receive(m), undefined, {
+  const live = client.live((m) => store.receive(m), (state) => {
+    if (state === "closed") store.disconnected();
+  }, {
     onSilent() {},
     socket: () => (line = socket()),
     after(ms, run) {
@@ -29,6 +31,7 @@ function page(cache = new Map<string, string>()) {
     },
   });
   const store: Store = new Store({
+    get connected() { return live.connected; },
     send: (m) => live.send(m),
     lists: async () => ({ threads: [thread], machines: [] }),
     createThread: () => { throw new Error("unexpected allocation"); },

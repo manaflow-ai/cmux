@@ -43,6 +43,7 @@ export type ThreadView = {
 };
 
 export type Transport = {
+  readonly connected?: boolean;
   send(m: ToControl): void;
   createThread(req: CreateThreadRequest): Promise<ThreadInfo>;
   lists(): Promise<{ threads: ThreadInfo[]; machines: MachineInfo[] } | { unauthorized: true } | null>;
@@ -188,6 +189,12 @@ export class Store {
   }
 
   // ---------- incoming ----------
+
+  disconnected() {
+    // The next socket flushes queued writes before its first snapshot. Invalidate
+    // only capability discovery, keeping every attempted send for reconciliation.
+    for (const t of this.transcripts.values()) t.promptReceipts = undefined;
+  }
 
   receive(m: FromControl) {
     switch (m.op) {
@@ -400,7 +407,8 @@ export class Store {
     const t = this.transcript(id);
     // Before a capable snapshot (including on old Control), render only the
     // server's user row. There is no safe way to match optimistic text.
-    const submissionId = t.promptReceipts && Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    // readyState can leave OPEN before the close callback runs.
+    const submissionId = t.promptReceipts && this.transport.connected !== false && Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
     if (submissionId) {
       addPending(t, text, content, submissionId);
       this.touch(id);

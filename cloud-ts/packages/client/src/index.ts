@@ -397,6 +397,11 @@ export class LiveSocket {
     };
   }
 
+  /** Whether a write can go onto this socket now, rather than queue for a new one. */
+  get connected(): boolean {
+    return !this.closed && this.ws?.readyState === WebSocket.OPEN;
+  }
+
   send(m: ToControl) {
     if (m.op === "sub") this.subs.set(m.threadId, m.since ?? this.subs.get(m.threadId) ?? 0);
     if (m.op === "unsub") this.subs.delete(m.threadId);
