@@ -228,7 +228,7 @@ impl Mirror {
                 Some(json!({"refetch": true}))
             } else if revision <= self.confirmed.revision {
                 Some(json!({"ok": true, "stale": true}))
-            } else if previous.unwrap_or(revision - 1) != self.confirmed.revision {
+            } else if previous.unwrap_or(revision.saturating_sub(1)) != self.confirmed.revision {
                 Some(json!({"refetch": true}))
             } else {
                 None
@@ -338,7 +338,7 @@ impl Mirror {
                 _ => continue,
             };
             if slot.is_none() {
-                self.next_local += 1;
+                self.next_local = self.next_local.saturating_add(1);
                 *slot = Some(format!("{}_{}", self.local_prefix, self.next_local));
             }
         }

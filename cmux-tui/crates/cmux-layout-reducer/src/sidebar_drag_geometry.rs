@@ -177,7 +177,7 @@ impl Indent {
 
     /// The x offset of a row at `level`, from the list's leading inset.
     pub fn offset(&self, level: i64, width: f64) -> f64 {
-        let steps = 0.max(if self.indents_top_level { level } else { level - 1 });
+        let steps = 0.max(if self.indents_top_level { level } else { level.saturating_sub(1) });
         (steps.min(self.visual_cap(width)) as f64) * self.step
     }
 
@@ -203,7 +203,7 @@ impl Indent {
 /// `Int(value)` for a value already rounded, without Swift's trap on a value
 /// out of range (NaN reads as 0).
 fn saturating_int(value: f64) -> i64 {
-    value as i64
+    crate::num::f64_to_i64_clamped(value)
 }
 
 /// The outliner rule's indent: at the bottom edge of a nested block the
@@ -366,7 +366,7 @@ impl Geometry {
     /// The level a slot draws at: a header at its tree level, a member one level under its group.
     pub fn level(&self, slot: &Slot) -> i64 {
         let is_group = slot.kind == SlotKind::Group;
-        let mut level = if is_group || slot.parent.is_none() { 0 } else { 1 };
+        let mut level: i64 = if is_group || slot.parent.is_none() { 0 } else { 1 };
         let mut current = if is_group {
             slot.parent.clone()
         } else {
@@ -377,7 +377,7 @@ impl Geometry {
             if !seen.insert(id.clone()) {
                 break;
             }
-            level += 1;
+            level = level.saturating_add(1);
             current = self.parent_of(&id);
         }
         level
@@ -730,7 +730,7 @@ impl Geometry {
 
     /// The level a drop of `hit` lands at: a member of the group it goes into, else its slot's level.
     pub fn drop_level(&self, hit: &Hit) -> i64 {
-        self.level(&hit.slot) + i64::from(hit.zone == Zone::Into)
+        self.level(&hit.slot).saturating_add(i64::from(hit.zone == Zone::Into))
     }
 
     /// The slot under `(x, y)` (or the nearest one above or below the slots),
@@ -858,14 +858,14 @@ impl Geometry {
         if self.lines.is_empty() {
             return None;
         }
-        let (mut low, mut high) = (0usize, self.lines.len() - 1);
+        let (mut low, mut high) = (0usize, self.lines.len().saturating_sub(1));
         while low < high {
-            let mid = (low + high).div_ceil(2);
+            let mid = (low.saturating_add(high)).div_ceil(2);
             let top = self.lines.get(mid).and_then(|l| l.first()).map_or(0.0, |s| s.frame.min_y());
             if top <= y {
                 low = mid;
             } else {
-                high = mid - 1;
+                high = mid.saturating_sub(1);
             }
         }
         self.lines.get(low)
@@ -915,13 +915,13 @@ fn slot_in(line: &[Slot], x: f64) -> Option<&Slot> {
     if line.len() <= 1 {
         return line.first();
     }
-    let (mut low, mut high) = (0usize, line.len() - 1);
+    let (mut low, mut high) = (0usize, line.len().saturating_sub(1));
     while low < high {
-        let mid = (low + high).div_ceil(2);
+        let mid = (low.saturating_add(high)).div_ceil(2);
         if line.get(mid).is_some_and(|s| s.frame.min_x() <= x) {
             low = mid;
         } else {
-            high = mid - 1;
+            high = mid.saturating_sub(1);
         }
     }
     line.get(low)

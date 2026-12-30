@@ -97,7 +97,7 @@ pub fn take_rows_built() -> usize {
 }
 
 fn count_row() {
-    ROWS_BUILT.with(|built| built.set(built.get() + 1));
+    ROWS_BUILT.with(|built| built.set(built.get().saturating_add(1)));
 }
 
 fn hash_pair(session: &str, workspace: &str) -> usize {
@@ -445,53 +445,69 @@ fn item_row(item: &Item, depth: u8, dimmed: bool, collapsed: bool, archived: boo
 /// With a text filter, a group whose name matches shows its whole subtree
 /// (`shown`), and a group with a matching row anywhere under it shows as the
 /// path to that row; otherwise the group shows nothing.
-fn group_rows(
-    doc: &Doc,
-    context: &Context<'_>,
-    section: &Section,
+struct GroupEnv<'a> {
+    doc: &'a Doc,
+    context: &'a Context<'a>,
+    section: &'a Section,
+}
+
+fn push_group_rows(
+    env: &GroupEnv<'_>,
     group: &Item,
     depth: u8,
     shown: bool,
     archived: bool,
-) -> Vec<Row> {
-    let Body::Group { collapsed, .. } = &group.body else { return Vec::new() };
+    out: &mut Vec<Row>,
+) {
+    let (doc, context, section) = (env.doc, env.context, env.section);
+    let Body::Group { collapsed, .. } = &group.body else { return };
     let archived = archived || group.archived();
     let name_matches = shown || context.shows(group);
-    let mut inner = Vec::new();
-    // A valid document has at most MAX_GROUP_DEPTH levels; the bound keeps a
-    // corrupt one finite.
-    if usize::from(depth) < MAX_GROUP_DEPTH {
+    let folded = context.is_collapsed(&group.id, *collapsed);
+    let next_depth = depth.saturating_add(1);
+    if name_matches {
+        out.push(item_row(group, depth, false, folded, archived));
+        if folded || usize::from(depth) >= MAX_GROUP_DEPTH {
+            return;
+        }
         for child in doc.list(&section.id, Some(group.id.as_str())) {
             if child.body.is_group() {
-                inner.extend(group_rows(
-                    doc,
-                    context,
-                    section,
-                    child,
-                    depth + 1,
-                    name_matches,
-                    archived,
-                ));
+                push_group_rows(env, child, next_depth, true, archived, out);
                 continue;
             }
             let live = child.body.workspace().is_none_or(|r| context.is_live(r));
             if !live && !section.keeps_closed {
                 continue;
             }
-            if name_matches || context.shows(child) {
-                inner.push(item_row(child, depth + 1, !live, false, archived));
+            out.push(item_row(child, next_depth, !live, false, archived));
+        }
+        return;
+    }
+    let mut inner = Vec::new();
+    // A valid document has at most MAX_GROUP_DEPTH levels; the bound keeps a
+    // corrupt one finite.
+    if usize::from(depth) < MAX_GROUP_DEPTH {
+        for child in doc.list(&section.id, Some(group.id.as_str())) {
+            if child.body.is_group() {
+                push_group_rows(env, child, next_depth, false, archived, &mut inner);
+                continue;
+            }
+            let live = child.body.workspace().is_none_or(|r| context.is_live(r));
+            if !live && !section.keeps_closed {
+                continue;
+            }
+            if context.shows(child) {
+                inner.push(item_row(child, next_depth, !live, false, archived));
             }
         }
     }
-    if !name_matches && inner.is_empty() {
-        return Vec::new();
+    if inner.is_empty() {
+        return;
     }
-    let folded = context.is_collapsed(&group.id, *collapsed);
-    let mut rows = vec![item_row(group, depth, false, folded, archived)];
+    out.push(item_row(group, depth, false, folded, archived));
     if !folded {
-        rows.extend(inner);
+        out.extend(inner);
     }
-    rows
 }
 
 /// The rows of one top-level item of `section` (a group with its subtree):
@@ -503,7 +519,12 @@ pub(super) fn block_rows(
     section: &Section,
     item: &Item,
 ) -> Vec<Row> {
-    let mut out = Vec::new();
+    let cap = if item.body.is_group() {
+        doc.list_len(&section.id, Some(item.id.as_str())).saturating_add(1)
+    } else {
+        1
+    };
+    let mut out = Vec::with_capacity(cap);
     push_block(doc, context, section, item, &mut out);
     out
 }
@@ -523,7 +544,10 @@ fn push_block(
                 out.push(item_row(item, 0, !live, false, false));
             }
         }
-        Body::Group { .. } => out.extend(group_rows(doc, context, section, item, 0, false, false)),
+        Body::Group { .. } => {
+            let env = GroupEnv { doc, context, section };
+            push_group_rows(&env, item, 0, false, false, out);
+        }
         _ => {
             if context.shows(item) {
                 out.push(item_row(item, 0, false, false, false));
@@ -589,8 +613,7 @@ pub(super) fn unplaced_by_session<'a>(
     let mut unplaced: Vec<(String, Vec<&LiveWorkspace>)> = Vec::new();
     let mut by_session: HashMap<&'a str, usize> = HashMap::new();
     for live in live {
-        let reference = WorkspaceRef::new(&live.session_id, &live.workspace_id);
-        if doc.workspace_item(&reference).is_some() {
+        if doc.workspace_item_by_str(&live.session_id, &live.workspace_id).is_some() {
             continue;
         }
         if let Some(&idx) = by_session.get(live.session_id.as_str()) {
@@ -632,7 +655,7 @@ pub(super) fn shown_sections<'s>(
         let at = sections
             .iter()
             .rposition(|section| section.kind.machine().is_some())
-            .map_or(sections.len(), |i| i + 1);
+            .map_or(sections.len(), |i| i.saturating_add(1));
         sections.insert(at, Section::machine(session));
     }
     sections
@@ -641,10 +664,11 @@ pub(super) fn shown_sections<'s>(
 /// Where a section's unplaced rows go among its blocks: above the trailing
 /// run of blocks whose top row is archived (where adopting them puts them).
 /// `heads` yields each block's top row (`None` for a block with no rows).
-pub(super) fn unplaced_at<'r>(heads: impl DoubleEndedIterator<Item = Option<&'r Row>>) -> usize {
-    let heads: Vec<Option<&Row>> = heads.collect();
+pub(super) fn unplaced_at<'r>(
+    heads: impl DoubleEndedIterator<Item = Option<&'r Row>> + ExactSizeIterator,
+) -> usize {
     let mut at = heads.len();
-    for (index, head) in heads.iter().enumerate().rev() {
+    for (index, head) in heads.enumerate().rev() {
         let Some(head) = head else { continue };
         if !head.archived {
             break;
@@ -661,9 +685,10 @@ pub fn view(doc: &Doc, request: &ViewRequest) -> Vec<Row> {
     let sections =
         shown_sections(doc, &request.window, unplaced.iter().map(|(session, _)| session.as_str()));
     let machine_count = sections.iter().filter(|s| s.kind.machine().is_some()).count();
-    let mut rows = Vec::new();
+    let est: usize = sections.iter().map(|s| doc.section_item_count(&s.id).saturating_add(1)).sum();
+    let mut rows = Vec::with_capacity(est.saturating_add(request.live.len()));
     for section in &sections {
-        let mut body: Vec<Row> = Vec::new();
+        let mut body: Vec<Row> = Vec::with_capacity(doc.section_item_count(&section.id));
         for item in doc.list(&section.id, None) {
             push_block(doc, &context, section, item, &mut body);
         }

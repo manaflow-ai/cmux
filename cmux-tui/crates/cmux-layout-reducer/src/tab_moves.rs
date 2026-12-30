@@ -1,7 +1,9 @@
 //! The tab moves the ops share: take a tab out of a pane (removing an
 //! emptied pane, column and screen), place it, and move it between panes.
 
-use crate::{LayoutEvent, LayoutState, PaneId, Reject, TabId};
+use crate::{
+    LayoutEvent, LayoutIndex, LayoutState, PaneId, Reject, Screen, Slot, TabId, WorkspaceId,
+};
 
 impl LayoutState {
     /// Remove `tab` from `pane`, removing the pane (and an emptied column
@@ -25,9 +27,9 @@ impl LayoutState {
         self.panes.remove(&pane);
         events.push(LayoutEvent::PaneRemoved { pane });
         let Some(slot) = self.slot(pane) else { return };
-        let workspace = &mut self.workspaces[slot.workspace];
-        let screen = &mut workspace.screens[slot.screen];
-        let column = &mut screen.columns[slot.column];
+        let Some(workspace) = self.workspaces.get_mut(slot.workspace) else { return };
+        let Some(screen) = workspace.screens.get_mut(slot.screen) else { return };
+        let Some(column) = screen.columns.get_mut(slot.column) else { return };
         column.note_removed(slot.pane, events);
         column.panes.remove(slot.pane);
         if column.panes.is_empty() {
@@ -70,7 +72,8 @@ impl LayoutState {
                 .iter()
                 .position(|candidate| *candidate == tab)
                 .ok_or(Reject::UnknownTab(tab))?;
-            let new = if index > old { index - 1 } else { index }.min(tabs.len() - 1);
+            let new = if index > old { index.saturating_sub(1) } else { index }
+                .min(tabs.len().saturating_sub(1));
             if new != old {
                 let moved = tabs.remove(old);
                 tabs.insert(new, moved);
@@ -82,5 +85,103 @@ impl LayoutState {
         let index = self.place_tab(tab, target, index)?;
         events.push(LayoutEvent::TabMoved { tab, from: source, to: target, index });
         Ok(())
+    }
+
+    /// Index every tab's pane and every placed pane's workspace, in one walk
+    /// of the layout. [`apply_mut`] keeps the index for what it touches.
+    pub fn reindex(&mut self) {
+        let mut index = LayoutIndex { built: true, ..LayoutIndex::default() };
+        for workspace in &self.workspaces {
+            for pane in workspace.pane_ids() {
+                index.pane_workspace.insert(pane, workspace.id);
+                for tab in self.panes.get(&pane).into_iter().flatten() {
+                    index.tab_pane.insert(*tab, pane);
+                }
+            }
+        }
+        self.index = index;
+    }
+
+    /// The pane that holds `tab`.
+    pub fn pane_of(&self, tab: TabId) -> Option<PaneId> {
+        if let Some(pane) = self.index.tab_pane.get(&tab)
+            && self.panes.get(pane).is_some_and(|tabs| tabs.contains(&tab))
+        {
+            return Some(*pane);
+        }
+        self.panes.iter().find(|(_, tabs)| tabs.contains(&tab)).map(|(pane, _)| *pane)
+    }
+
+    /// The position of workspace `id` in the workspace list.
+    pub(crate) fn workspace_position(&self, id: WorkspaceId) -> Option<usize> {
+        self.workspaces.iter().position(|workspace| workspace.id == id)
+    }
+
+    /// The workspace whose layout places `pane`.
+    pub(crate) fn workspace_of_pane(&self, pane: PaneId) -> Option<WorkspaceId> {
+        let slot = self.slot(pane)?;
+        self.workspaces.get(slot.workspace).map(|workspace| workspace.id)
+    }
+
+    pub(crate) fn slot(&self, pane: PaneId) -> Option<Slot> {
+        if let Some(workspace) = self.index.pane_workspace.get(&pane)
+            && let Some(wi) = self.workspace_position(*workspace)
+            && let Some(slot) = self.slot_in(wi, pane)
+        {
+            return Some(slot);
+        }
+        (0..self.workspaces.len()).find_map(|wi| self.slot_in(wi, pane))
+    }
+
+    /// `pane`'s slot when workspace `wi` places it.
+    pub(crate) fn slot_in(&self, wi: usize, pane: PaneId) -> Option<Slot> {
+        for (si, screen) in self.workspaces.get(wi)?.screens.iter().enumerate() {
+            for (ci, column) in screen.columns.iter().enumerate() {
+                if let Some(pi) = column.panes.iter().position(|id| *id == pane) {
+                    return Some(Slot { workspace: wi, screen: si, column: ci, pane: pi });
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn screen_mut(&mut self, slot: Slot) -> Option<&mut Screen> {
+        self.workspaces.get_mut(slot.workspace)?.screens.get_mut(slot.screen)
+    }
+
+    /// Whether `id` names any pane, real column, screen, workspace or tab.
+    /// The daemon allocates all of them from one counter.
+    pub(crate) fn id_in_use(&self, id: u64) -> bool {
+        self.panes.contains_key(&id)
+            || self.tabs.contains_key(&id)
+            || self.workspaces.iter().any(|workspace| {
+                workspace.id == id
+                    || workspace.screens.iter().any(|screen| {
+                        screen.id == id
+                            || (screen.columns_active
+                                && screen.columns.iter().any(|column| column.id == id))
+                            || screen.columns.iter().any(|c| c.rows.iter().any(|row| row.id == id))
+                    })
+            })
+    }
+
+    pub(crate) fn ensure_fresh(&self, ids: &[u64]) -> Result<(), Reject> {
+        for (index, id) in ids.iter().enumerate() {
+            if self.id_in_use(*id) || ids.get(..index).is_some_and(|before| before.contains(id)) {
+                return Err(Reject::IdInUse(*id));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_pane(&self, pane: PaneId) -> Result<Slot, Reject> {
+        if !self.panes.contains_key(&pane) {
+            return Err(Reject::UnknownPane(pane));
+        }
+        self.slot(pane).ok_or(Reject::UnknownPane(pane))
+    }
+
+    pub(crate) fn insert_pane(&mut self, pane: PaneId) {
+        self.panes.insert(pane, Vec::new());
     }
 }

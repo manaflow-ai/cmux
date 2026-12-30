@@ -61,7 +61,9 @@ pub fn abbreviate_remote(path: &str) -> Cow<'_, str> {
         return Cow::Borrowed(path);
     }
     // What follows `/<root>/<user>`: nothing, or `/` and the rest.
-    let rest = path.get(1 + root.len() + 1 + user.len()..).unwrap_or_default();
+    let rest = path
+        .get(1usize.saturating_add(root.len()).saturating_add(1).saturating_add(user.len())..)
+        .unwrap_or_default();
     Cow::Owned(format!("~{rest}"))
 }
 
@@ -136,7 +138,7 @@ pub fn default_workspace_name(existing: &[&str], reserved: &[&str]) -> String {
         reserved.iter().filter(|name| !existing.contains(name)).copied().collect();
     let highest =
         existing.iter().chain(&unlisted).filter_map(|name| default_name_number(name)).max();
-    let count = i64::try_from(existing.len() + unlisted.len()).unwrap_or(i64::MAX);
+    let count = i64::try_from(existing.len().saturating_add(unlisted.len())).unwrap_or(i64::MAX);
     let next = highest.unwrap_or(0).max(count).saturating_add(1);
     format!("{DEFAULT_NAME_PREFIX}{next}")
 }

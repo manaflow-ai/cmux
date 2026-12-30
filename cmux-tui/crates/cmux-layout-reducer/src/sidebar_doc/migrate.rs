@@ -370,7 +370,7 @@ pub fn migrate(input: &LegacyInput) -> Doc {
         let at = sections
             .iter()
             .position(|s| s.id == "sec_top")
-            .map(|i| i + 1)
+            .map(|i| i.saturating_add(1))
             .or_else(|| sections.iter().position(|s| s.region == Region::Top))
             .unwrap_or(0);
         sections.insert(at, Section::pinned());

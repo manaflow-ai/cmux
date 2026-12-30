@@ -133,7 +133,7 @@ pub fn hold(reference: &[String], next: &[String]) -> (Vec<String>, Vec<String>)
             order.extend(run.iter().map(|key| key.to_string()));
         }
     }
-    let mut kept: Vec<String> = Vec::with_capacity(reference.len() + next.len());
+    let mut kept: Vec<String> = Vec::with_capacity(reference.len().saturating_add(next.len()));
     kept.extend(leading.iter().map(|key| key.to_string()));
     let mut placed = HashSet::with_capacity(reference.len());
     for key in reference {

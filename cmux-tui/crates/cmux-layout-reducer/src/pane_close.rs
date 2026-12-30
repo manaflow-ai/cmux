@@ -115,13 +115,13 @@ pub fn removing_row_pane(pane: &str, column: &Column) -> Column {
     // The chain's splits, top first: `chain[k - 1]` joins rows 0..<k above row k.
     let mut chain: Vec<String> = Vec::new();
     let mut node = &column.root;
-    while chain.len() < column.rows.len() - 1 {
+    while chain.len() < column.rows.len().saturating_sub(1) {
         let Node::Split { split, axis: Axis::Vertical, a, .. } = node else { break };
         chain.push(split.clone());
         node = a;
     }
     chain.reverse();
-    if chain.len() != column.rows.len() - 1 {
+    if chain.len() != column.rows.len().saturating_sub(1) {
         // Not the chain the daemon builds: the compat tree just loses the pane.
         column.root = column.root.removing(pane).unwrap_or_else(|| column.root.clone());
         if removing_from_row(&mut column, index, pane) {

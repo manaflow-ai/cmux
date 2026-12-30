@@ -136,7 +136,7 @@ impl Marks {
     pub fn place(&mut self, id: &str, order: &[String]) {
         for (index, other) in order.iter().enumerate() {
             if other == id || self.placed.contains_key(other) {
-                self.placed.insert(other.clone(), index as i64);
+                self.placed.insert(other.clone(), i64::try_from(index).unwrap_or(i64::MAX));
             }
         }
     }
@@ -154,10 +154,9 @@ impl Marks {
 /// A mark's stamp of a lane (`AgentPriorityMarks.stamp`): its state at its notice key, else at
 /// its time in whole milliseconds.
 pub fn stamp(lane: &Lane) -> String {
-    let key = lane
-        .mark_key
-        .clone()
-        .unwrap_or_else(|| lane.since.map_or(0, |s| (s * 1000.0) as i64).to_string());
+    let key = lane.mark_key.clone().unwrap_or_else(|| {
+        lane.since.map_or(0, |s| crate::num::f64_to_i64_clamped(s * 1000.0)).to_string()
+    });
     format!("{}@{key}", lane.state.raw())
 }
 
@@ -1428,7 +1427,7 @@ pub fn earlier_spec(
 pub fn pinned_spec(pinned: &[String]) -> WindowSpec {
     WindowSpec {
         window: PINNED_WINDOW.to_owned(),
-        limit: (pinned.len() as i64).max(1),
+        limit: (i64::try_from(pinned.len()).unwrap_or(i64::MAX)).max(1),
         top_level: false,
         exclude: Vec::new(),
         keys: pinned.to_vec(),

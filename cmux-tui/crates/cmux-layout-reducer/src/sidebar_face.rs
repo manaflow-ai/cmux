@@ -266,7 +266,10 @@ impl Workspace<'_> {
             .iter()
             .scan(0usize, |start, pane| {
                 let first = *start;
-                *start += pane.tabs;
+                {
+                    let __v = start;
+                    *__v = __v.saturating_add(pane.tabs);
+                };
                 Some((first, pane))
             })
             .filter(|(_, pane)| pane.tabs > 0)
@@ -276,10 +279,10 @@ impl Workspace<'_> {
     /// else the daemon's default tab.
     fn selected(first: usize, pane: &Pane) -> usize {
         if let Some(selected) = pane.selected.filter(|selected| *selected < pane.tabs) {
-            return first + selected;
+            return first.saturating_add(selected);
         }
-        let last = i64::try_from(pane.tabs - 1).unwrap_or(i64::MAX);
-        first + usize::try_from(pane.default_tab.clamp(0, last)).unwrap_or(0)
+        let last = i64::try_from(pane.tabs.saturating_sub(1)).unwrap_or(i64::MAX);
+        first.saturating_add(usize::try_from(pane.default_tab.clamp(0, last)).unwrap_or(0))
     }
 
     /// The selected tab of the most recently focused pane (the first stored

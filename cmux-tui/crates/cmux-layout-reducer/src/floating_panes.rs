@@ -49,7 +49,12 @@ impl FloatFrame {
     pub fn clamped(self) -> FloatFrame {
         let w = self.w.clamp(MIN_EXTENT, UNIT);
         let h = self.h.clamp(MIN_EXTENT, UNIT);
-        FloatFrame { x: self.x.min(UNIT - w), y: self.y.min(UNIT - h), w, h }
+        FloatFrame {
+            x: self.x.min(UNIT.saturating_sub(w)),
+            y: self.y.min(UNIT.saturating_sub(h)),
+            w,
+            h,
+        }
     }
 
     /// Whether the frame obeys F3 as it is.
@@ -61,7 +66,7 @@ impl FloatFrame {
     pub fn centered(w: u32, h: u32) -> FloatFrame {
         let w = w.clamp(MIN_EXTENT, UNIT);
         let h = h.clamp(MIN_EXTENT, UNIT);
-        FloatFrame { x: (UNIT - w) / 2, y: (UNIT - h) / 2, w, h }
+        FloatFrame { x: (UNIT.saturating_sub(w)) / 2, y: (UNIT.saturating_sub(h)) / 2, w, h }
     }
 
     /// The frame of four fractions of the pane area (`0.0..=1.0`), clamped. `None` when a value is not finite.
@@ -89,7 +94,7 @@ fn millionths(value: f64) -> Option<u32> {
         return None;
     }
     // In 0.0..=1_000_000.0 after the clamp, so the cast is exact.
-    Some((value.clamp(0.0, 1.0) * f64::from(UNIT)).round() as u32)
+    Some(crate::num::f64_to_u32_clamped((value.clamp(0.0, 1.0) * f64::from(UNIT)).round()))
 }
 
 /// The mark of the quick terminal on its entry (F5).
@@ -217,8 +222,13 @@ pub fn new_frame<P>(list: &[Floating<P>]) -> FloatFrame {
     let base = FloatFrame::centered(NEW_EXTENT, NEW_EXTENT);
     let steps = (UNIT - NEW_EXTENT) / 2 / CASCADE_STEP;
     for step in 0..=steps {
-        let offset = step * CASCADE_STEP;
-        let candidate = FloatFrame { x: base.x + offset, y: base.y + offset, ..base }.clamped();
+        let offset = step.saturating_mul(CASCADE_STEP);
+        let candidate = FloatFrame {
+            x: base.x.saturating_add(offset),
+            y: base.y.saturating_add(offset),
+            ..base
+        }
+        .clamped();
         let taken =
             list.iter().any(|entry| entry.frame.x == candidate.x && entry.frame.y == candidate.y);
         if !taken {

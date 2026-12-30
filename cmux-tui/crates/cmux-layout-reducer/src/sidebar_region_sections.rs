@@ -46,7 +46,7 @@ pub fn bands(sections: &[Section], room: Option<&str>) -> (Vec<Section>, Vec<Sec
         None => (ordered, Vec::new()),
         Some(split) => {
             let mut above = ordered;
-            let below = above.split_off(split + 1);
+            let below = above.split_off(split.saturating_add(1));
             above.pop();
             (above, below)
         }

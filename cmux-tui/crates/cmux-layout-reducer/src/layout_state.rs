@@ -579,21 +579,20 @@ pub struct Sending {
 
 impl TransactionReplies {
     pub fn await_reply(&mut self, transaction: &str) {
-        *self.unanswered.entry(transaction.to_owned()).or_insert(0) += 1;
+        let count = self.unanswered.entry(transaction.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
     }
 
     /// True when it was the last reply the transaction's values wait for (or one nobody counted).
     pub fn answered(&mut self, transaction: &str) -> bool {
-        match self.unanswered.get(transaction).copied() {
-            Some(left) if left > 1 => {
-                self.unanswered.insert(transaction.to_owned(), left - 1);
-                false
-            }
-            _ => {
-                self.unanswered.remove(transaction);
-                true
-            }
+        if let Some(left) = self.unanswered.get_mut(transaction)
+            && *left > 1
+        {
+            *left = left.saturating_sub(1);
+            return false;
         }
+        self.unanswered.remove(transaction);
+        true
     }
 
     pub fn forget(&mut self, transaction: &str) {

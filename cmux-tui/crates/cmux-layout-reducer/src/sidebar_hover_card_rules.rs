@@ -807,7 +807,7 @@ fn facts(
 }
 
 fn more(len: usize, limit: usize) -> i64 {
-    i64::try_from(len - limit).unwrap_or(i64::MAX)
+    i64::try_from(len.saturating_sub(limit)).unwrap_or(i64::MAX)
 }
 
 /// The history's prompt count and worked time (`stats`) over `timeline` (newest first): from
@@ -849,7 +849,7 @@ pub fn since_looked(timeline: &[Entry], looked: f64) -> Option<SinceLooked> {
         asked: count(EntryKind::Waiting),
         failed: count(EntryKind::Failed),
     };
-    (counts.done + counts.asked + counts.failed > 0).then_some(counts)
+    ((counts.done.saturating_add(counts.asked)).saturating_add(counts.failed) > 0).then_some(counts)
 }
 
 /// How long since `date` the card says, in whole seconds, at least one (`elapsed`).

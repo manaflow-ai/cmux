@@ -419,7 +419,7 @@ impl Store {
 
     /// Runs one build of a daemon's workspace order, counted in `membership_work`.
     pub fn order_build<T>(&mut self, build: impl FnOnce() -> T) -> T {
-        self.membership_work.order_builds += 1;
+        self.membership_work.order_builds = self.membership_work.order_builds.saturating_add(1);
         build()
     }
 
@@ -430,9 +430,12 @@ impl Store {
             Some(id) => self.value.windows.iter().filter(|w| w.id == id).cloned().collect(),
             None => self.value.windows.clone(),
         };
-        self.close_work.repaired_windows += windows.len() as u64;
-        self.close_work.repaired_ids +=
-            windows.iter().map(|w| w.workspace_ids.len() as u64).sum::<u64>();
+        self.close_work.repaired_windows =
+            self.close_work.repaired_windows.saturating_add(windows.len() as u64);
+        self.close_work.repaired_ids = self
+            .close_work
+            .repaired_ids
+            .saturating_add(windows.iter().map(|w| w.workspace_ids.len() as u64).sum::<u64>());
         windows
     }
 
@@ -455,9 +458,9 @@ impl Store {
             (None, BootPhase::Live) | (Some(_), _) => HashSet::new(),
         };
         let mut unlisted = BTreeSet::new();
-        self.close_work.show_calls += 1;
+        self.close_work.show_calls = self.close_work.show_calls.saturating_add(1);
         for workspace in ids {
-            self.close_work.shown_ids += 1;
+            self.close_work.shown_ids = self.close_work.shown_ids.saturating_add(1);
             let owner = registry.owner(workspace);
             if owner == Some(id) || window.is_some_and(|w| w.guests.contains(workspace)) {
                 continue;
@@ -466,7 +469,8 @@ impl Store {
             if let Some(window) = window
                 && owner.is_some()
             {
-                self.close_work.shown_ids += window.workspace_ids.len() as u64;
+                self.close_work.shown_ids =
+                    self.close_work.shown_ids.saturating_add(window.workspace_ids.len() as u64);
                 listed = window.workspace_ids.contains(workspace);
             }
             if !listed {
@@ -532,17 +536,20 @@ impl Store {
                 continue;
             }
             self.incognito_by_workspace.remove(id);
-            self.membership_work.answer_writes += 1;
+            self.membership_work.answer_writes =
+                self.membership_work.answer_writes.saturating_add(1);
             if old.owner.is_some() {
                 self.owner_by_workspace.remove(id);
-                self.membership_work.answer_writes += 1;
+                self.membership_work.answer_writes =
+                    self.membership_work.answer_writes.saturating_add(1);
             }
         }
         for (id, answer) in &next {
             let old = self.answered.get(id);
             if old.map(|o| o.incognito) != Some(answer.incognito) {
                 self.incognito_by_workspace.insert(id.clone(), answer.incognito);
-                self.membership_work.answer_writes += 1;
+                self.membership_work.answer_writes =
+                    self.membership_work.answer_writes.saturating_add(1);
             }
             // Swift's `old?.owner` flattens: a new workspace with no owner writes none.
             if old.and_then(|o| o.owner.as_ref()) != answer.owner.as_ref() {
@@ -550,7 +557,8 @@ impl Store {
                     Some(owner) => self.owner_by_workspace.insert(id.clone(), owner.clone()),
                     None => self.owner_by_workspace.remove(id),
                 };
-                self.membership_work.answer_writes += 1;
+                self.membership_work.answer_writes =
+                    self.membership_work.answer_writes.saturating_add(1);
             }
         }
         self.answered = next;

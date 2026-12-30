@@ -118,7 +118,7 @@ pub fn combine_items(items: &[PullRequestItem]) -> Option<Badge> {
     let mut worst: Option<BadgeStatus> = None;
     for item in items {
         if let Some(status) = item.state.badge_status() {
-            count += 1;
+            count = count.saturating_add(1);
             worst = Some(match worst {
                 Some(prev) => prev.max(status),
                 None => status,
@@ -147,13 +147,13 @@ fn percent_decoded(text: &str) -> Option<Cow<'_, str>> {
     let mut index = 0;
     while let Some(&byte) = bytes.get(index) {
         if byte == b'%' {
-            let hex = bytes.get(index + 1..index + 3)?;
+            let hex = bytes.get(index.saturating_add(1)..index.saturating_add(3))?;
             let hex = std::str::from_utf8(hex).ok()?;
             out.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
+            index = index.saturating_add(3);
         } else {
             out.push(byte);
-            index += 1;
+            index = index.saturating_add(1);
         }
     }
     String::from_utf8(out).ok().map(Cow::Owned)
@@ -290,10 +290,9 @@ impl Tree {
             let ancestors = drawn_ancestors_refs(&self.parents, id, |other| list.contains(other));
             // The last ancestor is the root (depth 0); each one before it is one deeper.
             let count = ancestors.len();
-            ancestors
-                .iter()
-                .enumerate()
-                .any(|(offset, parent)| self.is_folded(parent, count - 1 - offset))
+            ancestors.iter().enumerate().any(|(offset, parent)| {
+                self.is_folded(parent, (count.saturating_sub(1)).saturating_sub(offset))
+            })
         })
     }
 }
@@ -323,7 +322,8 @@ fn drawn_ancestors_refs<'a>(
         } else if ancestors.contains(&p) {
             return Vec::new();
         } else if ancestors.len() >= 16 {
-            let mut set: HashSet<&'a str> = HashSet::with_capacity(ancestors.len() + 4);
+            let mut set: HashSet<&'a str> =
+                HashSet::with_capacity(ancestors.len().saturating_add(4));
             set.extend(ancestors.iter().copied());
             set.insert(p);
             seen_large = Some(set);
@@ -356,7 +356,8 @@ impl Folds {
     /// dropped before the first pass (`parents` None or empty).
     pub fn pruned(mut self, parents: Option<&Parents>, keeping: &BTreeSet<Id>) -> Self {
         if let Some(parents) = parents.filter(|parents| !parents.is_empty()) {
-            let mut live: HashSet<&str> = HashSet::with_capacity(parents.len() + keeping.len());
+            let mut live: HashSet<&str> =
+                HashSet::with_capacity(parents.len().saturating_add(keeping.len()));
             live.extend(parents.values().map(String::as_str));
             live.extend(keeping.iter().map(String::as_str));
             self.collapsed.retain(|id| live.contains(id.as_str()));
@@ -399,7 +400,7 @@ impl Folds {
                     || self.collapsed.contains(parent),
                     |s| s.collapsed.contains(parent),
                 );
-                let needs_open = n + 1 < count
+                let needs_open = n.saturating_add(1) < count
                     && !next.as_ref().map_or_else(
                         || self.opened.contains(parent),
                         |s| s.opened.contains(parent),

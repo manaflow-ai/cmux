@@ -133,7 +133,7 @@ impl Node {
             Node::Leaf { .. } => 1,
             Node::Split { axis, a, b, .. } => {
                 if *axis == along {
-                    a.cell_count(along) + b.cell_count(along)
+                    a.cell_count(along).saturating_add(b.cell_count(along))
                 } else {
                     1
                 }

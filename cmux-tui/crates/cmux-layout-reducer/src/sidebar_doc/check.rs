@@ -162,7 +162,9 @@ fn check_item(doc: &Doc, item: &Item) -> Result<(), Refusal> {
             if doc.has_parent_cycle(item) {
                 return Err(Refusal::Nesting);
             }
-            if doc.group_level(item) + doc.group_height(item) - 1 > MAX_GROUP_DEPTH {
+            if (doc.group_level(item).saturating_add(doc.group_height(item))).saturating_sub(1)
+                > MAX_GROUP_DEPTH
+            {
                 return Err(Refusal::Nesting);
             }
         }
@@ -431,14 +433,14 @@ fn lift_deep_or_cyclic_groups(items: &mut [Item]) {
                 continue;
             }
             let mut seen: HashSet<&str> = HashSet::from([item.id.as_str()]);
-            let mut level = 1;
+            let mut level: usize = 1;
             let mut current = item.parent.as_deref();
             while let Some(parent) = current {
                 if !seen.insert(parent) {
                     cycle.get_or_insert(idx);
                     break;
                 }
-                level += 1;
+                level = level.saturating_add(1);
                 current = parent_of.get(parent).copied().flatten();
             }
             // The first group past the limit; its subtree comes along and

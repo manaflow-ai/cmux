@@ -86,15 +86,7 @@ pub fn pass(style: Style, idle_days: f64, due: usize, next_check: Option<f64>, n
 /// Swift's `Int(x.rounded())`: half away from zero, saturating.
 fn whole(value: f64) -> i64 {
     let rounded = value.round();
-    if rounded.is_nan() {
-        0
-    } else if rounded >= i64::MAX as f64 {
-        i64::MAX
-    } else if rounded <= i64::MIN as f64 {
-        i64::MIN
-    } else {
-        rounded as i64
-    }
+    crate::num::f64_to_i64_clamped(rounded)
 }
 
 /// The ledger after a plan at `now`: each first sight recorded, and (unless the card is snoozed) the records of
@@ -119,7 +111,7 @@ pub fn planned(
 /// The card's lines: the first [`CARD_NAMES`] titles, and how many more there are (the app words "and N more").
 pub fn card(titles: &[String]) -> (Vec<String>, Option<usize>) {
     let lines = titles.iter().take(CARD_NAMES).cloned().collect();
-    let more = (titles.len() > CARD_NAMES).then(|| titles.len() - CARD_NAMES);
+    let more = (titles.len() > CARD_NAMES).then(|| titles.len().saturating_sub(CARD_NAMES));
     (lines, more)
 }
 

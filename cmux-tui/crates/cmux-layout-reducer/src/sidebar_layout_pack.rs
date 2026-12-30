@@ -135,7 +135,7 @@ impl<'a> Places<'a> {
         let (mut workspace, mut group, mut item) = (0usize, 0usize, 0usize);
         let mut add_ws = |p: &mut Places<'a>, id: &'a str| {
             p.workspaces.entry(id).or_insert(workspace);
-            workspace += 1;
+            workspace = workspace.saturating_add(1);
         };
         for section in &request.sections {
             for node in &section.nodes {
@@ -143,18 +143,18 @@ impl<'a> Places<'a> {
                     Node::Workspace(ws) => add_ws(&mut p, &ws.id),
                     Node::Group(g) => {
                         p.groups.entry(&g.id).or_insert(group);
-                        group += 1;
+                        group = group.saturating_add(1);
                         for ws in &g.workspaces {
                             add_ws(&mut p, &ws.id);
                         }
                         for entry in &g.items {
                             p.items.entry(&entry.item.id).or_insert(item);
-                            item += 1;
+                            item = item.saturating_add(1);
                         }
                     }
                     Node::Item(it) => {
                         p.items.entry(&it.id).or_insert(item);
-                        item += 1;
+                        item = item.saturating_add(1);
                     }
                 }
             }
@@ -164,7 +164,7 @@ impl<'a> Places<'a> {
 
     fn section(&self, id: &SectionId) -> Option<i64> {
         match self.sections.get(id) {
-            Some(&index) => Some(index as i64),
+            Some(&index) => Some(i64::try_from(index).unwrap_or(i64::MAX)),
             None if *id == SectionId::Pinned => Some(-1),
             None => None,
         }
@@ -173,19 +173,19 @@ impl<'a> Places<'a> {
     fn group(&self, id: Option<&str>) -> Option<i64> {
         match id {
             None => Some(-1),
-            Some(id) => self.groups.get(id).map(|&i| i as i64),
+            Some(id) => self.groups.get(id).map(|&i| i64::try_from(i).unwrap_or(i64::MAX)),
         }
     }
 
     fn string(&mut self, s: Option<&str>) -> i64 {
         let Some(s) = s else { return -1 };
         if let Some(&i) = self.string_places.get(s) {
-            return i as i64;
+            return i64::try_from(i).unwrap_or(i64::MAX);
         }
         let i = self.strings.len();
         self.strings.push(s.to_owned());
         self.string_places.insert(s.to_owned(), i);
-        i as i64
+        i64::try_from(i).unwrap_or(i64::MAX)
     }
 
     /// The key's kind and its A, B, C, D places; None for an id the request does not hold.
@@ -195,10 +195,14 @@ impl<'a> Places<'a> {
             Key::EmptySection(s) => (KeyKind::EmptySection, [self.section(s)?, -1, -1, -1]),
             Key::Group(g) => (KeyKind::Group, [self.group(Some(g))?, -1, -1, -1]),
             Key::EmptyGroup(g) => (KeyKind::EmptyGroup, [self.group(Some(g))?, -1, -1, -1]),
-            Key::Workspace(w) => {
-                (KeyKind::Workspace, [*self.workspaces.get(w.as_str())? as i64, -1, -1, -1])
-            }
-            Key::Item(i) => (KeyKind::Item, [*self.items.get(i.as_str())? as i64, -1, -1, -1]),
+            Key::Workspace(w) => (
+                KeyKind::Workspace,
+                [i64::try_from(*self.workspaces.get(w.as_str())?).unwrap_or(i64::MAX), -1, -1, -1],
+            ),
+            Key::Item(i) => (
+                KeyKind::Item,
+                [i64::try_from(*self.items.get(i.as_str())?).unwrap_or(i64::MAX), -1, -1, -1],
+            ),
             Key::Block(doc) => {
                 (KeyKind::Block, [self.section(&SectionId::Custom(doc.clone()))?, -1, -1, -1])
             }
@@ -305,7 +309,7 @@ fn push_row(out: &mut Vec<Number>, places: &mut Places<'_>, row: &Row) -> Option
 pub fn pack(request: &MakeRequest, layout: &Layout) -> Option<Packed> {
     let ids: Vec<SectionId> = request.sections.iter().map(|s| s.id()).collect();
     let mut places = Places::new(request, &ids);
-    let mut rows = Vec::with_capacity(layout.rows.len() * ROW_FIELDS);
+    let mut rows = Vec::with_capacity(layout.rows.len().saturating_mul(ROW_FIELDS));
     for row in &layout.rows {
         push_row(&mut rows, &mut places, row)?;
     }

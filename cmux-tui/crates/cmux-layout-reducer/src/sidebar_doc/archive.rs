@@ -214,7 +214,7 @@ pub(super) fn archived_side(
         .map(|set| set.iter().filter(|(_, id)| !moved.contains(id)).collect())
         .unwrap_or_default();
     let tail = siblings.iter().filter(|(_, id)| doc.item(id).is_some_and(Item::archived)).count();
-    let start = siblings.len() - tail;
+    let start = siblings.len().saturating_sub(tail);
     let (_, high) = neighbors(doc, to, moved)?;
     let at = high
         .as_ref()

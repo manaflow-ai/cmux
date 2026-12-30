@@ -218,7 +218,7 @@ fn gap_of(section: &Section) -> Option<f64> {
 
 /// `Int(value)` without Swift's trap on a value out of range.
 fn int(value: f64) -> i64 {
-    value as i64
+    crate::num::f64_to_i64_clamped(value)
 }
 
 /// The mode `section` uses in `look`, or none for rows (always none for the pinned section).
@@ -337,7 +337,7 @@ fn place_columns(
     let count = columns.unwrap_or(fit).max(1).min(fit);
     let stretched = lines.align == Alignment::Fill || columns.is_none();
     let tile_width = if stretched {
-        (width - (count - 1) as f64 * gap) / count as f64
+        (width - (count.saturating_sub(1)) as f64 * gap) / count as f64
     } else {
         m.tile_min_width
     };
@@ -364,7 +364,7 @@ fn place_spans(
     label_widths: &HashMap<String, f64>,
     m: &Metrics,
 ) -> Flow {
-    let unit = 0f64.max((width - (columns - 1) as f64 * gap) / columns as f64);
+    let unit = 0f64.max((width - (columns.saturating_sub(1)) as f64 * gap) / columns as f64);
     let mut line_items: Vec<Vec<(&Item, i64)>> = Vec::new();
     let mut column = 0i64;
     for item in &section.items {
@@ -384,8 +384,10 @@ fn place_spans(
             .iter()
             .map(|(item, _)| item.shows_label && label_widths.contains_key(&item.id))
             .collect();
-        let mut widths: Vec<f64> =
-            items.iter().map(|(_, span)| *span as f64 * unit + (*span - 1) as f64 * gap).collect();
+        let mut widths: Vec<f64> = items
+            .iter()
+            .map(|(_, span)| *span as f64 * unit + ((*span).saturating_sub(1)) as f64 * gap)
+            .collect();
         if labeled.contains(&true) {
             let mut grown = 0.0;
             for (w, _) in widths.iter_mut().zip(&labeled).filter(|(_, l)| !**l) {
@@ -422,8 +424,8 @@ fn place_spans(
             item_x += w + gap;
         }
     }
-    let lines = line_items.len() as i64;
-    let height = lines as f64 * m.row_height + (lines - 1).max(0) as f64 * gap;
+    let lines = i64::try_from(line_items.len()).unwrap_or(i64::MAX);
+    let height = lines as f64 * m.row_height + (lines.saturating_sub(1)).max(0) as f64 * gap;
     Flow { rows, height, lines, line_height: m.row_height, gap: 0.0, fixed_gap: None }
 }
 
@@ -474,7 +476,9 @@ fn lay(
                     {
                         split = Some(first);
                     }
-                    _ if line.len() > 1 => spacing = gap + leftover / (line.len() - 1) as f64,
+                    _ if line.len() > 1 => {
+                        spacing = gap + leftover / (line.len().saturating_sub(1)) as f64;
+                    }
                     _ => {}
                 }
                 x
@@ -493,8 +497,8 @@ fn lay(
             cursor += item_width + spacing;
         }
     }
-    let count = lines.len() as i64;
-    let height = count as f64 * line_height + (count - 1).max(0) as f64 * gap;
+    let count = i64::try_from(lines.len()).unwrap_or(i64::MAX);
+    let height = count as f64 * line_height + (count.saturating_sub(1)).max(0) as f64 * gap;
     Flow { rows, height, lines: count, line_height, gap: 0.0, fixed_gap: None }
 }
 
@@ -632,7 +636,7 @@ pub fn make(band: &Band) -> RegionLayout {
         if index > 0 {
             // No line under Home's section; its gap stays.
             if look.separates_sections()
-                && shown.get(index - 1).is_some_and(|p| p.id != TOP_SECTION)
+                && shown.get(index.saturating_sub(1)).is_some_and(|p| p.id != TOP_SECTION)
             {
                 result.separators.push(Rect {
                     x: 0.0,
@@ -689,8 +693,8 @@ pub fn make(band: &Band) -> RegionLayout {
                 );
                 y += flow.height;
                 let lines = flow.lines.min(section.max_rows.unwrap_or(flow.lines));
-                section_capped +=
-                    lines as f64 * flow.line_height + (lines - 1).max(0) as f64 * flow.gap;
+                section_capped += lines as f64 * flow.line_height
+                    + (lines.saturating_sub(1)).max(0) as f64 * flow.gap;
                 result.rows.extend(flow.rows);
             } else {
                 let trim = item_trailing_trim(section, look, m);
@@ -708,10 +712,10 @@ pub fn make(band: &Band) -> RegionLayout {
                     ));
                     y += m.row_height;
                 }
-                let count = section.items.len() as i64;
+                let count = i64::try_from(section.items.len()).unwrap_or(i64::MAX);
                 let lines = count.min(section.max_rows.unwrap_or(count));
-                section_capped +=
-                    lines as f64 * m.row_height + (lines - 1).max(0) as f64 * m.row_gap;
+                section_capped += lines as f64 * m.row_height
+                    + (lines.saturating_sub(1)).max(0) as f64 * m.row_gap;
             }
         }
         if carded {

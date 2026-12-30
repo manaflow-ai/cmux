@@ -56,6 +56,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod kinds;
 pub mod layout_model;
+pub(crate) mod num;
 pub mod pane_close;
 pub mod personal_pins;
 pub mod personal_rows;
@@ -521,7 +522,10 @@ pub fn check_state(state: &LayoutState) -> BTreeSet<Violation> {
                     violations.insert(Violation::RowLayout { column: column.id });
                 }
                 for pane in &column.panes {
-                    *positions.entry(*pane).or_default() += 1;
+                    {
+                        let __v = positions.entry(*pane).or_default();
+                        *__v = __v.saturating_add(1);
+                    };
                 }
             }
         }
@@ -847,104 +851,6 @@ impl LayoutState {
         state.reindex();
         state
     }
-
-    /// Index every tab's pane and every placed pane's workspace, in one walk
-    /// of the layout. [`apply_mut`] keeps the index for what it touches.
-    pub fn reindex(&mut self) {
-        let mut index = LayoutIndex { built: true, ..LayoutIndex::default() };
-        for workspace in &self.workspaces {
-            for pane in workspace.pane_ids() {
-                index.pane_workspace.insert(pane, workspace.id);
-                for tab in self.panes.get(&pane).into_iter().flatten() {
-                    index.tab_pane.insert(*tab, pane);
-                }
-            }
-        }
-        self.index = index;
-    }
-
-    /// The pane that holds `tab`.
-    pub fn pane_of(&self, tab: TabId) -> Option<PaneId> {
-        if let Some(pane) = self.index.tab_pane.get(&tab)
-            && self.panes.get(pane).is_some_and(|tabs| tabs.contains(&tab))
-        {
-            return Some(*pane);
-        }
-        self.panes.iter().find(|(_, tabs)| tabs.contains(&tab)).map(|(pane, _)| *pane)
-    }
-
-    /// The position of workspace `id` in the workspace list.
-    fn workspace_position(&self, id: WorkspaceId) -> Option<usize> {
-        self.workspaces.iter().position(|workspace| workspace.id == id)
-    }
-
-    /// The workspace whose layout places `pane`.
-    fn workspace_of_pane(&self, pane: PaneId) -> Option<WorkspaceId> {
-        let slot = self.slot(pane)?;
-        self.workspaces.get(slot.workspace).map(|workspace| workspace.id)
-    }
-
-    fn slot(&self, pane: PaneId) -> Option<Slot> {
-        if let Some(workspace) = self.index.pane_workspace.get(&pane)
-            && let Some(wi) = self.workspace_position(*workspace)
-            && let Some(slot) = self.slot_in(wi, pane)
-        {
-            return Some(slot);
-        }
-        (0..self.workspaces.len()).find_map(|wi| self.slot_in(wi, pane))
-    }
-
-    /// `pane`'s slot when workspace `wi` places it.
-    fn slot_in(&self, wi: usize, pane: PaneId) -> Option<Slot> {
-        for (si, screen) in self.workspaces.get(wi)?.screens.iter().enumerate() {
-            for (ci, column) in screen.columns.iter().enumerate() {
-                if let Some(pi) = column.panes.iter().position(|id| *id == pane) {
-                    return Some(Slot { workspace: wi, screen: si, column: ci, pane: pi });
-                }
-            }
-        }
-        None
-    }
-
-    fn screen_mut(&mut self, slot: Slot) -> &mut Screen {
-        &mut self.workspaces[slot.workspace].screens[slot.screen]
-    }
-
-    /// Whether `id` names any pane, real column, screen, workspace or tab.
-    /// The daemon allocates all of them from one counter.
-    fn id_in_use(&self, id: u64) -> bool {
-        self.panes.contains_key(&id)
-            || self.tabs.contains_key(&id)
-            || self.workspaces.iter().any(|workspace| {
-                workspace.id == id
-                    || workspace.screens.iter().any(|screen| {
-                        screen.id == id
-                            || (screen.columns_active
-                                && screen.columns.iter().any(|column| column.id == id))
-                            || screen.columns.iter().any(|c| c.rows.iter().any(|row| row.id == id))
-                    })
-            })
-    }
-
-    fn ensure_fresh(&self, ids: &[u64]) -> Result<(), Reject> {
-        for (index, id) in ids.iter().enumerate() {
-            if self.id_in_use(*id) || ids.get(..index).is_some_and(|before| before.contains(id)) {
-                return Err(Reject::IdInUse(*id));
-            }
-        }
-        Ok(())
-    }
-
-    fn require_pane(&self, pane: PaneId) -> Result<Slot, Reject> {
-        if !self.panes.contains_key(&pane) {
-            return Err(Reject::UnknownPane(pane));
-        }
-        self.slot(pane).ok_or(Reject::UnknownPane(pane))
-    }
-
-    fn insert_pane(&mut self, pane: PaneId) {
-        self.panes.insert(pane, Vec::new());
-    }
 }
 
 fn single_pane_screen(screen: ScreenId, pane: PaneId) -> Screen {
@@ -1007,7 +913,9 @@ pub mod sidebar_launch_order;
 pub mod sidebar_layout;
 pub mod sidebar_layout_bytes;
 pub mod sidebar_layout_engine;
+mod sidebar_layout_engine_prep;
 pub mod sidebar_layout_fold;
+mod sidebar_layout_fold_index;
 pub mod sidebar_layout_ops;
 pub mod sidebar_layout_pack;
 pub mod sidebar_layout_plan;

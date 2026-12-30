@@ -173,7 +173,10 @@ impl Scope {
                         violations.insert(Violation::RowLayout { column: column.id });
                     }
                     for pane in &column.panes {
-                        *positions.entry(*pane).or_default() += 1;
+                        {
+                            let __v = positions.entry(*pane).or_default();
+                            *__v = __v.saturating_add(1);
+                        };
                     }
                 }
             }
@@ -253,8 +256,8 @@ impl Scope {
             .map(|tab| (*tab, state.tabs.get(tab).cloned()))
             .collect();
         Before {
-            outside_panes: state.panes.len() - region.panes.len(),
-            outside_tabs: state.tabs.len() - region.tabs.len(),
+            outside_panes: state.panes.len().saturating_sub(region.panes.len()),
+            outside_tabs: state.tabs.len().saturating_sub(region.tabs.len()),
             tabs,
             panes: region.panes,
             violations: region.violations,
@@ -313,8 +316,8 @@ impl Scope {
             }
         }
         // Outside the region nothing may appear or go.
-        if after.panes.len() - region.panes.len() != before.outside_panes
-            || after.tabs.len() - region.tabs.len() != before.outside_tabs
+        if after.panes.len().saturating_sub(region.panes.len()) != before.outside_panes
+            || after.tabs.len().saturating_sub(region.tabs.len()) != before.outside_tabs
         {
             violations.insert(Violation::ChangedOutsideOp);
         }

@@ -142,7 +142,8 @@ fn container(
         .map(|at| {
             let ws = links.get(at).copied().flatten()?;
             let d = shown.get(at).copied().flatten()?;
-            let descendants = end.get(at).copied().unwrap_or(at).saturating_sub(at + 1);
+            let descendants =
+                end.get(at).copied().unwrap_or(at).saturating_sub(at.saturating_add(1));
             Some(TreeRow {
                 id: ws.id.clone(),
                 section: section.clone(),

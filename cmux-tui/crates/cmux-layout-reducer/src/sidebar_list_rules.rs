@@ -24,6 +24,7 @@
 //! them); the rules read laid-out rows (`y`, `height`), never measure text. Localized text stays
 //! in Swift.
 
+use crate::num::usize_to_i64 as to_i64;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -186,7 +187,7 @@ pub fn fold(
             continue;
         }
         let folded: Vec<Entry> = runs.into_iter().flatten().collect();
-        listed.push(Entry { index, depth: folded.len() as i64 });
+        listed.push(Entry { index, depth: to_i64(folded.len()) });
         if o.open.contains(&kind) {
             listed.extend(folded);
         }
@@ -203,8 +204,8 @@ fn limiting<'a>(
     let limits = |i: i64| at(limits, i).copied().unwrap_or(true);
     let all: Vec<Entry> = shown.iter().flatten().copied().collect();
     let first = |run: &Vec<Entry>| run.first().map_or(0, |e| e.index);
-    let limited = shown.iter().filter(|run| limits(first(run))).count() as i64;
-    if o.row_limit <= 0 || limited <= o.row_limit + 1 {
+    let limited = to_i64(shown.iter().filter(|run| limits(first(run))).count());
+    if o.row_limit <= 0 || limited <= o.row_limit.saturating_add(1) {
         return all;
     }
     if o.show_more_open {
@@ -230,9 +231,9 @@ fn limiting<'a>(
         if n < o.row_limit || stays {
             kept.extend_from_slice(run);
         } else {
-            hidden += run.len() as i64;
+            hidden = hidden.saturating_add(to_i64(run.len()));
         }
-        n += 1;
+        n = n.saturating_add(1);
     }
     if hidden == 0 {
         return all;
@@ -383,12 +384,12 @@ impl RollUp {
     pub fn of(states: impl IntoIterator<Item = AgentState>) -> Self {
         let mut r = RollUp::default();
         for state in states {
-            r.total += 1;
+            r.total = r.total.saturating_add(1);
             match state {
-                AgentState::Blocked => r.blocked += 1,
-                AgentState::Failed => r.failed += 1,
-                AgentState::Running => r.running += 1,
-                AgentState::FinishedUnread => r.unread += 1,
+                AgentState::Blocked => r.blocked = r.blocked.saturating_add(1),
+                AgentState::Failed => r.failed = r.failed.saturating_add(1),
+                AgentState::Running => r.running = r.running.saturating_add(1),
+                AgentState::FinishedUnread => r.unread = r.unread.saturating_add(1),
                 AgentState::Idle => {}
             }
         }
@@ -530,7 +531,7 @@ pub fn tree_order(
     skipped: &BTreeSet<usize>,
 ) -> Vec<Entry> {
     let Some(parents) = parents.filter(|p| !p.is_empty()) else {
-        return (0..ids.len()).map(|i| Entry { index: i as i64, depth: 0 }).collect();
+        return (0..ids.len()).map(|i| Entry { index: to_i64(i), depth: 0 }).collect();
     };
     let computed;
     let children = match known {
@@ -547,13 +548,13 @@ pub fn tree_order(
         // Depth first, children in list order: a stack, so a deep chain never grows the call stack.
         let mut stack = vec![(root, 0i64)];
         while let Some((index, depth)) = stack.pop() {
-            order.push(Entry { index: index as i64, depth });
+            order.push(Entry { index: to_i64(index), depth });
             let Some(Some(id)) = ids.get(index) else { continue };
             if folded(id, depth) {
                 continue;
             }
             for child in children.get(id).into_iter().flatten().rev() {
-                stack.push((*child, depth + 1));
+                stack.push((*child, depth.saturating_add(1)));
             }
         }
     }
@@ -638,7 +639,7 @@ pub fn folder_buckets(folders: &[Option<String>]) -> (Vec<String>, BTreeMap<Stri
         members.entry(folder.clone()).or_default().push(index);
     }
     if let Some(none) = order.iter().position(String::is_empty)
-        && none != order.len() - 1
+        && none != order.len().saturating_sub(1)
     {
         let moved = order.remove(none);
         order.push(moved);
@@ -718,12 +719,12 @@ pub fn row_at(rows: &[Row], row_spacing: f64, y: f64) -> Option<usize> {
     if y < row.max_y() {
         return Some(i);
     }
-    let next = rows.get(i + 1)?;
+    let next = rows.get(i.saturating_add(1))?;
     let gap = next.y - row.max_y();
     if !(gap > 0.0 && gap <= row_spacing) {
         return None;
     }
-    Some(if y < row.max_y() + gap / 2.0 { i } else { i + 1 })
+    Some(if y < row.max_y() + gap / 2.0 { i } else { i.saturating_add(1) })
 }
 
 /// The group header pinned at the list's top `top` (`stuckHeader`): its position and drawn y.
@@ -746,9 +747,9 @@ pub fn stuck_header(
     };
     let mut last = last_index(rows, top + header.height).unwrap_or(first);
     while last > first && !in_group(last) {
-        last -= 1;
+        last = last.saturating_sub(1);
     }
-    let goes_on = last + 1 < rows.len() && in_group(last + 1);
+    let goes_on = last.saturating_add(1) < rows.len() && in_group(last.saturating_add(1));
     let end = rows.get(last)?.max_y();
     let y = if goes_on { top } else { top.min(end - header.height) };
     (y + header.height > top).then_some((position, y))
@@ -826,21 +827,19 @@ pub fn reveal_extent(
             break;
         }
         lead = prev.y;
-        above -= 1;
+        above = above.saturating_sub(1);
     }
     if !rows.iter().take(index).any(Row::is_workspace_stop) {
         lead = 0.0;
     }
-    let below =
-        rows.iter().skip(index + 1).any(|r| r.kind.is_reveal_stop() || r.is_workspace_stop());
+    let after = index.saturating_add(1);
+    let below = rows.iter().skip(after).any(|r| r.kind.is_reveal_stop() || r.is_workspace_stop());
     let trail = if below { end } else { total_height.max(end) };
     let fits = |lead: f64, trail: f64| trail - lead + REVEAL_PADDING * 2.0 <= height;
-    let (l, t) = if fits(lead, trail) {
-        (lead, trail)
-    } else if fits(lead, end) {
-        (lead, end)
-    } else {
-        (start, end)
+    let (l, t) = match (fits(lead, trail), fits(lead, end)) {
+        (true, _) => (lead, trail),
+        (false, true) => (lead, end),
+        (false, false) => (start, end),
     };
     Some(Span { start: l, length: t - l })
 }
@@ -860,9 +859,9 @@ pub fn viewport_positions(rows: &[Row], gap: bool, lower: f64, upper: f64) -> Ve
             .filter(|i| rows.get(*i).is_some_and(|r| r.max_y() > lower && r.y < upper))
             .collect();
     }
-    let mut first = last_index(rows, lower).map_or(0, |i| i + 1);
-    while first > 0 && rows.get(first - 1).is_some_and(|r| r.max_y() > lower) {
-        first -= 1;
+    let mut first = last_index(rows, lower).map_or(0, |i| i.saturating_add(1));
+    while first > 0 && rows.get(first.saturating_sub(1)).is_some_and(|r| r.max_y() > lower) {
+        first = first.saturating_sub(1);
     }
     let mut positions = Vec::new();
     let mut index = first;
@@ -870,7 +869,7 @@ pub fn viewport_positions(rows: &[Row], gap: bool, lower: f64, upper: f64) -> Ve
         if row.max_y() > lower {
             positions.push(index);
         }
-        index += 1;
+        index = index.saturating_add(1);
     }
     positions
 }

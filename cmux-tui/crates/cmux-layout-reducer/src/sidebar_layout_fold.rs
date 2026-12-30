@@ -17,79 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-// MARK: - Key index
-
-/// Splices a [`KeyIndex`] keeps before it is built again (`SidebarLayoutKeyIndex.compactAfter`).
-pub const COMPACT_AFTER: usize = 32;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Splice {
-    start: usize,
-    removed: usize,
-    inserted: usize,
-}
-
-/// `SidebarLayoutKeyIndex`: each row key's position, kept current through splices without rehashing every row. A
-/// lookup moves the position it was built with past each splice since; after [`COMPACT_AFTER`] splices the table is
-/// built again, once.
-#[derive(Debug, Clone, Default)]
-pub struct KeyIndex {
-    /// Positions as built (valid before every splice).
-    base: HashMap<Key, usize>,
-    /// Keys a splice inserted: their position right after splice `epoch - 1`.
-    added: HashMap<Key, (usize, usize)>,
-    splices: Vec<Splice>,
-}
-
-impl KeyIndex {
-    pub fn new<'a>(keys: impl IntoIterator<Item = &'a Key>) -> KeyIndex {
-        let mut base = HashMap::new();
-        for (i, key) in keys.into_iter().enumerate() {
-            base.insert(key.clone(), i);
-        }
-        KeyIndex { base, added: HashMap::new(), splices: Vec::new() }
-    }
-
-    /// The position of `key`'s row, or nil when no row has it.
-    pub fn position(&self, key: &Key) -> Option<usize> {
-        if let Some(&(position, epoch)) = self.added.get(key) {
-            return self.moved(position, epoch);
-        }
-        self.base.get(key).and_then(|&p| self.moved(p, 0))
-    }
-
-    /// `position` (valid after `epoch` splices) moved past the splices after it; nil when one removed it.
-    fn moved(&self, position: usize, epoch: usize) -> Option<usize> {
-        let mut p = position;
-        for splice in self.splices.get(epoch..).unwrap_or(&[]) {
-            if p >= splice.start + splice.removed {
-                p = p - splice.removed + splice.inserted;
-            } else if p >= splice.start {
-                return None;
-            }
-        }
-        Some(p)
-    }
-
-    /// The rows (whose keys are `keys`, already spliced) replaced `removed` rows at `start` with `inserted`.
-    pub fn splice<'a>(
-        &mut self,
-        start: usize,
-        removed: usize,
-        inserted: &[Key],
-        keys: impl IntoIterator<Item = &'a Key>,
-    ) {
-        if self.splices.len() >= COMPACT_AFTER {
-            *self = KeyIndex::new(keys);
-            return;
-        }
-        self.splices.push(Splice { start, removed, inserted: inserted.len() });
-        let epoch = self.splices.len();
-        for (offset, key) in inserted.iter().enumerate() {
-            self.added.insert(key.clone(), (start + offset, epoch));
-        }
-    }
-}
+pub use crate::sidebar_layout_fold_index::{COMPACT_AFTER, KeyIndex};
 
 // MARK: - A layout with its index
 
@@ -139,7 +67,7 @@ impl IndexedLayout {
         let count = new.len();
         self.layout.rows.splice(range, new);
         if dy != 0.0 {
-            for row in self.layout.rows.iter_mut().skip(start + count) {
+            for row in self.layout.rows.iter_mut().skip(start.saturating_add(count)) {
                 row.y += dy;
             }
             self.layout.total_height += dy;
@@ -154,7 +82,7 @@ impl IndexedLayout {
         let dy = height - row.height;
         row.height = height;
         if dy != 0.0 {
-            for later in self.layout.rows.iter_mut().skip(position + 1) {
+            for later in self.layout.rows.iter_mut().skip(position.saturating_add(1)) {
                 later.y += dy;
             }
             self.layout.total_height += dy;
@@ -277,7 +205,7 @@ pub fn fold_spliced(
         || (o.folds_archived && group.workspaces.iter().any(|w| w.archived))
         || (o.archive_section && (group.is_archived || group.workspaces.iter().any(|w| w.archived)))
         || in_tree
-        || (o.row_limit != 0 && group.members().len() > o.row_limit + 1)
+        || (o.row_limit != 0 && group.members().len() > o.row_limit.saturating_add(1))
         || has_subgroups
     {
         return None;
@@ -289,14 +217,15 @@ pub fn fold_spliced(
         return None;
     }
     // The group's block: its header and the member rows right after it.
-    let mut end = header_index + 1;
+    let mut end = header_index.saturating_add(1);
     while let Some(row) = l.row_at(end) {
         if row.group.as_deref() != Some(group.id.as_str()) || is_group_header(&row.key) {
             break;
         }
-        end += 1;
+        end = end.saturating_add(1);
     }
-    let last_old = if end > header_index + 1 { l.row_at(end - 1) } else { None };
+    let first = header_index.saturating_add(1);
+    let last_old = (end > first).then(|| l.row_at(end.saturating_sub(1))).flatten();
     let old_end = block_end(&header, last_old, &m);
 
     let shown: Vec<&Workspace> =
@@ -322,7 +251,7 @@ pub fn fold_spliced(
     let mut built: Vec<Row> = Vec::new();
     let mut y = max_y(&header) + m.row_spacing;
     // Members sit one level in from their header (`make`).
-    let member_depth = group.depth + 1;
+    let member_depth = group.depth.saturating_add(1);
     let member_row =
         |key: Key, y: f64, height: f64, child_index: usize, last: bool, content: Content| {
             let mut row = Row::new(key, y, height, section_id.clone());
@@ -338,7 +267,7 @@ pub fn fold_spliced(
     // A collapsed group draws its header alone (`make`): no member row, the active workspace's neither.
     if !collapsed {
         for (child_index, member) in members.iter().enumerate() {
-            let last = child_index + 1 == members.len();
+            let last = child_index.saturating_add(1) == members.len();
             let row = match member {
                 Member::Workspace(ws) => member_row(
                     Key::Workspace(ws.id.clone()),
@@ -368,8 +297,8 @@ pub fn fold_spliced(
         *slot = folded;
     }
     let (inserted, dy) = (built.len(), new_end - old_end);
-    l.replace_rows(header_index + 1..end, built, dy);
-    let (at, removed) = (header_index + 1, end - (header_index + 1));
+    l.replace_rows(header_index.saturating_add(1)..end, built, dy);
+    let (at, removed) = (first, end.saturating_sub(first));
     Some(Spliced {
         at,
         removed,
@@ -391,12 +320,12 @@ pub fn excerpt(l: &IndexedLayout, keys: &[Key], id: &str) -> Layout {
     let mut positions: BTreeSet<usize> = keys.iter().filter_map(|k| l.position(k)).collect();
     if let Some(start) = l.position(&Key::Group(id.to_owned())) {
         positions.insert(start);
-        let mut end = start + 1;
+        let mut end = start.saturating_add(1);
         while let Some(row) = l.row_at(end) {
             if row.group.as_deref() != Some(id) || is_group_header(&row.key) {
                 break;
             }
-            end += 1;
+            end = end.saturating_add(1);
         }
         positions.extend(start..end);
         if let Some(section) =
@@ -562,7 +491,8 @@ impl DragLook {
                         }
                         if wanted.contains(&ws.id) {
                             moving.push(Moving { ws: ws.clone(), group: None });
-                            *loose_leaving.entry(s).or_default() += 1;
+                            let c = loose_leaving.entry(s).or_default();
+                            *c = c.saturating_add(1);
                         }
                     }
                     Node::Group(group) => {
@@ -622,9 +552,9 @@ impl DragLook {
         let rows = &base.rows;
         let mut i = 0;
         while let Some(first) = rows.get(i) {
-            let mut j = i + 1;
+            let mut j = i.saturating_add(1);
             while rows.get(j).is_some_and(|r| r.section == first.section) {
-                j += 1;
+                j = j.saturating_add(1);
             }
             if ranges.contains_key(&first.section) {
                 broken.insert(first.section.clone());
@@ -741,12 +671,12 @@ impl DragLook {
         // The group's rows in the base: its header (or the one row it draws as) and every row of it under that.
         let start = self.group_start(id, &kept)?;
         let rows = &self.base.layout.rows;
-        let mut end = start + 1;
+        let mut end = start.saturating_add(1);
         while rows.get(end).is_some_and(|r| r.group.as_deref() == Some(id)) {
-            end += 1;
+            end = end.saturating_add(1);
         }
         let first = rows.get(start)?;
-        let last = rows.get(end - 1)?;
+        let last = rows.get(end.saturating_sub(1))?;
         let node = if first.stands_for_group {
             first.parent_index.unwrap_or(first.sibling_index)
         } else {
@@ -768,7 +698,7 @@ impl DragLook {
         let count = built.len();
         let mut layout = self.base.clone();
         layout.replace_rows(start..end, built, dy);
-        Some((layout, start..start + count))
+        Some((layout, start..start.saturating_add(count)))
     }
 
     /// Where group `id`'s rows start in the base: its header, or the one row it draws as with its members `kept`.
@@ -811,9 +741,10 @@ impl DragLook {
         let rows = &self.base.layout.rows;
         let (mut low, mut high) = (range.start, range.end);
         while low < high {
-            let mid = (low + high) / 2;
-            if rows.get(mid).is_some_and(|r| node_of(r) < q as isize) {
-                low = mid + 1;
+            let mid = low.saturating_add(high) / 2;
+            if rows.get(mid).is_some_and(|r| usize::try_from(node_of(r)).ok().is_none_or(|n| n < q))
+            {
+                low = mid.saturating_add(1);
             } else {
                 high = mid;
             }
@@ -828,7 +759,7 @@ impl DragLook {
         for (j, entry) in self.moving.iter().enumerate() {
             let mut row =
                 Row::new(Key::Workspace(entry.ws.id.clone()), y, entry.ws.height, id.clone());
-            row.sibling_index = q + j;
+            row.sibling_index = q.saturating_add(j);
             row.content = Some(Content::default());
             y += row.height + m.row_spacing;
             built.push(row);
@@ -837,24 +768,25 @@ impl DragLook {
         let mut layout = self.base.clone();
         layout.replace_rows(at..at, built, y - top);
         // The section's later rows: a top-level row's node index, and a member's group index, count the new nodes.
-        for later in layout.layout.rows.iter_mut().take(range.end + k).skip(at + k) {
+        let (end_k, at_k) = (range.end.saturating_add(k), at.saturating_add(k));
+        for later in layout.layout.rows.iter_mut().take(end_k).skip(at_k) {
             if !matches!(later.key, Key::DoneFold(_) | Key::ShowMore(_))
                 && later.parent_index.is_none()
                 && later.sibling_index >= q
             {
-                later.sibling_index += k;
+                later.sibling_index = later.sibling_index.saturating_add(k);
             }
             if let Some(parent) = later.parent_index
                 && parent >= q
             {
-                later.parent_index = Some(parent + k);
+                later.parent_index = Some(parent.saturating_add(k));
             }
         }
         // The section's header counts its nodes.
         if let Some(row) = header.and_then(|h| layout.row_at_mut(h)) {
-            row.child_count += k;
+            row.child_count = row.child_count.saturating_add(k);
         }
-        Some((layout, at..at + k))
+        Some((layout, at..at.saturating_add(k)))
     }
 
     /// `layout` with the gap the dragged rows (in `slot`) make.
@@ -885,7 +817,7 @@ fn clamp(index: isize, count: usize) -> usize {
 fn node_of(row: &Row) -> isize {
     match row.key {
         Key::Section(_) | Key::ListHeader(_) => -1,
-        _ => row.parent_index.unwrap_or(row.sibling_index) as isize,
+        _ => isize::try_from(row.parent_index.unwrap_or(row.sibling_index)).unwrap_or(isize::MAX),
     }
 }
 
@@ -1049,10 +981,10 @@ pub fn respond(request: &Request) -> Reply {
             let mut keys = r.keys.clone();
             let mut index = KeyIndex::new(&keys);
             for s in &r.splices {
-                let end = (s.start + s.removed).min(keys.len());
+                let end = (s.start.saturating_add(s.removed)).min(keys.len());
                 let start = s.start.min(end);
                 keys.splice(start..end, s.inserted.iter().cloned());
-                index.splice(start, end - start, &s.inserted, &keys);
+                index.splice(start, end.saturating_sub(start), &s.inserted, &keys);
             }
             Reply::Positions(r.lookups.iter().map(|k| index.position(k)).collect())
         }

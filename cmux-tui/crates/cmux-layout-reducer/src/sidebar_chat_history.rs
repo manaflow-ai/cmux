@@ -58,7 +58,7 @@ impl History {
         }
         let extra = usize::from(self.has_more || self.shows_loading());
         m.section_header_height
-            + (self.earlier.len() + extra) as f64 * (m.row_height + m.row_spacing)
+            + (self.earlier.len().saturating_add(extra)) as f64 * (m.row_height + m.row_spacing)
     }
 }
 

@@ -134,7 +134,7 @@ pub fn project_rows(count: u32, active: &[Active], caps: &ProjectCaps) -> Projec
             actives.push(*a);
         }
     }
-    let quiet_total = count - actives.len() as u32;
+    let quiet_total = count.saturating_sub(u32::try_from(actives.len()).unwrap_or(u32::MAX));
     let mut limit = if caps.cap == 0 {
         quiet_total
     } else {
@@ -145,15 +145,16 @@ pub fn project_rows(count: u32, active: &[Active], caps: &ProjectCaps) -> Projec
         limit = quiet_total;
     }
 
-    let mut rows: Vec<u32> = Vec::with_capacity(actives.len() + limit as usize + 1);
+    let mut rows: Vec<u32> =
+        Vec::with_capacity((actives.len().saturating_add(limit as usize)).saturating_add(1));
     // Pinned first, then yellow, blue (and running, with Include working).
     rows.extend(actives.iter().filter(|a| a.flags & flag::PINNED != 0).map(|a| a.index));
-    let mut floated = 0;
+    let mut floated: u32 = 0;
     for rank in 0..3u8 {
         for a in &actives {
             if floats_up(a.flags, caps) == Some(rank) {
                 rows.push(a.index);
-                floated += 1;
+                floated = floated.saturating_add(1);
             }
         }
     }
@@ -170,19 +171,19 @@ pub fn project_rows(count: u32, active: &[Active], caps: &ProjectCaps) -> Projec
             if stays(a) {
                 rows.push(index);
             }
-            next_active += 1;
+            next_active = next_active.saturating_add(1);
         } else {
             rows.push(index);
-            quiet_shown += 1;
+            quiet_shown = quiet_shown.saturating_add(1);
         }
-        index += 1;
+        index = index.saturating_add(1);
     }
     let work = index.saturating_add(u32::try_from(actives.len()).unwrap_or(u32::MAX));
     rows.extend(
         actives.get(next_active..).unwrap_or_default().iter().filter(|a| stays(a)).map(|a| a.index),
     );
 
-    let hidden = quiet_total - quiet_shown;
+    let hidden = quiet_total.saturating_sub(quiet_shown);
     let tail = if hidden > 0 {
         // One row past a step would show anyway (a list one row over its limit shows whole), so the
         // label counts it: "Show 21 more" reveals 21, never "Show 20 more" revealing 21.
@@ -223,13 +224,13 @@ pub fn needs_you(rows: &[Active], include_working: bool, limit: u32) -> NeedsYou
     let mut total = 0u32;
     for wanted in 0..3u8 {
         for a in rows.iter().filter(|a| rank(a) == Some(wanted)) {
-            total += 1;
-            if (result.rows.len() as u32) < limit {
+            total = total.saturating_add(1);
+            if (u32::try_from(result.rows.len()).unwrap_or(u32::MAX)) < limit {
                 result.rows.push(a.index);
             }
         }
     }
-    result.more = total - result.rows.len() as u32;
+    result.more = total.saturating_sub(u32::try_from(result.rows.len()).unwrap_or(u32::MAX));
     result
 }
 

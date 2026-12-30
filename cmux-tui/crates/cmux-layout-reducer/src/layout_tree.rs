@@ -251,9 +251,9 @@ impl LayoutTree {
     /// Nodes from `pane`'s leaf up to the root, the leaf included.
     pub fn depth_of_pane(&self, pane: &str) -> Option<usize> {
         let mut index = *self.panes.get(pane)?;
-        let mut depth = 1;
+        let mut depth: usize = 1;
         while let Some(parent) = self.nodes[index].parent {
-            depth += 1;
+            depth = depth.saturating_add(1);
             index = parent;
         }
         Some(depth)
@@ -276,12 +276,11 @@ impl LayoutTree {
     /// A divider drag tick: `split`'s ratio set to `ratio`, only its subtree laid out again.
     pub fn set_ratio(&mut self, split: &str, ratio: f64) -> Result<Changes, TreeError> {
         self.ops = Ops::default();
-        if !self.splits.contains_key(split) {
+        let Some(nodes) = self.splits.get(split) else {
             return Err(TreeError::UnknownSplit(split.to_owned()));
-        }
-        let targets = self.outermost(split);
+        };
         let mut moved = false;
-        for index in targets {
+        if let &[index] = nodes.as_slice() {
             if let Kind::Split { ratio: old, .. } = &mut self.nodes[index].kind
                 && old.to_bits() != ratio.to_bits()
             {
@@ -289,10 +288,21 @@ impl LayoutTree {
                 moved = true;
                 self.mark_path_dirty(index);
             }
+        } else {
+            let targets = self.outermost(split);
+            for index in targets {
+                if let Kind::Split { ratio: old, .. } = &mut self.nodes[index].kind
+                    && old.to_bits() != ratio.to_bits()
+                {
+                    *old = ratio;
+                    moved = true;
+                    self.mark_path_dirty(index);
+                }
+            }
         }
         let mut changes = Changes::default();
         if moved {
-            self.generation += 1;
+            self.generation = self.generation.saturating_add(1);
             self.flush(&mut changes);
         }
         Ok(changes)
@@ -305,7 +315,7 @@ impl LayoutTree {
         let mut changes = Changes::default();
         if viewport != self.viewport {
             self.viewport = viewport;
-            self.generation += 1;
+            self.generation = self.generation.saturating_add(1);
             self.flush(&mut changes);
         }
         changes
@@ -352,7 +362,7 @@ impl LayoutTree {
         self.replace_child(parent, leaf, node);
         self.refresh_minimums_from(node);
         self.mark_path_dirty(node);
-        self.generation += 1;
+        self.generation = self.generation.saturating_add(1);
         let mut changes = Changes::default();
         self.flush(&mut changes);
         Ok(changes)
@@ -365,7 +375,7 @@ impl LayoutTree {
         let leaf =
             self.panes.remove(pane).ok_or_else(|| TreeError::UnknownPane(pane.to_owned()))?;
         let mut changes = Changes { removed_panes: vec![pane.to_owned()], ..Changes::default() };
-        self.generation += 1;
+        self.generation = self.generation.saturating_add(1);
         match self.nodes[leaf].parent {
             None => {
                 self.root = None;
@@ -429,7 +439,7 @@ impl LayoutTree {
             index
         } else {
             self.nodes.0.push(node);
-            self.nodes.0.len() - 1
+            self.nodes.0.len().saturating_sub(1)
         }
     }
 
@@ -448,7 +458,7 @@ impl LayoutTree {
                     dirty: true,
                 });
                 self.panes.insert(pane.clone(), index);
-                self.ops.minimum_updates += 1;
+                self.ops.minimum_updates = self.ops.minimum_updates.saturating_add(1);
                 Ok(index)
             }
             TreeNode::Split { split, axis, ratio, a, b } => {
@@ -470,7 +480,7 @@ impl LayoutTree {
                     *axis,
                     self.style.divider_thickness,
                 );
-                self.ops.minimum_updates += 1;
+                self.ops.minimum_updates = self.ops.minimum_updates.saturating_add(1);
                 self.splits.entry(split.clone()).or_default().push(index);
                 Ok(index)
             }
@@ -495,7 +505,7 @@ impl LayoutTree {
     /// Recomputes minimums from `index` up, stopping where a minimum comes out unchanged.
     fn refresh_minimums_from(&mut self, mut index: usize) {
         loop {
-            self.ops.minimum_updates += 1;
+            self.ops.minimum_updates = self.ops.minimum_updates.saturating_add(1);
             let minimum = match self.nodes[index].kind {
                 Kind::Leaf { .. } => self.style.minimum_pane,
                 Kind::Split { axis, a, b, .. } => combine(
@@ -543,18 +553,18 @@ impl LayoutTree {
     /// `SplitGeometry.layout` for one node, descending only into children that are dirty or whose rect
     /// changed.
     fn layout(&mut self, index: usize, rect: Rect, changes: &mut Changes) {
-        self.ops.visits += 1;
+        self.ops.visits = self.ops.visits.saturating_add(1);
         let previous = self.nodes[index].rect;
         self.nodes[index].rect = Some(rect);
         self.nodes[index].dirty = false;
-        let (id, axis, ratio, a, b) = match &self.nodes[index].kind {
+        let (axis, ratio, a, b) = match &self.nodes[index].kind {
             Kind::Leaf { pane } => {
                 if previous != Some(rect) {
                     changes.panes.push((pane.clone(), rect));
                 }
                 return;
             }
-            Kind::Split { id, axis, ratio, a, b } => (id.clone(), *axis, *ratio, *a, *b),
+            Kind::Split { axis, ratio, a, b, .. } => (*axis, *ratio, *a, *b),
         };
         let style = self.style;
         let t = style.divider_thickness;
@@ -598,18 +608,36 @@ impl LayoutTree {
             style.scale,
         )
         .hit;
-        let divider = Divider {
-            id,
-            axis,
-            frame: line,
-            hit_frame: hit,
-            container: rect,
-            minimum_a,
-            minimum_b,
-        };
-        if self.nodes[index].divider.as_ref() != Some(&divider) {
-            changes.dividers.push(divider.clone());
-            self.nodes[index].divider = Some(divider);
+        let unchanged = self.nodes[index].divider.as_ref().is_some_and(|prev| {
+            prev.axis == axis
+                && prev.frame == line
+                && prev.hit_frame == hit
+                && prev.container == rect
+                && prev.minimum_a == minimum_a
+                && prev.minimum_b == minimum_b
+        });
+        if !unchanged {
+            if let Some(prev) = self.nodes[index].divider.as_mut() {
+                prev.axis = axis;
+                prev.frame = line;
+                prev.hit_frame = hit;
+                prev.container = rect;
+                prev.minimum_a = minimum_a;
+                prev.minimum_b = minimum_b;
+                changes.dividers.push(prev.clone());
+            } else if let Kind::Split { id, .. } = &self.nodes[index].kind {
+                let divider = Divider {
+                    id: id.clone(),
+                    axis,
+                    frame: line,
+                    hit_frame: hit,
+                    container: rect,
+                    minimum_a,
+                    minimum_b,
+                };
+                changes.dividers.push(divider.clone());
+                self.nodes[index].divider = Some(divider);
+            }
         }
         for (child, child_rect) in [(a, a_rect), (b, b_rect)] {
             if self.nodes[child].dirty || self.nodes[child].rect != Some(child_rect) {

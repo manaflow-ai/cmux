@@ -65,7 +65,7 @@ fn renumber_earlier_rows(
     first: usize,
     grows: bool,
 ) -> Vec<usize> {
-    let step = |n: usize| if grows { n + 1 } else { n.saturating_sub(1) };
+    let step = |n: usize| if grows { n.saturating_add(1) } else { n.saturating_sub(1) };
     let mut changed = Vec::new();
     for (i, earlier) in l.layout.rows.iter_mut().enumerate().take(at).rev() {
         if earlier.section != *section {
@@ -136,9 +136,9 @@ impl Shell {
 /// The first node after `k` that a batch does not splice in later (`pending`): the node whose row the new row goes
 /// before.
 pub fn later_node(k: usize, pending: &HashSet<usize>) -> usize {
-    let mut after = k + 1;
+    let mut after = k.saturating_add(1);
     while pending.contains(&after) {
-        after += 1;
+        after = after.saturating_add(1);
     }
     after
 }
@@ -221,14 +221,20 @@ pub fn insert_loose_between(
     };
     // Under the tree, after the root before it only as the last node, and only when nothing draws under that root.
     let ends = |previous: usize| {
-        !nests || (k + 1 == section.nodes && l.row_at(previous + 1).is_none_or(is_tree_root))
+        !nests
+            || (k.saturating_add(1) == section.nodes
+                && l.row_at(previous.saturating_add(1)).is_none_or(is_tree_root))
     };
     let placed = if let Some((next, row)) = next.and_then(own_row) {
         Some((next, row.y, row.sibling_index))
     } else if let Some((previous, row)) =
         previous.filter(|n| is_loose(n)).and_then(own_row).filter(|(previous, _)| ends(*previous))
     {
-        Some((previous + 1, max_y(row) + l.layout.row_spacing, row.sibling_index + 1))
+        Some((
+            previous.saturating_add(1),
+            max_y(row) + l.layout.row_spacing,
+            row.sibling_index.saturating_add(1),
+        ))
     } else {
         None
     };
@@ -243,22 +249,22 @@ pub fn insert_loose_between(
     let slot = ws.height + m.row_spacing;
     l.replace_rows(at..at, vec![row], slot);
     // The section's later rows: a top-level row's node index, and a member's group index, count the new node.
-    let mut renumbered = 0;
-    for later in l.layout.rows.iter_mut().skip(at + 1) {
+    let mut renumbered: usize = 0;
+    for later in l.layout.rows.iter_mut().skip(at.saturating_add(1)) {
         if later.section != section_id {
             break;
         }
-        renumbered += 1;
+        renumbered = renumbered.saturating_add(1);
         if !matches!(later.key, Key::DoneFold(_) | Key::ShowMore(_))
             && later.parent_index.is_none()
             && later.sibling_index >= sibling
         {
-            later.sibling_index += 1;
+            later.sibling_index = later.sibling_index.saturating_add(1);
         }
         if let Some(parent) = later.parent_index
             && parent >= sibling
         {
-            later.parent_index = Some(parent + 1);
+            later.parent_index = Some(parent.saturating_add(1));
         }
     }
     // Under the tree a later node's row can draw above the new one (a sub-session under an earlier root).
@@ -267,7 +273,7 @@ pub fn insert_loose_between(
     // The section's header counts its nodes.
     let header = l.position(&Key::Section(section_id));
     if let Some(row) = header.and_then(|h| l.row_at_mut(h)) {
-        row.child_count += 1;
+        row.child_count = row.child_count.saturating_add(1);
     }
     Some(Spliced { at, removed: 0, inserted: 1, dy: slot, renumbered, header, earlier })
 }
@@ -316,7 +322,7 @@ pub fn remove_loose_from(
     // The row's slot is its height and the spacing to a row of its section beside it.
     let slot = row.height + spacing;
     let next_follows = l
-        .row_at(at + 1)
+        .row_at(at.saturating_add(1))
         .is_some_and(|n| n.section == section_id && (n.y - (max_y(&row) + spacing)).abs() < 0.001);
     let previous = at.checked_sub(1).and_then(|p| l.row_at(p));
     let follows_previous = previous
@@ -326,27 +332,30 @@ pub fn remove_loose_from(
     if !(next_follows || (follows_previous && !previous_is_header)) {
         return None;
     }
-    l.replace_rows(at..at + 1, Vec::new(), -slot);
-    let mut renumbered = 0;
+    l.replace_rows(at..at.saturating_add(1), Vec::new(), -slot);
+    let mut renumbered: usize = 0;
     for later in l.layout.rows.iter_mut().skip(at) {
         if later.section != section_id {
             break;
         }
-        renumbered += 1;
+        renumbered = renumbered.saturating_add(1);
         if !matches!(later.key, Key::DoneFold(_) | Key::ShowMore(_))
             && later.parent_index.is_none()
             && later.sibling_index > k
         {
-            later.sibling_index -= 1;
+            later.sibling_index = later.sibling_index.saturating_sub(1);
         }
         if let Some(parent) = later.parent_index
             && parent > k
         {
-            later.parent_index = Some(parent - 1);
+            later.parent_index = Some(parent.saturating_sub(1));
         }
     }
-    let earlier =
-        if nests { renumber_earlier_rows(l, at, &section_id, k + 1, false) } else { Vec::new() };
+    let earlier = if nests {
+        renumber_earlier_rows(l, at, &section_id, k.saturating_add(1), false)
+    } else {
+        Vec::new()
+    };
     let header = l.position(&Key::Section(section_id));
     if let Some(row) = header.and_then(|h| l.row_at_mut(h)) {
         row.child_count = row.child_count.saturating_sub(1);

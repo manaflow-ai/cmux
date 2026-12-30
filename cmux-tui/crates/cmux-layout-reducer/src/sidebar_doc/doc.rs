@@ -22,7 +22,7 @@ pub type ListKey = (SectionId, Option<ItemId>);
 /// One entry of a sibling list, in list order.
 pub type ListEntry = (String, ItemId);
 
-type RefKey = (String, String);
+use super::keys::{ListKeyRef, PairKeyRef, RefKey, StoredListKey};
 
 #[cfg(test)]
 thread_local! {
@@ -48,7 +48,7 @@ pub struct Doc {
     /// Session -> the id of its machine section.
     machine_sections: HashMap<String, SectionId>,
     items: HashMap<ItemId, Item>,
-    lists: HashMap<ListKey, BTreeSet<ListEntry>>,
+    lists: HashMap<StoredListKey, BTreeSet<ListEntry>>,
     /// Workspace `(session, workspace id)` -> the items that place it (one
     /// in a valid document; a raw op list may pass through two).
     refs: HashMap<RefKey, BTreeSet<ItemId>>,
@@ -147,11 +147,11 @@ fn section_cmp(a: &Section, b: &Section) -> std::cmp::Ordering {
 }
 
 fn ref_key(reference: &WorkspaceRef) -> RefKey {
-    (reference.session_id.clone(), reference.workspace_id.clone())
+    RefKey(reference.session_id.clone(), reference.workspace_id.clone())
 }
 
 fn placement_key(reference: &WorkspaceRef) -> Option<RefKey> {
-    reference.placement_ref().map(|key| (reference.session_id.clone(), key.to_string()))
+    reference.placement_ref().map(|key| RefKey(reference.session_id.clone(), key.to_string()))
 }
 
 impl Doc {
@@ -241,7 +241,7 @@ impl Doc {
                 let children: Vec<&Item> =
                     self.list(&item.section, Some(item.id.as_str())).collect();
                 for child in children.into_iter().rev() {
-                    stack.push((child, depth + 1));
+                    stack.push((child, depth.saturating_add(1)));
                 }
             }
         }
@@ -284,7 +284,7 @@ impl Doc {
     /// The level of a group: 1 at the top level, plus one per group
     /// ancestor.
     pub fn group_level(&self, group: &Item) -> usize {
-        self.ancestors(group).len() + 1
+        self.ancestors(group).len().saturating_add(1)
     }
 
     /// The levels of groups in `group`'s subtree, itself included (1 for a
@@ -301,7 +301,7 @@ impl Doc {
                 continue;
             }
             for child in self.list(&item.section, Some(item.id.as_str())) {
-                stack.push((child, level + 1));
+                stack.push((child, level.saturating_add(1)));
             }
         }
         height
@@ -330,7 +330,7 @@ impl Doc {
         section: &str,
         parent: Option<&str>,
     ) -> Option<&BTreeSet<ListEntry>> {
-        self.lists.get(&(section.to_string(), parent.map(str::to_string)))
+        self.lists.get(&(section, parent) as &dyn ListKeyRef)
     }
 
     /// The items of one sibling list, in order.
@@ -372,24 +372,32 @@ impl Doc {
         out
     }
 
-    /// The item that places `reference`.
-    pub fn workspace_item(&self, reference: &WorkspaceRef) -> Option<&Item> {
+    /// The item that places `(session, workspace)` without allocating a lookup key.
+    pub fn workspace_item_by_str(&self, session: &str, workspace: &str) -> Option<&Item> {
         self.refs
-            .get(&ref_key(reference))
+            .get(&(session, workspace) as &dyn PairKeyRef)
             .and_then(|ids| ids.iter().next())
             .and_then(|id| self.items.get(id))
     }
 
+    /// The item that places `reference`.
+    pub fn workspace_item(&self, reference: &WorkspaceRef) -> Option<&Item> {
+        self.workspace_item_by_str(reference.session_id.as_str(), reference.workspace_id.as_str())
+    }
+
     /// How many items place `reference` (1 in a valid document).
     pub fn ref_count(&self, reference: &WorkspaceRef) -> usize {
-        self.refs.get(&ref_key(reference)).map_or(0, BTreeSet::len)
+        self.refs
+            .get(&(reference.session_id.as_str(), reference.workspace_id.as_str())
+                as &dyn PairKeyRef)
+            .map_or(0, BTreeSet::len)
     }
 
     /// The item of `session` placed by its placement reference `key`
     /// (before its public id was known, or resolved since).
     pub fn placement_item(&self, session: &str, key: &str) -> Option<&Item> {
         self.placements
-            .get(&(session.to_string(), key.to_string()))
+            .get(&(session, key) as &dyn PairKeyRef)
             .and_then(|ids| ids.iter().next())
             .and_then(|id| self.items.get(id))
     }
@@ -452,7 +460,9 @@ impl Doc {
     /// items.
     pub fn last_before_section(&self, section: &str) -> Option<&Item> {
         let at = self.section_position(section)?;
-        self.sections[..at]
+        self.sections
+            .get(..at)
+            .unwrap_or_default()
             .iter()
             .rev()
             .find_map(|section| self.list(&section.id, None).next_back())
@@ -496,47 +506,78 @@ impl Doc {
     // MARK: Row writes (the reducer's journal calls these)
 
     fn index(&mut self, item: &Item) {
-        self.lists
-            .entry((item.section.clone(), item.parent.clone()))
-            .or_default()
-            .insert((item.order.clone(), item.id.clone()));
-        *self.counts.entry(item.section.clone()).or_default() += 1;
+        let list_ref = (item.section.as_str(), item.parent.as_deref());
+        let entry = (item.order.clone(), item.id.clone());
+        if let Some(set) = self.lists.get_mut(&list_ref as &dyn ListKeyRef) {
+            set.insert(entry);
+        } else {
+            let mut set = BTreeSet::new();
+            set.insert(entry);
+            self.lists.insert(StoredListKey(item.section.clone(), item.parent.clone()), set);
+        }
+        let count = self.counts.entry(item.section.clone()).or_default();
+        *count = count.saturating_add(1);
         if let Some(reference) = item.body.workspace() {
-            self.refs.entry(ref_key(reference)).or_default().insert(item.id.clone());
-            if let Some(key) = placement_key(reference) {
-                self.placements.entry(key).or_default().insert(item.id.clone());
+            let pair = (reference.session_id.as_str(), reference.workspace_id.as_str());
+            if let Some(ids) = self.refs.get_mut(&pair as &dyn PairKeyRef) {
+                ids.insert(item.id.clone());
+            } else {
+                let mut ids = BTreeSet::new();
+                ids.insert(item.id.clone());
+                self.refs.insert(ref_key(reference), ids);
+            }
+            if let Some(place_ref) = reference.placement_ref() {
+                let place_pair = (reference.session_id.as_str(), place_ref);
+                if let Some(ids) = self.placements.get_mut(&place_pair as &dyn PairKeyRef) {
+                    ids.insert(item.id.clone());
+                } else if let Some(key) = placement_key(reference) {
+                    let mut ids = BTreeSet::new();
+                    ids.insert(item.id.clone());
+                    self.placements.insert(key, ids);
+                }
             }
         }
     }
 
     fn unindex(&mut self, item: &Item) {
-        let list = (item.section.clone(), item.parent.clone());
-        if let Some(set) = self.lists.get_mut(&list) {
+        let list_ref = (item.section.as_str(), item.parent.as_deref());
+        let remove_list = if let Some(set) = self.lists.get_mut(&list_ref as &dyn ListKeyRef) {
             set.remove(&(item.order.clone(), item.id.clone()));
-            if set.is_empty() {
-                self.lists.remove(&list);
-            }
+            set.is_empty()
+        } else {
+            false
+        };
+        if remove_list {
+            self.lists.remove(&list_ref as &dyn ListKeyRef);
         }
         if let Some(count) = self.counts.get_mut(&item.section) {
-            *count -= 1;
+            *count = count.saturating_sub(1);
             if *count == 0 {
                 self.counts.remove(&item.section);
             }
         }
         if let Some(reference) = item.body.workspace() {
-            let key = ref_key(reference);
-            if let Some(ids) = self.refs.get_mut(&key) {
+            let pair = (reference.session_id.as_str(), reference.workspace_id.as_str());
+            let remove_ref = if let Some(ids) = self.refs.get_mut(&pair as &dyn PairKeyRef) {
                 ids.remove(&item.id);
-                if ids.is_empty() {
-                    self.refs.remove(&key);
-                }
+                ids.is_empty()
+            } else {
+                false
+            };
+            if remove_ref {
+                self.refs.remove(&pair as &dyn PairKeyRef);
             }
-            if let Some(key) = placement_key(reference)
-                && let Some(ids) = self.placements.get_mut(&key)
-            {
-                ids.remove(&item.id);
-                if ids.is_empty() {
-                    self.placements.remove(&key);
+            if let Some(place_ref) = reference.placement_ref() {
+                let place_pair = (reference.session_id.as_str(), place_ref);
+                let remove_place =
+                    if let Some(ids) = self.placements.get_mut(&place_pair as &dyn PairKeyRef) {
+                        ids.remove(&item.id);
+                        ids.is_empty()
+                    } else {
+                        false
+                    };
+                if remove_place {
+                    self.placements.remove(&place_pair as &dyn PairKeyRef);
                 }
             }
         }

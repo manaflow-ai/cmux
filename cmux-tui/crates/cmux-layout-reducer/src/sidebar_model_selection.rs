@@ -161,7 +161,7 @@ pub fn move_active(
     if order.is_empty() {
         return None;
     }
-    let last = order.len() - 1;
+    let last = order.len().saturating_sub(1);
     // A Shift step continues from the range's moving end, which a Shift-click leaves off the shown row.
     let from = if extending {
         state.extent.clone().filter(|e| state.selection.contains(e)).or_else(|| state.shown.clone())
@@ -170,7 +170,10 @@ pub fn move_active(
     };
     let current = from.and_then(|f| order.iter().position(|o| *o == f));
     let next = match current {
-        Some(c) => (c as i64).saturating_add(delta).clamp(0, last as i64) as usize,
+        Some(c) => crate::num::clamp_i64_to_usize(
+            i64::try_from(c).unwrap_or(i64::MAX).saturating_add(delta),
+            last,
+        ),
         None if delta > 0 => 0,
         None => last,
     };

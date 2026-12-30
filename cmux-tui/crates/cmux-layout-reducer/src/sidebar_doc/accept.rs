@@ -203,7 +203,7 @@ fn can_place<'a>(
     if let Some(parent) = parent {
         if dragged.group_height > 0 {
             let level = doc.item(parent).map_or(MAX_GROUP_DEPTH, |group| doc.group_level(group));
-            if level + dragged.group_height > MAX_GROUP_DEPTH {
+            if level.saturating_add(dragged.group_height) > MAX_GROUP_DEPTH {
                 return Err(Refusal::Nesting);
             }
         }

@@ -282,7 +282,7 @@ pub enum HostNode {
 /// groups. An unwrapped section counts its nodes.
 pub fn document_node_count(draws_as_group: bool, nodes: &[HostNode]) -> i64 {
     if !draws_as_group {
-        return nodes.len() as i64;
+        return i64::try_from(nodes.len()).unwrap_or(i64::MAX);
     }
     nodes
         .iter()
