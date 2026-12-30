@@ -128,6 +128,7 @@ final class GlassParityFlippedView: NSView {
 final class GlassParityTextView: NSView {
     struct LineCacheKey: Equatable {
         let font: NSFont
+        let appearance: NSAppearance.Name
         let rgba: [CGFloat]
     }
     private let lines: [(String, NSColor)]
@@ -178,7 +179,7 @@ final class GlassParityTextView: NSView {
                 }
             }
         }
-        let key = allResolved ? LineCacheKey(font: font, rgba: rgba) : nil
+        let key = allResolved ? LineCacheKey(font: font, appearance: effectiveAppearance.name, rgba: rgba) : nil
         if let key, let cached = cachedLines, cached.key == key { return cached.items }
         let items: [(line: CTLine, baseline: CGFloat)] = zip(lines.enumerated(), resolvedColors).map { pair, resolvedColor in
             let (index, (text, _)) = pair
