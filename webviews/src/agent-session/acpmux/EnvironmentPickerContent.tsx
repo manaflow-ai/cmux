@@ -1703,7 +1703,7 @@ function EnvironmentPickerRows({
                 inline
                 virtualRows={deviceList.length > COMBOBOX_VIRTUAL_AFTER ? { estimate: 28 } : undefined}
               />
-              {devicesWords.length > 0 && deviceRows.length === 0 && (
+              {devicesWords.length > 0 && deviceIds.length === 0 && (
                 <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
               )}
             </div>
