@@ -12,8 +12,15 @@ export function ChatRootsEditor({ row, value, disabled, labelId }: EditorProps) 
   const live = useSettingsSelector((state) => state.rows.get(row.key));
   const folders =
     live?.folders ??
-    (Array.isArray(value) ? value.map(String).map((path) => ({ path, managed: false, reason: null })) : []);
-  const userRoots = live?.user_roots ?? folders.filter((folder) => !folder.managed).map((folder) => folder.path);
+    (Array.isArray(value) ? value.map((item) => ({ path: String(item), managed: false, reason: null })) : []);
+  let userRoots = live?.user_roots;
+  if (!userRoots) {
+    userRoots = [];
+    for (let i = 0; i < folders.length; i += 1) {
+      const folder = folders[i]!;
+      if (!folder.managed) userRoots.push(folder.path);
+    }
+  }
   return (
     <span className="folder-list" aria-labelledby={labelId}>
       {folders.map((folder) => (

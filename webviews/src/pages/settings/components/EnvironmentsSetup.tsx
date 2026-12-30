@@ -2047,10 +2047,15 @@ function DirectoryEnvironmentValues({
     setRenameInput("");
     if (!nextDir || nextDir === ROOT_DIRECTORY || nextDir === oldDir) return;
     setAddedDirs((now) => [...now.filter((item) => item !== oldDir && item !== nextDir), nextDir]);
-    const activePairs =
-      directory === oldDir
-        ? nestedRows.filter((row) => row.name.trim() !== "").map((row) => ({ name: row.name.trim(), value: row.value }))
-        : undefined;
+    let activePairs: { name: string; value: string }[] | undefined;
+    if (directory === oldDir) {
+      activePairs = [];
+      for (let i = 0; i < nestedRows.length; i += 1) {
+        const row = nestedRows[i]!;
+        const name = row.name.trim();
+        if (name !== "") activePairs.push({ name, value: row.value });
+      }
+    }
     const nextFiles = renameDirectoryEnvFile(draft.files, oldDir, nextDir, activePairs);
     store.edit({ files: nextFiles });
     if (directory === oldDir) {

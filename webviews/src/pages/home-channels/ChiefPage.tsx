@@ -37,6 +37,8 @@ import {
 } from "./types";
 import "./chief-editor.css";
 
+const CHIEF_TOOLS_WITHOUT_CHIEFS = CHIEF_TOOLS.filter((tool) => tool !== "chiefs");
+
 export interface ChiefPageProps {
   service: ChiefEditorService;
   strings: Strings;
@@ -535,7 +537,7 @@ export function ChiefPage({
                 <legend className="ce-label">{t("chief.field.tools")}</legend>
                 <span className="ce-note ce-grant-note">Choose which workspace actions the Chief can run.</span>
                 <span className="ce-grant-items">
-                  {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS.filter((tool) => tool !== "chiefs")).map((tool) => {
+                  {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS_WITHOUT_CHIEFS).map((tool) => {
                     const checked = grant.tools.includes(tool);
                     return (
                       <label key={tool} className="ce-chip" data-checked={checked ? "" : undefined}>

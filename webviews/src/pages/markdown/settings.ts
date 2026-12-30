@@ -507,6 +507,37 @@ export interface LookSource {
  * theme.css at once, the terminal appearance through `appearance`, and a code theme change (not the
  * first one, which the highlighter starts with) through `codeTheme`. Returns the unsubscribe.
  */
+/** Zero-allocation structural equality matching JSON.stringify semantics for appearance snapshots. */
+function sameAppearanceValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  const aIsArray = Array.isArray(a);
+  if (aIsArray !== Array.isArray(b)) return false;
+  if (aIsArray) {
+    const aArr = a as unknown[];
+    const bArr = b as unknown[];
+    if (aArr.length !== bArr.length) return false;
+    for (let i = 0; i < aArr.length; i += 1) {
+      if (!sameAppearanceValue(aArr[i] ?? null, bArr[i] ?? null)) return false;
+    }
+    return true;
+  }
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  for (const key in aObj) {
+    if (!Object.hasOwn(aObj, key)) continue;
+    const aVal = aObj[key];
+    if (aVal === undefined) continue;
+    if (!Object.hasOwn(bObj, key) || !sameAppearanceValue(aVal, bObj[key])) return false;
+  }
+  for (const key in bObj) {
+    if (!Object.hasOwn(bObj, key)) continue;
+    if (bObj[key] === undefined) continue;
+    if (!Object.hasOwn(aObj, key) || aObj[key] === undefined) return false;
+  }
+  return true;
+}
+
 export function bindMarkdownLook(
   store: LookSource,
   apply: {
@@ -520,7 +551,6 @@ export function bindMarkdownLook(
   let prevLight = "";
   let prevDark = "";
   let prevAppearance: DiffViewerAppearance | undefined;
-  let prevAppearanceJson: string | null = null;
   const update = () => {
     const { look, phase } = store.getState();
     if (phase !== "ready" || look === applied) return;
@@ -533,16 +563,12 @@ export function bindMarkdownLook(
       prevLight = names.light;
       prevDark = names.dark;
       prevAppearance = look.appearance;
-      prevAppearanceJson = null;
       return;
     }
     let appearanceChanged = false;
     if (look.appearance !== prevAppearance) {
-      const prevJson = prevAppearanceJson ?? JSON.stringify(prevAppearance ?? null);
-      const nextJson = JSON.stringify(look.appearance ?? null);
+      appearanceChanged = !sameAppearanceValue(prevAppearance ?? null, look.appearance ?? null);
       prevAppearance = look.appearance;
-      prevAppearanceJson = nextJson;
-      appearanceChanged = nextJson !== prevJson;
     }
     if (!appearanceChanged && names.light === prevLight && names.dark === prevDark) return;
     prevLight = names.light;
