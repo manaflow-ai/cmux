@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
+  CaptivePortalError,
   CLOUD_V3_RESILIENT_TRANSPORT_ENV,
   CloudV3FeatureDisabledError,
   CloudV3HttpError,
@@ -13,6 +14,7 @@ import {
   SseStreamParser,
   SseStreamTimeoutError,
   StaleFencingEpochError,
+  type CaptivePortalInfo,
   type HomeTailFrame,
   type HomeTailPage,
   type SseRawEvent,
@@ -1204,6 +1206,72 @@ describe("Cloud v3 corporate-proxy WSS -> SSE + POST fallback & backoff recovery
     expect(tailHydrateCalls).toBe(1)
     expect(transport.lastSeenSeq).toBe(1)
     transport.close()
+  })
+
+  it("clears captive_portal timers and snapshot state cleanly on close() without firing onCaptivePortalCleared", async () => {
+    const timers = createManualTimers()
+    const portals: Array<CaptivePortalInfo> = []
+    let clearedCalls = 0
+
+    const transport = createCloudV3HomeTransport({
+      baseUrl: "https://mux.portal-close.test",
+      vmId: "home-portal-close",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 300,
+      wsRecoveryInitialDelayMs: 5_000,
+      random: () => 0.5,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        queueMicrotask(() => ws.emitError(new Error("blocked")))
+        return ws
+      },
+      fetch: (async () =>
+        new Response("<html><body>Hotel Login</body></html>", {
+          status: 511,
+          headers: { "content-type": "text/html" }
+        })) as unknown as typeof fetch,
+      onCaptivePortal: (info) => portals.push(info),
+      onCaptivePortalCleared: () => {
+        clearedCalls += 1
+      }
+    })
+
+    expect(await transport.connect()).toBe("captive_portal")
+    expect(portals).toHaveLength(1)
+    expect(transport.captivePortalInfo?.reason).toBe("http_511")
+    expect(timers.scheduled.filter((t) => t.active)).toHaveLength(2)
+
+    // Re-entrant connect() while in captive_portal returns current mode without spawning extra timers.
+    expect(await transport.connect()).toBe("captive_portal")
+    expect(timers.scheduled.filter((t) => t.active)).toHaveLength(2)
+
+    transport.close()
+    expect(transport.mode).toBe("closed")
+    expect(transport.captivePortalInfo).toBeNull()
+    expect(transport.getSnapshot().captivePortal).toBeNull()
+    expect(clearedCalls).toBe(0)
+    expect(timers.scheduled.filter((t) => t.active)).toHaveLength(0)
+
+    // Verify openSseEventStream throws CaptivePortalError directly on 511 as well.
+    await expect(
+      openSseEventStream(
+        {
+          baseUrl: "https://mux.portal-close.test",
+          vmId: "home-portal-close",
+          tenantId: "tenant-1",
+          token: () => "tok",
+          fencingEpoch: () => 1,
+          fetch: (async () => new Response("<html>Login</html>", { status: 511 })) as unknown as typeof fetch
+        },
+        { onFrame: () => {} }
+      )
+    ).rejects.toBeInstanceOf(CaptivePortalError)
   })
 })
 
