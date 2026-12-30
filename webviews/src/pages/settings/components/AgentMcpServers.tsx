@@ -20,6 +20,11 @@ type Agent = AgentMcpServer["agent"];
 type Gesture = Exclude<AgentMcpRun, { action: "refresh" | "pickFolder" | "add" }>["action"];
 
 const AGENTS: Agent[] = ["claude", "codex"];
+const WORD_RE = /"[^"]*"|'[^']*'|\S+/g;
+const QUOTED_WORD_RE = /^(["'])(.*)\1$/;
+const HTTP_URL_RE = /^https?:\/\//;
+const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const EMPTY_PROBLEMS: NonNullable<AgentMcpState["problems"]> = [];
 
 /** The scopes an add may name, per agent (Codex has no `local`). */
 const ADD_SCOPES: Record<Agent, ("user" | "local" | "project")[]> = {
@@ -33,20 +38,24 @@ export const rowKey = (row: Pick<AgentMcpServer, "agent" | "scope" | "name">) =>
 /** What it runs: the URL, or the command and its (masked) arguments. */
 export function runs(row: AgentMcpServer): string {
   if (row.url) return row.url;
-  return [row.command ?? "", ...row.args].join(" ").trim();
+  const command = row.command ?? "";
+  return (row.args.length === 0 ? command : command ? `${command} ${row.args.join(" ")}` : row.args.join(" ")).trim();
 }
 
 /** Splits `KEY=VALUE` lines (one per line), dropping blanks. */
 function lines(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.includes("="));
+  const out: string[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line.includes("=")) out.push(line);
+  }
+  return out;
 }
 
 /** Splits a command line on spaces, keeping "quoted words" whole. */
 export function words(text: string): string[] {
-  return (text.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((word) => word.replace(/^(["'])(.*)\1$/, "$2"));
+  const matches = text.match(WORD_RE);
+  return matches ? matches.map((word) => word.replace(QUOTED_WORD_RE, "$2")) : [];
 }
 
 function Row({
@@ -62,13 +71,14 @@ function Row({
 }) {
   const titleId = useId();
   const [confirming, setConfirming] = useState(false);
-  const details = [
-    row.plugin
-      ? t("settingsWindow.agentMcp.scope.plugin", row.plugin)
-      : t(`settingsWindow.agentMcp.scope.${row.scope}`),
-    row.transport,
-    row.env.length > 0 ? t("settingsWindow.agentMcp.env", row.env.join(", ")) : null,
-  ].filter((part): part is string => !!part);
+  let details = row.plugin
+    ? t("settingsWindow.agentMcp.scope.plugin", row.plugin)
+    : t(`settingsWindow.agentMcp.scope.${row.scope}`);
+  if (row.transport) details = details ? `${details} · ${row.transport}` : row.transport;
+  if (row.env.length > 0) {
+    const envText = t("settingsWindow.agentMcp.env", row.env.join(", "));
+    if (envText) details = details ? `${details} · ${envText}` : envText;
+  }
   return (
     <div
       className="row accounts-row"
@@ -80,7 +90,7 @@ function Row({
           <div className="row-title selectable" id={titleId}>
             {row.name}
           </div>
-          <div className="row-help selectable">{details.join(" · ")}</div>
+          <div className="row-help selectable">{details}</div>
           <WithFacts facts={[{ value: row.file, code: true }]}>
             {(facts) => (
               <div {...facts} className="row-help selectable font-mono">
@@ -179,18 +189,17 @@ function AddForm({
   const [scope, setScope] = useState<"user" | "local" | "project">("user");
   const scopeId = useId();
   const envId = useId();
-  const url = /^https?:\/\//.test(target.trim());
-  const valid = /^[A-Za-z0-9_-]{1,64}$/.test(name) && target.trim().length > 0;
+  const trimmedTarget = target.trim();
+  const url = HTTP_URL_RE.test(trimmedTarget);
+  const valid = MCP_NAME_RE.test(name) && trimmedTarget.length > 0;
   const submit = () => {
     if (!valid) return;
-    const [command, ...args] = words(target.trim());
-    onAdd({
-      action: "add",
-      agent,
-      name,
-      scope,
-      ...(url ? { url: target.trim(), headers: lines(env) } : { command: command!, args, env: lines(env) }),
-    });
+    if (url) {
+      onAdd({ action: "add", agent, name, scope, url: trimmedTarget, headers: lines(env) });
+    } else {
+      const [command, ...args] = words(trimmedTarget);
+      onAdd({ action: "add", agent, name, scope, command: command!, args, env: lines(env) });
+    }
   };
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
@@ -273,8 +282,17 @@ function Group({
   onRun: (run: AgentMcpRun) => Promise<void>;
 }) {
   const [adding, setAdding] = useState(false);
-  const rows = state.servers.filter((row) => row.agent === agent);
-  const problems = (state.problems ?? []).filter((problem) => problem.agent === agent);
+  const rows: AgentMcpServer[] = [];
+  let rowMatchedError = false;
+  const errorKey = state.error?.key;
+  for (const row of state.servers) {
+    if (row.agent !== agent) continue;
+    rows.push(row);
+    if (errorKey !== undefined && !rowMatchedError && rowKey(row) === errorKey) rowMatchedError = true;
+  }
+  const problems = state.problems?.length
+    ? state.problems.filter((problem) => problem.agent === agent)
+    : EMPTY_PROBLEMS;
   return (
     <section className="group" data-card="agentMcp" data-agent-mcp-group={agent}>
       <div className="group-title">{t(`settingsWindow.agentMcp.${agent}`)}</div>
@@ -302,13 +320,11 @@ function Group({
           ))}
         </div>
       )}
-      {state.error &&
-        !rows.some((row) => rowKey(row) === state.error!.key) &&
-        state.error.key.startsWith(`${agent}:`) && (
-          <div className="row-error selectable" role="alert" data-agent-mcp-error="">
-            {state.error.why || t("settingsWindow.mcpServers.error.notFinished")}
-          </div>
-        )}
+      {state.error && !rowMatchedError && state.error.key.startsWith(`${agent}:`) && (
+        <div className="row-error selectable" role="alert" data-agent-mcp-error="">
+          {state.error.why || t("settingsWindow.mcpServers.error.notFinished")}
+        </div>
+      )}
       {adding ? (
         <AddForm
           agent={agent}

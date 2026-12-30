@@ -22,7 +22,7 @@ const MASK_L: u64 = mask(BITS - 2);
 
 /// `n` one bits at the top of the word, where the gear hash has mixed in the most bytes.
 const fn mask(n: u32) -> u64 {
-    ((1u64 << n) - 1) << (64 - n)
+    (1u64 << n).wrapping_sub(1) << 64u32.saturating_sub(n)
 }
 
 const GEAR: [u64; 256] = gear();
@@ -34,16 +34,72 @@ const GEAR: [u64; 256] = gear();
 const fn gear() -> [u64; 256] {
     let mut table = [0u64; 256];
     let mut state = 0u64;
-    let mut i = 0;
+    let mut i = 0usize;
     while i < 256 {
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         table[i] = z ^ (z >> 31);
-        i += 1;
+        i = i.wrapping_add(1);
     }
     table
+}
+
+/// Scans `slice` starting at logical offset `start`, updating `hash` with the rolling Gear
+/// fingerprint and returning the first offset where `hash & mask == 0`.
+///
+/// Reduces each 4-byte block into a tree of `h`-independent terms so the loop-carried
+/// dependency on `h` shrinks to one shift and one add per 4 bytes while preserving bit-exact
+/// cut points.
+#[inline(always)]
+fn scan_gear(slice: &[u8], start: usize, hash: &mut u64, mask: u64) -> Option<usize> {
+    let (chunks, rem) = slice.as_chunks::<4>();
+    let mut h = *hash;
+    let mut i = start;
+    for &[b0, b1, b2, b3] in chunks {
+        let g0 = gear_entry(b0);
+        let g1 = gear_entry(b1);
+        let g2 = gear_entry(b2);
+        let g3 = gear_entry(b3);
+        let g01 = (g0 << 1).wrapping_add(g1);
+        let g23 = (g2 << 1).wrapping_add(g3);
+        let g012 = (g01 << 1).wrapping_add(g2);
+        let g0123 = (g01 << 2).wrapping_add(g23);
+
+        let h1 = (h << 1).wrapping_add(g0);
+        let h2 = (h << 2).wrapping_add(g01);
+        let h3 = (h << 3).wrapping_add(g012);
+        let h4 = (h << 4).wrapping_add(g0123);
+        if ((h1 & mask) == 0) | ((h2 & mask) == 0) | ((h3 & mask) == 0) | ((h4 & mask) == 0) {
+            if (h1 & mask) == 0 {
+                *hash = h1;
+                return Some(i.wrapping_add(1));
+            }
+            if (h2 & mask) == 0 {
+                *hash = h2;
+                return Some(i.wrapping_add(2));
+            }
+            if (h3 & mask) == 0 {
+                *hash = h3;
+                return Some(i.wrapping_add(3));
+            }
+            *hash = h4;
+            return Some(i.wrapping_add(4));
+        }
+        h = h4;
+        i = i.wrapping_add(4);
+    }
+    for &b in rem {
+        h = (h << 1).wrapping_add(gear_entry(b));
+        i = i.wrapping_add(1);
+        if (h & mask) == 0 {
+            *hash = h;
+            return Some(i);
+        }
+    }
+    *hash = h;
+    None
 }
 
 /// The length of the first chunk of `data` (all of it when it is no longer than [`MIN`]).
@@ -58,17 +114,11 @@ pub fn cut(data: &[u8]) -> usize {
         return end;
     };
     let mut hash = 0u64;
-    for (offset, &byte) in hard.iter().enumerate() {
-        hash = (hash << 1).wrapping_add(gear_entry(byte));
-        if hash & MASK_S == 0 {
-            return MIN + offset + 1;
-        }
+    if let Some(pos) = scan_gear(hard, MIN, &mut hash, MASK_S) {
+        return pos;
     }
-    for (offset, &byte) in easy.iter().enumerate() {
-        hash = (hash << 1).wrapping_add(gear_entry(byte));
-        if hash & MASK_L == 0 {
-            return normal + offset + 1;
-        }
+    if let Some(pos) = scan_gear(easy, normal, &mut hash, MASK_L) {
+        return pos;
     }
     end
 }
@@ -77,18 +127,19 @@ pub fn cut(data: &[u8]) -> usize {
     clippy::indexing_slicing,
     reason = "a u8 indexes every entry of the 256-element gear table"
 )]
+#[inline(always)]
 fn gear_entry(byte: u8) -> u64 {
     GEAR[usize::from(byte)]
 }
 
 /// The chunks of `data`, in order, as `(offset, len)`.
 pub fn chunks(data: &[u8]) -> Vec<(usize, usize)> {
-    let mut out = Vec::with_capacity(data.len() / AVG + 1);
-    let mut at = 0;
+    let mut out = Vec::with_capacity((data.len() >> BITS).saturating_add(1));
+    let mut at = 0usize;
     while let Some(rest) = data.get(at..).filter(|rest| !rest.is_empty()) {
         let len = cut(rest);
         out.push((at, len));
-        at += len;
+        at = at.wrapping_add(len);
     }
     out
 }

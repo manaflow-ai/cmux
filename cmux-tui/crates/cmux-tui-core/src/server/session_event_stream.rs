@@ -480,28 +480,8 @@ struct SentTerminals {
 
 /// A hash of `value` that does not depend on the order of object keys.
 fn value_hash(value: &Value) -> u64 {
-    fn feed(value: &Value, hasher: &mut std::collections::hash_map::DefaultHasher) {
-        match value {
-            Value::Object(object) => {
-                let mut fields = object.iter().collect::<Vec<_>>();
-                fields.sort_by(|left, right| left.0.cmp(right.0));
-                fields.len().hash(hasher);
-                for (key, field) in fields {
-                    key.hash(hasher);
-                    feed(field, hasher);
-                }
-            }
-            Value::Array(items) => {
-                items.len().hash(hasher);
-                for item in items {
-                    feed(item, hasher);
-                }
-            }
-            scalar => scalar.to_string().hash(hasher),
-        }
-    }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    feed(value, &mut hasher);
+    crate::workspace_delta::hash_json_value_order_independent(value, &mut hasher);
     hasher.finish()
 }
 

@@ -10,7 +10,17 @@ public final class BookmarkFolderMenu: NSObject, NSMenuDelegate {
     private let folder: String
     /// Nodes listed before the folder's own children (the overflow menu's hidden bar items).
     private let leading: [BookmarkNode]
+    private struct RenderedItem {
+        let node: BookmarkNode
+        let hadFavicon: Bool
+        weak var favicon: NSImage?
+    }
+
     private var children: [BookmarkFolderMenu] = []
+    private var appliedItems: [RenderedItem]?
+    private var appliedExpectedCount = 0
+    private var appliedLocale: String?
+    private(set) var rebuildCount = 0
     public let menu: NSMenu
 
     public init(source: any BookmarksBarSource, folder: String, title: String, leading: [BookmarkNode] = [], includeChildren: Bool = true) {
@@ -24,30 +34,56 @@ public final class BookmarkFolderMenu: NSObject, NSMenuDelegate {
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let source else {
+            if !menu.items.isEmpty || appliedItems != nil {
+                menu.removeAllItems()
+                children.removeAll()
+                appliedItems = nil
+                appliedExpectedCount = 0
+                appliedLocale = nil
+            }
+            return
+        }
+        let folderChildren = folder.isEmpty ? [] : source.bookmarkChildren(of: folder)
+        let nodes = leading + folderChildren
+        let favicons = nodes.map { source.favicon(for: $0) }
+        let locale = Locale.current.identifier
+        if let appliedItems,
+           appliedLocale == locale,
+           menu.items.count == appliedExpectedCount,
+           appliedItems.count == nodes.count,
+           zip(appliedItems, zip(nodes, favicons)).allSatisfy({ $0.0.node == $0.1.0 && $0.0.hadFavicon == ($0.1.1 != nil) && $0.0.favicon === $0.1.1 }) {
+            return
+        }
         menu.removeAllItems()
         children.removeAll()
-        guard let source else { return }
-        var nodes = leading
-        if !folder.isEmpty { nodes += source.bookmarkChildren(of: folder) }
-        for node in nodes { menu.addItem(item(for: node, source: source)) }
-        let urls = folder.isEmpty ? [] : source.bookmarkChildren(of: folder).filter { !$0.isFolder }
+        for (node, favicon) in zip(nodes, favicons) {
+            menu.addItem(item(for: node, favicon: favicon, source: source))
+        }
+        let urlCount = folderChildren.reduce(into: 0) { count, node in
+            if !node.isFolder { count += 1 }
+        }
         if nodes.isEmpty {
             let empty = NSMenuItem(title: BookmarkStrings.emptyFolder, action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
-        } else if urls.count > 1 {
+        } else if urlCount > 1 {
             menu.addItem(.separator())
-            let all = NSMenuItem(title: BookmarkStrings.openAll(urls.count), action: #selector(openAll(_:)), keyEquivalent: "")
+            let all = NSMenuItem(title: BookmarkStrings.openAll(urlCount), action: #selector(openAll(_:)), keyEquivalent: "")
             all.target = self
             // The bookmark rows above it carry their icons: without one it starts an empty icon slot in.
             all.image = NSImage.menuSymbol("square.on.square")
             menu.addItem(all)
         }
+        appliedItems = zip(nodes, favicons).map { RenderedItem(node: $0.0, hadFavicon: $0.1 != nil, favicon: $0.1) }
+        appliedExpectedCount = menu.items.count
+        appliedLocale = locale
+        rebuildCount += 1
     }
 
-    private func item(for node: BookmarkNode, source: any BookmarksBarSource) -> NSMenuItem {
+    private func item(for node: BookmarkNode, favicon: NSImage?, source: any BookmarksBarSource) -> NSMenuItem {
         let item = NSMenuItem(title: Self.menuTitle(node.displayTitle), action: nil, keyEquivalent: "")
-        item.image = source.favicon(for: node)
+        item.image = favicon
         item.representedObject = node.id
         item.toolTip = node.url.map { "\(node.displayTitle)\n\($0.absoluteString)" }
         if node.isFolder {

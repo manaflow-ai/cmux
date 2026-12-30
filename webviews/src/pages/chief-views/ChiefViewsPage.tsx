@@ -180,6 +180,7 @@ function Gallery({
   main?: string;
 }) {
   const { t } = strings;
+  const enabledSet = enabled.length > 0 ? new Set(enabled) : undefined;
   return (
     <section id="cv-gallery" className="cv-gallery" aria-label={t("chiefViews.gallery.title")}>
       <div className="cv-gallery-head">
@@ -192,7 +193,7 @@ function Gallery({
             key={view.id}
             view={view}
             strings={strings}
-            on={enabled.includes(view.id)}
+            on={enabledSet !== undefined && enabledSet.has(view.id)}
             canPlaceBeside={!!main && main !== view.id}
             onToggle={() => store.toggle(view.id)}
             onPlace={(placement) => {

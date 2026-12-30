@@ -10,18 +10,32 @@ import CmuxNextDesign
 public final class HarnessSymbolImages {
     /// Points of the drawn symbol; pages show it at up to 32 px (2x for Retina).
     static let pointSize: CGFloat = 32
-    private static let limit = 128
+    private let limit: Int
     private var cache: [String: String?] = [:]
+    private var order: [String] = []
+    private(set) var drawCount = 0
+    var cachedCount: Int { cache.count }
 
-    public init() {}
+    public init() {
+        self.limit = 128
+    }
+
+    init(limit: Int) {
+        self.limit = max(1, limit)
+    }
 
     /// The template PNG of SF Symbol `name` as a `data:image/png;base64,` URL, or nil when the name
     /// is not a symbol name or this Mac draws no such symbol.
     /// - Parameter name: An SF Symbol name (`hammer.fill`).
     public func dataURL(_ name: String) -> String? {
         if let known = cache[name] { return known }
+        drawCount += 1
         let answer = Self.isSymbolName(name) ? Self.draw(name) : nil
-        if cache.count >= Self.limit { cache.removeAll() }
+        if order.count >= limit {
+            let evicted = order.removeFirst()
+            cache.removeValue(forKey: evicted)
+        }
+        order.append(name)
         cache[name] = answer
         return answer
     }

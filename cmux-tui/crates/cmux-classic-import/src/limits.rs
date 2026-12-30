@@ -45,9 +45,9 @@ impl Budget {
             return length <= MAX_METADATA_STRING_BYTES;
         }
         let fits = length <= MAX_SCROLLBACK_BYTES
-            && self.scrollback_bytes + length <= MAX_TOTAL_SCROLLBACK_BYTES;
+            && self.scrollback_bytes.saturating_add(length) <= MAX_TOTAL_SCROLLBACK_BYTES;
         if fits {
-            self.scrollback_bytes += length;
+            self.scrollback_bytes = self.scrollback_bytes.saturating_add(length);
         }
         self.dropped_scrollback |= !fits;
         fits
@@ -78,7 +78,7 @@ pub fn validate_workspace(
     if panels.len() > MAX_PANELS_PER_WORKSPACE {
         return too_complex();
     }
-    budget.panels += panels.len();
+    budget.panels = budget.panels.saturating_add(panels.len());
     if budget.panels > MAX_TOTAL_PANELS {
         return too_complex();
     }
@@ -88,7 +88,7 @@ pub fn validate_workspace(
         if depth > MAX_LAYOUT_DEPTH {
             return too_complex();
         }
-        budget.layout_nodes += 1;
+        budget.layout_nodes = budget.layout_nodes.saturating_add(1);
         if budget.layout_nodes > MAX_LAYOUT_NODES {
             return too_complex();
         }
@@ -96,7 +96,7 @@ pub fn validate_workspace(
             let split = value.get("split").and_then(Value::as_object).unwrap_or(value);
             for side in ["first", "second"] {
                 if let Some(side) = split.get(side).and_then(Value::as_object) {
-                    layouts.push((side, depth + 1));
+                    layouts.push((side, depth.saturating_add(1)));
                 }
             }
         } else {
@@ -114,9 +114,10 @@ pub fn validate_workspace(
 /// `data:` page, a browser's saved state or a terminal's scrollback costs that
 /// value, never the session it is in. Classic's file and its backup keep them.
 pub fn trim_json(root: &mut Value, budget: &mut Budget) -> Result<(), Error> {
-    let mut pending: Vec<(&mut Value, Option<&str>)> = vec![(root, None)];
+    let mut pending: Vec<(&mut Value, Option<&str>)> = Vec::with_capacity(64);
+    pending.push((root, None));
     while let Some((value, key)) = pending.pop() {
-        budget.json_nodes += 1;
+        budget.json_nodes = budget.json_nodes.saturating_add(1);
         if budget.json_nodes > MAX_JSON_NODES {
             return too_complex();
         }
@@ -129,13 +130,17 @@ pub fn trim_json(root: &mut Value, budget: &mut Budget) -> Result<(), Error> {
         match value {
             Value::Object(object) => {
                 object.retain(|name, _| name.len() <= MAX_METADATA_STRING_BYTES);
-                if budget.json_nodes + pending.len() + object.len() > MAX_JSON_NODES {
+                if budget.json_nodes.saturating_add(pending.len()).saturating_add(object.len())
+                    > MAX_JSON_NODES
+                {
                     return too_complex();
                 }
                 pending.extend(object.iter_mut().map(|(name, value)| (value, Some(name.as_str()))));
             }
             Value::Array(array) => {
-                if budget.json_nodes + pending.len() + array.len() > MAX_JSON_NODES {
+                if budget.json_nodes.saturating_add(pending.len()).saturating_add(array.len())
+                    > MAX_JSON_NODES
+                {
                     return too_complex();
                 }
                 pending.extend(array.iter_mut().map(|value| (value, key)));
@@ -147,15 +152,15 @@ pub fn trim_json(root: &mut Value, budget: &mut Budget) -> Result<(), Error> {
 }
 
 #[inline]
-fn swar_has_zero(word: u64) -> bool {
-    word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0
+fn swar_has_zero_mask(word: u64) -> u64 {
+    word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080
 }
 
 #[inline]
-fn swar_string_special(word: u64) -> bool {
-    swar_has_zero(word)
-        | swar_has_zero(word ^ 0x2222_2222_2222_2222)
-        | swar_has_zero(word ^ 0x5c5c_5c5c_5c5c_5c5c)
+fn swar_string_special_mask(word: u64) -> u64 {
+    swar_has_zero_mask(word)
+        | swar_has_zero_mask(word ^ 0x2222_2222_2222_2222)
+        | swar_has_zero_mask(word ^ 0x5c5c_5c5c_5c5c_5c5c)
 }
 
 /// Rejects large token graphs before the parser builds anything. Classic
@@ -170,36 +175,43 @@ pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
         match byte {
             0 => return Err(Error::NotASnapshot),
             b'"' => {
-                tokens += 1;
+                tokens = tokens.saturating_add(1);
                 if tokens > MAX_ENCODED_JSON_TOKENS {
                     return too_complex();
                 }
-                index += 1;
+                index = index.saturating_add(1);
                 let mut closed = false;
-                while let Some(&byte) = bytes.get(index) {
-                    if let Some(chunk) = bytes.get(index..index + 8)
-                        && let Ok(arr) = <[u8; 8]>::try_from(chunk)
-                    {
-                        let word = u64::from_ne_bytes(arr);
-                        if !swar_string_special(word) {
-                            index += 8;
+                loop {
+                    // Tight 8-byte SWAR loop with direct tzcnt jump to the first `"`, `\`, or NUL.
+                    while let Some(chunk) = bytes.get(index..).and_then(|s| s.first_chunk::<8>()) {
+                        let mask = swar_string_special_mask(u64::from_ne_bytes(*chunk));
+                        if mask == 0 {
+                            index = index.saturating_add(8);
                             continue;
                         }
+                        #[cfg(target_endian = "little")]
+                        {
+                            index = index.saturating_add((mask.trailing_zeros() >> 3) as usize);
+                        }
+                        break;
                     }
-                    match byte {
+                    let Some(&b) = bytes.get(index) else {
+                        break;
+                    };
+                    match b {
                         b'"' => {
-                            index += 1;
+                            index = index.saturating_add(1);
                             closed = true;
                             break;
                         }
                         b'\\' => {
-                            if index + 1 >= bytes.len() {
+                            if index.saturating_add(1) >= bytes.len() {
                                 return Err(Error::NotASnapshot);
                             }
-                            index += 2;
+                            index = index.saturating_add(2);
                         }
                         0 => return Err(Error::NotASnapshot),
-                        _ => index += 1,
+                        _ => index = index.saturating_add(1),
                     }
                 }
                 if !closed {
@@ -207,20 +219,20 @@ pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
                 }
             }
             b'{' | b'[' => {
-                tokens += 1;
-                depth += 1;
+                tokens = tokens.saturating_add(1);
+                depth = depth.saturating_add(1);
                 if tokens > MAX_ENCODED_JSON_TOKENS || depth > MAX_JSON_DEPTH {
                     return too_complex();
                 }
-                index += 1;
+                index = index.saturating_add(1);
             }
             b'}' | b']' => {
                 depth = depth.saturating_sub(1);
-                index += 1;
+                index = index.saturating_add(1);
             }
-            byte if is_separator(byte) => index += 1,
+            byte if is_separator(byte) => index = index.saturating_add(1),
             _ => {
-                tokens += 1;
+                tokens = tokens.saturating_add(1);
                 if tokens > MAX_ENCODED_JSON_TOKENS {
                     return too_complex();
                 }
@@ -232,8 +244,8 @@ pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
                     if byte == 0 {
                         return Err(Error::NotASnapshot);
                     }
-                    token_bytes += 1;
-                    index += 1;
+                    token_bytes = token_bytes.saturating_add(1);
+                    index = index.saturating_add(1);
                     if token_bytes > MAX_METADATA_STRING_BYTES {
                         return too_complex();
                     }
@@ -259,7 +271,7 @@ pub fn read_capped(path: &Path, maximum: usize) -> Result<Option<Vec<u8>>, Error
         .and_then(|meta| usize::try_from(meta.len()).ok())
         .map_or(0, |len| len.min(maximum).min(64 * 1024 * 1024));
     let mut data = Vec::with_capacity(hint.saturating_add(1));
-    file.take(maximum as u64 + 1)
+    file.take((maximum as u64).saturating_add(1))
         .read_to_end(&mut data)
         .map_err(|error| Error::Io(error.to_string()))?;
     if data.len() > maximum {

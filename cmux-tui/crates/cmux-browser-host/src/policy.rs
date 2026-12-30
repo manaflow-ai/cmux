@@ -21,13 +21,23 @@ impl fmt::Display for PolicyError {
 
 impl std::error::Error for PolicyError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PortMatch {
+    Any,
+    Exact(u16),
+    Never,
+}
+
 /// `example.com`, `*.example.com`, `https://example.com`, `example.com:8443`, `*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomainPattern {
     pub raw: String,
     scheme: Option<String>,
     host: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     port: Option<String>,
+    port_match: PortMatch,
+    is_root_domain: bool,
 }
 
 impl DomainPattern {
@@ -40,48 +50,63 @@ impl DomainPattern {
             Some((scheme, rest))
                 if !scheme.is_empty()
                     && scheme
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_lowercase() || c == '*')
-                    && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.*-".contains(c)) =>
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|b| b.is_ascii_lowercase() || *b == b'*')
+                    && scheme.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'*' | b'-')
+                    }) =>
             {
-                (Some(scheme.to_owned()), rest.to_owned())
+                (Some(scheme.to_owned()), rest)
             }
-            _ => (None, trimmed.clone()),
+            _ => (None, trimmed.as_str()),
         };
-        let mut host = rest.split('/').next().unwrap_or("").to_owned();
+        let mut host_part = rest.split('/').next().unwrap_or("");
         let mut port = None;
-        if !host.starts_with('[')
-            && let Some((h, p)) = host.rsplit_once(':')
-            && (p == "*" || (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+        let mut port_match = PortMatch::Any;
+        if !host_part.starts_with('[')
+            && let Some((h, p)) = host_part.rsplit_once(':')
+            && (p == "*" || (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         {
             port = (p != "*").then(|| p.to_owned());
-            host = h.to_owned();
+            port_match = if p == "*" {
+                PortMatch::Any
+            } else if p.len() > 1 && p.starts_with('0') {
+                // Leading-zero ports never equal `u16::to_string()` (matching JS `urlMatches`).
+                PortMatch::Never
+            } else {
+                p.parse::<u16>().map_or(PortMatch::Never, PortMatch::Exact)
+            };
+            host_part = h;
         }
-        if host != "*" {
-            let stars = host.matches('*').count();
+        let host = if host_part == "*" {
+            "*".to_owned()
+        } else {
+            let stars = host_part.bytes().filter(|&b| b == b'*').count();
             if stars > 1 {
                 return Err(PolicyError(format!("{raw:?}: only one wildcard is allowed")));
             }
-            if host.ends_with(".*") {
+            if host_part.ends_with(".*") {
                 return Err(PolicyError(format!(
                     "{raw:?}: wildcard top-level domains are not allowed"
                 )));
             }
-            if stars == 1 && !host.starts_with("*.") {
+            if stars == 1 && !host_part.starts_with("*.") {
                 return Err(PolicyError(format!(
                     "{raw:?}: use *.example.com; other wildcards are not allowed"
                 )));
             }
-            if host.is_empty() || host.chars().any(char::is_whitespace) {
+            if host_part.is_empty() || host_part.chars().any(char::is_whitespace) {
                 return Err(PolicyError(format!("{raw:?}: expected a domain")));
             }
-            host = match host.strip_prefix("*.") {
+            match host_part.strip_prefix("*.") {
                 Some(base) => format!("*.{}", normalize_host(raw, base)?),
-                None => normalize_host(raw, &host)?,
-            };
-        }
-        Ok(DomainPattern { raw: raw.to_owned(), scheme, host, port })
+                None => normalize_host(raw, host_part)?,
+            }
+        };
+        let is_root_domain =
+            !host.starts_with("*.") && host.bytes().filter(|&b| b == b'.').count() == 1;
+        Ok(DomainPattern { raw: raw.to_owned(), scheme, host, port, port_match, is_root_domain })
     }
 
     /// `secure`: without a scheme, match https only (http on loopback), as
@@ -89,9 +114,7 @@ impl DomainPattern {
     pub fn matches(&self, url: &Url, secure: bool) -> bool {
         let scheme = url.scheme();
         // `evil.com.` is the same site as `evil.com` (fully qualified name).
-        let Some(host) =
-            url.host_str().map(|h| h.strip_suffix('.').unwrap_or(h).to_ascii_lowercase())
-        else {
+        let Some(host) = url.host_str().map(|h| h.strip_suffix('.').unwrap_or(h)) else {
             return false;
         };
         let scheme_ok = match &self.scheme {
@@ -102,23 +125,39 @@ impl DomainPattern {
         if !scheme_ok {
             return false;
         }
-        if let Some(port) = &self.port {
-            let actual = url.port_or_known_default().map(|p| p.to_string()).unwrap_or_default();
-            if &actual != port {
-                return false;
+        match self.port_match {
+            PortMatch::Any => {}
+            PortMatch::Exact(expected) => {
+                if url.port_or_known_default() != Some(expected) {
+                    return false;
+                }
             }
+            PortMatch::Never => return false,
         }
         if self.host == "*" {
             return true;
         }
         if let Some(base) = self.host.strip_prefix("*.") {
-            return host == base || host.ends_with(&format!(".{base}"));
+            return host.eq_ignore_ascii_case(base)
+                || host.len().checked_sub(base.len().saturating_add(1)).is_some_and(|dot| {
+                    host.as_bytes().get(dot) == Some(&b'.')
+                        && host
+                            .as_bytes()
+                            .get(dot.saturating_add(1)..)
+                            .is_some_and(|tail| tail.eq_ignore_ascii_case(base.as_bytes()))
+                });
         }
-        if host == self.host {
+        if host.eq_ignore_ascii_case(&self.host) {
             return true;
         }
         // A root domain also covers www.
-        self.host.split('.').count() == 2 && host == format!("www.{}", self.host)
+        self.is_root_domain
+            && host.len() == self.host.len().saturating_add(4)
+            && host.as_bytes().get(..4).is_some_and(|p| p.eq_ignore_ascii_case(b"www."))
+            && host
+                .as_bytes()
+                .get(4..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(self.host.as_bytes()))
     }
 }
 

@@ -11,10 +11,15 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import contextlib
 import json
+import multiprocessing
 import os
 import re
+import shutil
 import subprocess
+import sys
+import threading
 from pathlib import Path
 from typing import Iterable
 
@@ -66,7 +71,10 @@ def _mask(text: str) -> str:
     """Blank comments and string literals while preserving line positions."""
 
     def blank(match: re.Match[str]) -> str:
-        return "".join("\n" if char == "\n" else " " for char in match.group(0))
+        chunk = match.group(0)
+        if "\n" not in chunk:
+            return " " * len(chunk)
+        return "\n".join(" " * len(part) for part in chunk.split("\n"))
 
     return _MASK_TOKEN.sub(blank, text)
 
@@ -181,29 +189,62 @@ def _hit(hits: list[dict], pattern: str, line: int, source: str, lines: list[str
 def scan_source(text: str, rel: str) -> list[dict]:
     """Return short-timeout hits for one repository-relative source file."""
 
-    if Path(rel).suffix not in SOURCE_SUFFIXES or not any(rel.startswith(p) for p in PATH_PREFIXES):
+    dot = rel.rfind(".")
+    if dot == -1 or rel[dot:] not in SOURCE_SUFFIXES or not rel.startswith(PATH_PREFIXES):
         return []
     if _rust_test_file(rel):
         return []
+    is_swift = rel.endswith(".swift")
+    is_rs = rel.endswith(".rs")
+    if is_rs:
+        if "Duration::from_secs(" not in text and "Duration::from_millis(" not in text:
+            return []
+    elif is_swift:
+        if (
+            ".seconds(" not in text
+            and ".milliseconds(" not in text
+            and "timeoutInterval" not in text
+            and "SO_SNDTIMEO" not in text
+            and "SO_RCVTIMEO" not in text
+        ):
+            return []
+    else:
+        text_low = text.lower()
+        if "timeoutms" not in text_low and "timeout_ms" not in text_low and "deadline" not in text_low:
+            return []
     raw_lines = text.splitlines()
     masked = _mask(text)
-    if rel.endswith(".rs"):
+    if is_rs:
         masked = _strip_rust_test_modules(masked)
     lines = masked.splitlines()
     line_starts = [0]
-    line_starts.extend(index + 1 for index, char in enumerate(masked) if char == "\n")
+    pos = masked.find("\n")
+    while pos != -1:
+        line_starts.append(pos + 1)
+        pos = masked.find("\n", pos + 1)
     hits: list[dict] = []
 
-    for index, line in enumerate(lines):
-        raw = raw_lines[index] if index < len(raw_lines) else ""
-        if rel.endswith(".swift"):
-            for match in SWIFT_TIMEOUT_INTERVAL.finditer(line):
-                if float(match.group(1).replace("_", "")) * 1000 < FLOOR_MS:
-                    _hit(hits, "swift-timeoutInterval", index + 1, raw, raw_lines)
-            for _ in SWIFT_SOCKET_TIMEOUT.finditer(line):
-                _hit(hits, "swift-socket-timeout", index + 1, raw, raw_lines)
-        else:
-            if not rel.endswith(".rs"):
+    if is_swift:
+        has_ti = "timeoutInterval" in masked
+        has_so = "SO_" in masked
+        if has_ti or has_so:
+            for index, line in enumerate(lines):
+                raw = raw_lines[index] if index < len(raw_lines) else ""
+                if has_ti and "timeoutInterval" in line:
+                    for match in SWIFT_TIMEOUT_INTERVAL.finditer(line):
+                        if float(match.group(1).replace("_", "")) * 1000 < FLOOR_MS:
+                            _hit(hits, "swift-timeoutInterval", index + 1, raw, raw_lines)
+                if has_so and "SO_" in line:
+                    for _ in SWIFT_SOCKET_TIMEOUT.finditer(line):
+                        _hit(hits, "swift-socket-timeout", index + 1, raw, raw_lines)
+    elif not is_rs:
+        masked_low = masked.lower()
+        if "timeoutms" in masked_low or "timeout_ms" in masked_low or "deadline" in masked_low:
+            for index, line in enumerate(lines):
+                line_low = line.lower()
+                if "timeoutms" not in line_low and "timeout_ms" not in line_low and "deadline" not in line_low:
+                    continue
+                raw = raw_lines[index] if index < len(raw_lines) else ""
                 for match in TS_HARD_TIMEOUT.finditer(line):
                     if float(match.group(1).replace("_", "")) < FLOOR_MS:
                         _hit(hits, "ts-hard-timeout", index + 1, raw, raw_lines)
@@ -234,15 +275,104 @@ def scan_source(text: str, rel: str) -> list[dict]:
     return hits
 
 
+_CANDIDATE_NEEDLES = (
+    ".seconds(", ".milliseconds(", "timeoutInterval", "SO_SNDTIMEO", "SO_RCVTIMEO",
+    "Duration::from_secs(", "Duration::from_millis(",
+    "timeoutms", "timeout_ms", "deadline",
+)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all items finished
+
+
+def _rg_tracked_source_files(root: Path, prefixes: list[str]) -> list[tuple[str, Path]] | None:
+    if shutil.which("rg") is None:
+        return None
+    try:
+        ls = subprocess.run(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-s", "-z", "--", *prefixes],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ls.returncode != 0:
+        return None
+    tracked_regular: set[str] = set()
+    tracked_special: set[str] = set()
+    for entry in ls.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not entry:
+            continue
+        meta, sep, rel = entry.partition("\t")
+        if not sep or not rel:
+            continue
+        dot = rel.rfind(".")
+        if dot == -1 or rel[dot:] not in SOURCE_SUFFIXES or _rust_test_file(rel):
+            continue
+        mode = meta.split(" ", 1)[0]
+        if mode == "120000":
+            tracked_special.add(rel)
+        elif mode in ("100644", "100755"):
+            tracked_regular.add(rel)
+    if not tracked_regular and not tracked_special:
+        return []
+    cmd = ["rg", "--no-config", "--no-ignore", "--hidden", "-a", "-l", "-F", "-i", "-0"]
+    for ext in sorted(SOURCE_SUFFIXES):
+        cmd.extend(["-g", f"*{ext}"])
+    for needle in _CANDIDATE_NEEDLES:
+        cmd.extend(["-e", needle])
+    cmd.append("--")
+    cmd.extend(prefixes)
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=str(root),
+            capture_output=True,
+            check=False,
+            timeout=30,
+            env=dict(os.environ, LC_ALL="C"),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    hits: set[str] = set(tracked_special)
+    for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_rel:
+            continue
+        rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+        if rel in tracked_regular:
+            hits.add(rel)
+    return [(rel, root / rel) for rel in sorted(hits)]
+
+
 def source_files(root: Path) -> Iterable[tuple[str, Path]]:
-    # Let git's C scanner discard the many source files that cannot contain a
+    # Let rg / git's C scanner discard the many source files that cannot contain a
     # timeout before Python masks and parses them.  Temporary fixture roots in
     # the unit tests use the small recursive fallback.
     tracked = root / ".git"
     if tracked.exists():
         prefixes = [p for p in PATH_PREFIXES if (root / p).is_dir()]
+        if not prefixes:
+            return
+        rg_hits = _rg_tracked_source_files(root, prefixes)
+        if rg_hits is not None:
+            yield from rg_hits
+            return
         command = ["git", "-C", str(root), "grep", "-I", "-i", "-l", "-z", "-E", CANDIDATE_GIT_GREP, "--", *prefixes]
-        result = subprocess.run(command, capture_output=True, check=False)
+        result = subprocess.run(command, capture_output=True, check=False, timeout=60)
         if result.returncode not in (0, 1):
             raise RuntimeError(result.stderr.decode(errors="replace"))
         for raw in result.stdout.decode(errors="replace").split("\0"):
@@ -256,25 +386,76 @@ def source_files(root: Path) -> Iterable[tuple[str, Path]]:
         directory = root / prefix
         if not directory.is_dir():
             continue
-        for path in directory.rglob("*"):
-            if not path.is_file() or path.suffix not in SOURCE_SUFFIXES:
+        stack = [str(directory)]
+        found_local: list[tuple[str, Path]] = []
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=True):
+                                if not entry.is_symlink():
+                                    stack.append(entry.path)
+                                continue
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        p = Path(entry.path)
+                        if p.suffix not in SOURCE_SUFFIXES:
+                            continue
+                        rel = p.relative_to(root).as_posix()
+                        if _rust_test_file(rel):
+                            continue
+                        found_local.append((rel, p))
+            except OSError:
                 continue
-            rel = path.relative_to(root).as_posix()
-            if _rust_test_file(rel):
-                continue
-            yield rel, path
+        found_local.sort(key=lambda item: item[0])
+        yield from found_local
 
 
 def scan_tree(root: Path = ROOT) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for rel, path in source_files(root):
+    return {key: len(lines) for key, lines in scan_tree_lines(root).items()}
+
+
+def _scan_timeout_file(item: tuple[str, str]) -> list[tuple[str, int]]:
+    rel, full = item
+    try:
+        with open(full, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError):
+        return []
+    hits = scan_source(text, rel)
+    return [(f"{rel}:{hit['pattern']}", hit["line"]) for hit in hits]
+
+
+def scan_tree_lines(root: Path = ROOT) -> dict[str, list[int]]:
+    """Like scan_tree, but each file:pattern key maps to the line numbers of its hits."""
+
+    work = [(rel, str(path)) for rel, path in source_files(root)]
+    counts: dict[str, list[int]] = {}
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 64
+        and workers > 1
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and getattr(sys.modules.get(__name__), "_scan_timeout_file", None) is _scan_timeout_file
+    ):
         try:
-            hits = scan_source(path.read_text(encoding="utf-8"), rel)
-        except (OSError, UnicodeDecodeError):
-            continue
-        for hit in hits:
-            key = f"{rel}:{hit['pattern']}"
-            counts[key] = counts.get(key, 0) + 1
+            chunk = max(8, min(64, len(work) // (workers * 4)))
+            with _managed_fork_pool(workers) as pool:
+                for group in pool.map(_scan_timeout_file, work, chunksize=chunk):
+                    for key, line in group:
+                        counts.setdefault(key, []).append(line)
+            return dict(sorted(counts.items()))
+        except (OSError, ValueError):
+            pass
+    for item in work:
+        for key, line in _scan_timeout_file(item):
+            counts.setdefault(key, []).append(line)
     return dict(sorted(counts.items()))
 
 
@@ -284,13 +465,22 @@ def load(path: Path = ALLOWLIST) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def problems(found: dict[str, int], allow: dict) -> list[str]:
+PLACEMENT_HINT = (
+    "put a `// timeout: <reason>` comment on that line or in the unbroken comment block directly above it "
+    "(a reason above an enclosing call, such as `tokio::time::timeout(`, a few lines higher does not count)"
+)
+
+
+def problems(found: dict[str, int], allow: dict, lines: dict[str, list[int]] | None = None) -> list[str]:
     entries = allow.get("allow", {})
     errors: list[str] = []
     for key, count in found.items():
         entry = entries.get(key)
         if entry is None:
-            errors.append(f"{key}: {count} new short timeout(s); add a reason or remove the timeout")
+            where = f" at line(s) {', '.join(map(str, lines[key]))}" if lines and lines.get(key) else ""
+            errors.append(
+                f"{key}: {count} new short timeout(s){where}; remove the timeout, or {PLACEMENT_HINT}"
+            )
             continue
         expected = entry.get("count")
         if not isinstance(expected, int) or expected < 1:
@@ -355,13 +545,14 @@ def main() -> int:
     parser.add_argument("--allowlist", type=Path, default=ALLOWLIST)
     parser.add_argument("--update", action="store_true", help="regenerate the baseline from the current tree")
     args = parser.parse_args()
-    found = scan_tree(args.root)
+    hit_lines = scan_tree_lines(args.root)
+    found = {key: len(v) for key, v in hit_lines.items()}
     allow = load(args.allowlist)
     if args.update:
         update(args.allowlist, found, allow)
         print(f"updated {args.allowlist} with {len(found)} entries")
         return 0
-    errors = problems(found, allow)
+    errors = problems(found, allow, hit_lines)
     if errors:
         print("short timeout guard failed:")
         print("\n".join(f"  {error}" for error in errors))

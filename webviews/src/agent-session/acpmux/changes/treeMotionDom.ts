@@ -42,6 +42,7 @@ type Ghost = { path: string; top: number; height: number; element: HTMLElement }
 
 const ROWS = '[data-type="item"]:not([data-item-parked]):not([data-file-tree-sticky-row])';
 const CHEVRON = '[data-icon-name="file-tree-icon-chevron"]';
+const GHOST_STRIP_ATTRS = ["role", "id", "tabindex"] as const;
 
 const reducedMotion = () => prefersReducedMotion();
 
@@ -63,8 +64,16 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
 
   const list = () => shadow?.querySelector<HTMLElement>('[data-file-tree-virtualized-list="true"]') ?? null;
   const scroller = () => shadow?.querySelector<HTMLElement>('[data-file-tree-virtualized-scroll="true"]') ?? null;
-  const liveRows = () =>
-    [...(shadow?.querySelectorAll<HTMLElement>(ROWS) ?? [])].filter((row) => !layer?.contains(row));
+  const liveRows = () => {
+    const out: HTMLElement[] = [];
+    if (!shadow) return out;
+    const nodes = shadow.querySelectorAll<HTMLElement>(ROWS);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const row = nodes[i]!;
+      if (!layer || !layer.contains(row)) out.push(row);
+    }
+    return out;
+  };
 
   const connect = () => {
     if (shadow) return true;
@@ -85,7 +94,7 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
    * duplicate id. aria-expanded stays: the chevron's angle is styled from it. */
   const copyOf = (row: HTMLElement) => {
     const copy = row.cloneNode(true) as HTMLElement;
-    for (const attribute of ["role", "id", "tabindex"]) copy.removeAttribute(attribute);
+    for (let i = 0; i < GHOST_STRIP_ATTRS.length; i += 1) copy.removeAttribute(GHOST_STRIP_ATTRS[i]!);
     return copy;
   };
 
@@ -213,21 +222,31 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
         folders = [...folders.filter((folder) => folder !== previous), next];
         // Rows that left the DOM but stay on screen while the motion runs become ghosts, placed so
         // that their look now is where they were.
+        const ghostByPath = new Map<string, Ghost>();
+        for (let i = 0; i < ghosts.length; i += 1) {
+          const ghost = ghosts[i]!;
+          if (!ghostByPath.has(ghost.path)) ghostByPath.set(ghost.path, ghost);
+        }
         const kept: Ghost[] = [];
+        const keptElements = new Set<HTMLElement>();
         for (const [path, row] of before.rows) {
           if (byPath.has(path)) continue;
           const rel = relation(path, row.top, next);
           const leaves = toggled.open ? rel === "following" : rel === "descendant" || rel === "following";
-          if (!leaves && !ghosts.some((ghost) => ghost.path === path)) continue;
-          const existing = ghosts.find((ghost) => ghost.path === path);
+          const existing = ghostByPath.get(path);
+          if (!leaves && !existing) continue;
           // Where it shows now (its layout place under the motions before this toggle), and its
           // layout top under the new motions: that place less its offset now.
           const shown = row.top + rowVisual({ path, top: row.top, height: row.height }, shownBefore, motion, now).y;
           const offset = rowVisual({ path, top: shown, height: row.height }, folders, motion, now).y;
-          kept.push({ path, top: shown - offset, height: row.height, element: existing?.element ?? row.copy });
+          const element = existing?.element ?? row.copy;
+          keptElements.add(element);
+          kept.push({ path, top: shown - offset, height: row.height, element });
         }
-        for (const ghost of ghosts)
-          if (!kept.includes(ghost) && !kept.some((one) => one.element === ghost.element)) ghost.element.remove();
+        for (let i = 0; i < ghosts.length; i += 1) {
+          const ghost = ghosts[i]!;
+          if (!keptElements.has(ghost.element)) ghost.element.remove();
+        }
         ghosts = kept;
       }
     }
@@ -251,16 +270,14 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
       if (ghost.element.parentNode !== layerElement) layerElement?.append(ghost.element);
     }
     // Writes: one animation per row and per chevron, all starting at `now`.
-    const targets = [
-      ...live.map((row) => ({ ...row })),
-      ...ghosts.map((ghost) => ({ element: ghost.element, path: ghost.path, top: ghost.top, height: ghost.height })),
-    ];
-    for (const target of targets) {
+    const animateTarget = (target: { element: HTMLElement; path: string; top: number; height: number }) => {
       const frames = rowKeyframes(target, folders, motion, times);
       if (frames.row) animations.push(target.element.animate(frames.row, timing));
       const chevron = frames.chevron && target.element.querySelector<HTMLElement>(CHEVRON);
       if (chevron && frames.chevron) animations.push(chevron.animate(frames.chevron, timing));
-    }
+    };
+    for (let i = 0; i < live.length; i += 1) animateTarget(live[i]!);
+    for (let i = 0; i < ghosts.length; i += 1) animateTarget(ghosts[i]!);
     const token = ++generation;
     const last = animations[0];
     void last?.finished.then(
@@ -277,10 +294,12 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
     const style = getComputedStyle(container);
     const accent = style.getPropertyValue("--agent-accent").trim() || style.color;
     const { fade, tint } = snapKeyframes(motion, accent);
-    for (const row of liveRows()) {
+    const prefix = toggled.path.endsWith("/") ? toggled.path : `${toggled.path}/`;
+    const rows = liveRows();
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
       const path = row.dataset.itemPath ?? "";
-      if (snapshot.rows.has(path) || !path.startsWith(toggled.path.endsWith("/") ? toggled.path : `${toggled.path}/`))
-        continue;
+      if (snapshot.rows.has(path) || !path.startsWith(prefix)) continue;
       animations.push(row.animate(fade.keyframes, { duration: fade.duration, easing: "ease-out" }));
       if (tint) animations.push(row.animate(tint.keyframes, { duration: tint.duration }));
     }
@@ -291,14 +310,31 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
       finish();
       return;
     }
-    if (
-      records.every(
-        (record) =>
-          layer?.contains(record.target) ||
-          [...record.addedNodes, ...record.removedNodes].every((node) => node === layer),
-      )
-    )
-      return;
+    let onlyGhostLayer = true;
+    for (let i = 0; i < records.length; i += 1) {
+      const record = records[i]!;
+      if (layer?.contains(record.target)) continue;
+      let ownLayerOnly = true;
+      for (let j = 0; j < record.addedNodes.length; j += 1) {
+        if (record.addedNodes[j] !== layer) {
+          ownLayerOnly = false;
+          break;
+        }
+      }
+      if (ownLayerOnly) {
+        for (let j = 0; j < record.removedNodes.length; j += 1) {
+          if (record.removedNodes[j] !== layer) {
+            ownLayerOnly = false;
+            break;
+          }
+        }
+      }
+      if (!ownLayerOnly) {
+        onlyGhostLayer = false;
+        break;
+      }
+    }
+    if (onlyGhostLayer) return;
     const motion = effectiveArm(arm, reducedMotion());
     const changed = snapshot ? toggledFolder(snapshot, liveRows()) : undefined;
     if (changed === "many") return finish();
@@ -339,14 +375,18 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
 
 /** The one folder whose aria-expanded changed since the snapshot ("many" for a bulk change). */
 function toggledFolder(before: Snapshot, rows: HTMLElement[]): { path: string; open: boolean } | "many" | undefined {
-  const changed: { path: string; open: boolean }[] = [];
-  for (const row of rows) {
+  let first: { path: string; open: boolean } | undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     const path = row.dataset.itemPath ?? "";
     const was = before.rows.get(path)?.expanded;
     const now = row.getAttribute("aria-expanded");
-    if (was && now && was !== now) changed.push({ path, open: now === "true" });
+    if (was && now && was !== now) {
+      if (first) return "many";
+      first = { path, open: now === "true" };
+    }
   }
-  return changed.length > 1 ? "many" : changed[0];
+  return first;
 }
 
 /**

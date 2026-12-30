@@ -562,6 +562,51 @@ def _urlopen_mocked_request(
             close()
 
 
+def _socket_alive(sock: socket.socket) -> bool:
+    """True when an idle keep-alive socket has no pending EOF, reset, or error.
+
+    Evicting server-closed sockets before checkout prevents non-idempotent writes (POST/DELETE) from
+    failing with BrokenPipeError on half-closed sockets without ever replaying a sent request.
+    """
+    try:
+        fd = sock.fileno()
+    except OSError:
+        return False
+    if fd < 0:
+        return False
+    try:
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        events = poller.poll(0)
+    except (OSError, ValueError):
+        return False
+    if not events:
+        return True
+    _, mask = events[0]
+    if mask & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+        return False
+    if isinstance(sock, ssl.SSLSocket):
+        # TLS 1.3 servers may send post-handshake NewSessionTicket records on live idle sockets;
+        # a non-blocking read(1) lets OpenSSL process control records (SSLWantReadError -> alive)
+        # while returning b"" on close_notify/FIN or bytes on unsolicited data (discard).
+        prev_timeout = sock.gettimeout()
+        try:
+            sock.settimeout(0.0)
+            sock.read(1)
+        except ssl.SSLWantReadError:
+            return True
+        except (OSError, ssl.SSLError):
+            return False
+        finally:
+            try:
+                sock.settimeout(prev_timeout)
+            except OSError:
+                pass
+        return False
+    # On a plain HTTP/1.1 idle socket, POLLIN means either FIN (EOF) or unsolicited bytes; discard.
+    return False
+
+
 class ConnectionPool:
     """Thread-safe HTTP/1.1 keep-alive pool over DeadlineHTTPConnection / DeadlineHTTPSConnection.
 
@@ -623,7 +668,7 @@ class ConnectionPool:
             bucket = self._idle.get(key)
             while bucket:
                 conn, ts = bucket.pop()
-                if conn.sock is not None and (now - ts) <= self.idle_ttl:
+                if conn.sock is not None and (now - ts) <= self.idle_ttl and _socket_alive(conn.sock):
                     picked = conn
                     self._reused += 1
                     break
