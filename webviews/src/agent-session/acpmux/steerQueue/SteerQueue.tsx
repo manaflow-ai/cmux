@@ -88,7 +88,29 @@ export function SteerQueue({
   const focused = found >= 0 ? items[found] : focusId === undefined ? items[0] : undefined;
 
   const frame = useRef<HTMLDivElement>(null);
-  useEffect(() => field.current?.focus(), []);
+  useLayoutEffect(() => {
+    const input = field.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusField = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      return true;
+    };
+    if (focusField()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusField();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, []);
   useEffect(() => {
     const panel = frame.current;
     if (!panel) return;

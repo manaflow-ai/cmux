@@ -4,8 +4,9 @@
 // not; a base branch with a merge queue takes it into the queue. The App checks all of it again
 // with GitHub before it merges. The chip keeps where the merge stands, so closing the popover
 // mid-merge never offers a second one.
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { StableLabel } from "../../../ui/StableLabel";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import type { PullRequestOps } from "./pullRequestOps";
 
@@ -20,10 +21,32 @@ export function PullRequestMerge({ ops }: { ops: PullRequestOps }) {
   const { merging, start, confirm, cancel, question, messages } = ops;
   const box = useRef<HTMLDivElement>(null);
   // The control the reader pressed is replaced; the next one takes focus, when focus was here.
-  useEffect(() => {
-    const active = document.activeElement;
-    if (!box.current || (active && active !== document.body && !box.current.contains(active))) return;
-    box.current.querySelector<HTMLElement>("[data-focus-next]")?.focus();
+  useLayoutEffect(() => {
+    const container = box.current;
+    if (!container) return;
+    const doc = container.ownerDocument;
+    const active = doc.activeElement;
+    if (active && active !== doc.body && !container.contains(active)) return;
+    const focusNext = () => {
+      if (isPageHidden(doc)) return false;
+      container.querySelector<HTMLElement>("[data-focus-next]")?.focus();
+      return true;
+    };
+    if (focusNext()) return;
+    let live = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!live || hidden) return;
+      stop();
+      stop = () => {};
+      const currentActive = doc.activeElement;
+      if (currentActive && currentActive !== doc.body && !container.contains(currentActive)) return;
+      focusNext();
+    }, doc);
+    return () => {
+      live = false;
+      stop();
+    };
   }, [merging.step]);
   if (!start && !confirm && !messages.length) return null;
   return (

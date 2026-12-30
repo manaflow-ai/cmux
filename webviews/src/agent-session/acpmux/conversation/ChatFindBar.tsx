@@ -173,9 +173,29 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
       scroller.removeAttribute("data-has-find");
     };
   }, []);
-  useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
+  useLayoutEffect(() => {
+    const input = field.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusAndSelect = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      input.select();
+      return true;
+    };
+    if (focusAndSelect()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusAndSelect();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [find.focusRequest]);
   const count = find.matches.length;
   const status =
