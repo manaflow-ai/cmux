@@ -22,7 +22,6 @@ final class AppStoreButton: ClickableButton {
     private var isHovered = false
     private static let layerActions: [String: any CAAction] = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
     private var isHeld = false
-    var onApplyCornerRadius: (@MainActor () -> Void)?
     private var renderedTitleKey: TitleKey?
     private(set) var cachedIntrinsicWidth: (pad: CGFloat, width: CGFloat)?
     var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, color in
@@ -84,7 +83,6 @@ final class AppStoreButton: ClickableButton {
         let radius = Metrics.buttonCornerRadius(fitting: bounds.size)
         if let layer, layer.cornerRadius != radius {
             layer.cornerRadius = radius
-            onApplyCornerRadius?()
         }
     }
 
