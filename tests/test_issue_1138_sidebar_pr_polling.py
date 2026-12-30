@@ -129,16 +129,16 @@ def _shell_command(kind: str, scenario: str) -> str:
         ),
         "merge_action_flag_before_target": (
             'cd "$CMUX_TEST_REPO"\n'
+            '_cmux_send_bg() { _cmux_send "$1"; }\n'
             '_cmux_pr_command_entry "gh pr merge --squash 2580"\n'
             '_cmux_prompt_entry\n'
-            'sleep 1\n'
             '_cmux_cleanup\n'
         ),
         "close_action_flag_before_target": (
             'cd "$CMUX_TEST_REPO"\n'
+            '_cmux_send_bg() { _cmux_send "$1"; }\n'
             '_cmux_pr_command_entry "gh pr close --comment done --delete-branch 2580"\n'
             '_cmux_prompt_entry\n'
-            'sleep 1\n'
             '_cmux_cleanup\n'
         ),
         "failed_merge_no_action": (
