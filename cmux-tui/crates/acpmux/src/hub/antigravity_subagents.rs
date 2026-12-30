@@ -234,28 +234,16 @@ fn reconcile_children(
                     still_running = true;
                 }
             }
-            ChildState::Completed => {
+            ChildState::Completed | ChildState::Failed(_) | ChildState::Cancelled => {
+                let state = match snap.state {
+                    ChildState::Completed => "completed",
+                    ChildState::Failed(_) => "failed",
+                    ChildState::Cancelled => "cancelled",
+                    ChildState::Running => unreachable!(),
+                };
                 ended.push(Ended {
                     id,
-                    state: "completed",
-                    reason: "antigravity_transcript",
-                    ended_at: snap.last_activity_ms,
-                    started_at,
-                });
-            }
-            ChildState::Failed(_) => {
-                ended.push(Ended {
-                    id,
-                    state: "failed",
-                    reason: "antigravity_transcript",
-                    ended_at: snap.last_activity_ms,
-                    started_at,
-                });
-            }
-            ChildState::Cancelled => {
-                ended.push(Ended {
-                    id,
-                    state: "cancelled",
+                    state,
                     reason: "antigravity_transcript",
                     ended_at: snap.last_activity_ms,
                     started_at,

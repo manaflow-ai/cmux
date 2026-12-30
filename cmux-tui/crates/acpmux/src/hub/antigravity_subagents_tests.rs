@@ -1176,7 +1176,7 @@ async fn reconcile_reads_past_unparsed_chunk_and_defers_expiry_on_unread_tail()
     std::fs::create_dir_all(&dir2)?;
     std::fs::write(
         dir2.join("transcript.jsonl"),
-        format!("{stale_line}{{"step_index":2,"partial":true"),
+        format!(r#"{stale_line}{{"step_index":2,"partial":true"#),
     )?;
 
     let mut cfg = Config::default();
@@ -1214,6 +1214,21 @@ async fn reconcile_reads_past_unparsed_chunk_and_defers_expiry_on_unread_tail()
         session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
         2,
         "neither child may expire when unparsed chunk precedes recent activity or unread tail remains"
+    );
+
+    // If the partial-line file stopped updating past AGE_OUT_MS (old mtime), it must expire.
+    let stale_mtime =
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(stale_clock);
+    std::fs::File::options()
+        .write(true)
+        .open(dir2.join("transcript.jsonl"))?
+        .set_modified(stale_mtime)?;
+    let still_running_after = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    assert!(still_running_after, "chunk child with recent activity must remain running");
+    assert_eq!(
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
+        1,
+        "stale partial trailing line with old mtime must age out instead of deferring forever"
     );
 
     let _ = std::fs::remove_dir_all(&home);
