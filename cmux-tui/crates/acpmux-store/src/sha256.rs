@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 #[inline]
 fn hex_digit(nibble: u8) -> u8 {
-    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+    if nibble < 10 { b'0'.wrapping_add(nibble) } else { b'a'.wrapping_add(nibble.wrapping_sub(10)) }
 }
 
 /// Appends `bytes` as lowercase ASCII hex to `out` without intermediate allocations.
@@ -18,7 +18,7 @@ pub fn push_hex_lower(out: &mut String, bytes: &[u8]) {
                 *lo = hex_digit(b & 0x0f);
             }
         }
-        if let Some(hex_bytes) = stack.get(..chunk.len() * 2)
+        if let Some(hex_bytes) = stack.get(..chunk.len().saturating_mul(2))
             && let Ok(s) = std::str::from_utf8(hex_bytes)
         {
             out.push_str(s);

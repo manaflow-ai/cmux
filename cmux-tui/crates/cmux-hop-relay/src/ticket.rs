@@ -74,12 +74,10 @@ impl TicketAuthority {
 
     pub fn issue(&self, session: &str, expires_unix: u64) -> Result<String, TicketError> {
         valid_session(session)?;
-        let cap = PREFIX.len()
-            + 1
-            + session.len()
-            + 1
-            + 20
-            + if self.mac.is_some() { 1 + SIG_B64_BYTES } else { 0 };
+        let cap =
+            PREFIX.len().saturating_add(session.len()).saturating_add(22).saturating_add(
+                if self.mac.is_some() { SIG_B64_BYTES.saturating_add(1) } else { 0 },
+            );
         let mut out = String::with_capacity(cap);
         let _ = write!(out, "{PREFIX}.{session}.{expires_unix}");
         let Some(mac_template) = &self.mac else {

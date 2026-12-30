@@ -275,8 +275,8 @@ public actor DaemonConnection {
 
     /// Sends one `cmux.protocol/2` resource request (`ResourceRequestEnvelope`)
     /// on the control socket and decodes its `result`; `timeout` replaces the request deadline.
-    func resourceRequest<R: Decodable>(_ envelope: @escaping @Sendable (UInt64) -> ResourceRequestEnvelope,
-                                       as type: R.Type, timeout: Duration? = nil, requiring capability: String? = nil) async throws -> R {
+    package func resourceRequest<R: Decodable>(_ envelope: @escaping @Sendable (UInt64) -> ResourceRequestEnvelope,
+                                               as type: R.Type, timeout: Duration? = nil, requiring capability: String? = nil) async throws -> R {
         await waitOutHandoff()
         guard let ready else { throw DaemonError.notConnected }
         if let capability, !ready.identity.supports(capability) { throw DaemonError.missingCapabilities([capability]) }

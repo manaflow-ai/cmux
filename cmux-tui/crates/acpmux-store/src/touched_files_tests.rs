@@ -274,3 +274,56 @@ fn a_worktree_and_its_clone_key_a_file_by_repository_and_path() {
     let outside = key_of("/nowhere/x.rs");
     assert_eq!(outside, (String::new(), "/nowhere/x.rs".to_owned()));
 }
+
+#[test]
+fn remote_id_edge_cases_match_canonical_normalization() {
+    assert_eq!(
+        remote_id("git@github.com:Org/Repo.git.git/").as_deref(),
+        Some("github.com/org/repo")
+    );
+    assert_eq!(remote_id("user@host.git:/").as_deref(), Some("host"));
+    assert_eq!(remote_id("git@github.com:.git").as_deref(), Some("github.com/"));
+    // Context-sensitive Unicode casefolding (Greek final sigma) matches whole-string to_lowercase().
+    assert_eq!(remote_id("https://host/ΟΔΟΣ.git").as_deref(), Some("host/οδος"));
+    assert_eq!(
+        remote_id("ssh://git@github.com:22/Org/Repo.git").as_deref(),
+        Some("github.com:22/org/repo")
+    );
+    assert_eq!(
+        remote_id("https://github.com:/Org/Repo.git").as_deref(),
+        Some("github.com/org/repo")
+    );
+    assert_eq!(
+        origin_url("[remote \"origin\"]\n\turl = git@github.com:o/r.git\n").as_deref(),
+        Some("git@github.com:o/r.git")
+    );
+    assert_eq!(
+        origin_url("[remote\"origin\"]\nurl = https://github.com/o/r\n").as_deref(),
+        Some("https://github.com/o/r")
+    );
+}
+
+#[test]
+fn row_topic_matching_handles_unicode_and_long_tokens() {
+    let now = 1_770_000_000_000u64;
+    let long_tok = "a".repeat(80);
+    let q = Query {
+        topic: Some(format!("keep {long_tok}")),
+        since: now - 10_000,
+        ..Default::default()
+    };
+    let c = Candidate {
+        session_id: "s1".into(),
+        root: "r1".into(),
+        name: "worker".into(),
+        // U+212A Kelvin sign lowercases to ASCII 'k'.
+        title: Some(format!("\u{212A}eep {}", long_tok.to_uppercase())),
+        status: "running".into(),
+        updated_at: now,
+        ..Default::default()
+    };
+    let r = row(&q, &c, now).expect("should match both Kelvin-sign word and >64B token");
+    let words: Vec<&str> =
+        r["topicWords"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(words, vec![long_tok.as_str(), "keep"]);
+}

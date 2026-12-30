@@ -8,18 +8,28 @@ import CmuxNextCompat
 /// share one waiter table. Selectors are the flat `machine`/`session`/…
 /// fields of `params`. Defaults select the connected owner/session only when
 /// the operation accepts those ancestors.
-struct ResourceRequestEnvelope: Encodable {
-    var id: UInt64
-    var operation: String
-    var params: [String: JSONValue]
+package struct ResourceRequestEnvelope: Encodable {
+    package var id: UInt64
+    package var operation: String
+    package var params: [String: JSONValue]
     /// Required on mutations (1-128 UTF-8 bytes, no control characters).
-    var idempotencyKey: String?
+    package var idempotencyKey: String?
     /// The caller's origin claim (`{claim: "page"}` or `{claim: "user", confirmation}`), sent only
     /// to a daemon with `origin-claim-v1`; nil keeps the connection's derived origin.
-    var origin: JSONValue?
+    package var origin: JSONValue?
     /// A launch credential the app minted (`credential.mint`): the request acts as its holder (an
     /// ACP session), as `AgentReplyClient` sends a reply in place. Never logged.
-    var credential: String?
+    package var credential: String?
+
+    package init(id: UInt64, operation: String, params: [String: JSONValue], idempotencyKey: String? = nil,
+                 origin: JSONValue? = nil, credential: String? = nil) {
+        self.id = id
+        self.operation = operation
+        self.params = params
+        self.idempotencyKey = idempotencyKey
+        self.origin = origin
+        self.credential = credential
+    }
 
     enum CodingKeys: String, CodingKey {
         case type, id, operation, params, origin, credential
@@ -27,7 +37,7 @@ struct ResourceRequestEnvelope: Encodable {
         case idempotencyKey = "idempotency_key"
     }
 
-    func encode(to encoder: any Encoder) throws {
+    package func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode("cmux.protocol/2", forKey: .proto)
         try c.encode("request", forKey: .type)

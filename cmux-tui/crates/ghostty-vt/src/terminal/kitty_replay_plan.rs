@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use std::fmt::Write as _;
+
 use base64::Engine as _;
 
 use super::{KITTY_REPLAY_CHUNK, KITTY_REPLAY_RAW_CHUNK, VT_REPLAY_ESTIMATED_BYTES_PER_CELL};
@@ -386,7 +388,9 @@ fn kitty_replay_placement_at(
             .saturating_add(1);
         let col = u32::from(anchor.col).saturating_add(1);
         let placement_id = if placement.is_internal { 0 } else { placement.placement_id };
-        let mut command = format!(
+        let mut command = String::with_capacity(128);
+        let _ = write!(
+            command,
             "\x1b[{row};{col}H\x1b_Ga=p,i={},p={},x={},y={},w={},h={},X={},Y={}",
             placement.image_id,
             placement_id,
@@ -398,12 +402,12 @@ fn kitty_replay_placement_at(
             placement.y_offset,
         );
         if placement.columns > 0 {
-            command.push_str(&format!(",c={}", placement.columns));
+            let _ = write!(command, ",c={}", placement.columns);
         }
         if placement.rows > 0 {
-            command.push_str(&format!(",r={}", placement.rows));
+            let _ = write!(command, ",r={}", placement.rows);
         }
-        command.push_str(&format!(",z={},C=1,q=2;\x1b\\", placement.z));
+        let _ = write!(command, ",z={},C=1,q=2;\x1b\\", placement.z);
         return Some(command.into_bytes());
     }
     let relative_row =
@@ -525,17 +529,19 @@ fn kitty_replay_placement_from_origin(
     let x_offset = visible_left_u32.checked_rem(cell_width)?;
     let y_offset = visible_top_u32.checked_rem(cell_height)?;
     let placement_id = if placement.is_internal { 0 } else { placement.placement_id };
-    let mut command = format!(
+    let mut command = String::with_capacity(128);
+    let _ = write!(
+        command,
         "\x1b[{row};{col}H\x1b_Ga=p,i={},p={},x={source_x},y={source_y},w={source_width},h={source_height},X={x_offset},Y={y_offset}",
         placement.image_id, placement_id
     );
     if let Some(columns) = columns {
-        command.push_str(&format!(",c={columns}"));
+        let _ = write!(command, ",c={columns}");
     }
     if let Some(rows) = rows {
-        command.push_str(&format!(",r={rows}"));
+        let _ = write!(command, ",r={rows}");
     }
-    command.push_str(&format!(",z={},C=1,q=2;\x1b\\", placement.z));
+    let _ = write!(command, ",z={},C=1,q=2;\x1b\\", placement.z);
     Some(command.into_bytes())
 }
 

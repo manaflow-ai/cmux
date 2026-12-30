@@ -19,6 +19,9 @@ import { useMcpSettingsOpener } from "./mcpSettingsOpener";
 import type { CloudOptionsSectionProps } from "./types";
 import "./mcpSection.css";
 
+const EMPTY_SERVERS: CloudMcpServer[] = [];
+const UNAVAILABLE_SERVERS: CloudMcpServers = { available: false, servers: EMPTY_SERVERS };
+
 export function McpSection({
   value,
   onChange,
@@ -44,9 +47,10 @@ export function McpSection({
       live = false;
     };
   }, [read]);
-  const servers = listed?.servers ?? [];
+  const servers = listed?.servers ?? EMPTY_SERVERS;
+  const teamLabel = servers.length > 0 ? t("cloudOptions.mcp.team") : "";
   const set = (id: string, on: boolean) =>
-    onChange({ mcpServers: toggleMcp(value.mcpServers, listed ?? { available: false, servers: [] }, id, on) });
+    onChange({ mcpServers: toggleMcp(value.mcpServers, listed ?? UNAVAILABLE_SERVERS, id, on) });
   return (
     <section
       className="cloud-options-mcp"
@@ -72,7 +76,7 @@ export function McpSection({
           key={server.id}
           id={server.id}
           title={server.title}
-          detail={detailOf(server, t("cloudOptions.mcp.team"))}
+          detail={detailOf(server, teamLabel)}
           on={mcpOn(value.mcpServers, server.id)}
           disabled={disabled}
           onToggle={set}
@@ -94,9 +98,10 @@ export function McpSection({
 
 /** The server's line under its title: its name when the title differs, and Team for a team's server. */
 function detailOf(server: CloudMcpServer, team: string): string | undefined {
-  const parts = [server.title !== server.name ? server.name : null, server.owner === "team" ? team : null];
-  const text = parts.filter((p): p is string => !!p).join(" · ");
-  return text || undefined;
+  const name = server.title !== server.name && server.name ? server.name : "";
+  const owner = server.owner === "team" && team ? team : "";
+  if (name && owner) return `${name} · ${owner}`;
+  return name || owner || undefined;
 }
 
 function Row({

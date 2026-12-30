@@ -857,41 +857,48 @@ function OtherRow({
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const node = field.current;
-    const doc = node?.ownerDocument;
-    const view = doc?.defaultView;
-    if (!node || !doc || view?.CSS?.supports?.("field-sizing", "content")) return;
+    const view = node?.ownerDocument.defaultView;
+    if (!node || view?.CSS?.supports?.("field-sizing", "content")) return;
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = false;
     // macOS 14 WebKit keeps rows=1 fixed; resize before painting each edit.
-    let pendingResize = false;
-    let width = 0;
     const resize = () => {
-      if (isPageHidden(doc)) {
-        pendingResize = true;
-        return;
-      }
-      pendingResize = false;
       node.style.height = "auto";
       node.style.height = `${node.scrollHeight}px`;
-      width = node.clientWidth;
     };
-    resize();
+    let width = 0;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      resize();
+      width = node.clientWidth;
+    }
     const stopResize = observeElementResize(node, () => {
       if (isPageHidden(doc)) {
-        pendingResize = true;
+        pending = true;
         return;
       }
+      pending = false;
       const nextWidth = node.clientWidth;
       if (nextWidth <= 0 || nextWidth === width) return;
       width = nextWidth;
       return () => {
-        if (node.isConnected && !isPageHidden(doc) && node.clientWidth > 0) resize();
+        if (active && node.isConnected && node.clientWidth > 0) resize();
       };
     });
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pendingResize && node.isConnected) resize();
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const nextWidth = node.clientWidth;
+      if (nextWidth <= 0) return;
+      width = nextWidth;
+      if (node.isConnected) resize();
     }, doc);
     return () => {
-      stopVisibility();
+      active = false;
       stopResize();
+      stopVisibility();
     };
   }, [draft, editing]);
 

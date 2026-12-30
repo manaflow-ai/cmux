@@ -12,6 +12,7 @@ description = "A thin C ABI over the cmux SDK's daemon client (cmux-tui/bindings
 
 
 [lib]
+doctest = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
