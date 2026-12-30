@@ -43,15 +43,15 @@ fn catalog() -> &'static HashMap<String, String> {
     static CATALOG: OnceLock<HashMap<String, String>> = OnceLock::new();
     CATALOG.get_or_init(|| {
         let text = crate::packed_catalogs::ACTION_SURFACES.inflate();
-        let doc: Value = serde_json::from_str(&text).expect("action catalog is JSON");
-        doc["actions"]
-            .as_array()
+        let doc: Value = serde_json::from_str(&text).unwrap_or_default();
+        doc.get("actions")
+            .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|a| {
                 Some((
-                    a["id"].as_str()?.to_string(),
-                    a["mcp"].as_str().unwrap_or("offered").to_string(),
+                    a.get("id").and_then(Value::as_str)?.to_string(),
+                    a.get("mcp").and_then(Value::as_str).unwrap_or("offered").to_string(),
                 ))
             })
             .collect()
