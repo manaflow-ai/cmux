@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# guard-inputs: scripts/cmux-next/cef-pak-smoke.py
 """Deterministic local-127.0.0.1 real-CEF pak-drop smoke gate for cmux-next.
 
 Exercises a built cmux-next.app against local 127.0.0.1 fixtures and kept internal
