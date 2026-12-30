@@ -29,6 +29,7 @@
 pub mod damage;
 pub mod video;
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,7 @@ const MAX_DAMAGE: usize = 64;
 const MAX_CATCH_UP_US: u64 = 10_000_000;
 /// A pointer move shorter than this (pixels) is jitter, not intent.
 const POINTER_MOVE_PX: f64 = 3.0;
+const POINTER_MOVE_PX_SQ: f64 = POINTER_MOVE_PX * POINTER_MOVE_PX;
 /// Closer than this (pixels) at a speed under one step's acceleration, the
 /// crop is on its goal.
 const SETTLE_PX: f64 = 0.5;
@@ -185,26 +187,55 @@ struct Axis {
     vel: f64,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct StepParams {
+    dt: f64,
+    vmax: f64,
+    dv_max: f64,
+    half: f64,
+    half_sq: f64,
+    two_amax: f64,
+}
+
+impl StepParams {
+    #[inline]
+    fn new(config: &Config, crop_w: f64) -> Self {
+        let dt = STEP_US as f64 / 1e6;
+        let vmax = config.max_speed * crop_w;
+        let amax = config.max_accel * crop_w;
+        let dv_max = amax * dt;
+        let half = dv_max * 0.5;
+        Self { dt, vmax, dv_max, half, half_sq: half * half, two_amax: 2.0 * amax }
+    }
+}
+
 impl Axis {
+    #[inline]
+    fn is_settled(&self, goal: f64) -> bool {
+        self.pos == goal && self.vel == 0.0
+    }
+
     /// One step toward `goal`: the speed the remaining distance allows to
     /// still stop on the goal, capped at `vmax`, reached with at most
     /// `amax` of acceleration.
-    fn step(&mut self, goal: f64, vmax: f64, amax: f64, dt: f64) {
+    #[inline]
+    fn step(&mut self, goal: f64, p: StepParams) {
+        if self.is_settled(goal) {
+            return;
+        }
         let d = goal - self.pos;
-        let dv_max = amax * dt;
-        if d.abs() < SETTLE_PX && self.vel.abs() <= dv_max {
+        if d.abs() < SETTLE_PX && self.vel.abs() <= p.dv_max {
             self.pos = goal;
             self.vel = 0.0;
             return;
         }
         // The fastest speed that still stops within `d` when it loses
         // `dv_max` a step: v^2 / 2a + v dt / 2 = d.
-        let half = dv_max / 2.0;
-        let brake = (half * half + 2.0 * amax * d.abs()).sqrt() - half;
-        let want = d.signum() * vmax.min(brake);
-        self.vel += (want - self.vel).clamp(-dv_max, dv_max);
-        let next = self.pos + self.vel * dt;
-        if (goal - next).signum() != d.signum() && self.vel.abs() <= dv_max {
+        let brake = (p.half_sq + p.two_amax * d.abs()).sqrt() - p.half;
+        let want = d.signum() * p.vmax.min(brake);
+        self.vel += (want - self.vel).clamp(-p.dv_max, p.dv_max);
+        let next = self.pos + self.vel * p.dt;
+        if (goal - next).signum() != d.signum() && self.vel.abs() <= p.dv_max {
             // The last, slowest step lands on the goal instead of past it.
             self.pos = goal;
             self.vel = 0.0;
@@ -230,6 +261,10 @@ pub struct Camera {
     now_us: u64,
     /// The motion's time: the last [`STEP_US`] grid step it ran.
     sim_us: u64,
+    /// Timestamp of the last `retarget` evaluation (used to skip no-op retargets).
+    last_retarget_us: u64,
+    /// Cached earliest timestamp `> last_retarget_us` when any hold or snap window can expire.
+    next_expiry_us: Option<u64>,
     started: bool,
     window: Option<(u64, Rect)>,
     caret: Option<(u64, Rect)>,
@@ -237,6 +272,9 @@ pub struct Camera {
     /// When the pointer last moved more than `POINTER_MOVE_PX`.
     pointer_moved_us: Option<u64>,
     damage: VecDeque<(u64, Rect)>,
+    /// Cached sum of damage areas pushed at `instant_at` for O(1) redraw checks.
+    instant_at: Option<u64>,
+    instant_area: f64,
     /// Signals up to this time snap.
     snap_until_us: Option<u64>,
     /// The best focus the shot since the last cut has framed.
@@ -265,12 +303,16 @@ impl Camera {
             goal: (0.0, 0.0),
             now_us: 0,
             sim_us: 0,
+            last_retarget_us: 0,
+            next_expiry_us: None,
             started: false,
             window: None,
             caret: None,
             pointer: None,
             pointer_moved_us: None,
             damage: VecDeque::new(),
+            instant_at: None,
+            instant_area: 0.0,
             snap_until_us: None,
             shot: None,
             redraw_at: None,
@@ -340,10 +382,19 @@ impl Camera {
                 // The first position says where the pointer rests, not
                 // that anyone moved it.
                 match self.pointer {
-                    Some((_, px, py)) if (x - px).hypot(y - py) < POINTER_MOVE_PX => {}
-                    Some(_) => {
-                        self.pointer = Some((t, x, y));
-                        self.pointer_moved_us = Some(t);
+                    Some((_, px, py)) => {
+                        let dx = x - px;
+                        let dy = y - py;
+                        let dist_sq = dx * dx + dy * dy;
+                        let jitter = if dist_sq.is_finite() {
+                            dist_sq < POINTER_MOVE_PX_SQ
+                        } else {
+                            dx.hypot(dy) < POINTER_MOVE_PX
+                        };
+                        if !jitter {
+                            self.pointer = Some((t, x, y));
+                            self.pointer_moved_us = Some(t);
+                        }
                     }
                     None => self.pointer = Some((t, x, y)),
                 }
@@ -360,18 +411,30 @@ impl Camera {
                 // A redraw arrives as many rects at one time: judge the
                 // share of the screen the whole instant covers, not each rect.
                 let rect = Rect::new(x, y, w, h);
+                let area = rect.area();
                 let limit = self.source.0 * self.source.1 * self.config.damage_max_share;
-                let instant: f64 =
-                    self.damage.iter().filter(|(at, _)| *at == t).map(|(_, r)| r.area()).sum();
+                let instant = if self.instant_at == Some(t) { self.instant_area } else { 0.0 };
                 if self.redraw_at == Some(t) {
-                } else if instant + rect.area() > limit {
+                } else if instant + area > limit {
                     self.damage.retain(|(at, _)| *at != t);
+                    self.instant_at = Some(t);
+                    self.instant_area = 0.0;
                     self.redraw_at = Some(t);
-                } else if rect.area() > 0.0 {
-                    if self.damage.len() == MAX_DAMAGE {
-                        self.damage.pop_front();
+                } else if area > 0.0 {
+                    if self.damage.len() == MAX_DAMAGE
+                        && let Some((evicted_at, evicted_r)) = self.damage.pop_front()
+                        && evicted_at == t
+                        && self.instant_at == Some(t)
+                    {
+                        self.instant_area = (self.instant_area - evicted_r.area()).max(0.0);
                     }
                     self.damage.push_back((t, rect));
+                    if self.instant_at == Some(t) {
+                        self.instant_area += area;
+                    } else {
+                        self.instant_at = Some(t);
+                        self.instant_area = area;
+                    }
                 }
             }
             Signal::Cut => self.cut(t),
@@ -386,8 +449,51 @@ impl Camera {
         self.caret = None;
         self.pointer_moved_us = None;
         self.damage.clear();
-        self.snap_until_us = Some(t + self.config.cut_settle_us);
+        self.instant_at = None;
+        self.instant_area = 0.0;
+        self.snap_until_us = Some(t.saturating_add(self.config.cut_settle_us));
         self.shot = None;
+    }
+
+    /// Earliest timestamp strictly greater than `after_us` at which any active hold or snap
+    /// window can expire and alter `retarget()`.
+    #[inline]
+    fn next_expiry_after(&self, after_us: u64) -> Option<u64> {
+        let mut best: Option<u64> = None;
+        let mut consider = |exp: u64| {
+            if exp > after_us {
+                best = Some(match best {
+                    Some(cur) => cur.min(exp),
+                    None => exp,
+                });
+            }
+        };
+        if let Some((at, _)) = self.caret {
+            consider(at.saturating_add(self.config.intent_hold_us).saturating_add(1));
+        }
+        if let Some(moved) = self.pointer_moved_us {
+            consider(moved.saturating_add(self.config.intent_hold_us).saturating_add(1));
+        }
+        if let Some(until) = self.snap_until_us {
+            consider(until.saturating_add(1));
+        }
+        if let Some(&(at, _)) = self.damage.front() {
+            consider(at.saturating_add(self.config.damage_hold_us).saturating_add(1));
+        }
+        best
+    }
+
+    #[inline]
+    fn prune_expired_damage(&mut self) {
+        let t = self.now_us;
+        let hold = self.config.damage_hold_us;
+        while let Some(&(at, _)) = self.damage.front() {
+            if t.saturating_sub(at) > hold {
+                self.damage.pop_front();
+            } else {
+                break;
+            }
+        }
     }
 
     /// What the camera should look at now: the newest intent (caret or a
@@ -430,6 +536,8 @@ impl Camera {
     /// cut the move is a snap, and a better focus than the shot's (the new
     /// window's caret after its frame) recentres even inside the dead zone.
     fn retarget(&mut self) {
+        self.last_retarget_us = self.now_us;
+        self.next_expiry_us = self.next_expiry_after(self.last_retarget_us);
         if self.mode == Mode::Manual {
             return;
         }
@@ -461,23 +569,56 @@ impl Camera {
         let now_us = now_us.max(self.now_us);
         // The motion steps on a fixed grid, so where the caller samples
         // never changes the path; the crop shows the last grid step.
-        let grid = now_us - now_us % STEP_US;
+        let rem = now_us.checked_rem(STEP_US).unwrap_or(0);
+        let grid = now_us.saturating_sub(rem);
         if !self.started || grid.saturating_sub(self.sim_us) > MAX_CATCH_UP_US {
             self.sim_us = grid;
             self.x = Axis { pos: self.goal.0, vel: 0.0 };
             self.y = Axis { pos: self.goal.1, vel: 0.0 };
         }
-        while self.sim_us < grid {
-            self.sim_us += STEP_US;
-            self.now_us = self.now_us.max(self.sim_us);
-            // Holds expire with time: a stale caret hands the focus on.
-            self.retarget();
-            if self.mode == Mode::Follow {
-                let dt = STEP_US as f64 / 1e6;
-                let vmax = self.config.max_speed * self.size.0;
-                let amax = self.config.max_accel * self.size.0;
-                self.x.step(self.goal.0, vmax, amax, dt);
-                self.y.step(self.goal.1, vmax, amax, dt);
+        if self.sim_us < grid {
+            // Fast path: already settled and no hold/snap expires before `grid`.
+            let initially_settled = self.mode == Mode::Manual
+                || (self.x.is_settled(self.goal.0) && self.y.is_settled(self.goal.1));
+            if initially_settled && self.next_expiry_us.is_none_or(|exp| exp > grid) {
+                self.sim_us = grid;
+            } else {
+                let params = StepParams::new(&self.config, self.size.0);
+                while self.sim_us < grid {
+                    let settled = self.mode == Mode::Manual
+                        || (self.x.is_settled(self.goal.0) && self.y.is_settled(self.goal.1));
+                    if settled {
+                        match self.next_expiry_us {
+                            None => {
+                                self.sim_us = grid;
+                                break;
+                            }
+                            Some(exp) if exp > grid => {
+                                self.sim_us = grid;
+                                break;
+                            }
+                            Some(exp) => {
+                                let before = exp.saturating_sub(1);
+                                let before_rem = before.checked_rem(STEP_US).unwrap_or(0);
+                                let jump = before.saturating_sub(before_rem);
+                                if jump > self.sim_us {
+                                    self.sim_us = jump;
+                                }
+                            }
+                        }
+                    }
+                    self.sim_us = self.sim_us.saturating_add(STEP_US);
+                    self.now_us = self.now_us.max(self.sim_us);
+                    // Holds expire with time: a stale caret hands the focus on.
+                    if self.next_expiry_us.is_some_and(|exp| self.now_us >= exp) {
+                        self.prune_expired_damage();
+                        self.retarget();
+                    }
+                    if self.mode == Mode::Follow {
+                        self.x.step(self.goal.0, params);
+                        self.y.step(self.goal.1, params);
+                    }
+                }
             }
         }
         self.now_us = now_us;
@@ -505,6 +646,7 @@ impl Camera {
     pub fn resume(&mut self) {
         self.mode = Mode::Follow;
         self.snap_until_us = None;
+        self.next_expiry_us = self.next_expiry_after(self.last_retarget_us);
         if let Some(focus) = self.focus() {
             let (fx, fy) = focus.center();
             self.center_on(fx, fy, false);
@@ -517,6 +659,20 @@ impl Camera {
 pub struct Frame {
     pub t_us: u64,
     pub rect: Rect,
+}
+
+#[inline]
+fn f64_to_u64_clamped(v: f64) -> u64 {
+    if v.is_nan() || v < 1.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7FF).wrapping_sub(1023);
+    if exp >= 64 {
+        return u64::MAX;
+    }
+    let mant = (bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000;
+    if exp <= 52 { mant >> 52u64.wrapping_sub(exp) } else { mant << exp.wrapping_sub(52) }
 }
 
 /// The camera path over a whole trace, one frame every `1/fps` second from
@@ -534,10 +690,16 @@ pub fn path(
     };
     let ahead = look_ahead(events, config.lookahead_us);
     let frame_us = 1e6 / fps.max(1.0);
-    let mut frames = Vec::new();
+    let est =
+        usize::try_from(f64_to_u64_clamped(last.t_us.saturating_sub(first.t_us) as f64 / frame_us))
+            .unwrap_or(0)
+            .saturating_add(2)
+            .min(1 << 20);
+    let mut frames = Vec::with_capacity(est);
     let mut next = ahead.iter().peekable();
-    for i in 0.. {
-        let t = first.t_us + (f64::from(i) * frame_us).round() as u64;
+    for i in 0u32.. {
+        let offset = f64_to_u64_clamped((f64::from(i) * frame_us).round());
+        let t = first.t_us.saturating_add(offset);
         if t > last.t_us {
             break;
         }
@@ -552,9 +714,9 @@ pub fn path(
 /// A trace with every caret and pointer signal `lookahead_us` earlier, but
 /// never before the cut (a window switch, a [`Signal::Cut`], a new screen
 /// size) it follows, so no shot shows what comes after the next cut.
-fn look_ahead(events: &[Event], lookahead_us: u64) -> Vec<Event> {
+fn look_ahead(events: &[Event], lookahead_us: u64) -> Cow<'_, [Event]> {
     if lookahead_us == 0 {
-        return events.to_vec();
+        return Cow::Borrowed(events);
     }
     let mut window = None;
     let mut cut_us = 0;
@@ -577,7 +739,7 @@ fn look_ahead(events: &[Event], lookahead_us: u64) -> Vec<Event> {
         .collect();
     // Stable: at one time a cut goes before the intent moved onto it.
     moved.sort_by_key(|(intent, event)| (event.t_us, *intent));
-    moved.into_iter().map(|(_, event)| event).collect()
+    Cow::Owned(moved.into_iter().map(|(_, event)| event).collect())
 }
 
 #[cfg(test)]
