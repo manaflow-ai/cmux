@@ -107,26 +107,44 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
       return;
     }
     const view = doc.defaultView;
+    let scrollFrame = 0;
+    let pendingScroll = false;
+    let pendingSelection = false;
+    const refreshTarget = () => {
+      setTarget((previous) => {
+        const next = selectionReplyTarget(doc);
+        return previous && next && sameReplyTarget(previous, next) ? previous : next;
+      });
+    };
     // A selection's end shows the chip: the pointer let go, or a Shift-arrow key came up.
-    const ended = () => setTarget(selectionReplyTarget(doc));
+    const ended = () => {
+      if (isPageHidden(doc)) {
+        pendingSelection = true;
+        return;
+      }
+      setTarget(selectionReplyTarget(doc));
+    };
     const keyUp = (event: KeyboardEvent) => {
       if (event.shiftKey || event.key === "Shift" || ((event.metaKey || event.ctrlKey) && event.key === "a")) ended();
     };
     // While shown, a collapsed or changed selection hides it now; it never shows mid-drag.
     const changed = () => {
       if (!shown.current) return;
+      if (isPageHidden(doc)) {
+        pendingSelection = true;
+        return;
+      }
       const next = selectionReplyTarget(doc);
       if (!next) setTarget(undefined);
     };
-    let scrollFrame = 0;
-    let pendingScroll = false;
     const syncScroll = () => {
       scrollFrame = 0;
       if (!shown.current) return;
-      setTarget((previous) => {
-        const next = selectionReplyTarget(doc);
-        return previous && next && sameReplyTarget(previous, next) ? previous : next;
-      });
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
+      refreshTarget();
     };
     const scrolled = () => {
       if (!shown.current) return;
@@ -148,9 +166,16 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
           scrollFrame = 0;
           pendingScroll = true;
         }
-      } else if (pendingScroll) {
+      } else if (pendingSelection || pendingScroll) {
+        const shouldRefreshSelection = pendingSelection;
+        const shouldRefreshScroll = pendingScroll;
+        pendingSelection = false;
         pendingScroll = false;
-        scrolled();
+        if (shouldRefreshSelection) {
+          refreshTarget();
+        } else if (shouldRefreshScroll) {
+          scrolled();
+        }
       }
     }, doc);
     doc.addEventListener("pointerup", ended);

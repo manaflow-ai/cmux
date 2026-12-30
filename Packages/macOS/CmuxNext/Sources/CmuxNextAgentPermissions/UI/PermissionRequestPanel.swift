@@ -11,6 +11,11 @@ public final class PermissionRequestPanel: NSPanel {
     /// The card it carries.
     public let card: PermissionRequestCardView
     private let surface: OverlaySurfaceView
+    private var appliedSize: NSSize?
+    private var appliedOrigin: NSPoint?
+    private var appliedActualOrigin: NSPoint?
+    private(set) var surfaceLayoutCount = 0
+    private(set) var originWriteCount = 0
 
     /// - Parameter card: the card to carry.
     public init(card: PermissionRequestCardView) {
@@ -42,14 +47,32 @@ public final class PermissionRequestPanel: NSPanel {
     /// (the screen of cmux's key window, else the main screen), then shows it
     /// without activating cmux.
     public func present(on screen: NSScreen?) {
+        present(in: (screen ?? NSScreen.main)?.visibleFrame)
+    }
+
+    func present(in visibleFrame: NSRect?) {
         card.layoutSubtreeIfNeeded()
         let size = NSSize(width: PermissionRequestCardView.width, height: ceil(card.fittingSize.height))
-        surface.frame = NSRect(origin: .zero, size: size)
-        surface.layoutSubtreeIfNeeded()
-        card.frame = surface.contentView.bounds
-        setContentSize(size)
-        if let visible = (screen ?? NSScreen.main)?.visibleFrame {
-            setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 12))
+        let surfaceRect = NSRect(origin: .zero, size: size)
+        if appliedSize != size
+            || surface.frame != surfaceRect
+            || card.frame != surface.contentView.bounds
+            || contentRect(forFrameRect: frame).size != size {
+            surface.frame = surfaceRect
+            surface.layoutSubtreeIfNeeded()
+            card.frame = surface.contentView.bounds
+            setContentSize(size)
+            appliedSize = size
+            surfaceLayoutCount += 1
+        }
+        if let visible = visibleFrame {
+            let origin = NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 12)
+            if appliedOrigin != origin || appliedActualOrigin != frame.origin {
+                setFrameOrigin(origin)
+                appliedOrigin = origin
+                appliedActualOrigin = frame.origin
+                originWriteCount += 1
+            }
         }
         orderFrontRegardless()
     }

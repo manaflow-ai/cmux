@@ -14,7 +14,7 @@ workspace = true
 # The bundle rule that says whether CMUX_BUNDLE_ID names a tagged dev build
 # (the Rust mirror of the app's BuildIdentity). A literal path, so the
 # cmux-next-ios workspace resolves it too.
-cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy" }
+cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy", default-features = false }
 http.workspace = true
 
 [features]

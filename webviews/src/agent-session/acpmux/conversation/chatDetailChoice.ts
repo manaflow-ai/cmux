@@ -17,6 +17,7 @@
 // Transcript View menus) never moved again when the setting changed, and Settings > Chat Detail seemed
 // to do nothing in it. A pick stored before (a bare level) and the old maps' choices count as picked
 // under Normal, the setting's default.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useSyncExternalStore } from "react";
 import { DETAIL_KEY, isChatDetail, isTranscriptView, type ChatDetail } from "../chatDetail";
 import { changeChatDisplay, defaultChatDetail, onDefaultChatDetail, useDefaultChatDetail } from "../chatDisplay";
@@ -274,13 +275,42 @@ function onStorage(event: StorageEvent): void {
 /// Set while a switch opens or closes the rows on screen: their folds snap instead of playing
 /// (useAnchoredCollapse.ts). Cleared on the next frame, after the switch has drawn.
 let switching = false;
+let clearFrame: number | undefined;
+let clearTimer: ReturnType<typeof setTimeout> | undefined;
+let stopClearVisibility: (() => void) | undefined;
+
+function cancelSnapClear(): void {
+  if (clearFrame !== undefined) {
+    globalThis.cancelAnimationFrame?.(clearFrame);
+    clearFrame = undefined;
+  }
+  if (clearTimer !== undefined) {
+    clearTimeout(clearTimer);
+    clearTimer = undefined;
+  }
+  stopClearVisibility?.();
+  stopClearVisibility = undefined;
+}
+
 function snapNextDraw(): void {
+  cancelSnapClear();
   switching = true;
   const clear = () => {
+    cancelSnapClear();
     switching = false;
   };
-  if (typeof globalThis.requestAnimationFrame === "function") globalThis.requestAnimationFrame(clear);
-  else setTimeout(clear, 0);
+  const doc = typeof document === "undefined" ? undefined : document;
+  if (!isPageHidden(doc) && typeof globalThis.requestAnimationFrame === "function") {
+    clearFrame = globalThis.requestAnimationFrame(clear);
+    if (doc && typeof doc.addEventListener === "function") {
+      stopClearVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) clear();
+      }, doc);
+      if (isPageHidden(doc)) clear();
+    }
+  } else {
+    clearTimer = setTimeout(clear, 0);
+  }
 }
 
 /// Whether a fold plays now: not while a level switch draws.

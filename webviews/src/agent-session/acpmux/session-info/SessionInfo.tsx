@@ -49,6 +49,7 @@ import {
 } from "react";
 import { useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { watchPress } from "../../../ui/pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import "../../../ui/controls.css";
 import { useChatCut } from "./chatCut";
@@ -187,7 +188,23 @@ export function SessionInfoPanel({
   // Resize ends where its press does (pressRelease.ts): pointerup keeps the width; any other end (pointercancel,
   // window blur, move with no button) drops the drag.
   const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
+  const stopDragVisibility = useRef<(() => void) | undefined>(undefined);
+  const cancelDrag = () => {
+    stopDragVisibility.current?.();
+    stopDragVisibility.current = undefined;
+    stopPress.current?.();
+    stopPress.current = undefined;
+    drag.current = undefined;
+    if (frame.current) delete frame.current.dataset.resizing;
+  };
+  useEffect(
+    () => () => {
+      stopDragVisibility.current?.();
+      stopDragVisibility.current = undefined;
+      stopPress.current?.();
+    },
+    [],
+  );
   // Glass only where the chat runs under it: floating over the chat's column (a foot) or as a popover.
   // Pushed beside the chat, or in the empty gutter, its sections sit on the pane with no card behind
   // them, as the native panel draws it (#32661; Leo, 2026-11-02: "we still HAVE AN ASININE BACKGROUND").
@@ -224,8 +241,30 @@ export function SessionInfoPanel({
       setFootSettled(false);
       return;
     }
-    const frameId = requestAnimationFrame(() => setFootSettled(true));
-    return () => cancelAnimationFrame(frameId);
+    const doc = frame.current?.ownerDocument ?? document;
+    let frameId: number | undefined;
+    const schedule = () => {
+      if (frameId !== undefined || isPageHidden(doc)) return;
+      frameId = requestAnimationFrame(() => {
+        frameId = undefined;
+        setFootSettled(true);
+      });
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frameId !== undefined) {
+          cancelAnimationFrame(frameId);
+          frameId = undefined;
+        }
+      } else {
+        schedule();
+      }
+    }, doc);
+    schedule();
+    return () => {
+      stopVisibility();
+      if (frameId !== undefined) cancelAnimationFrame(frameId);
+    };
   }, [footKnown]);
   // A popover hides on a press elsewhere: one capture listener on the document while it is one.
   useEffect(() => {
@@ -283,16 +322,23 @@ export function SessionInfoPanel({
         {...RESIZE_HANDLE_PROPS}
         aria-hidden="true"
         onPointerDown={(event) => {
-          if (event.button !== 0 || !frame.current) return;
+          if (event.button !== 0 || !frame.current || isPageHidden(event.currentTarget.ownerDocument)) return;
           event.preventDefault();
           event.currentTarget.setPointerCapture?.(event.pointerId);
           drag.current = { right: frame.current.getBoundingClientRect().right };
           frame.current.dataset.resizing = "";
           stopPress.current?.();
-          stopPress.current = watchPress(event.currentTarget.ownerDocument, {
+          stopDragVisibility.current?.();
+          const doc = event.currentTarget.ownerDocument;
+          stopDragVisibility.current = onPageVisibilityChange((hidden) => {
+            if (hidden) cancelDrag();
+          }, doc);
+          stopPress.current = watchPress(doc, {
             pointerId: event.pointerId,
             end: (how, last) => {
               stopPress.current = undefined;
+              stopDragVisibility.current?.();
+              stopDragVisibility.current = undefined;
               if (!drag.current) return;
               if (how === "up" && last) setSessionInfoWidth(drag.current.right - last.clientX);
               drag.current = undefined;
@@ -301,7 +347,12 @@ export function SessionInfoPanel({
           });
         }}
         onPointerMove={(event) => {
-          if (drag.current) setSessionInfoWidth(drag.current.right - event.clientX, false);
+          if (!drag.current) return;
+          if (isPageHidden(event.currentTarget.ownerDocument)) {
+            cancelDrag();
+            return;
+          }
+          setSessionInfoWidth(drag.current.right - event.clientX, false);
         }}
         onDoubleClick={() => setSessionInfoWidth(SESSION_INFO_WIDTH.fallback)}
       />
@@ -593,7 +644,10 @@ export function SessionInfo({
   // still answers (Leo 2026-10-21: no dead clicks).
   // Not the effect's cleanup: `onRevealed` clears the reveal at once, which would put it out.
   const lit = useRef<{ section: HTMLElement; timer: number }>(undefined);
+  const pendingLight = useRef<(() => void) | undefined>(undefined);
   const unlight = useCallback(() => {
+    pendingLight.current?.();
+    pendingLight.current = undefined;
     if (!lit.current) return;
     window.clearTimeout(lit.current.timer);
     delete lit.current.section.dataset.revealed;
@@ -603,11 +657,26 @@ export function SessionInfo({
   const light = useCallback(
     (id: SessionInfoSectionId) => {
       const section = body.current?.querySelector<HTMLElement>(`[data-section="${id}"]`);
-      section?.scrollIntoView?.({ block: "nearest" });
       if (!section) return;
       unlight();
-      section.dataset.revealed = "";
-      lit.current = { section, timer: window.setTimeout(unlight, REVEAL_LIT_MS) };
+      const apply = () => {
+        const current = body.current?.querySelector<HTMLElement>(`[data-section="${id}"]`);
+        if (!current) return;
+        current.scrollIntoView?.({ block: "nearest" });
+        current.dataset.revealed = "";
+        lit.current = { section: current, timer: window.setTimeout(unlight, REVEAL_LIT_MS) };
+      };
+      const doc = section.ownerDocument;
+      if (!isPageHidden(doc)) {
+        apply();
+        return;
+      }
+      pendingLight.current = onPageVisibilityChange((hidden) => {
+        if (hidden) return;
+        pendingLight.current?.();
+        pendingLight.current = undefined;
+        apply();
+      }, doc);
     },
     [unlight],
   );

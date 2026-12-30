@@ -21,6 +21,28 @@ function settingsStrings(): Strings {
   return { language: locale(), t: (key) => t(key), format: (key, ...args) => formatString(t(key), args) };
 }
 
+async function loadChiefPictures(host: ChiefHost, list: readonly HomeChief[]): Promise<ReadonlyMap<string, string>> {
+  const avatarRequests: Promise<readonly [string, Awaited<ReturnType<typeof host.picture>> | null]>[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const chief = list[i]!;
+    if (chief.avatar) {
+      avatarRequests.push(
+        host.picture(chief.id).then(
+          (picture) => [chief.id, picture] as const,
+          () => [chief.id, null] as const,
+        ),
+      );
+    }
+  }
+  const read = await Promise.all(avatarRequests);
+  const nextPictures = new Map<string, string>();
+  for (let i = 0; i < read.length; i += 1) {
+    const [id, picture] = read[i]!;
+    if (picture) nextPictures.set(id, `data:${picture.mediaType};base64,${picture.data}`);
+  }
+  return nextPictures;
+}
+
 export function ChiefsCard(_props: { focus?: string | null }) {
   const store = useStore();
   const router = useSettingsRouter();
@@ -37,18 +59,7 @@ export function ChiefsCard(_props: { focus?: string | null }) {
       setChiefs(list);
       setCanCreate(allowed);
       setUnavailable(false);
-      const read = await Promise.all(
-        list
-          .filter((chief) => chief.avatar)
-          .map(async (chief) => [chief.id, await host.picture(chief.id).catch(() => null)] as const),
-      );
-      setPictures(
-        new Map(
-          read.flatMap(([id, picture]) =>
-            picture ? [[id, `data:${picture.mediaType};base64,${picture.data}`] as const] : [],
-          ),
-        ),
-      );
+      setPictures(await loadChiefPictures(host, list));
     } catch {
       setChiefs([]);
       setCanCreate(false);

@@ -113,7 +113,7 @@ impl GivenBackInput {
         self.closed.retain(|closed| closed != terminal);
         self.closed.push(terminal.to_owned());
         if self.closed.len() > CLOSED_LIMIT {
-            let extra = self.closed.len() - CLOSED_LIMIT;
+            let extra = self.closed.len().saturating_sub(CLOSED_LIMIT);
             self.closed.drain(..extra);
         }
     }

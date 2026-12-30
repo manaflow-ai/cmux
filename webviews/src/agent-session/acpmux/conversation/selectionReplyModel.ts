@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { selectionText } from "./chipCopy";
 import { TRANSCRIPT_CHROME } from "./transcriptSelectionCopy";
 
@@ -185,6 +186,7 @@ function isSelectableTranscriptNode(node: Node | null): boolean {
 /// The selected transcript text and where its end is (viewport px), or undefined when the
 /// selection is collapsed, blank, or not wholly in transcript messages.
 export function selectionReplyTarget(doc: Document): SelectionReplyTarget | undefined {
+  if (isPageHidden(doc)) return undefined;
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
   if (!isSelectableTranscriptNode(selection.anchorNode) || !isSelectableTranscriptNode(selection.focusNode)) {
@@ -288,6 +290,7 @@ export function sameReplyTarget(a: SelectionReplyTarget, b: SelectionReplyTarget
 /// floating over it. The chip never leaves it. Read once per placed chip.
 export function transcriptClip(doc: Document, node: Node | null): { top: number; bottom: number } {
   const view = doc.defaultView;
+  if (isPageHidden(doc)) return { top: 0, bottom: view?.innerHeight ?? 0 };
   let top = 0;
   let bottom = doc.documentElement.clientHeight || view?.innerHeight || 0;
   const scroller = transcriptScroller(doc, node);
@@ -332,6 +335,7 @@ function compareFar(a: { far: number }, b: { far: number }): number {
 export function transcriptTextProbe(doc: Document): TextProbe {
   const part = doc.createRange();
   return (box) => {
+    if (isPageHidden(doc)) return [];
     const found: PlaceRect[] = [];
     const rows = doc.querySelectorAll("[data-row-id]");
     for (let i = 0; i < rows.length; i += 1) {

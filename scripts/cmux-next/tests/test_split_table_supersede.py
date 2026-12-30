@@ -185,5 +185,20 @@ class SplitTableSupersedeTests(unittest.TestCase):
             self.assertEqual(sorted(cancelled), ["1" * 24, "3" * 24])
 
 
+    def test_baseline_lookup_strips_gha_ci_prefix_from_step_key(self) -> None:
+        wf_text = SPLIT_WF.read_text(encoding="utf-8")
+        self.assertIn(
+            r're.sub(r"^gha-ci-\d+-\d+-", "", str(j.get("step_key") or "")).startswith(f"split-scale-nightly-{sha[:12]}")',
+            wf_text,
+        )
+        sha = "a" * 40
+        for step_key in (
+            f"split-scale-nightly-{sha[:12]}-1",
+            f"gha-ci-52421918311-1-split-scale-nightly-{sha[:12]}-1",
+        ):
+            normalized = re.sub(r"^gha-ci-\d+-\d+-", "", step_key)
+            self.assertTrue(normalized.startswith(f"split-scale-nightly-{sha[:12]}"), step_key)
+
+
 if __name__ == "__main__":
     unittest.main()

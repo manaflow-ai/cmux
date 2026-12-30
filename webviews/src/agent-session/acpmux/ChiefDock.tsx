@@ -154,7 +154,12 @@ export function ChiefDock({
                       className="acpmux-chief-card-main"
                       aria-current={selected ? "true" : undefined}
                       aria-haspopup="menu"
-                      aria-label={[title, markLabel, queueLabel].filter(Boolean).join(", ") || undefined}
+                      aria-label={(() => {
+                        let out = title;
+                        if (markLabel) out = out ? `${out}, ${markLabel}` : markLabel;
+                        if (queueLabel) out = out ? `${out}, ${queueLabel}` : queueLabel;
+                        return out || undefined;
+                      })()}
                       disabled={!expanded}
                       onClick={() => onSelect(session.sessionId)}
                     >

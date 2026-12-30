@@ -27,7 +27,7 @@
 // flag and age, metadata beside the frame, never drawn into it. Ported from Petal's telepointers
 // (kiruna-labs/petal @ 7ac436a, web-harness/src/telepointer.ts and telepointerDisplay.ts, Apache-2.0).
 import { getMediaQuery } from "../../../ui/mediaQuery";
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { usePaneView, viewStore } from "../paneViewStore";
 
 /// The small card's width: a share of the pane's width, kept between a floor and a ceiling
@@ -100,8 +100,9 @@ function readPointer(value: unknown): ComputerUsePreviewPointer | undefined {
   if (!raw || typeof raw !== "object" || !isFraction(raw.x) || !isFraction(raw.y)) return undefined;
   if (typeof raw.click !== "number" || !Number.isFinite(raw.click)) return undefined;
   const width = raw.windowWidth;
-  const windowWidth = typeof width === "number" && Number.isFinite(width) && width > 0 ? width : undefined;
-  return { x: raw.x, y: raw.y, click: raw.click, ...(windowWidth ? { windowWidth } : {}) };
+  const out: ComputerUsePreviewPointer = { x: raw.x, y: raw.y, click: raw.click };
+  if (typeof width === "number" && Number.isFinite(width) && width > 0) out.windowWidth = width;
+  return out;
 }
 
 const samePointer = (a?: ComputerUsePreviewPointer, b?: ComputerUsePreviewPointer) =>
@@ -115,7 +116,9 @@ function readTelepointer(value: unknown): ComputerUsePreviewTelepointer | undefi
   const age = raw.ageMs;
   const ageMs = typeof age === "number" && Number.isFinite(age) && age >= 0 ? age : undefined;
   const idle = raw.idle === true || (ageMs !== undefined && ageMs >= PERSON_POINTER_IDLE_MS);
-  return { x: raw.x, y: raw.y, visible: raw.visible, ...(ageMs === undefined ? {} : { ageMs }), idle };
+  const out: ComputerUsePreviewTelepointer = { x: raw.x, y: raw.y, visible: raw.visible, idle };
+  if (ageMs !== undefined) out.ageMs = ageMs;
+  return out;
 }
 
 /// The push's telepointers, or undefined if none read.
@@ -125,11 +128,14 @@ function readTelepointers(value: unknown): ComputerUsePreviewTelepointers | unde
   const agent = readTelepointer(raw.agent);
   const person = readTelepointer(raw.person);
   if (!agent && !person) return undefined;
-  return { ...(agent ? { agent } : {}), ...(person ? { person } : {}) };
+  const out: ComputerUsePreviewTelepointers = {};
+  if (agent) out.agent = agent;
+  if (person) out.person = person;
+  return out;
 }
 
-const SIZES: readonly ComputerUsePreviewSize[] = ["small", "large", "full"];
-const isSize = (value: unknown): value is ComputerUsePreviewSize => SIZES.includes(value as ComputerUsePreviewSize);
+const isSize = (value: unknown): value is ComputerUsePreviewSize =>
+  value === "small" || value === "large" || value === "full";
 const clampFraction = (value: number) => Math.min(1, Math.max(0, value));
 
 /// The push's place, or undefined if absent or malformed.
@@ -331,12 +337,45 @@ function movesOf(view: string | null): Map<string, ComputerUsePreviewMove> {
 const shownBy = viewStore<ComputerUsePreview | null>(null);
 /// The moves and the Labs controls' readers (every view).
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 /// Redraws `view`'s card, or every view's (moves and Labs controls touch all).
 function notify(view?: string | null): void {
-  const views = view === undefined ? new Set([...cards.views(), ...shownBy.views()]) : [view];
-  for (const each of views) shownBy.set(withMoves(each), each);
-  for (const listener of listeners) listener();
+  if (view !== undefined) {
+    shownBy.set(withMoves(view), view);
+  } else {
+    const cardViews = cards.views();
+    const shownViews = shownBy.views();
+    const seen = new Set<string | null>();
+    for (let i = 0; i < cardViews.length; i += 1) {
+      const each = cardViews[i]!;
+      seen.add(each);
+      shownBy.set(withMoves(each), each);
+    }
+    for (let i = 0; i < shownViews.length; i += 1) {
+      const each = shownViews[i]!;
+      if (!seen.has(each)) shownBy.set(withMoves(each), each);
+    }
+  }
+  notifyListeners();
 }
 
 function withMoves(view: string | null): ComputerUsePreview | null {
@@ -368,19 +407,24 @@ function withMove(
   }
   if (!move && width === undefined) return card;
   const base = card.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE;
-  const { hidden: _hidden, width: _width, ...place } = move ?? {};
-  const nextPlace: ComputerUsePreviewPlace = { ...base, ...place };
+  const nextPlace: ComputerUsePreviewPlace = {
+    x: move?.x !== undefined ? move.x : base.x,
+    y: move?.y !== undefined ? move.y : base.y,
+    size: move?.size !== undefined ? move.size : base.size,
+  };
   if (width !== undefined) nextPlace.width = width;
-  else delete nextPlace.width;
   return { ...card, place: nextPlace };
 }
 
 /// Whether the host's card already matches the person's move.
 function echoes(card: ComputerUsePreview, move: ComputerUsePreviewMove): boolean {
-  if (!card.place) return false;
-  const { hidden, width: _width, ...place } = move;
-  if (hidden !== undefined && (card.hidden === true) !== hidden) return false;
-  return samePlace(card.place, { ...card.place, ...place });
+  const place = card.place;
+  if (!place) return false;
+  if (move.hidden !== undefined && (card.hidden === true) !== move.hidden) return false;
+  if (move.x !== undefined && move.x !== place.x) return false;
+  if (move.y !== undefined && move.y !== place.y) return false;
+  if (move.size !== undefined && move.size !== place.size) return false;
+  return true;
 }
 
 /// Only an image `data:` URL draws: the CSP allows `img-src data:`.
@@ -395,17 +439,18 @@ export function readComputerUsePreview(value: unknown): ComputerUsePreview | nul
   const pointer = done ? undefined : readPointer(raw.pointer);
   const telepointers = done ? undefined : readTelepointers(raw.telepointers);
   const place = readPlace(raw.place);
-  return {
+  const out: ComputerUsePreview = {
     session: raw.session,
     app: typeof raw.app === "string" ? raw.app : "",
     done,
     frame: raw.frame,
-    ...(isImage(raw.icon) ? { icon: raw.icon } : {}),
-    ...(pointer ? { pointer } : {}),
-    ...(telepointers ? { telepointers } : {}),
-    ...(place ? { place } : {}),
-    ...(raw.hidden === true ? { hidden: true } : {}),
   };
+  if (isImage(raw.icon)) out.icon = raw.icon;
+  if (pointer) out.pointer = pointer;
+  if (telepointers) out.telepointers = telepointers;
+  if (place) out.place = place;
+  if (raw.hidden === true) out.hidden = true;
+  return out;
 }
 
 /// Replaces the card from a host push.
@@ -444,8 +489,21 @@ export function setComputerUsePreview(value: unknown, view: string | null = null
     closedByView.get(view)?.delete(next.session);
     const pending = movesByView.get(view)?.get(next.session);
     if (pending?.hidden !== undefined) {
-      const { hidden: _hidden, ...rest } = pending;
-      if (Object.keys(rest).length > 0) movesOf(view).set(next.session, rest);
+      const rest: ComputerUsePreviewMove = {};
+      let hasRest = false;
+      if (pending.x !== undefined) {
+        rest.x = pending.x;
+        hasRest = true;
+      }
+      if (pending.y !== undefined) {
+        rest.y = pending.y;
+        hasRest = true;
+      }
+      if (pending.size !== undefined) {
+        rest.size = pending.size;
+        hasRest = true;
+      }
+      if (hasRest) movesOf(view).set(next.session, rest);
       else movesByView.get(view)?.delete(next.session);
     }
   }
@@ -487,10 +545,21 @@ export function moveComputerUsePreview(
   } else if (typeof move.width === "number" && Number.isFinite(move.width) && move.width > 0) {
     setBoundedMap(widthsOf(view), session, Math.round(move.width), 16);
   }
-  const { width: _width, ...hostMove } = move;
-  if (Object.keys(hostMove).length > 0) {
+  if (move.x !== undefined || move.y !== undefined || move.size !== undefined || move.hidden !== undefined) {
     const moves = movesOf(view);
-    setBoundedMap(moves, session, { ...moves.get(session), ...hostMove }, 16);
+    const prev = moves.get(session);
+    const merged: ComputerUsePreviewMove = {};
+    if (prev) {
+      if (prev.x !== undefined) merged.x = prev.x;
+      if (prev.y !== undefined) merged.y = prev.y;
+      if (prev.size !== undefined) merged.size = prev.size;
+      if (prev.hidden !== undefined) merged.hidden = prev.hidden;
+    }
+    if (move.x !== undefined) merged.x = move.x;
+    if (move.y !== undefined) merged.y = move.y;
+    if (move.size !== undefined) merged.size = move.size;
+    if (move.hidden !== undefined) merged.hidden = move.hidden;
+    setBoundedMap(moves, session, merged, 16);
   }
   notify(view);
 }
@@ -607,7 +676,10 @@ export const computerUsePreviewControls = (): boolean => controls;
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function useComputerUsePreview(): ComputerUsePreview | null {
@@ -624,9 +696,15 @@ export function useComputerUsePreviewMoves(card: ComputerUsePreview | null): Com
   // The session's move, manual width and closed flag are the snapshots (a move stores a new object), so a memoized render (React Compiler) keys on them; an unused store read let the compiler keep the pre-move card.
   const view = usePaneView();
   const session = card?.session;
-  const moveOf = () => (session === undefined ? undefined : movesByView.get(view)?.get(session));
-  const widthOf = () => (session === undefined ? undefined : widthsByView.get(view)?.get(session));
-  const closedOfSession = () => session !== undefined && goneHere(view, session);
+  const moveOf = useCallback(
+    () => (session === undefined ? undefined : movesByView.get(view)?.get(session)),
+    [view, session],
+  );
+  const widthOf = useCallback(
+    () => (session === undefined ? undefined : widthsByView.get(view)?.get(session)),
+    [view, session],
+  );
+  const closedOfSession = useCallback(() => session !== undefined && goneHere(view, session), [view, session]);
   const move = useSyncExternalStore(subscribe, moveOf, moveOf);
   const width = useSyncExternalStore(subscribe, widthOf, widthOf);
   const closedHere = useSyncExternalStore(subscribe, closedOfSession, closedOfSession);

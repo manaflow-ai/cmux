@@ -127,18 +127,37 @@ export async function loadSeed(
 function inView(): { key: string; atLatest: boolean } | undefined {
   const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
   if (!scroller) return undefined;
+  if (Number(getComputedStyle(scroller).opacity) === 0) return undefined;
   const box = scroller.getBoundingClientRect();
-  const rows = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row")].filter((row) => {
+  const rowNodes = scroller.querySelectorAll<HTMLElement>(".acpmux-row");
+  let key = "";
+  for (let i = 0; i < rowNodes.length; i += 1) {
+    const row = rowNodes[i]!;
     const rect = row.getBoundingClientRect();
-    return rect.bottom > box.top && rect.top < box.bottom && rect.width > 0 && (row.textContent ?? "").trim() !== "";
-  });
-  if (!rows.length) return undefined;
-  const opacity = Number(getComputedStyle(scroller).opacity);
-  if (opacity === 0) return undefined;
-  const key = rows
-    .map((row) => `${row.dataset.rowId ?? row.id}@${Math.round(row.getBoundingClientRect().top - box.top)}`)
-    .join(",");
+    if (rect.bottom <= box.top || rect.top >= box.bottom || rect.width <= 0) continue;
+    if ((row.textContent ?? "").trim() === "") continue;
+    const token = `${row.dataset.rowId ?? row.id}@${Math.round(rect.top - box.top)}`;
+    key = key ? `${key},${token}` : token;
+  }
+  if (!key) return undefined;
   return { key, atLatest: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2 };
+}
+
+function countAbove(sorted: readonly number[], threshold: number): number {
+  let count = 0;
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    if (sorted[i]! > threshold) count += 1;
+    else break;
+  }
+  return count;
+}
+
+function frameDeltas(timestamps: readonly number[]): number[] {
+  const deltas: number[] = [];
+  for (let i = 1; i < timestamps.length; i += 1) {
+    deltas.push(timestamps[i]! - timestamps[i - 1]!);
+  }
+  return deltas;
 }
 
 export async function loadRun(
@@ -159,7 +178,7 @@ export async function loadRun(
   const warmup: number[] = [];
   for (let index = 0; index < 30; index += 1) warmup.push(await frame());
   // A page still busy from the seed stretches the warmup frames; no display here is slower than 60 Hz.
-  const nominal = Math.min(1000 / 60, Math.max(1, median(warmup.slice(1).map((time, index) => time - warmup[index]!))));
+  const nominal = Math.min(1000 / 60, Math.max(1, median(frameDeltas(warmup))));
   acpmuxPerf.resetFrames();
   acpmuxPerf.resetRenders();
   const streamStarted = performance.timeOrigin + performance.now();
@@ -252,8 +271,8 @@ export async function loadRun(
         ),
       ),
     },
-    over_120hz_budget: sorted.filter((ms) => ms > BUDGET_120).length,
-    over_60hz_budget: sorted.filter((ms) => ms > 1000 / 60).length,
+    over_120hz_budget: countAbove(sorted, BUDGET_120),
+    over_60hz_budget: countAbove(sorted, 1000 / 60),
     frames: work.length,
     blank_frames: blank,
     live_line_hidden_frames: liveLineHidden,
@@ -479,17 +498,28 @@ export async function loadTick(
   // rows it started with and any older page the scroll loaded; the rest is the running turn.
   const ids = host.rowIds();
   let last = -1;
-  ids.forEach((id, index) => {
-    if (initial.has(id)) last = index;
-  });
-  const history = new Set(ids.slice(0, last + 1));
+  for (let i = ids.length - 1; i >= 0; i -= 1) {
+    if (initial.has(ids[i]!)) {
+      last = i;
+      break;
+    }
+  }
+  const history = new Set<string>();
+  for (let i = 0; i <= last; i += 1) history.add(ids[i]!);
   const frameRenders = count("frame:", history);
   const contents = count("content:", history);
   const mounts = count("mount:", history);
   const remounts = count("remount:");
-  const past = (renders: { byRow: Map<string, number> }) =>
-    [...renders.byRow].map(([id, value]) => [id, Math.max(0, value - (mounts.byRow.get(id) ?? 0))] as const);
-  const sum = (rows: readonly (readonly [string, number])[]) => rows.reduce((total, [, value]) => total + value, 0);
+  const past = (renders: { byRow: Map<string, number> }) => {
+    const out: [string, number][] = [];
+    let total = 0;
+    for (const [id, value] of renders.byRow) {
+      const diff = Math.max(0, value - (mounts.byRow.get(id) ?? 0));
+      out.push([id, diff]);
+      total += diff;
+    }
+    return { rows: out, total };
+  };
   const frameRedraws = past(frameRenders);
   const contentRedraws = past(contents);
   const perSecond = (value: number) => round2(value / elapsed);
@@ -507,13 +537,13 @@ export async function loadTick(
     history_mounts: mounts.total,
     history_mounts_per_s: perSecond(mounts.total),
     // A frame drawn again (its place, focus or flags) past its mount, and its content drawn again.
-    frame_rerenders: sum(frameRedraws),
-    frame_rerenders_per_s: perSecond(sum(frameRedraws)),
-    content_rerenders: sum(contentRedraws),
-    content_rerenders_per_s: perSecond(sum(contentRedraws)),
+    frame_rerenders: frameRedraws.total,
+    frame_rerenders_per_s: perSecond(frameRedraws.total),
+    content_rerenders: contentRedraws.total,
+    content_rerenders_per_s: perSecond(contentRedraws.total),
     remounts: remounts.total,
     remounted: [...remounts.byRow.keys()],
-    busiest: contentRedraws
+    busiest: contentRedraws.rows
       .filter(([, value]) => value > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8),
@@ -523,7 +553,7 @@ export async function loadTick(
 /// The still window of `loadTick` (`still`): each frame, every named part's box against its box when
 /// the window opened, and the nodes it was drawn as; the renders (`acpmuxPerf.render`) and page-clock
 /// seconds (pageClock.ts `subscribePageSecond`, what a ticking time draws on) inside the window.
-function stillWatch(parts: Record<string, string>, started: number, seconds: number, settleMs: number) {
+export function stillWatch(parts: Record<string, string>, started: number, seconds: number, settleMs: number) {
   const closeAt = started + seconds * 1000 - 250;
   // `text`: a text node's characters changed (the ticking time itself); `structure`: nodes added,
   // removed or re-attributed, which a time that ticks in its own text node never does.
@@ -538,14 +568,18 @@ function stillWatch(parts: Record<string, string>, started: number, seconds: num
     where: Map<string, number>;
     watch?: MutationObserver;
   };
-  const watched = new Map<string, Part>(
-    Object.keys(parts).map((name) => [
+  const entries: { name: string; selector: string; part: Part }[] = [];
+  for (const name in parts) {
+    entries.push({
       name,
-      { nodes: new Set(), moved: 0, missing: 0, text: 0, structure: 0, where: new Map() },
-    ]),
-  );
+      selector: parts[name]!,
+      part: { nodes: new Set(), moved: 0, missing: 0, text: 0, structure: 0, where: new Map() },
+    });
+  }
+  const currentNodes: (Element | null)[] = [];
   const tally = (part: Part, records: MutationRecord[]) => {
-    for (const record of records) {
+    for (let i = 0; i < records.length; i += 1) {
+      const record = records[i]!;
       if (record.type === "characterData") part.text += 1;
       else part.structure += 1;
       const element = record.target instanceof Element ? record.target : record.target.parentElement;
@@ -566,7 +600,8 @@ function stillWatch(parts: Record<string, string>, started: number, seconds: num
     closedAt = at;
     rendersAtClose = new Map(acpmuxPerf.renders);
     stopClock?.();
-    for (const part of watched.values()) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const part = entries[i]!.part;
       if (part.watch) tally(part, part.watch.takeRecords());
       part.watch?.disconnect();
     }
@@ -576,9 +611,14 @@ function stillWatch(parts: Record<string, string>, started: number, seconds: num
       const at = performance.now();
       if (closedAt !== undefined) return;
       if (at >= closeAt) return close(at);
-      const nodes = Object.entries(parts).map(([name, selector]) => [name, document.querySelector(selector)] as const);
+      let allPresent = true;
+      for (let i = 0; i < entries.length; i += 1) {
+        const node = document.querySelector(entries[i]!.selector);
+        currentNodes[i] = node;
+        if (!node) allPresent = false;
+      }
       if (openedAt === undefined) {
-        if (nodes.some(([, node]) => !node)) return;
+        if (!allPresent) return;
         shownAt ??= at;
         if (at - shownAt < settleMs) return;
         openedAt = at;
@@ -591,8 +631,9 @@ function stillWatch(parts: Record<string, string>, started: number, seconds: num
         armed = true;
       }
       frames += 1;
-      for (const [name, node] of nodes) {
-        const part = watched.get(name)!;
+      for (let i = 0; i < entries.length; i += 1) {
+        const part = entries[i]!.part;
+        const node = currentNodes[i];
         if (!node) {
           part.missing += 1;
           continue;
@@ -627,24 +668,26 @@ function stillWatch(parts: Record<string, string>, started: number, seconds: num
         const count = value - (rendersAtOpen.get(name) ?? 0);
         if (count > 0) renders[name] = count;
       }
+      const partReport: Record<string, unknown> = {};
+      for (let i = 0; i < entries.length; i += 1) {
+        const { name, part } = entries[i]!;
+        const busiest = [...part.where].sort((a, b) => b[1] - a[1]);
+        if (busiest.length > 6) busiest.length = 6;
+        partReport[name] = {
+          moved_px: round2(part.moved),
+          nodes: part.nodes.size,
+          missing_frames: part.missing,
+          text_mutations: part.text,
+          structure_mutations: part.structure,
+          busiest,
+        };
+      }
       return {
         window_s: round2((closedAt - openedAt) / 1000),
         frames,
         clock_ticks: clockTicks,
         renders,
-        parts: Object.fromEntries(
-          [...watched].map(([name, part]) => [
-            name,
-            {
-              moved_px: round2(part.moved),
-              nodes: part.nodes.size,
-              missing_frames: part.missing,
-              text_mutations: part.text,
-              structure_mutations: part.structure,
-              busiest: [...part.where].sort((a, b) => b[1] - a[1]).slice(0, 6),
-            },
-          ]),
-        ),
+        parts: partReport,
       };
     },
   };

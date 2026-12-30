@@ -73,7 +73,7 @@ function card(value: unknown): ImportCardData | null {
   const reason = text(raw.reason);
   const requestedBy = text(raw.requestedBy);
   const status = text(raw.status);
-  return {
+  const parsed: ImportCardData = {
     id: raw.id,
     kind: text(raw.kind),
     title,
@@ -82,13 +82,14 @@ function card(value: unknown): ImportCardData | null {
     state,
     secondary,
     dismissed: raw.dismissed === true,
-    ...(typeof raw.icon === "string" && raw.icon.startsWith("data:image/png;base64,") ? { icon: raw.icon } : {}),
-    ...(reason ? { reason } : {}),
-    ...(requestedBy ? { requestedBy } : {}),
-    ...(status ? { status } : {}),
-    ...(primary ? { primary } : {}),
-    ...(progress !== undefined ? { progress } : {}),
   };
+  if (typeof raw.icon === "string" && raw.icon.startsWith("data:image/png;base64,")) parsed.icon = raw.icon;
+  if (reason) parsed.reason = reason;
+  if (requestedBy) parsed.requestedBy = requestedBy;
+  if (status) parsed.status = status;
+  if (primary) parsed.primary = primary;
+  if (progress !== undefined) parsed.progress = progress;
+  return parsed;
 }
 
 /// The host's list, checked field by field; null for anything that is not one (or has no cards
@@ -103,12 +104,13 @@ export function parseImportCards(value: unknown): ImportCardList | null {
   }
   const empty = text(raw.empty);
   if (cards.length === 0 && !empty) return null;
-  return {
+  const list: ImportCardList = {
     title: text(raw.title),
     cards,
-    ...(empty ? { empty } : {}),
-    ...(raw.scanning === true ? { scanning: true } : {}),
   };
+  if (empty) list.empty = empty;
+  if (raw.scanning === true) list.scanning = true;
+  return list;
 }
 
 function Card({ card, onAction }: { card: ImportCardData; onAction: (id: string, action: string) => void }) {

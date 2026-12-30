@@ -85,5 +85,35 @@ mod feature_gate_tests {
         };
         assert_eq!(crate::frame::DataFrame::decode(&data.encode()), Some(data));
         assert_eq!(crate::error::BAD_MESSAGE, "cmux.protocol.bad_message");
+
+        // Invalid UTF-8 text frame fails cleanly without returning a message.
+        let mut bad_frame = Vec::with_capacity(6);
+        bad_frame.extend_from_slice(&2u32.to_be_bytes());
+        bad_frame.extend_from_slice(&[0xff, 0xfe]);
+        assert!(matches!(crate::frame::decode(&bad_frame), Err(crate::frame::FrameError::NotUtf8)));
+    }
+
+    #[cfg(feature = "full")]
+    #[test]
+    fn canonical_digest_and_catalog_lookup_parity() {
+        let catalog = crate::catalog::catalog();
+        assert_eq!(catalog.digest(), crate::ir::digest_text(&catalog.ir_text()));
+        for op in catalog.ops() {
+            assert_eq!(catalog.op_decl(&op.name), Some(op));
+            assert_eq!(crate::ir::mcp_tool_name(&op.name), op.name.replace(['.', '-'], "_"));
+        }
+        assert_eq!(catalog.op_decl("nonexistent.op.name"), None);
+        for ev in &catalog.ir()["events"].as_array().cloned().unwrap_or_default() {
+            if let Some(name) = ev.get("name").and_then(serde_json::Value::as_str) {
+                assert!(catalog.event_decl(name).is_some());
+            }
+        }
+        let unsorted = serde_json::json!({"z": 1, "a": {"y": 2, "b": [3, {"d": 4, "c": 5}]}});
+        let canon_ref = crate::ir::canonical(&unsorted);
+        let canon_own = crate::ir::canonical_owned(unsorted);
+        assert_eq!(canon_ref, canon_own);
+        let sorted_keys: Vec<&str> =
+            canon_own.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(sorted_keys, vec!["a", "z"]);
     }
 }

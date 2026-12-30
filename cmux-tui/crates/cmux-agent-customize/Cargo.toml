@@ -31,6 +31,9 @@ full = [
     "dep:toml_edit",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 # settings.json edits in place, byte for byte outside the edited value (cmux-config jsonc).
 cmux-config = { path = "../cmux-config", default-features = false, optional = true }

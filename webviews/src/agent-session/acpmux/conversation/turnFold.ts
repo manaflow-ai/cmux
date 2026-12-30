@@ -12,6 +12,7 @@
 // mounts or unmounts, or a row's placement (`style`, its index) changes. A token streamed into a row
 // changes neither, so streaming never runs one. The watcher stops when the fold ends: its timer, the
 // next toggle, another chat, or the transcript unmounting.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { foldMotion, foldMs } from "./fold";
 import { FOLD_SETTLE_MS } from "./foldAnchor";
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
@@ -83,6 +84,8 @@ export type TurnFold = {
   animations: Set<Animation>;
   /// Stops the watcher (watchTurnFold) and tells the transcript the fold is over; once, at its end.
   stop?: () => void;
+  /// Safety timer that clears the fold state when it finishes.
+  timer?: ReturnType<typeof setTimeout>;
 };
 
 /// The fold each thread plays now: a fold's own timer ends only that fold, not a later one.
@@ -156,7 +159,7 @@ export function sweepFoldCopies(thread: HTMLElement | null, owned: (copy: HTMLEl
 /// How many px of `node`'s bottom its clip-path hides now (tailGlide.ts clips the row above a row
 /// gliding down under it), or 0. One style read, only while something plays on the row.
 export function clippedBottom(node: HTMLElement): number {
-  if (!node.getAnimations?.().length) return 0;
+  if (isPageHidden(node.ownerDocument) || !node.getAnimations?.().length) return 0;
   const clip = (node.ownerDocument.defaultView ?? window).getComputedStyle(node).clipPath;
   const inset = clip && clip !== "none" ? /^inset\(([^)]*)\)/.exec(clip) : null;
   if (!inset) return 0;
@@ -279,8 +282,9 @@ export function startTurnFold(
   sessionId: string | undefined,
   now = performance.now(),
 ): TurnFold | undefined {
+  if (!thread || isPageHidden(thread.ownerDocument)) return undefined;
   const ms = foldMs(thread);
-  if (!thread || ms <= 0) return undefined;
+  if (ms <= 0) return undefined;
   const at = indexOfRow(placed, id);
   if (at < 0) return undefined;
   const moving = new Map<HTMLElement, Moving>();
@@ -308,13 +312,23 @@ export function startTurnFold(
   };
   playing.set(thread, fold);
   // The state goes when the fold is over even if nothing renders the transcript again by then.
-  setTimeout(() => endTurnFold(thread, fold), lead + ms + FOLD_SETTLE_MS);
+  fold.timer = setTimeout(
+    () => {
+      fold.timer = undefined;
+      endTurnFold(thread, fold);
+    },
+    lead + ms + FOLD_SETTLE_MS,
+  );
   return fold;
 }
 
 /// Ends `fold`: its watcher stops, the thread's state attribute goes, and any leftover copies are removed.
 export function endTurnFold(thread: HTMLElement | null, fold: TurnFold | undefined): void {
   if (!fold) return;
+  if (fold.timer !== undefined) {
+    clearTimeout(fold.timer);
+    fold.timer = undefined;
+  }
   const stop = fold.stop;
   fold.stop = undefined;
   stop?.();
@@ -367,7 +381,7 @@ export function playTurnFold(
   ghosts: Set<HTMLElement>,
   now = performance.now(),
 ): boolean {
-  if (now > fold.until || fold.sessionId !== sessionId) return false;
+  if (isPageHidden(thread.ownerDocument) || now > fold.until || fold.sessionId !== sessionId) return false;
   const at = indexOfRow(placed, fold.id, fold.at);
   if (at < 0) return false;
   fold.at = at;
@@ -527,7 +541,14 @@ export function watchTurnFold(
 ): void {
   const Observer = thread.ownerDocument.defaultView?.MutationObserver;
   if (!Observer) {
-    fold.stop = done;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) settleTurnFold(thread, fold, ghosts);
+    }, thread.ownerDocument);
+    fold.stop = () => {
+      stopVisibility();
+      done();
+    };
+    if (isPageHidden(thread.ownerDocument)) settleTurnFold(thread, fold, ghosts);
     return;
   }
   const observer = new Observer((records) => {
@@ -546,10 +567,18 @@ export function watchTurnFold(
     const now = read();
     if (!playTurnFold(fold, thread, now.placed, now.sessionId, ghosts)) settleTurnFold(thread, fold, ghosts);
   });
-  observer.observe(thread, { childList: true });
-  for (const node of thread.children) if (isRow(node)) observer.observe(node, PLACED);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) settleTurnFold(thread, fold, ghosts);
+  }, thread.ownerDocument);
   fold.stop = () => {
+    stopVisibility();
     observer.disconnect();
     done();
   };
+  if (isPageHidden(thread.ownerDocument)) {
+    settleTurnFold(thread, fold, ghosts);
+    return;
+  }
+  observer.observe(thread, { childList: true });
+  for (const node of thread.children) if (isRow(node)) observer.observe(node, PLACED);
 }

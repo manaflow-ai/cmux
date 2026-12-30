@@ -527,3 +527,10 @@ fn decode_index_survives_shifted_st_dev_across_reboot() {
     assert!(decode_index(&encoded, &wrong_birth).is_none());
     assert!(decode_index(&encoded, &cold).is_none());
 }
+
+#[test]
+fn turn_opener_seq_does_not_treat_array_msg_as_steer() {
+    let line = br#"{"seq":9,"at":1,"dir":"mux","kind":"user_message","msg":[true]}
+"#;
+    assert_eq!(turn_opener_seq(line), Some(9));
+}

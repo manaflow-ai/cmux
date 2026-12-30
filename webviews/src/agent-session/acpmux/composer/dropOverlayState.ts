@@ -5,6 +5,7 @@
 // color with its reason when the chat cannot take what is dragged; on a drop it fades as the files
 // become chips. The state comes from the one document-level drop contract (attachments.ts
 // installFileDropLifecycle), so the overlay and the intake never disagree about a drag.
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { dragHasFiles } from "../attachments";
 
 /// What the dragged files are, for the overlay's hint.
@@ -83,6 +84,7 @@ export function sameDropState(a: DropOverlayState, b: DropOverlayState): boolean
 /// Whether a point is over `zone`'s box (the chat column), in client coordinates.
 export function pointInside(zone: Element | null | undefined, x: number, y: number): boolean {
   if (!zone) return true;
+  if (isPageHidden(zone.ownerDocument)) return false;
   return insideBox(zone.getBoundingClientRect(), x, y);
 }
 
@@ -98,7 +100,7 @@ function insideBox(box: DOMRect, x: number, y: number): boolean {
 /// intake hears the same document drag, so without this its ring drew over the empty, unseen chat
 /// area beside New Tab's own box (cmux#66531). No box: nothing here takes a drop.
 export function shownForDrop(box: Element | null | undefined): boolean {
-  if (!box?.isConnected) return false;
+  if (!box?.isConnected || isPageHidden(box.ownerDocument)) return false;
   if (box.closest("[inert]")) return false;
   const check = (box as Element & { checkVisibility?(options?: { visibilityProperty?: boolean }): boolean })
     .checkVisibility;
@@ -163,11 +165,13 @@ export class DragMemo {
 
   inside(zone: Element | null | undefined, x: number, y: number): boolean {
     if (!zone) return true;
+    if (isPageHidden(zone.ownerDocument)) return false;
     if (this.zoneBox?.zone !== zone) this.zoneBox = { zone, box: zone.getBoundingClientRect() };
     return insideBox(this.zoneBox.box, x, y);
   }
 
   shown(box: Element | null | undefined): boolean {
+    if (!box || isPageHidden(box.ownerDocument)) return false;
     if (!this.shownBox || this.shownBox.box !== box) this.shownBox = { box, shown: shownForDrop(box) };
     return this.shownBox.shown;
   }

@@ -28,6 +28,9 @@ net = [
 
 # Versions are written out, not `workspace = true`: cmux-next-ios/rust's workspace depends on this
 # crate by path too, and each workspace resolves the same ranges in its own lock file.
+[lib]
+doctest = false
+
 [dependencies]
 base64 = { version = "0.22", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

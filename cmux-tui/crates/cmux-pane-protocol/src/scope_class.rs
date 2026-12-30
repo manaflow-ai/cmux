@@ -41,13 +41,18 @@ static RULES: LazyLock<Result<CompiledRules, String>> = LazyLock::new(|| {
     Ok(CompiledRules { set, outcomes })
 });
 
-/// The class of `scope` and whether its rule is server-only, or an error
-/// when no rule matches (or the table is broken).
-pub fn classify(scope: &str) -> Result<(String, bool), String> {
+/// Borrowed variant of [`classify`] avoiding a per-lookup `String` clone.
+pub(crate) fn classify_ref(scope: &str) -> Result<(&'static str, bool), String> {
     let compiled = RULES.as_ref().map_err(Clone::clone)?;
     let first = compiled.set.matches(scope).into_iter().next();
     first
         .and_then(|idx| compiled.outcomes.get(idx))
-        .map(|outcome| (outcome.class.clone(), outcome.server_only))
+        .map(|outcome| (outcome.class.as_str(), outcome.server_only))
         .ok_or_else(|| format!("scope {scope:?} matches no rule in scope-classes.json"))
+}
+
+/// The class of `scope` and whether its rule is server-only, or an error
+/// when no rule matches (or the table is broken).
+pub fn classify(scope: &str) -> Result<(String, bool), String> {
+    classify_ref(scope).map(|(class, server_only)| (class.to_owned(), server_only))
 }

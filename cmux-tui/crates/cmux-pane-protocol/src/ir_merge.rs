@@ -268,6 +268,13 @@ fn is_identifier(name: &str) -> bool {
 
 /// The MCP tool name of an op: `.` and `-` become `_` (decision 21).
 pub fn mcp_tool_name(op: &str) -> String {
+    if op.is_ascii() {
+        let mut out = Vec::with_capacity(op.len());
+        for b in op.bytes() {
+            out.push(if b == b'.' || b == b'-' { b'_' } else { b });
+        }
+        return String::from_utf8(out).unwrap_or_else(|_| op.replace(['.', '-'], "_"));
+    }
     op.replace(['.', '-'], "_")
 }
 
@@ -398,7 +405,7 @@ pub fn strip_derived(ir: &Value) -> Value {
 /// segments below its longest declared namespace.
 fn short_name(name: &str, namespaces: &BTreeMap<String, Value>) -> Option<String> {
     let namespace = namespaces.keys().filter(|ns| within(name, ns)).max_by_key(|ns| ns.len())?;
-    let rest = name.get(namespace.len() + 1..).unwrap_or_default();
+    let rest = name.get(namespace.len().saturating_add(1)..).unwrap_or_default();
     (rest.split('.').count() < 2 || rest.is_empty())
         .then(|| format!("op {name} must be <namespace>.<family>.<verb> below {namespace}"))
 }
@@ -425,22 +432,28 @@ fn normalize_ops(ops: &mut [Value], types: &Map<String, Value>, problems: &mut V
     let mut cli_paths: HashMap<(String, String), String> = HashMap::new();
     for op in ops.iter_mut() {
         let name = name_of(op);
-        if op.get("mcp").is_none() {
-            op["mcp"] = serde_json::json!({ "expose": "never" });
+        if op.get("mcp").is_none()
+            && let Some(obj) = op.as_object_mut()
+        {
+            let mut mcp = Map::with_capacity(1);
+            mcp.insert("expose".to_owned(), Value::String("never".to_owned()));
+            obj.insert("mcp".to_owned(), Value::Object(mcp));
         }
-        op["secret_output"] = Value::Bool(secret_output(&op["result"], types));
+        let is_secret = op.get("result").is_some_and(|res| secret_output(res, types));
+        if let Some(obj) = op.as_object_mut() {
+            obj.insert("secret_output".to_owned(), Value::Bool(is_secret));
+        }
         // Decision 27: the scope class comes from scope-classes.json.
-        match crate::scope_class::classify(op["scope"].as_str().unwrap_or_default()) {
+        let scope = op.get("scope").and_then(Value::as_str).unwrap_or_default();
+        match crate::scope_class::classify_ref(scope) {
             Ok((class, server_only)) => {
-                op["scope_class"] = Value::String(class);
-                match op.as_object_mut() {
-                    Some(object) if server_only => {
-                        object.insert("server_only".into(), Value::Bool(true));
-                    }
-                    Some(object) => {
+                if let Some(object) = op.as_object_mut() {
+                    object.insert("scope_class".to_owned(), Value::String(class.to_owned()));
+                    if server_only {
+                        object.insert("server_only".to_owned(), Value::Bool(true));
+                    } else {
                         object.remove("server_only");
                     }
-                    None => {}
                 }
             }
             Err(reason) => problems.push(format!("op {name}: {reason}")),
@@ -456,8 +469,10 @@ fn normalize_ops(ops: &mut [Value], types: &Map<String, Value>, problems: &mut V
             problems.push(format!("ops {other} and {name} share the MCP tool name {tool}"));
         }
         tools.insert(tool, name.clone());
-        if op.get("paths").is_none() {
-            op["paths"] = serde_json::json!([]);
+        if op.get("paths").is_none()
+            && let Some(obj) = op.as_object_mut()
+        {
+            obj.insert("paths".to_owned(), Value::Array(Vec::new()));
         }
         let properties = param_properties(&op["params"], types);
         if let Some(paths) = op.get("paths").and_then(Value::as_array) {
@@ -702,9 +717,13 @@ pub fn merge(
     let base_events = array(base, "events");
     let frag_events = array(fragment, "events");
     let mut taken: HashSet<&str> = HashSet::with_capacity(
-        base_ops.len() + frag_ops.len() + base_events.len() + frag_events.len(),
+        base_ops
+            .len()
+            .saturating_add(frag_ops.len())
+            .saturating_add(base_events.len())
+            .saturating_add(frag_events.len()),
     );
-    let mut ops = Vec::with_capacity(base_ops.len() + frag_ops.len());
+    let mut ops = Vec::with_capacity(base_ops.len().saturating_add(frag_ops.len()));
     for op in base_ops.iter().chain(frag_ops) {
         let name = name_str(op);
         if !taken.insert(name) {
@@ -730,7 +749,7 @@ pub fn merge(
         }
         ops.push(op.clone());
     }
-    let mut events = Vec::with_capacity(base_events.len() + frag_events.len());
+    let mut events = Vec::with_capacity(base_events.len().saturating_add(frag_events.len()));
     for event in base_events.iter().chain(frag_events) {
         let name = name_str(event);
         if !taken.insert(name) {
@@ -779,12 +798,12 @@ pub fn merge(
     }
     let version =
         base.get("version").cloned().unwrap_or_else(|| Value::String(crate::ir::IR_VERSION.into()));
-    Ok(crate::ir::canonical_owned(serde_json::json!({
-        "version": version,
-        "namespaces": namespaces.into_values().collect::<Vec<_>>(),
-        "ops": ops,
-        "events": events,
-        "interfaces": interfaces.into_values().collect::<Vec<_>>(),
-        "types": types,
-    })))
+    let mut root = Map::with_capacity(6);
+    root.insert("events".to_owned(), Value::Array(events));
+    root.insert("interfaces".to_owned(), Value::Array(interfaces.into_values().collect()));
+    root.insert("namespaces".to_owned(), Value::Array(namespaces.into_values().collect()));
+    root.insert("ops".to_owned(), Value::Array(ops));
+    root.insert("types".to_owned(), Value::Object(types));
+    root.insert("version".to_owned(), version);
+    Ok(crate::ir::canonical_owned(Value::Object(root)))
 }

@@ -172,7 +172,8 @@ function HarnessHealthNoticeView({
   });
   if (!health || health.id !== harness || !activeKey) return null;
   const id = health.id;
-  const run = (text: string) => open({ kind: "terminal", text, ...(cwd ? { cwd } : {}), run: true });
+  const run = (text: string) =>
+    open(cwd ? { kind: "terminal", text, cwd, run: true } : { kind: "terminal", text, run: true });
   const startUpdate = (reply?: Promise<unknown>) => startUpdateFor(id, activeKey, reply);
   const restart = (version: string) => {
     setProgress({ key: activeKey, phase: "updated", version, restarting: true });

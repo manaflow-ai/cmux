@@ -7,8 +7,8 @@
 //! is the pure half: the message layout, the MAC, hex coding and the
 //! constant-time check. It holds no key and does no I/O.
 
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 /// Install key length in bytes.
 pub const INSTALL_KEY_LEN: usize = 32;
@@ -60,12 +60,60 @@ const HEX_DECODE: [u8; 256] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 ];
 
-/// HMAC-SHA256 of `message` under `key` (RFC 2104, RustCrypto `hmac`).
+const SHA256_BLOCK_LEN: usize = 64;
+
+/// Streaming RFC 2104 HMAC-SHA256 with an infallible constructor (HMAC accepts
+/// keys of any length, avoiding `KeyInit::new_from_slice`'s fallible wrapper).
+struct HmacSha256 {
+    inner: Sha256,
+    opad: [u8; SHA256_BLOCK_LEN],
+}
+
+impl HmacSha256 {
+    #[inline]
+    fn new(key: &[u8]) -> Self {
+        let mut key_block = [0u8; SHA256_BLOCK_LEN];
+        if key.len() > SHA256_BLOCK_LEN {
+            let hashed = Sha256::digest(key);
+            for (dst, &src) in key_block.iter_mut().zip(hashed.iter()) {
+                *dst = src;
+            }
+        } else {
+            for (dst, &src) in key_block.iter_mut().zip(key.iter()) {
+                *dst = src;
+            }
+        }
+        let mut ipad = [0x36u8; SHA256_BLOCK_LEN];
+        let mut opad = [0x5cu8; SHA256_BLOCK_LEN];
+        for ((ip, op), &kb) in ipad.iter_mut().zip(opad.iter_mut()).zip(key_block.iter()) {
+            *ip ^= kb;
+            *op ^= kb;
+        }
+        let mut inner = Sha256::new();
+        inner.update(ipad);
+        Self { inner, opad }
+    }
+
+    #[inline]
+    fn update(&mut self, data: &[u8]) {
+        self.inner.update(data);
+    }
+
+    #[inline]
+    fn finalize(self) -> [u8; 32] {
+        let inner_digest = self.inner.finalize();
+        let mut outer = Sha256::new();
+        outer.update(self.opad);
+        outer.update(inner_digest);
+        outer.finalize().into()
+    }
+}
+
+/// HMAC-SHA256 of `message` under `key` (RFC 2104 over `sha2::Sha256`).
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    // crash-allow: HMAC (RFC 2104) accepts a key of any length; new_from_slice never fails.
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    let mut mac = HmacSha256::new(key);
     mac.update(message);
-    mac.finalize().into_bytes().into()
+    mac.finalize()
 }
 
 /// An install id is 1..=128 ASCII letters, digits, `-` or `_`, so it can
@@ -81,20 +129,19 @@ pub fn valid_install_id(install_id: &str) -> bool {
 /// Streaming HMAC-SHA256 fed directly with `CONTEXT || 0 || install_id || 0 || nonce`
 /// without allocating an intermediate message buffer.
 #[inline]
-fn init_proof_mac(key: &[u8], install_id: &str, nonce: &[u8; NONCE_LEN]) -> Hmac<Sha256> {
-    // crash-allow: HMAC (RFC 2104) accepts a key of any length; new_from_slice never fails.
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+fn compute_proof_digest(key: &[u8], install_id: &str, nonce: &[u8; NONCE_LEN]) -> [u8; 32] {
+    let mut mac = HmacSha256::new(key);
     mac.update(CONTEXT);
     mac.update(&[0]);
     mac.update(install_id.as_bytes());
     mac.update(&[0]);
     mac.update(nonce);
-    mac
+    mac.finalize()
 }
 
 /// The proof the app sends, as lowercase hex.
 pub fn hello_proof(key: &[u8], install_id: &str, nonce: &[u8; NONCE_LEN]) -> String {
-    let digest: [u8; 32] = init_proof_mac(key, install_id, nonce).finalize().into_bytes().into();
+    let digest = compute_proof_digest(key, install_id, nonce);
     hex(&digest)
 }
 
@@ -110,7 +157,8 @@ pub fn verify_hello_proof(
         return false;
     }
     let Some(provided) = unhex::<32>(proof) else { return false };
-    init_proof_mac(key, install_id, nonce).verify_slice(&provided).is_ok()
+    let expected = compute_proof_digest(key, install_id, nonce);
+    bool::from(expected.ct_eq(&provided))
 }
 
 /// Lowercase hex.

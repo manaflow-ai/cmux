@@ -18,7 +18,16 @@ public extension CALayer {
 /// layer content as well (`place(_:cutouts:scale:)`): a pane growing over a corner of this one (a zoom)
 /// has transparent padding, and this pane must not show through it.
 public nonisolated final class StripClipMaskLayer: CALayer {
+    struct PlacementKey: Equatable, Sendable {
+        let frame: CGRect
+        let cutouts: [CGRect]
+        let scale: CGFloat
+    }
+
+    private static let opaqueBlack = CGColor(gray: 0, alpha: 1)
     public private(set) var cutouts: [CGRect] = []
+    /// Last placement committed to this mask layer, skipping redundant CSG and layer writes on steady-state frames.
+    private(set) var appliedPlacement: PlacementKey?
     /// The mask with holes: the frame less the cutouts. Nil without cutouts, when the plain opaque
     /// background is the mask.
     private var holes: CAShapeLayer?
@@ -27,7 +36,10 @@ public nonisolated final class StripClipMaskLayer: CALayer {
 
     public override init(layer: Any) {
         super.init(layer: layer)
-        cutouts = (layer as? StripClipMaskLayer)?.cutouts ?? []
+        if let other = layer as? StripClipMaskLayer {
+            cutouts = other.cutouts
+            appliedPlacement = other.appliedPlacement
+        }
     }
 
     public required init?(coder: NSCoder) { super.init(coder: coder) }
@@ -36,27 +48,36 @@ public nonisolated final class StripClipMaskLayer: CALayer {
     /// coordinates), as a Chromium page's clip shape does (`CEFClipShape.path`: the union of the
     /// cutouts subtracted), rendered at `scale`. The caller disables implicit actions.
     public func place(_ frame: CGRect, cutouts: [CGRect], scale: CGFloat) {
-        self.frame = frame
+        let key = PlacementKey(frame: frame, cutouts: cutouts, scale: scale)
+        if appliedPlacement == key { return }
+        appliedPlacement = key
+        if self.frame != frame { self.frame = frame }
         self.cutouts = cutouts
-        let holes = cutouts.map { $0.offsetBy(dx: -frame.minX, dy: -frame.minY).intersection(bounds) }
-            .filter { !$0.isNull && $0.width > 0.01 && $0.height > 0.01 }
-        guard !holes.isEmpty else {
-            self.holes?.removeFromSuperlayer()
-            self.holes = nil
-            backgroundColor = CGColor(gray: 0, alpha: 1)
+        let localBounds = bounds
+        var path: CGPath?
+        for cutout in cutouts {
+            let hole = cutout.offsetBy(dx: -frame.minX, dy: -frame.minY).intersection(localBounds)
+            guard !hole.isNull, hole.width > 0.01, hole.height > 0.01 else { continue }
+            path = (path ?? CGPath(rect: localBounds, transform: nil)).subtracting(CGPath(rect: hole, transform: nil))
+        }
+        guard let path else {
+            if let existing = holes {
+                existing.removeFromSuperlayer()
+                holes = nil
+            }
+            if backgroundColor != Self.opaqueBlack { backgroundColor = Self.opaqueBlack }
             return
         }
-        let shape = self.holes ?? {
+        let shape = holes ?? {
             let shape = CAShapeLayer()
-            shape.fillColor = CGColor(gray: 0, alpha: 1)
+            shape.fillColor = Self.opaqueBlack
             addSublayer(shape)
-            self.holes = shape
+            holes = shape
             return shape
         }()
-        backgroundColor = nil
-        (shape.frame, shape.contentsScale) = (bounds, scale)
-        var path = CGPath(rect: bounds, transform: nil)
-        for hole in holes { path = path.subtracting(CGPath(rect: hole, transform: nil)) }
+        if backgroundColor != nil { backgroundColor = nil }
+        if shape.frame != localBounds { shape.frame = localBounds }
+        if shape.contentsScale != scale { shape.contentsScale = scale }
         shape.path = path
     }
 }

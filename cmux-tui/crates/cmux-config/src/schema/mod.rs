@@ -386,8 +386,15 @@ impl RowsHash {
 
     fn finish(mut self) -> String {
         use sha2::Digest;
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         self.0.update(b"]");
-        self.0.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+        let digest = self.0.finalize();
+        let mut out = String::with_capacity(digest.len().saturating_mul(2));
+        for &byte in &digest {
+            out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+            out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+        }
+        out
     }
 }
 

@@ -110,7 +110,7 @@ export async function sendDiffAnnotations(
   if (!page) return false;
   // The repository that sent: another may show by the time the host answers.
   const root = shown;
-  const ok = await page.call(DIFF_PAGE_SEND_ALL_OP, { ...(target ? { target } : {}), annotations }).then(
+  const ok = await page.call(DIFF_PAGE_SEND_ALL_OP, target ? { target, annotations } : { annotations }).then(
     () => true,
     () => false,
   );

@@ -7,6 +7,8 @@ import { useAttentionTabs } from "../needsYou/attentionTabs";
 import { needsYouItems } from "../needsYou/model";
 import { islandState, type IslandState } from "./model";
 
+const EMPTY_ASKS: NonNullable<AcpmuxSnapshot["asks"]> = [];
+
 export function useStatusIsland(
   on: boolean,
   snapshot: Pick<AcpmuxSnapshot, "sessions" | "asks" | "sessionId" | "rows"> &
@@ -17,12 +19,14 @@ export function useStatusIsland(
   const tabs = useAttentionTabs(on);
   return useMemo(() => {
     if (!on) return undefined;
+    const currentAsks = asks ?? EMPTY_ASKS;
+    const open = sessionId ? { sessionId, rows, queue, queueApproval } : { rows, queue, queueApproval };
     const items = needsYouItems({
       sessions,
-      asks: asks ?? [],
-      open: { ...(sessionId ? { sessionId } : {}), rows, queue, queueApproval },
+      asks: currentAsks,
+      open,
       tabs,
     });
-    return islandState({ sessions, items, asks: asks ?? [] });
+    return islandState({ sessions, items, asks: currentAsks });
   }, [on, sessions, asks, sessionId, rows, queue, queueApproval, tabs]);
 }

@@ -56,7 +56,7 @@ impl Ext {
         if id < self.base {
             self.to_full.get(id as usize).copied().unwrap_or(NO_ENTRY)
         } else {
-            let index = id - self.base;
+            let index = id.saturating_sub(self.base);
             if (index as usize) < self.full.len() { index } else { NO_ENTRY }
         }
     }
@@ -154,7 +154,9 @@ impl Lower {
             }
             to_full.push(index);
         }
-        let mut from_full: Vec<u32> = (0..full.len() as u32).map(|index| base + index).collect();
+        let mut from_full: Vec<u32> = (0..u32::try_from(full.len()).unwrap_or(u32::MAX))
+            .map(|index| base.saturating_add(index))
+            .collect();
         for (id, index) in to_full.iter().enumerate() {
             if let (Some(slot), Ok(id)) = (from_full.get_mut(*index as usize), u32::try_from(id)) {
                 *slot = id;
@@ -170,7 +172,7 @@ impl Lower {
     /// How many ids there are: the head's entries, and with an extension the full manifest's.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.head.len() + self.ext.get().map_or(0, |ext| ext.full.len())
+        self.head.len().saturating_add(self.ext.get().map_or(0, |ext| ext.full.len()))
     }
 
     #[must_use]
@@ -290,7 +292,7 @@ impl<'a> Iterator for Children<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let entry = self.entries.get(self.at)?;
         let index = self.first.checked_add(u32::try_from(self.at).ok()?)?;
-        self.at += 1;
+        self.at = self.at.saturating_add(1);
         let id = match self.ext {
             Some(ext) => ext.id_of(index)?,
             None => index,

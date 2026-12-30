@@ -44,8 +44,9 @@ export function dedupeMessages(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[]
     const row = rows[index]!;
     const promptId = promptIdOf(row);
     const id = promptId ? `prompt:${promptId}` : `row:${row.id}`;
-    if (ids.has(id)) out ??= rows.slice(0, index);
-    else {
+    if (ids.has(id)) {
+      if (out === undefined) out = rows.slice(0, index);
+    } else {
       ids.add(id);
       out?.push(row);
     }
@@ -230,6 +231,6 @@ export function pendingMessagesRow(
     text,
     untyped: true,
     joined,
-    pendingMessages: { rows: members, displayRows, ...(flat ? { flat: true } : {}) },
+    pendingMessages: flat ? { rows: members, displayRows, flat: true } : { rows: members, displayRows },
   };
 }
