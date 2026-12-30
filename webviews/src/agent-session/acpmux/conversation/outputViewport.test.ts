@@ -21,14 +21,17 @@ test("the bottom fade exists only while more output lies below the scroll positi
     expect(overflows).toEqual([true]);
     expect(reads).toBe(1);
     expect(node.hasAttribute("data-more-below")).toBe(true);
+    expect(node.hasAttribute("data-more-above")).toBe(false);
     reads = 0;
     node.scrollTop = 440;
     node.dispatchEvent(new window.Event("scroll"));
     expect(reads).toBe(1);
     expect(node.hasAttribute("data-more-below")).toBe(false);
+    expect(node.hasAttribute("data-more-above")).toBe(true);
     node.scrollTop = 100;
     node.dispatchEvent(new window.Event("scroll"));
     expect(node.hasAttribute("data-more-below")).toBe(true);
+    expect(node.hasAttribute("data-more-above")).toBe(true);
     stop();
     node.scrollTop = 440;
     node.dispatchEvent(new window.Event("scroll"));
