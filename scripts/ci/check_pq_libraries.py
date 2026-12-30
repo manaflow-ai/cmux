@@ -19,6 +19,8 @@ the registries for the newest stable release and fails when a pin is behind one 
 from __future__ import annotations
 
 import argparse
+import atexit
+import concurrent.futures
 import datetime as dt
 import json
 import re
@@ -31,6 +33,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
 
 ROOT = Path(__file__).resolve().parents[2]
 USER_AGENT = "cmux-pq-library-check (https://github.com/manaflow-ai/cmux)"
@@ -84,7 +90,10 @@ def latest(ecosystem: str, name: str, pin: str = "0") -> tuple[str, dt.date] | N
         if ecosystem == "crates":
             url = f"https://crates.io/api/v1/crates/{name}/versions"
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            status, body, _ = deadline_http.request(req, 30, max_bytes=8 * 1024 * 1024)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                status, body, _ = _HTTP_POOL.request(req, 30, max_bytes=8 * 1024 * 1024)
+            else:
+                status, body, _ = deadline_http.request(req, 30, max_bytes=8 * 1024 * 1024)
             if status != 200:
                 return None
             data = json.loads(body.decode("utf-8"))
@@ -124,11 +133,32 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--openssl", nargs="?", const="", help="check this openssl (or the one on PATH) has ML-DSA")
     args = parser.parse_args(argv)
     failures, today = [], dt.date.today()
+    row_pins = [(row, sorted(set(row[3]()))) for row in ROWS]
     registry_cache: dict[tuple[str, str, str], tuple[str, dt.date] | None] = {}
+    openssl_result: tuple[bool, str] | None = None
+    if args.online:
+        unique_keys = list(dict.fromkeys(
+            (ecosystem, pkg_name, min(pins, key=version_tuple))
+            for (_, pkg_name, ecosystem, _, _, _, _), pins in row_pins
+            if pins
+        ))
+        tasks = len(unique_keys) + (1 if args.openssl is not None else 0)
+        if tasks > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, tasks)) as pool:
+                reg_futs = {key: pool.submit(latest, key[0], key[1], key[2]) for key in unique_keys}
+                ossl_fut = pool.submit(openssl_row, args.openssl or None) if args.openssl is not None else None
+                for key in unique_keys:
+                    registry_cache[key] = reg_futs[key].result()
+                if ossl_fut is not None:
+                    openssl_result = ossl_fut.result()
+        else:
+            for key in unique_keys:
+                registry_cache[key] = latest(key[0], key[1], key[2])
+            if args.openssl is not None:
+                openssl_result = openssl_row(args.openssl or None)
     online_checked = 0
     online_answered = 0
-    for label, pkg_name, ecosystem, pins_of, floor, why, hard in ROWS:
-        pins = sorted(set(pins_of()))
+    for (label, pkg_name, ecosystem, _pins_of, floor, why, hard), pins in row_pins:
         if not pins:
             line = f"{label}: not pinned anywhere ({why})"
             (failures.append(line) if hard else print(f"::warning::{line}"))
@@ -143,8 +173,6 @@ def main(argv: list[str]) -> int:
             online_checked += 1
             min_pin = min(pins, key=version_tuple)
             cache_key = (ecosystem, pkg_name, min_pin)
-            if cache_key not in registry_cache:
-                registry_cache[cache_key] = latest(ecosystem, pkg_name, min_pin)
             newest = registry_cache[cache_key]
             if newest is None:
                 line = f"{label}: the registry did not answer"
@@ -165,7 +193,7 @@ def main(argv: list[str]) -> int:
         print("::warning::rustls builds on the ring provider, which offers no X25519MLKEM768: TLS from cmux-tui is "
               "classical-only until it moves to the aws-lc-rs provider")
     if args.openssl is not None:
-        ok, text = openssl_row(args.openssl or None)
+        ok, text = openssl_result if openssl_result is not None else openssl_row(args.openssl or None)
         print(f"openssl {text}: {'ok' if ok else 'no ML-DSA (needs 3.5+)'}")
         if not ok:
             failures.append(f"openssl {text} has no ML-DSA; web-ota-pointer.py cannot sign the post-quantum half")
