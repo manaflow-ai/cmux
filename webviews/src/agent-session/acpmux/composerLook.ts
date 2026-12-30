@@ -22,7 +22,14 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
   if (listenersSnapshot === null) {
     listenersSnapshot = Array.from(listeners);
   }
@@ -36,8 +43,7 @@ function subscribe(listener: () => void) {
   // Settings' look (agentPane.composerLook) arrives on the host's `composer` event.
   const offSettings = subscribeComposerSettings(listener);
   return () => {
-    listeners.delete(listener);
-    listenersSnapshot = null;
+    if (listeners.delete(listener)) listenersSnapshot = null;
     offSettings();
   };
 }

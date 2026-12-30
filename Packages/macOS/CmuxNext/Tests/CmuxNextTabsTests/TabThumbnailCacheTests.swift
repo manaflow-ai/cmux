@@ -33,13 +33,18 @@ struct TabThumbnailCacheTests {
         #expect(cache.bytes == TabThumbnailCache.size(of: img1) * 3)
 
         // Touching "t1" promotes it to MRU so "t2" is evicted next.
-        #expect(cache.image(for: "t1") === img1)
+        let touchedT1 = cache.image(for: "t1")
+        #expect(touchedT1 === img1)
         cache.insert(img4, for: "t4")
         #expect(cache.count == 3)
-        #expect(cache.image(for: "t2") == nil)
-        #expect(cache.image(for: "t1") === img1)
-        #expect(cache.image(for: "t3") === img3)
-        #expect(cache.image(for: "t4") === img4)
+        let evictedT2 = cache.image(for: "t2")
+        #expect(evictedT2 == nil)
+        let keptT1 = cache.image(for: "t1")
+        #expect(keptT1 === img1)
+        let keptT3 = cache.image(for: "t3")
+        #expect(keptT3 === img3)
+        let keptT4 = cache.image(for: "t4")
+        #expect(keptT4 === img4)
     }
 
     @Test func keepOnlyAndUpdateMaintainExactBytesAndOrder() throws {
@@ -58,16 +63,21 @@ struct TabThumbnailCacheTests {
         cache.insert(large, for: "a")
         #expect(cache.count == 2)
         #expect(cache.bytes == largeBytes + smallBytes)
-        #expect(cache.image(for: "b") == nil)
-        #expect(cache.image(for: "a") === large)
-        #expect(cache.image(for: "c") === small)
+        let evictedB = cache.image(for: "b")
+        #expect(evictedB == nil)
+        let keptA = cache.image(for: "a")
+        #expect(keptA === large)
+        let keptC = cache.image(for: "c")
+        #expect(keptC === small)
 
         // keep(only:) drops closed tabs in O(N) while preserving surviving byte accounting.
         cache.keep(only: ["a"])
         #expect(cache.count == 1)
         #expect(cache.bytes == largeBytes)
-        #expect(cache.image(for: "c") == nil)
-        #expect(cache.image(for: "a") === large)
+        let droppedC = cache.image(for: "c")
+        #expect(droppedC == nil)
+        let survivingA = cache.image(for: "a")
+        #expect(survivingA === large)
 
         cache.removeAll()
         #expect(cache.count == 0)

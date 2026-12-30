@@ -1,5 +1,5 @@
-import { useContext, useId, useLayoutEffect, type ReactNode, useRef } from "react";
-import type { AcpmuxRow } from "../model";
+import { useCallback, useContext, useId, useLayoutEffect, type ReactNode, useRef } from "react";
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { useT } from "../i18n";
 import { TranscriptActivityRow } from "./TranscriptActivityRow";
 import { MessageGroupHead } from "./MessageGroupHead";
@@ -19,6 +19,8 @@ import "./LaneNoticeBatch.css";
 import { foldSeverity } from "./laneNoticeBatchModel";
 
 const ROW_ICON = rowIconSize(12);
+const EMPTY_ROWS: string[] = [];
+const EMPTY_WORK: AcpmuxActivity[] = [];
 
 /// A received message waits for the agent (in the waiting group, PendingMessagesCard.tsx).
 const isWaiting = (row: AcpmuxRow) => row.kind === "queuedMessage" || row.steer === "waiting";
@@ -49,30 +51,51 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
     state.show(true);
     reveal?.repaint();
   }, [match, reveal]);
+  const handleToggle = useCallback(() => {
+    show(!open);
+  }, [show, open]);
   const batch = row.laneNoticeBatch;
   if (!batch) return null;
   let verdicts = "";
   let verdictTotal = 0;
-  for (const verdict in batch.verdicts) {
-    if (!Object.hasOwn(batch.verdicts, verdict)) continue;
-    const count = batch.verdicts[verdict as keyof typeof batch.verdicts];
-    verdictTotal += count ?? 0;
-    const part = `${count} ${verdict}`;
-    verdicts = verdicts ? `${verdicts}, ${part}` : part;
-  }
-  const seenNames = new Set<string>();
-  let names = "";
-  for (let i = 0; i < batch.threads.length; i += 1) {
-    const name = senderName(batch.threads[i]!.sender);
-    if (name && !seenNames.has(name)) {
-      seenNames.add(name);
-      names = names ? `${names}, ${name}` : name;
+  if (batch.kind === "report") {
+    for (const verdict in batch.verdicts) {
+      if (!Object.hasOwn(batch.verdicts, verdict)) continue;
+      const count = batch.verdicts[verdict as keyof typeof batch.verdicts];
+      verdictTotal += count ?? 0;
+      const part = `${count} ${verdict}`;
+      verdicts = verdicts ? `${verdicts}, ${part}` : part;
     }
   }
   // Delivered messages read "Received N messages", N the messages, with no session names at rest:
   // the senders' short names are its hover (Leo, 2026-11-02: "can't we simply just display most of
   // these as recieved x messages and all of them get revealed then we can expand the messages").
-  const received = batch.kind === "inbox" && !batch.rows.some(isWaiting);
+  let hasWaiting = false;
+  if (batch.kind === "inbox") {
+    for (let i = 0; i < batch.rows.length; i += 1) {
+      if (isWaiting(batch.rows[i]!)) {
+        hasWaiting = true;
+        break;
+      }
+    }
+  }
+  const received = batch.kind === "inbox" && !hasWaiting;
+  let names = "";
+  if (batch.kind !== "report" && !received) {
+    const threadCount = batch.threads.length;
+    if (threadCount === 1) {
+      names = senderName(batch.threads[0]!.sender);
+    } else if (threadCount > 1) {
+      const seenNames = new Set<string>();
+      for (let i = 0; i < threadCount; i += 1) {
+        const name = senderName(batch.threads[i]!.sender);
+        if (name && !seenNames.has(name)) {
+          seenNames.add(name);
+          names = names ? `${names}, ${name}` : name;
+        }
+      }
+    }
+  }
   // Tools' notices alone read "Received N notices"; mixed with messages, they count as messages.
   const folded = foldSeverity(batch.rows);
   // A report batch whose every report gave a verdict is a batch of reviews.
@@ -83,45 +106,74 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
         ? t("notice.received.one")
         : t("notice.received.other", { n: batch.rows.length })
       : received
-        ? messageRunSummary(t, { sent: 0, received: batch.rows.length, work: [], failed: 0, running: false, rows: [] })
+        ? messageRunSummary(t, {
+            sent: 0,
+            received: batch.rows.length,
+            work: EMPTY_WORK,
+            failed: 0,
+            running: false,
+            rows: EMPTY_ROWS,
+          })
         : batch.kind === "report"
           ? t(reviews ? "message.reviewsEnded" : "message.reportsEnded", { n: batch.rows.length })
           : t("message.inboxThreads", { n: batch.threads.length || batch.rows.length });
   const detail = batch.kind === "report" ? verdicts : names && t("message.inboxFrom", { names });
   let shortNames = "";
   if (received) {
-    const seenShort = new Set<string>();
-    for (let i = 0; i < batch.threads.length; i += 1) {
-      const shortName = senderShortName(batch.threads[i]!.sender);
-      if (shortName && !seenShort.has(shortName)) {
-        seenShort.add(shortName);
-        shortNames = shortNames ? `${shortNames}, ${shortName}` : shortName;
+    const threadCount = batch.threads.length;
+    if (threadCount === 1) {
+      shortNames = senderShortName(batch.threads[0]!.sender);
+    } else if (threadCount > 1) {
+      const seenShort = new Set<string>();
+      for (let i = 0; i < threadCount; i += 1) {
+        const shortName = senderShortName(batch.threads[i]!.sender);
+        if (shortName && !seenShort.has(shortName)) {
+          seenShort.add(shortName);
+          shortNames = shortNames ? `${shortNames}, ${shortName}` : shortName;
+        }
       }
     }
   }
+  let inboxMessages:
+    | (Extract<NonNullable<AcpmuxRow["incoming"]>, { kind: "message" }>["message"] | undefined)[]
+    | undefined;
+  let inboxCounts: (number | undefined)[] | undefined;
+  let inboxTimes: (number | undefined)[] | undefined;
+  if (batch.kind === "inbox") {
+    inboxMessages = [];
+    inboxCounts = [];
+    inboxTimes = [];
+    for (let i = 0; i < batch.rows.length; i += 1) {
+      const member = batch.rows[i]!;
+      inboxMessages.push(member.incoming?.kind === "message" ? member.incoming.message : undefined);
+      inboxCounts.push(member.inboxThread?.count);
+      inboxTimes.push(member.at);
+    }
+  }
+  const inboxDetail = received ? shortNames : detail;
+  const inboxAriaLabel = count && inboxDetail ? `${count}. ${inboxDetail}` : count || inboxDetail || "";
+  const reportAriaLabel = count && detail ? `${count}. ${detail}` : count || detail || "";
   return (
     <div className="cv-lane-batch" data-kind={batch.kind} data-open={open || undefined}>
       {batch.kind === "inbox" ? (
         // Delivered messages from other sessions: a sibling of the tool rows (MessageGroupHead.tsx).
         <MessageGroupHead
-          sender={groupSender(
-            batch.rows.map((member) => (member.incoming?.kind === "message" ? member.incoming.message : undefined)),
-          )}
+          sender={groupSender(inboxMessages!)}
           count={count}
           senders={received ? undefined : names}
           hint={received ? shortNames : undefined}
           open={open}
           bodyId={bodyId}
-          onToggle={() => show(!open)}
+          onToggle={handleToggle}
           className="cv-lane-batch__toggle"
-          ariaLabel={[count, received ? shortNames : detail].filter(Boolean).join(". ")}
+          ariaLabel={inboxAriaLabel}
           mark={folded.severity && <NoticeMark severity={folded.severity} />}
           // Its hover lists the messages, newest first, not a wall of names (MessageGroupHover.tsx).
           messages={hoverMessages(
-            batch.rows.map((member) => (member.incoming?.kind === "message" ? member.incoming.message : undefined)),
+            inboxMessages!,
             // A delivery that held only its thread's preview stands for the thread's whole count.
-            batch.rows.map((member) => member.inboxThread?.count),
-            batch.rows.map((member) => member.at),
+            inboxCounts!,
+            inboxTimes!,
           )}
         />
       ) : (
@@ -132,14 +184,14 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
           before={count}
           after={batch.kind === "report" && detail ? ` · ${detail}` : undefined}
           className="cv-lane-batch__toggle"
-          ariaLabel={[count, detail].filter(Boolean).join(". ")}
+          ariaLabel={reportAriaLabel}
           expanded={open}
           attributes={{
             "aria-expanded": String(open),
             "aria-controls": open ? bodyId : undefined,
             "data-find-skip": "",
           }}
-          onClick={() => show(!open)}
+          onClick={handleToggle}
         />
       )}
       {foldPresent && (

@@ -639,8 +639,8 @@ extension SidebarListViewComponents {
         groupEditing.followScroll()
         defer { reportGooeySelection() } // a scroll moves the selected row under the window's shade
         chatHistory.followScroll()
-        let realize = realizationRect()
-        var leavers: [WorkspaceRowView]? // the views this move frees, found once a row needs one (+ScrollTick)
+        let realize = realizationRect(), keepRect = realize.insetBy(dx: 0, dy: -SidebarStyle.pruneMargin)
+        let nextStuck = sticksHeaders ? findStuckHeader(in: displayed) : nil; var leavers: SidebarScrollLeavers?
         for index in displayed.rowIndices(from: realize.minY, to: realize.maxY) {
             let row = displayed.rows[index]
             guard rowViews[row.key] == nil, !ridesUnderCard(row.key) else { continue }
@@ -648,14 +648,14 @@ extension SidebarListViewComponents {
             listWork.laidOut()
             guard target.intersects(realize) else { continue }
             let opening = openingRows[row.key].flatMap { $0.until > CACurrentMediaTime() ? $0 : nil }
-            let view = opening == nil ? scrollView(for: row.key, leavers: &leavers) : dequeue(row.key, rebinding: false)
+            let view = opening == nil ? scrollView(for: row.key, leavers: &leavers, keepingStuck: nextStuck?.key) : dequeue(row.key, rebinding: false)
             view.targetSize = target.size
             configure(view, row: row, animated: false)
             if view.superview !== self { addSubview(view, positioned: .above, relativeTo: decorations) } // a parked view is still here (`recycle`)
             RowMotion.place(view, at: target, opening: opening, hidden: suppressed.contains(row.key), in: self)
             rowViews[row.key] = view
         }
-        followStuckHeader()
+        followStuckHeader(precomputed: .some(nextStuck), keepRect: keepRect)
         pruneOffscreenNow(realize: realize)
         if blocks != nil { for view in rowViews.values { (view as? SidebarBlockRowView)?.region.realizeItems() } }
         showLinesInView(realize: realize)
@@ -678,8 +678,8 @@ extension SidebarListViewComponents {
         }
     }
     /// Whether realized row `key` is out of `keepRect` and free to give its view up (not stuck, renamed or edited).
-    func leaves(_ key: SidebarRowKey, _ keepRect: NSRect) -> Bool {
-        guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != stuckHeader?.key,
+    func leaves(_ key: SidebarRowKey, _ keepRect: NSRect, keepingStuck: SidebarRowKey?? = nil) -> Bool {
+        guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != (keepingStuck ?? stuckHeader?.key),
               inlineRename.session?.key != key, key != groupEditor.shownGroup.map(SidebarRowKey.group) else { return false }
         return true
     }

@@ -103,11 +103,17 @@ export function rowSection(row: ScreenRow): ScreenSection {
 /// The web search row searches the draft's words as `words` reads them, never an attachment's token
 /// (#41016). A draft of attachments alone searches nothing.
 export function searchWords(rows: readonly ScreenRow[], words: (text: string) => string): ScreenRow[] {
-  return rows.flatMap((row): ScreenRow[] => {
-    if (row.type !== "search") return [row];
+  const out: ScreenRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.type !== "search") {
+      out.push(row);
+      continue;
+    }
     const text = words(row.text).trim();
-    return text ? [{ ...row, text }] : [];
-  });
+    if (text) out.push({ ...row, text });
+  }
+  return out;
 }
 
 /// Rows for a draft with staged files: Ask rows only (Lucas 2026-11-26); a file goes to an agent.
@@ -202,20 +208,27 @@ function withProfileRows(
 /// Last, a new profile for `url`: named `query` if unused, else the host's default name.
 export function profileRows(query: string, url: string, profiles: readonly OmnibarProfile[]): ScreenRow[] {
   const needle = query.trim();
-  const matched = profiles
-    .map((profile, index) => ({ profile, index, score: needle ? profileScore(needle, profile.name) : 1 }))
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map(({ profile }): ScreenRow => ({
-      type: "profile",
-      url,
-      id: profile.id,
-      name: profile.name,
-      ...(profile.color ? { color: profile.color } : {}),
-    }));
   const folded = needle.toLocaleLowerCase();
-  const taken = profiles.some((profile) => profile.name.trim().toLocaleLowerCase() === folded);
-  return [...matched, { type: "newProfile", url, ...(needle && !taken ? { name: needle } : {}) }];
+  let taken = false;
+  const scored: { profile: OmnibarProfile; index: number; score: number }[] = [];
+  for (let i = 0; i < profiles.length; i += 1) {
+    const profile = profiles[i]!;
+    if (!taken && profile.name.trim().toLocaleLowerCase() === folded) taken = true;
+    const score = needle ? profileScore(needle, profile.name) : 1;
+    if (score > 0) scored.push({ profile, index: i, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  const out: ScreenRow[] = [];
+  for (let i = 0; i < scored.length; i += 1) {
+    const profile = scored[i]!.profile;
+    out.push(
+      profile.color
+        ? { type: "profile", url, id: profile.id, name: profile.name, color: profile.color }
+        : { type: "profile", url, id: profile.id, name: profile.name },
+    );
+  }
+  out.push(needle && !taken ? { type: "newProfile", url, name: needle } : { type: "newProfile", url });
+  return out;
 }
 
 /// How well `needle` names profile `name`: 3 prefix, 2 word start, 1 inside a word, 0.5 letters in
@@ -224,8 +237,10 @@ function profileScore(needle: string, name: string): number {
   const score = matchScore(needle, name);
   if (score > 0) return score;
   const hay = name.toLocaleLowerCase();
+  const lowered = needle.toLocaleLowerCase();
   let at = 0;
-  for (const letter of needle.toLocaleLowerCase().replace(/\s+/g, "")) {
+  for (const letter of lowered) {
+    if (letter.trim().length === 0) continue;
     at = hay.indexOf(letter, at);
     if (at < 0) return 0;
     at += 1;
@@ -381,7 +396,8 @@ function typedRows(
 
 /// Up to `room` rows from `sections`, one per section in turn, listed section by section.
 function share(sections: readonly (readonly ScreenRow[])[], room: number): ScreenRow[] {
-  const counts = sections.map(() => 0);
+  const counts: number[] = [];
+  for (let i = 0; i < sections.length; i += 1) counts.push(0);
   for (let taken = 0, more = true; more && taken < room;) {
     more = false;
     for (let index = 0; index < sections.length && taken < room; index += 1) {
@@ -391,7 +407,13 @@ function share(sections: readonly (readonly ScreenRow[])[], room: number): Scree
       more = true;
     }
   }
-  return sections.flatMap((rows, index) => rows.slice(0, counts[index]));
+  const out: ScreenRow[] = [];
+  for (let index = 0; index < sections.length; index += 1) {
+    const rows = sections[index]!;
+    const take = counts[index]!;
+    for (let j = 0; j < take; j += 1) out.push(rows[j]!);
+  }
+  return out;
 }
 
 /// The agent starts the text names (launchRows.ts); `named` when it named an agent, so they lead.
@@ -868,11 +890,13 @@ function blankPage(text: string | undefined): boolean {
 }
 
 /// `reddit.com/r/x` for `https://www.reddit.com/r/x/`: what two addresses compare by.
+const BARE_URL_SCHEME_RE = /^https?:\/\//i;
+const WWW_PREFIX_RE = /^www\./i;
+
 function bareAddress(url: string): string {
-  return url
-    .replace(/^https?:\/\//i, "")
-    .replace(/^www\./i, "")
-    .replace(/\/$/, "");
+  let out = url.replace(BARE_URL_SCHEME_RE, "").replace(WWW_PREFIX_RE, "");
+  if (out.length > 0 && out.charCodeAt(out.length - 1) === 47) out = out.slice(0, -1);
+  return out;
 }
 
 /// `reddit.com` for `https://www.reddit.com/?solution=<token>&utm_source=x#top`: what pages compare
@@ -924,7 +948,7 @@ const CHALLENGE_ANSWER = /^(solution|token)$/i;
 
 function shortHostFromCanonical(address: string, canonical: string): string {
   const trimmed = address.trim();
-  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.replace(/^file:\/\//i, "");
+  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.slice(7);
   for (let i = 0; i < canonical.length; i += 1) {
     const c = canonical.charCodeAt(i);
     if (c === 47 || c === 63) return canonical.slice(0, i);
@@ -935,7 +959,7 @@ function shortHostFromCanonical(address: string, canonical: string): string {
 /// The host a row shows for a page: `reddit.com`; a non-web page shows its path.
 export function shortHost(address: string): string {
   const trimmed = address.trim();
-  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.replace(/^file:\/\//i, "");
+  if (FILE_SCHEME_RE.test(trimmed)) return trimmed.slice(7);
   return shortHostFromCanonical(address, canonicalAddress(address));
 }
 
@@ -1030,10 +1054,16 @@ function ranked(rows: ScreenRow[], uses?: Record<string, number>): ScreenRow[] {
         : row.type === "workspace"
           ? (uses[`workspace:${row.id}`] ?? 0)
           : 0;
-  return rows
-    .map((row, index) => ({ row, index, used: used(row) }))
-    .sort((a, b) => rank(a.row) - rank(b.row) || b.used - a.used || a.index - b.index)
-    .map((entry) => entry.row);
+  if (rows.length <= 1) return rows.slice();
+  const decorated: { row: ScreenRow; index: number; used: number }[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    decorated.push({ row, index: i, used: used(row) });
+  }
+  decorated.sort((a, b) => rank(a.row) - rank(b.row) || b.used - a.used || a.index - b.index);
+  const out: ScreenRow[] = [];
+  for (let i = 0; i < decorated.length; i += 1) out.push(decorated[i]!.row);
+  return out;
 }
 
 /// A browser tab by its page (clean title, host); another tab by its workspace and detail.
@@ -1073,7 +1103,7 @@ export function shellEntry(
   if (hasAttachments) return undefined;
   if (previous !== "" && !previousWasSelected) return undefined;
   if (!next.startsWith(TERMINAL_PREFIX)) return undefined;
-  return { command: next.slice(TERMINAL_PREFIX.length).replace(/^\s+/, "") };
+  return { command: next.slice(TERMINAL_PREFIX.length).trimStart() };
 }
 
 export type ChatCard = {
@@ -1223,12 +1253,17 @@ export function needsYouCards(
 ): ChatCard[] {
   // One pass keeps waiting chats (sessionCard's state, without building a card); only those are
   // sorted and carded (greptile on #22119).
-  const waiting = sessions.filter((raw) => {
+  const waiting: AcpmuxSnapshot["sessions"][number][] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const raw = sessions[i]!;
     const session = normalizedSessionEntry(raw as Parameters<typeof normalizedSessionEntry>[0]);
-    if (session.indicator === "failed") return true;
+    if (session.indicator === "failed") {
+      waiting.push(raw);
+      continue;
+    }
     const mark = sessionMark(session, false);
-    return mark === "input" || mark === "error";
-  });
+    if (mark === "input" || mark === "error") waiting.push(raw);
+  }
   return liveChatCards(waiting, now, t, count, false);
 }
 
@@ -1239,7 +1274,10 @@ function liveChatCards(
   count: number,
   fold: boolean,
 ): ChatCard[] {
-  return recentSessions(sessions, count, fold).map((session) => sessionCard(session, now, t));
+  const recent = recentSessions(sessions, count, fold);
+  const out: ChatCard[] = [];
+  for (let i = 0; i < recent.length; i += 1) out.push(sessionCard(recent[i]!, now, t));
+  return out;
 }
 
 function sessionCard(session: AcpmuxSessionEntry, now: number, t: Translate): ChatCard {
@@ -1303,10 +1341,20 @@ function indexChildren(
 }
 
 function withChildren(card: ChatCard, indexed: Map<string, ChildCard[]>, collator: Intl.Collator): ChatCard {
-  const parents = [...new Set([card.sessionId, card.chatKey].filter((id): id is string => Boolean(id)))];
-  const children = parents
-    .flatMap((parent) => indexed.get(parent) ?? [])
-    .sort((a, b) => b.at - a.at || collator.compare(a.card.sessionId, b.card.sessionId))
-    .map((child) => child.card);
-  return children.length > 0 ? { ...card, children } : card;
+  const bySession = card.sessionId ? indexed.get(card.sessionId) : undefined;
+  const byKey = card.chatKey && card.chatKey !== card.sessionId ? indexed.get(card.chatKey) : undefined;
+  if (!bySession?.length && !byKey?.length) return card;
+  const merged: ChildCard[] = [];
+  if (bySession) {
+    for (let i = 0; i < bySession.length; i += 1) merged.push(bySession[i]!);
+  }
+  if (byKey) {
+    for (let i = 0; i < byKey.length; i += 1) merged.push(byKey[i]!);
+  }
+  if (merged.length > 1) {
+    merged.sort((a, b) => b.at - a.at || collator.compare(a.card.sessionId, b.card.sessionId));
+  }
+  const children: ChatCard[] = [];
+  for (let i = 0; i < merged.length; i += 1) children.push(merged[i]!.card);
+  return { ...card, children };
 }

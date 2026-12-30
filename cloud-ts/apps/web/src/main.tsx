@@ -15,9 +15,12 @@ if (!kept.store) {
   const t = token();
   if (new URLSearchParams(location.search).has("token")) history.replaceState(null, "", location.pathname);
   const client = new CloudClient({ baseUrl: location.origin, token: t ?? undefined });
-  const live = client.live((m) => s.receive(m));
+  const live = client.live((m) => s.receive(m), (state) => {
+    if (state === "closed") s.disconnected();
+  });
   const s: Store = new Store(
     {
+      get connected() { return live.connected; },
       send: (m) => live.send(m),
       createThread: (req) => client.createThread(req),
       lists: async () => {

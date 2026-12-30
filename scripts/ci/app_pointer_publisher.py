@@ -34,6 +34,7 @@ POINTER_DEPTH (default 60), RUN_ID. Usage: app_pointer_publisher.py [--dry-run] 
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as dt
 import importlib.util
 import json
@@ -51,6 +52,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import deadline_http  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=16)
+atexit.register(_HTTP_POOL.close)
 
 UPLOADER = HERE / "upload-r2-object.py"
 TIMEOUT = 20
@@ -239,6 +244,8 @@ def http_get(url: str, tries: int = FETCH_TRIES) -> bytes | None:
     for attempt in range(1, tries + 1):
         request = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "cmux-app-pointer"})
         try:
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                return _HTTP_POOL.request(request, TIMEOUT, raise_errors=True)[1]
             return deadline_http.request(request, TIMEOUT, raise_errors=True)[1]
         except urllib.error.HTTPError as error:
             if error.code == 404:
@@ -375,12 +382,17 @@ def run(environ, dry_run: bool) -> dict:
         return row
     store = Store(environ)
     body = (json.dumps(row, indent=2, sort_keys=True) + "\n").encode()
-    store.put(f"{PREFIX}rows/{head}.json", body, "application/json")
-    record_day(store, row)
+    write_tasks: list[Callable[[], object]] = [
+        lambda: store.put(f"{PREFIX}rows/{head}.json", body, "application/json"),
+        lambda: record_day(store, row),
+    ]
     if chosen and chosen["store"] == "commit":
-        store.put(f"{PREFIX}builds/app/{chosen['digest']}/manifest.json",
-                  (json.dumps(digest_manifest(chosen), indent=2, sort_keys=True) + "\n").encode(),
-                  "application/json", if_absent=True)
+        manifest_body = (json.dumps(digest_manifest(chosen), indent=2, sort_keys=True) + "\n").encode()
+        manifest_key = f"{PREFIX}builds/app/{chosen['digest']}/manifest.json"
+        write_tasks.append(lambda: store.put(manifest_key, manifest_body, "application/json", if_absent=True))
+    with ThreadPoolExecutor(max_workers=len(write_tasks)) as pool:
+        for fut in [pool.submit(task) for task in write_tasks]:
+            fut.result()
     if row["moved"]:
         store.put(f"{PREFIX}{FEED_NAME}", feed(chosen, real_feed), "application/xml")
         store.put(f"{PREFIX}latest.json", body, "application/json")

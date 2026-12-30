@@ -466,7 +466,7 @@ impl Multipath {
                 Some(priority) => slot.carrier.send_classified(datagram, priority),
                 None => slot.carrier.send(datagram),
             }
-            slot.sent += 1;
+            slot.sent = slot.sent.saturating_add(1);
             slot.watch.sent(Instant::now());
         }
     }
@@ -526,7 +526,7 @@ impl Underlay for Multipath {
                 continue;
             }
             slot.carrier.send_classified(datagram, priority);
-            slot.sent += 1;
+            slot.sent = slot.sent.saturating_add(1);
         }
     }
 
@@ -535,7 +535,7 @@ impl Underlay for Multipath {
             && !slot.failed
         {
             slot.carrier.send(datagram);
-            slot.sent += 1;
+            slot.sent = slot.sent.saturating_add(1);
         }
     }
 
@@ -549,10 +549,13 @@ impl Underlay for Multipath {
         let mut shared = lock(&self.shared);
         // The driver asks only while the session carries traffic, which is
         // when periodic path events are due.
-        if shared.last_event.is_none_or(|at| now >= at + EVENT_INTERVAL) {
+        if shared
+            .last_event
+            .is_none_or(|at| at.checked_add(EVENT_INTERVAL).is_some_and(|t| now >= t))
+        {
             shared.emit(now);
         }
-        let next_event = shared.last_event.map(|at| at + EVENT_INTERVAL);
+        let next_event = shared.last_event.and_then(|at| at.checked_add(EVENT_INTERVAL));
         let Some(config) = shared.probes else {
             return DueProbes { pings: Vec::new(), next: next_event };
         };
@@ -645,7 +648,7 @@ impl Underlay for Multipath {
         }
         let count = shared.slots.len();
         for step in 0..count {
-            let index = (shared.next_poll + step) % count;
+            let index = shared.next_poll.wrapping_add(step).checked_rem(count).unwrap_or(0);
             let Some(slot) = shared.slots.get_mut(index) else { continue };
             if slot.failed {
                 continue;
@@ -653,9 +656,9 @@ impl Underlay for Multipath {
             for attempt in 1..=TRANSIENT_RETRIES {
                 match slot.carrier.poll_recv(cx, buffer) {
                     Poll::Ready(Ok(received)) => {
-                        slot.received += 1;
+                        slot.received = slot.received.saturating_add(1);
                         let origin = Origin { path: slot.id, addr: received.origin.addr };
-                        shared.next_poll = index + 1;
+                        shared.next_poll = index.wrapping_add(1);
                         return Poll::Ready(Ok(Received { len: received.len, origin }));
                     }
                     Poll::Ready(Err(error)) if is_transient(&error) => {

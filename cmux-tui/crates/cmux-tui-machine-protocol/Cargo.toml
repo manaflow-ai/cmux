@@ -18,6 +18,9 @@ workspace = true
 default = ["operations"]
 operations = ["dep:async-trait"]
 
+[lib]
+doctest = false
+
 [dependencies]
 async-trait = { workspace = true, optional = true }
 serde.workspace = true

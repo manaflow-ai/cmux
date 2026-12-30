@@ -506,7 +506,8 @@ impl OpenH264 {
             }
             return;
         }
-        self.motion.calm = if changed < CALM_CHANGE { self.motion.calm + 1 } else { 0 };
+        self.motion.calm =
+            if changed < CALM_CHANGE { self.motion.calm.saturating_add(1) } else { 0 };
         if self.motion.calm >= CALM_FRAMES_TO_SCREEN {
             let _ = self.rebuild(true);
         }
@@ -545,12 +546,12 @@ unsafe fn init(
     // SAFETY: vtable functions of a live encoder, called with valid pointers.
     unsafe { ok(vt.GetDefaultParams.ok_or("no GetDefaultParams")?(enc, &mut p), "defaults")? };
     let threads = opts.threads.unwrap_or(cfg.threads).max(1);
-    let bitrate = (kbps * 1000) as c_int;
+    let bitrate = c_int::try_from(kbps.saturating_mul(1000)).unwrap_or(c_int::MAX);
     // Camera usage honors "no scene-change IDR"; screen usage forces one on large changes
     // but is the only mode that codes a text scroll cheaply (prototype: 73x less).
     p.iUsageType = if screen { SCREEN_CONTENT_REAL_TIME } else { CAMERA_VIDEO_REAL_TIME };
-    p.iPicWidth = cfg.width as c_int;
-    p.iPicHeight = cfg.height as c_int;
+    p.iPicWidth = cfg.width.cast_signed();
+    p.iPicHeight = cfg.height.cast_signed();
     p.fMaxFrameRate = cfg.fps as f32;
     p.iTemporalLayerNum = 1;
     p.iSpatialLayerNum = 1;
@@ -562,7 +563,7 @@ unsafe fn init(
     p.uiIntraPeriod = 0;
     // Screen usage keeps long-term references only on a link it calls lossless; ours
     // recovers a lost reference with a keyframe the viewer asks for.
-    p.iNumRefFrame = 1 + c_int::from(opts.ltr);
+    p.iNumRefFrame = 1i32.saturating_add(c_int::from(opts.ltr));
     p.bIsLosslessLink = opts.ltr > 0;
     p.iLTRRefNum = c_int::from(opts.ltr);
     p.eSpsPpsIdStrategy = CONSTANT_ID;
@@ -591,8 +592,8 @@ unsafe fn init(
     p.iTargetBitrate = bitrate;
     p.iMaxBitrate = bitrate;
     let l = &mut p.sSpatialLayers[0];
-    l.iVideoWidth = cfg.width as c_int;
-    l.iVideoHeight = cfg.height as c_int;
+    l.iVideoWidth = cfg.width.cast_signed();
+    l.iVideoHeight = cfg.height.cast_signed();
     l.fFrameRate = cfg.fps as f32;
     l.iSpatialBitrate = bitrate;
     l.iMaxSpatialBitrate = bitrate;
@@ -693,15 +694,21 @@ impl H264Encoder for OpenH264 {
         let encode = vt.EncodeFrame.ok_or("no EncodeFrame")?;
         let src = SSourcePicture {
             iColorFormat: videoFormatI420 as c_int,
-            iStride: [pic.width as c_int, (pic.width / 2) as c_int, (pic.width / 2) as c_int, 0],
+            iStride: [
+                c_int::try_from(pic.width).unwrap_or(c_int::MAX),
+                c_int::try_from(pic.width >> 1).unwrap_or(c_int::MAX),
+                c_int::try_from(pic.width >> 1).unwrap_or(c_int::MAX),
+                0,
+            ],
             pData: [
                 pic.y.as_ptr().cast_mut(),
                 pic.u.as_ptr().cast_mut(),
                 pic.v.as_ptr().cast_mut(),
                 std::ptr::null_mut(),
             ],
-            iPicWidth: pic.width as c_int,
-            iPicHeight: (pic.y.len() / pic.width.max(1)) as c_int,
+            iPicWidth: c_int::try_from(pic.width).unwrap_or(c_int::MAX),
+            iPicHeight: c_int::try_from(pic.y.len().checked_div(pic.width.max(1)).unwrap_or(0))
+                .unwrap_or(c_int::MAX),
             uiTimeStamp: pts.max(0) / 1000,
             bPsnrY: false,
             bPsnrU: false,
@@ -724,15 +731,19 @@ impl H264Encoder for OpenH264 {
         if info.eFrameType == videoFrameTypeSkip {
             return Ok(false);
         }
-        for layer in &info.sLayerInfo[..info.iLayerNum.clamp(0, 128) as usize] {
+        for layer in info
+            .sLayerInfo
+            .get(..usize::try_from(info.iLayerNum.clamp(0, 128)).unwrap_or(0))
+            .unwrap_or_default()
+        {
             let mut offset = 0usize;
-            for n in 0..layer.iNalCount.max(0) as usize {
+            for n in 0..usize::try_from(layer.iNalCount).unwrap_or(0) {
                 // SAFETY: openh264 guarantees iNalCount lengths and a buffer covering their sum.
-                let len = unsafe { *layer.pNalLengthInByte.add(n) }.max(0) as usize;
+                let len = usize::try_from(unsafe { *layer.pNalLengthInByte.add(n) }).unwrap_or(0);
                 // SAFETY: as above.
                 let nal = unsafe { std::slice::from_raw_parts(layer.pBsBuf.add(offset), len) };
                 out.extend_from_slice(nal);
-                offset += len;
+                offset = offset.saturating_add(len);
             }
         }
         let idr = info.eFrameType == videoFrameTypeIDR;
@@ -763,14 +774,26 @@ impl H264Encoder for OpenH264 {
         {
             return;
         }
-        if current.iBitrate == (self.kbps as f32 * 1000.0) as c_int
-            && u64::from(kbps.abs_diff(self.kbps)) * 20 < u64::from(self.kbps)
+        let f32_bps = |k: u32| -> c_int {
+            let bits = (k.saturating_mul(1000) as f32).to_bits();
+            let shift = ((bits >> 23) & 0xff).saturating_sub(127);
+            if bits == 0 || shift >= 31 {
+                return if bits == 0 { 0 } else { c_int::MAX };
+            }
+            let m = (1u32 << 23) | (bits & 0x007f_ffff);
+            let v = if shift >= 23 {
+                m << shift.saturating_sub(23)
+            } else {
+                m >> 23u32.saturating_sub(shift)
+            };
+            c_int::try_from(v).unwrap_or(c_int::MAX)
+        };
+        if current.iBitrate == f32_bps(self.kbps)
+            && u64::from(kbps.abs_diff(self.kbps)).saturating_mul(20) < u64::from(self.kbps)
         {
             return;
         }
-        // ALL distributes the target through f32 even with one spatial layer.
-        // Quantize both target and caps alike so rounding cannot exceed the cap.
-        let requested = (kbps * 1000) as f32 as c_int;
+        let requested = f32_bps(kbps);
         // ALL updates the aggregate maximum only. The active layer's maximum
         // otherwise stays at startup bitrate and rejects every upward retarget.
         // Setters mutate before validating: read the actual target, first make
@@ -915,205 +938,6 @@ mod bitrate_tests {
     }
 }
 
-/// OpenH264's decoder behind [`crate::VideoDecoder`], on the same entry points as the encoder:
-/// Cisco's binary loaded at run time (`cmux-rd view`, the Linux viewer) or the source build
-/// (tests). It decodes Constrained Baseline, the profile a host sends a viewer that offers
-/// the `h264.baseline` cap.
-pub struct OpenH264Decoder {
-    api: OpenH264Api,
-    dec: *mut ISVCDecoder,
-    /// The conversion the last SPS's VUI asks for (untagged until the first SPS).
-    color: crate::color::Yuv,
-    /// Refuses a High-profile stream, which OpenH264 decodes to wrong pictures with no error
-    /// (cmux#50591).
-    gate: crate::h264_profile::ProfileGate,
-}
-
-// SAFETY: the decoder instance is used from one thread at a time (owned by the viewer's loop).
-unsafe impl Send for OpenH264Decoder {}
-
-impl OpenH264Decoder {
-    pub fn new(api: OpenH264Api) -> Res<Self> {
-        let mut dec: *mut ISVCDecoder = std::ptr::null_mut();
-        // SAFETY: WelsCreateDecoder writes one decoder pointer to `dec`.
-        ok(unsafe { api.0.WelsCreateDecoder(&mut dec) } as c_int, "WelsCreateDecoder")?;
-        if dec.is_null() {
-            return Err("openh264 WelsCreateDecoder returned no decoder".into());
-        }
-        let this = Self { api, dec, color: crate::color::UNTAGGED.yuv(), gate: Default::default() };
-        // SAFETY: a zeroed SDecodingParam is the library's "defaults" (its own tests do the same).
-        let mut param: SDecodingParam = unsafe { std::mem::zeroed() };
-        param.sVideoProperty.eVideoBsType = VIDEO_BITSTREAM_AVC;
-        let vtbl = this.vtbl()?;
-        let initialize = vtbl.Initialize.ok_or("openh264 decoder has no Initialize")?;
-        // SAFETY: a live decoder and an initialized parameter block.
-        ok(unsafe { initialize(this.dec, &param) } as c_int, "decoder Initialize")?;
-        if let Some(set_option) = vtbl.SetOption {
-            let mut quiet: c_int = WELS_LOG_QUIET as c_int;
-            // Error concealment off: a frame with a hole is not shown; the viewer asks for
-            // recovery instead of drawing a smeared picture.
-            let mut conceal: c_int = ERROR_CON_DISABLE as c_int;
-            // SAFETY: each option takes a pointer to an int.
-            unsafe {
-                set_option(this.dec, DECODER_OPTION_TRACE_LEVEL, (&mut quiet as *mut c_int).cast());
-                set_option(
-                    this.dec,
-                    DECODER_OPTION_ERROR_CON_IDC,
-                    (&mut conceal as *mut c_int).cast(),
-                );
-            }
-        }
-        Ok(this)
-    }
-
-    fn vtbl(&self) -> Res<&ISVCDecoderVtbl> {
-        // SAFETY: a live decoder points at its vtable pointer, which points at the vtable.
-        unsafe { (*self.dec).as_ref() }.ok_or_else(|| "openh264 decoder has no vtable".into())
-    }
-}
-
-impl Drop for OpenH264Decoder {
-    fn drop(&mut self) {
-        // SAFETY: the decoder was created by this API and is destroyed once.
-        unsafe {
-            if let Ok(Some(uninitialize)) = self.vtbl().map(|v| v.Uninitialize) {
-                uninitialize(self.dec);
-            }
-            self.api.0.WelsDestroyDecoder(self.dec);
-        }
-    }
-}
-
-impl crate::VideoDecoder for OpenH264Decoder {
-    fn decode(&mut self, au: &[u8], out: &mut I420) -> Res<bool> {
-        if let Some(vui) = crate::color::sps_vui(au) {
-            self.color = vui.yuv();
-        }
-        self.gate.check(au)?;
-        let decode =
-            self.vtbl()?.DecodeFrameNoDelay.ok_or("openh264 decoder has no DecodeFrameNoDelay")?;
-        let mut planes = [std::ptr::null_mut::<u8>(); 3];
-        // SAFETY: zeroed SBufferInfo is the empty answer the decoder fills.
-        let mut info: SBufferInfo = unsafe { std::mem::zeroed() };
-        // SAFETY: `au` stays alive for the call; `planes` and `info` are ours to fill.
-        let state = unsafe {
-            decode(self.dec, au.as_ptr(), au.len() as c_int, planes.as_mut_ptr(), &mut info)
-        };
-        if state != 0 {
-            return Err(format!("openh264 decode failed: state {state:#x}").into());
-        }
-        if info.iBufferStatus != 1 {
-            return Ok(false);
-        }
-        // SAFETY: with iBufferStatus 1 the system buffer describes the three planes.
-        let sys = unsafe { info.UsrData.sSystemBuffer };
-        let (w, h) = (sys.iWidth.max(0) as usize, sys.iHeight.max(0) as usize);
-        let (ys, cs) = (sys.iStride[0].max(0) as usize, sys.iStride[1].max(0) as usize);
-        if w == 0 || h == 0 || planes.iter().any(|p| p.is_null()) {
-            return Ok(false);
-        }
-        if out.width != w || out.y.len() != w * h {
-            *out = I420::new(w, h);
-        }
-        let (cw, ch) = (w / 2, h / 2);
-        for (i, (dst, pw, ph, stride)) in
-            [(&mut out.y, w, h, ys), (&mut out.u, cw, ch, cs), (&mut out.v, cw, ch, cs)]
-                .into_iter()
-                .enumerate()
-        {
-            for row in 0..ph {
-                // SAFETY: OpenH264's plane `i` covers `stride * ph` bytes until the next call.
-                let src = unsafe { std::slice::from_raw_parts(planes[i].add(row * stride), pw) };
-                dst[row * pw..(row + 1) * pw].copy_from_slice(src);
-            }
-        }
-        Ok(true)
-    }
-
-    fn codec(&self) -> crate::Codec {
-        crate::Codec::H264
-    }
-
-    fn name(&self) -> String {
-        "openh264 decoder".into()
-    }
-
-    fn color(&self) -> crate::color::Yuv {
-        self.color
-    }
-}
-
-#[cfg(all(test, feature = "openh264-source"))]
-mod decoder_tests {
-    use super::*;
-    use crate::{VideoDecoder, VideoEncoder};
-
-    /// The encoder's own stream decodes back to its size, and the picture is close to the source.
-    #[test]
-    fn decodes_what_the_encoder_makes() {
-        let (w, h) = (64usize, 48usize);
-        let cfg = EncCfg {
-            width: w as u32,
-            height: h as u32,
-            fps: 30,
-            kbps: 2000,
-            threads: 1,
-            screen_content: true,
-        };
-        let mut enc = OpenH264::new(&cfg, OpenH264Api::from_source()).expect("encoder");
-        let mut dec = OpenH264Decoder::new(OpenH264Api::from_source()).expect("decoder");
-        let mut src = I420::new(w, h);
-        src.y.iter_mut().enumerate().for_each(|(i, p)| *p = 16 + (i % 200) as u8);
-        let mut out = I420::new(2, 2);
-        let mut decoded = 0;
-        let mut au = Vec::new();
-        for frame in 0..5 {
-            au.clear();
-            if !enc.encode(&src, frame == 0, frame, &mut au).expect("encode") || au.is_empty() {
-                continue;
-            }
-            if dec.decode(&au, &mut out).expect("decode") {
-                decoded += 1;
-            }
-        }
-        assert!(decoded > 0, "no picture came out");
-        assert_eq!((out.width, out.y.len()), (w, w * h));
-        let err: u64 = out.y.iter().zip(&src.y).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
-        assert!(err / (w * h) as u64 <= 8, "mean luma error {}", err / (w * h) as u64);
-    }
-}
-
-#[cfg(all(test, feature = "openh264-source"))]
-mod linux_host_tests {
-    use super::*;
-
-    /// The Linux host codes screen content in camera usage, says so in its name, and
-    /// `usage=screen` over its settings (the host's toggle) codes in screen usage again.
-    #[test]
-    fn linux_host_codes_in_camera_usage_and_toggles_back_to_screen() {
-        let cfg =
-            EncCfg { width: 64, height: 64, fps: 30, kbps: 500, threads: 1, screen_content: true };
-        let host = OpenH264Options::linux_host();
-        assert_eq!(host.usage, Usage::Camera);
-        let enc = OpenH264::with_options(&cfg, OpenH264Api::from_source(), &host).expect("encoder");
-        assert!(enc.name().contains("camera-realtime"), "{}", enc.name());
-        assert!(enc.name().ends_with("usage=camera"), "{}", enc.name());
-        assert_eq!(host.camera_min_qp, LINUX_HOST_CAMERA_MIN_QP);
-        assert_eq!(qp_range(&host, false), (Some(LINUX_HOST_CAMERA_MIN_QP), Some(CAMERA_MAX_QP)));
-        assert_eq!(qp_range(&OpenH264Options::default(), false).0, Some(CAMERA_MIN_QP));
-        let screen = OpenH264Options::parse_over(host, "usage=screen").expect("parse");
-        assert_eq!(
-            screen,
-            OpenH264Options {
-                usage: Usage::Screen,
-                camera_min_qp: LINUX_HOST_CAMERA_MIN_QP,
-                ..OpenH264Options::default()
-            }
-        );
-        // Screen usage keeps OpenH264's own range.
-        assert_eq!(qp_range(&screen, true), (None, None));
-        let enc =
-            OpenH264::with_options(&cfg, OpenH264Api::from_source(), &screen).expect("encoder");
-        assert!(enc.name().contains("screen-realtime"), "{}", enc.name());
-    }
-}
+#[path = "openh264_decoder.rs"]
+mod decoder;
+pub use decoder::OpenH264Decoder;

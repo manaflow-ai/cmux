@@ -332,7 +332,10 @@ fn fullscreen_box(chrome: &Chrome, running: bool, fresh: bool, width: usize) -> 
     let mut e = Line::new();
     if let Some(effort) = chrome.effort.as_deref().filter(|_| fresh) {
         let right = format!("◐ {effort} · /effort");
-        e.pad_to(width.saturating_sub(2 + crate::str_width(&right)), Style::PLAIN);
+        e.pad_to(
+            width.saturating_sub(2usize.saturating_add(crate::str_width(&right))),
+            Style::PLAIN,
+        );
         e.push(&right, Style::fg(GRAY));
     }
     out.push(e);
@@ -373,7 +376,8 @@ fn fullscreen_box(chrome: &Chrome, running: bool, fresh: bool, width: usize) -> 
     } else {
         " (shift+tab to cycle)"
     };
-    let room = width.saturating_sub(2 + crate::str_width(&format!("⏵⏵ {}", chrome.mode)) + 2);
+    let room = width
+        .saturating_sub(4usize.saturating_add(crate::str_width(&format!("⏵⏵ {}", chrome.mode))));
     let hint: String = if crate::str_width(hint) > room {
         let mut cut: String = hint.chars().take(room.saturating_sub(1)).collect();
         cut.push('…');
@@ -447,7 +451,7 @@ fn answer(lines: &mut Vec<Line>, text: &str, width: usize) {
         let mut offset = 0;
         for row in wrap(&plain, width.saturating_sub(2)) {
             let mut l = Line::new();
-            l.cells.reserve(row.len() + 2);
+            l.cells.reserve(row.len().saturating_add(2));
             if first {
                 l.push("●", Style::fg(TEXT)).push(" ", Style::PLAIN);
                 first = false;
@@ -458,14 +462,14 @@ fn answer(lines: &mut Vec<Line>, text: &str, width: usize) {
                 let style = styles.get(offset).copied().unwrap_or(Style::PLAIN);
                 l.push_char(c, style);
                 plain_chars.next();
-                offset += 1;
+                offset = offset.saturating_add(1);
             }
             lines.push(l);
             // The space the wrap dropped at the break.
             if !row.ends_with(' ') {
                 while plain_chars.peek() == Some(&' ') {
                     plain_chars.next();
-                    offset += 1;
+                    offset = offset.saturating_add(1);
                 }
             }
         }
@@ -586,11 +590,11 @@ fn tool_lines(lines: &mut Vec<Line>, tool: &Tool, chrome: &Chrome, width: usize)
             l.push(if code.len() == 1 { " line to " } else { " lines to " }, Style::PLAIN);
             l.push(path, Style::PLAIN.with(BOLD));
             lines.push(l);
-            let digits = code.len().max(1).to_string().len() + 1;
+            let digits = code.len().max(1).to_string().len().saturating_add(1);
             for (i, row) in code.iter().take(10).enumerate() {
                 let mut l = Line::new();
                 l.push("     ", Style::PLAIN);
-                l.push(&format!("{:>digits$}", i + 1), Style::fg(TEXT).with(FAINT));
+                l.push(&format!("{:>digits$}", i.saturating_add(1)), Style::fg(TEXT).with(FAINT));
                 l.push(" ", Style::PLAIN);
                 highlight(&mut l, row, Color8::None);
                 lines.push(l);
@@ -617,7 +621,10 @@ fn tool_lines(lines: &mut Vec<Line>, tool: &Tool, chrome: &Chrome, width: usize)
             if all.len() > 3 {
                 let mut l = Line::new();
                 l.push("     ", Style::PLAIN);
-                l.push(&format!("… +{} lines (ctrl+o to expand)", all.len() - 3), Style::fg(GRAY));
+                l.push(
+                    &format!("… +{} lines (ctrl+o to expand)", all.len().saturating_sub(3)),
+                    Style::fg(GRAY),
+                );
                 lines.push(l);
             }
         }
@@ -643,7 +650,9 @@ fn highlight(l: &mut Line, code: &str, bg: Color8) {
     while let Some(c) = rest.chars().next() {
         if c == '"' || c == '\'' {
             let after_open = rest.get(c.len_utf8()..).unwrap_or_default();
-            let end = after_open.find(c).map_or(rest.len(), |p| c.len_utf8() + p + c.len_utf8());
+            let end = after_open.find(c).map_or(rest.len(), |p| {
+                c.len_utf8().saturating_add(p).saturating_add(c.len_utf8())
+            });
             l.push(rest.get(..end).unwrap_or_default(), on(Style::fg(SYN_STRING)));
             rest = rest.get(end..).unwrap_or_default();
         } else if c.is_alphanumeric() || c == '_' {
@@ -681,11 +690,11 @@ fn edit_lines(lines: &mut Vec<Line>, input: &Value, width: usize) {
     }
     lines.push(l);
     let row_width = width.saturating_sub(7);
-    let digits = old_rows.len().max(new_rows.len()).max(1).to_string().len() + 1;
+    let digits = old_rows.len().max(new_rows.len()).max(1).to_string().len().saturating_add(1);
     for (i, row) in old_rows.iter().enumerate() {
         let mut l = Line::new();
         l.push("     ", Style::PLAIN);
-        l.push(&format!("{:>digits$} -", i + 1), Style::fg(DEL_FG).on(DEL_BG));
+        l.push(&format!("{:>digits$} -", i.saturating_add(1)), Style::fg(DEL_FG).on(DEL_BG));
         l.push(row, Style::fg(TEXT).on(DEL_BG));
         l.pad_to(row_width, Style::fg(TEXT).on(DEL_BG));
         lines.push(l);
@@ -693,14 +702,14 @@ fn edit_lines(lines: &mut Vec<Line>, input: &Value, width: usize) {
     for (i, row) in new_rows.iter().enumerate() {
         let mut l = Line::new();
         l.push("     ", Style::PLAIN);
-        l.push(&format!("{:>digits$} +", i + 1), Style::fg(ADD_FG).on(ADD_BG));
+        l.push(&format!("{:>digits$} +", i.saturating_add(1)), Style::fg(ADD_FG).on(ADD_BG));
         let start = l.width();
         highlight(&mut l, row, Color8::On(ADD_BG));
         // The changed words of a one-for-one line on the brighter green.
         if let Some(old_row) = old_rows.get(i) {
             let (pre, post) = common_ends(old_row, row);
             let len = row.chars().count();
-            for x in (start + pre)..(start + len.saturating_sub(post)) {
+            for x in start.saturating_add(pre)..start.saturating_add(len.saturating_sub(post)) {
                 if let Some(cell) = l.cells.get_mut(x) {
                     cell.style = cell.style.on(ADD_WORD_BG);
                 }
@@ -731,11 +740,14 @@ fn common_ends(a: &str, b: &str) -> (usize, usize) {
     }
     let (a, b) = (words(a), words(b));
     let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let max_post = a.len().min(b.len()) - pre;
+    let max_post = a.len().min(b.len()).saturating_sub(pre);
     let post =
         a.iter().rev().zip(b.iter().rev()).take(max_post).take_while(|(x, y)| x == y).count();
     let chars = |w: &[&str]| w.iter().map(|w| w.chars().count()).sum::<usize>();
-    (chars(b.get(..pre).unwrap_or_default()), chars(b.get(b.len() - post..).unwrap_or_default()))
+    (
+        chars(b.get(..pre).unwrap_or_default()),
+        chars(b.get(b.len().saturating_sub(post)..).unwrap_or_default()),
+    )
 }
 
 fn done(lines: &mut Vec<Line>, started: Option<u64>, ended: Option<u64>, chrome: &Chrome) {
@@ -744,7 +756,9 @@ fn done(lines: &mut Vec<Line>, started: Option<u64>, ended: Option<u64>, chrome:
         text.push_str(&format!(" for {}s", e.saturating_sub(s) / 1000));
     }
     if let Some(e) = ended {
-        let minutes = (e / 60_000) as i64 + i64::from(chrome.utc_offset_minutes);
+        let minutes = i64::try_from(e / 60_000)
+            .unwrap_or(i64::MAX)
+            .saturating_add(i64::from(chrome.utc_offset_minutes));
         let day = minutes.rem_euclid(24 * 60);
         let (h, m) = (day / 60, day % 60);
         let h12 = if h % 12 == 0 { 12 } else { h % 12 };
@@ -801,7 +815,7 @@ fn input_box(lines: &mut Vec<Line>, chrome: &Chrome, running: bool, width: usize
     }
     if let Some(effort) = chrome.effort.as_deref() {
         let right = format!("◐ {effort} · /effort");
-        let at = width.saturating_sub(2 + crate::str_width(&right));
+        let at = width.saturating_sub(2usize.saturating_add(crate::str_width(&right)));
         f.pad_to(at, Style::PLAIN);
         for (i, word) in right.split(' ').enumerate() {
             if i > 0 {

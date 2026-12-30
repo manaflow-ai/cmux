@@ -375,7 +375,8 @@ start_local() {
   # Each module's React Compiler output, kept across starts (webviews/reactCompiler.mjs keys it by
   # the file's text, path and bun.lock), so a second start serves the agent pane in seconds, not
   # half a minute. About 50 MB per tree; entries older than 14 days go at each start.
-  local transforms="${CMUX_VITE_TRANSFORM_CACHE:-$state/transforms}"
+  local transforms="${CMUX_VITE_TRANSFORM_CACHE:-${CI_SHARED_CACHE_DIR:+$CI_SHARED_CACHE_DIR/webviews-transform-cache}}"
+  : "${transforms:=$state/transforms}"
   [[ -d "$transforms" ]] && find "$transforms" -type f -mtime +14 -delete 2>/dev/null
   rm -f "$state/dev-server.exit"
   # Its own process group (set -m), so `server off` stops bun and its children together, and the

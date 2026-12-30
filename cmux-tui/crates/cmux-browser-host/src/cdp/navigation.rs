@@ -36,7 +36,9 @@ impl Inner {
             json!({"expression": "document.readyState", "returnByValue": true}),
             INTERNAL_TIMEOUT,
         );
-        let value = ready.ok().and_then(|r| r["result"]["value"].as_str().map(str::to_owned));
+        let value = ready.ok().and_then(|r| {
+            r.get("result").and_then(|v| v.get("value")).and_then(Value::as_str).map(str::to_owned)
+        });
         let reached: &[&str] = match value.as_deref() {
             Some("complete") => &["DOMContentLoaded", "load"],
             Some("interactive") => &["DOMContentLoaded"],
@@ -131,7 +133,11 @@ impl Inner {
             Duration::from_secs(2),
         );
         if let Ok(reply) = reply
-            && let Some(status) = reply["result"]["value"].as_u64().filter(|s| *s > 0)
+            && let Some(status) = reply
+                .get("result")
+                .and_then(|r| r.get("value"))
+                .and_then(Value::as_u64)
+                .filter(|s| *s > 0)
         {
             answer.set("status", json!(status));
         }
@@ -186,13 +192,15 @@ impl Inner {
         let wait_until = WaitUntil::parse(params.get("waitUntil").and_then(Value::as_str))?;
         let deadline = Instant::now() + timeout_of(params);
         let history = self.send(&session, "Page.getNavigationHistory", json!({}))?;
-        let entries = history["entries"].as_array().cloned().unwrap_or_default();
-        let current = history["currentIndex"].as_i64().unwrap_or(0);
-        let index = current + delta;
-        if index < 0 || index as usize >= entries.len() {
+        let entries = history.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+        let current = history.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+        let index = current.saturating_add(delta);
+        let Ok(entry_idx) = usize::try_from(index) else {
             return Ok(Value::Null);
-        }
-        let entry = &entries[index as usize];
+        };
+        let Some(entry) = entries.get(entry_idx) else {
+            return Ok(Value::Null);
+        };
         // The blank page a tab opened on is not an entry (driver-protocol.md).
         if index == 0 && delta < 0 && entry["url"].as_str() == Some("about:blank") {
             return Ok(Value::Null);
@@ -227,13 +235,17 @@ impl Inner {
                 Duration::from_secs(2).min(INTERNAL_TIMEOUT),
             )
         {
-            let css = &metrics["cssLayoutViewport"];
-            let device = &metrics["layoutViewport"];
-            if let (Some(width), Some(height)) =
-                (css["clientWidth"].as_f64(), css["clientHeight"].as_f64())
-            {
-                let scale =
-                    device["clientWidth"].as_f64().filter(|_| width > 0.0).map(|d| d / width);
+            let css = metrics.get("cssLayoutViewport");
+            let device = metrics.get("layoutViewport");
+            if let (Some(width), Some(height)) = (
+                css.and_then(|c| c.get("clientWidth")).and_then(Value::as_f64),
+                css.and_then(|c| c.get("clientHeight")).and_then(Value::as_f64),
+            ) {
+                let scale = device
+                    .and_then(|d| d.get("clientWidth"))
+                    .and_then(Value::as_f64)
+                    .filter(|_| width > 0.0)
+                    .map(|d| d / width);
                 if let Some(tab) = self.lock().tabs.get_mut(&session.target_id) {
                     tab.viewport = (width, height);
                     if let Some(scale) = scale.filter(|s| s.is_finite() && *s > 0.0) {
@@ -346,7 +358,8 @@ impl Inner {
             Duration::from_secs(2),
         );
         if let Ok(reply) = reply
-            && let Some(title) = reply["result"]["value"].as_str()
+            && let Some(title) =
+                reply.get("result").and_then(|r| r.get("value")).and_then(Value::as_str)
             && let Some(tab) = self.lock().tabs.get_mut(&session.target_id)
         {
             tab.title = title.to_owned();

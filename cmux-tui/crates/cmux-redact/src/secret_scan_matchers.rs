@@ -55,41 +55,41 @@ pub(super) fn find_data_uris(bytes: &[u8]) -> Vec<Range<usize>> {
     while let Some(rest) = bytes.get(pos..)
         && let Some(off) = FINDER.find(rest)
     {
-        let start = pos + off;
-        let mut i = start + 5;
+        let start = pos.wrapping_add(off);
+        let mut i = start.wrapping_add(5);
         let type_start = i;
         while bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == type_start || bytes.get(i) != Some(&b'/') {
-            pos = start + 5;
+            pos = start.wrapping_add(5);
             continue;
         }
-        i += 1;
+        i = i.wrapping_add(1);
         let sub_start = i;
         while bytes
             .get(i)
             .is_some_and(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
         {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == sub_start || !bytes.get(i..).is_some_and(|s| s.starts_with(b";base64,")) {
-            pos = start + 5;
+            pos = start.wrapping_add(5);
             continue;
         }
-        i += 8;
+        i = i.wrapping_add(8);
         let b64_start = i;
         while bytes
             .get(i)
             .is_some_and(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
         {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i > b64_start {
             out.push(start..i);
             pos = i;
         } else {
-            pos = start + 5;
+            pos = start.wrapping_add(5);
         }
     }
     out
@@ -100,10 +100,12 @@ fn match_private_key_tail(bytes: &[u8], mut i: usize) -> Option<usize> {
     let suffix = b"PRIVATE KEY-----";
     while let Some(tail) = bytes.get(i..) {
         if tail.starts_with(suffix) {
-            return Some(i + suffix.len());
+            return Some(i.wrapping_add(suffix.len()));
         }
         match tail.first().copied() {
-            Some(b) if b.is_ascii_uppercase() || b.is_ascii_digit() || b == b' ' => i += 1,
+            Some(b) if b.is_ascii_uppercase() || b.is_ascii_digit() || b == b' ' => {
+                i = i.wrapping_add(1);
+            }
             _ => return None,
         }
     }
@@ -124,9 +126,9 @@ pub(super) fn find_cmux_private_keys(
     while let Some(rest) = bytes.get(pos..)
         && let Some(off) = BEGIN.find(rest)
     {
-        let start = pos + off;
-        let Some(after_begin) = match_private_key_tail(bytes, start + 11) else {
-            pos = start + 11;
+        let start = pos.wrapping_add(off);
+        let Some(after_begin) = match_private_key_tail(bytes, start.wrapping_add(11)) else {
+            pos = start.wrapping_add(11);
             continue;
         };
         let mut search = after_begin;
@@ -134,12 +136,12 @@ pub(super) fn find_cmux_private_keys(
         while let Some(tail) = bytes.get(search..)
             && let Some(eoff) = END.find(tail)
         {
-            let estart = search + eoff;
-            if let Some(after_end) = match_private_key_tail(bytes, estart + 9) {
+            let estart = search.wrapping_add(eoff);
+            if let Some(after_end) = match_private_key_tail(bytes, estart.wrapping_add(9)) {
                 end = after_end;
                 break;
             }
-            search = estart + 9;
+            search = estart.wrapping_add(9);
         }
         on_match(start..end, start..end);
         pos = end;
@@ -162,14 +164,14 @@ pub(super) fn find_cmux_url_credentials(
     while let Some(rest) = bytes.get(search..)
         && let Some(off) = SCHEME_SEP.find(rest)
     {
-        let sep = search + off;
+        let sep = search.wrapping_add(off);
         let mut back = sep;
         while back > min_pos
             && bytes
-                .get(back - 1)
+                .get(back.wrapping_sub(1))
                 .is_some_and(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
         {
-            back -= 1;
+            back = back.wrapping_sub(1);
         }
         let mut scheme_start = None;
         let mut s = back;
@@ -178,39 +180,39 @@ pub(super) fn find_cmux_url_credentials(
                 scheme_start = Some(s);
                 break;
             }
-            s += 1;
+            s = s.wrapping_add(1);
         }
         let Some(whole_start) = scheme_start else {
-            search = sep + 3;
+            search = sep.wrapping_add(3);
             continue;
         };
-        let cred_start = sep + 3;
+        let cred_start = sep.wrapping_add(3);
         let mut i = cred_start;
         while bytes
             .get(i)
             .is_some_and(|&b| !is_regex_space(b) && !matches!(b, b'/' | b'?' | b'#' | b'@' | b':'))
         {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == cred_start || bytes.get(i) != Some(&b':') {
-            search = sep + 3;
+            search = sep.wrapping_add(3);
             continue;
         }
-        i += 1;
+        i = i.wrapping_add(1);
         let pass_start = i;
         while bytes
             .get(i)
             .is_some_and(|&b| !is_regex_space(b) && !matches!(b, b'/' | b'?' | b'#' | b'@'))
         {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i > pass_start && bytes.get(i) == Some(&b'@') {
-            let whole_end = i + 1;
+            let whole_end = i.wrapping_add(1);
             on_match(whole_start..whole_end, cred_start..i);
             min_pos = whole_end;
             search = whole_end;
         } else {
-            search = sep + 3;
+            search = sep.wrapping_add(3);
         }
     }
 }
@@ -234,36 +236,36 @@ pub(super) fn find_cmux_auth_headers(
     while let Some(rest) = bytes.get(pos..)
         && let Some(off) = memchr2(b'a', b'A', rest)
     {
-        let auth_start = pos + off;
+        let auth_start = pos.wrapping_add(off);
         let Some(tail) = bytes.get(auth_start..) else { break };
         if !tail.get(..13).is_some_and(|s| s.eq_ignore_ascii_case(b"authorization")) {
-            pos = auth_start + 1;
+            pos = auth_start.wrapping_add(1);
             continue;
         }
-        let whole_start = if auth_start >= min_pos + 6
+        let whole_start = if auth_start >= min_pos.wrapping_add(6)
             && bytes
-                .get(auth_start - 6..auth_start)
+                .get(auth_start.wrapping_sub(6)..auth_start)
                 .is_some_and(|p| p.eq_ignore_ascii_case(b"proxy-"))
-            && is_word_boundary(bytes, auth_start - 6)
+            && is_word_boundary(bytes, auth_start.wrapping_sub(6))
         {
-            auth_start - 6
+            auth_start.wrapping_sub(6)
         } else if is_word_boundary(bytes, auth_start) {
             auth_start
         } else {
-            pos = auth_start + 1;
+            pos = auth_start.wrapping_add(1);
             continue;
         };
-        let mut i = auth_start + 13;
+        let mut i = auth_start.wrapping_add(13);
         while bytes.get(i).is_some_and(|&b| is_regex_space(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if !bytes.get(i).is_some_and(|&b| matches!(b, b':' | b'=')) {
-            pos = auth_start + 1;
+            pos = auth_start.wrapping_add(1);
             continue;
         }
-        i += 1;
+        i = i.wrapping_add(1);
         while bytes.get(i).is_some_and(|&b| is_regex_space(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         let scheme_len = if let Some(s) = bytes.get(i..) {
             if s.get(..6).is_some_and(|x| {
@@ -281,28 +283,28 @@ pub(super) fn find_cmux_auth_headers(
             0
         };
         if scheme_len == 0 {
-            pos = auth_start + 1;
+            pos = auth_start.wrapping_add(1);
             continue;
         }
-        i += scheme_len;
+        i = i.wrapping_add(scheme_len);
         let sp_start = i;
         while bytes.get(i).is_some_and(|&b| is_regex_space(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == sp_start {
-            pos = auth_start + 1;
+            pos = auth_start.wrapping_add(1);
             continue;
         }
         let sec_start = i;
         while bytes.get(i).is_some_and(|&b| is_header_token_byte(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == sec_start {
-            pos = auth_start + 1;
+            pos = auth_start.wrapping_add(1);
             continue;
         }
         while bytes.get(i) == Some(&b'=') {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         on_match(whole_start..i, sec_start..i);
         min_pos = i;
@@ -320,32 +322,34 @@ pub(super) fn find_cmux_bearers(
     while let Some(rest) = bytes.get(pos..)
         && let Some(off) = memchr2(b'b', b'B', rest)
     {
-        let start = pos + off;
+        let start = pos.wrapping_add(off);
         if !is_word_boundary(bytes, start)
-            || !bytes.get(start..start + 6).is_some_and(|s| s.eq_ignore_ascii_case(b"bearer"))
+            || !bytes
+                .get(start..start.wrapping_add(6))
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"bearer"))
         {
-            pos = start + 1;
+            pos = start.wrapping_add(1);
             continue;
         }
-        let mut i = start + 6;
+        let mut i = start.wrapping_add(6);
         let sp_start = i;
         while bytes.get(i).is_some_and(|&b| is_regex_space(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == sp_start {
-            pos = start + 6;
+            pos = start.wrapping_add(6);
             continue;
         }
         let sec_start = i;
         while bytes.get(i).is_some_and(|&b| is_header_token_byte(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
-        if i - sec_start < 16 {
-            pos = start + 6;
+        if i.wrapping_sub(sec_start) < 16 {
+            pos = start.wrapping_add(6);
             continue;
         }
         while bytes.get(i) == Some(&b'=') {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         on_match(start..i, sec_start..i);
         pos = i;
@@ -369,7 +373,7 @@ pub(super) fn find_cmux_api_key_headers(
             if low != b'x' && low != b'a' {
                 continue;
             }
-            let at = pos + off;
+            let at = pos.wrapping_add(off);
             if !is_word_boundary(bytes, at) {
                 continue;
             }
@@ -388,37 +392,37 @@ pub(super) fn find_cmux_api_key_headers(
                 0
             };
             if hlen > 0 {
-                found = Some((at, at + hlen));
+                found = Some((at, at.wrapping_add(hlen)));
                 break;
             }
         }
         let Some((start, mut i)) = found else { break };
         if bytes.get(i).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         while bytes.get(i).is_some_and(|&b| is_regex_space(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if !bytes.get(i).is_some_and(|&b| matches!(b, b':' | b'=')) {
-            pos = start + 1;
+            pos = start.wrapping_add(1);
             continue;
         }
-        i += 1;
+        i = i.wrapping_add(1);
         while bytes.get(i).is_some_and(|&b| is_regex_space(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if bytes.get(i).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         let sec_start = i;
         while bytes.get(i).is_some_and(|&b| is_header_token_byte(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
-        if i - sec_start >= 8 {
+        if i.wrapping_sub(sec_start) >= 8 {
             on_match(start..i, sec_start..i);
             pos = i;
         } else {
-            pos = start + 1;
+            pos = start.wrapping_add(1);
         }
     }
 }
@@ -430,7 +434,7 @@ fn contains_assignment_key(ident: &[u8]) -> bool {
     if len < 5 {
         return false;
     }
-    let Some(scan) = ident.get(..len - 4) else { return false };
+    let Some(scan) = ident.get(..len.wrapping_sub(4)) else { return false };
     for (i, &b) in scan.iter().enumerate() {
         let tail = ident.get(i..).unwrap_or_default();
         match b | 0x20 {
@@ -511,41 +515,45 @@ pub(super) fn find_cmux_assignments(
     while let Some(rest) = bytes.get(scan..)
         && let Some(off) = memchr2(b'=', b':', rest)
     {
-        let sep = scan + off;
+        let sep = scan.wrapping_add(off);
         let mut id_end = sep;
-        while id_end > min_pos && bytes.get(id_end - 1).is_some_and(|&b| is_regex_space(b)) {
-            id_end -= 1;
+        while id_end > min_pos
+            && bytes.get(id_end.wrapping_sub(1)).is_some_and(|&b| is_regex_space(b))
+        {
+            id_end = id_end.wrapping_sub(1);
         }
-        if id_end > min_pos && bytes.get(id_end - 1).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-            id_end -= 1;
+        if id_end > min_pos
+            && bytes.get(id_end.wrapping_sub(1)).is_some_and(|&b| matches!(b, b'"' | b'\''))
+        {
+            id_end = id_end.wrapping_sub(1);
         }
         let mut id_start = id_end;
         while id_start > min_pos
-            && bytes.get(id_start - 1).is_some_and(|&b| is_ascii_word(b) || b == b'-')
+            && bytes.get(id_start.wrapping_sub(1)).is_some_and(|&b| is_ascii_word(b) || b == b'-')
         {
-            id_start -= 1;
+            id_start = id_start.wrapping_sub(1);
         }
         while id_start < id_end && !is_word_boundary(bytes, id_start) {
-            id_start += 1;
+            id_start = id_start.wrapping_add(1);
         }
         let ident = bytes.get(id_start..id_end).unwrap_or_default();
         if !contains_assignment_key(ident) {
-            scan = sep + 1;
+            scan = sep.wrapping_add(1);
             continue;
         }
-        let mut i = sep + 1;
+        let mut i = sep.wrapping_add(1);
         while bytes.get(i).is_some_and(|&b| is_regex_space(b)) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         let matched = match bytes.get(i).copied() {
             Some(q @ (b'"' | b'\'')) => {
-                let sec_start = i + 1;
+                let sec_start = i.wrapping_add(1);
                 let mut j = sec_start;
                 while bytes.get(j).is_some_and(|&b| b != q && !is_regex_space(b)) {
-                    j += 1;
+                    j = j.wrapping_add(1);
                 }
-                if j - sec_start >= 6 && bytes.get(j) == Some(&q) {
-                    Some((j + 1, sec_start..j))
+                if j.wrapping_sub(sec_start) >= 6 && bytes.get(j) == Some(&q) {
+                    Some((j.wrapping_add(1), sec_start..j))
                 } else {
                     None
                 }
@@ -556,9 +564,9 @@ pub(super) fn find_cmux_assignments(
                 while bytes.get(j).is_some_and(|&b| {
                     !is_regex_space(b) && !matches!(b, b'"' | b'\'' | b',' | b';')
                 }) {
-                    j += 1;
+                    j = j.wrapping_add(1);
                 }
-                if j - sec_start >= 6 { Some((j, sec_start..j)) } else { None }
+                if j.wrapping_sub(sec_start) >= 6 { Some((j, sec_start..j)) } else { None }
             }
             None => None,
         };
@@ -567,7 +575,7 @@ pub(super) fn find_cmux_assignments(
             min_pos = whole_end;
             scan = whole_end;
         } else {
-            scan = sep + 1;
+            scan = sep.wrapping_add(1);
         }
     }
 }

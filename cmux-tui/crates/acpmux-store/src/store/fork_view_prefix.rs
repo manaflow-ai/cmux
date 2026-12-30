@@ -31,8 +31,8 @@ impl ForkView {
         before: u64,
         max_turns: usize,
     ) -> Result<Vec<TurnOffset>> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.turn_offsets_before(id, before, max_turns);
         }
         super::turn_index::default_turn_offsets_before(self, id, before, max_turns)
@@ -46,8 +46,8 @@ impl ForkView {
         before: u64,
         max_turns: usize,
     ) -> Result<Option<Vec<TurnOffset>>> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.warm_turn_offsets_before(id, before, max_turns);
         }
         Ok(None)
@@ -58,8 +58,8 @@ impl ForkView {
         id: &str,
         seq: u64,
     ) -> Result<Option<TurnOffset>> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.turn_offset_at_or_before(id, seq);
         }
         Ok(self.turn_offsets_before(id, seq.saturating_add(1), 1)?.pop())
@@ -76,8 +76,8 @@ impl ForkView {
         may_match: Option<&dyn Fn(&[u8]) -> bool>,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self
                 .inner
                 .scan_from_offset(id, segment, offset, after, before, may_match, visit);
@@ -211,6 +211,132 @@ impl ForkView {
         Held::Shared(self.dropping.read_held())
     }
 
+    /// Acquires read access for `id`:
+    /// - Known non-fork chats bypass `dropping` via `active_reads` (Dekker-paired with
+    ///   `commit_cold`), so slow reads or cloud fetches on one chat never block writers or other
+    ///   chats on the global `dropping` RwLock.
+    /// - Unmaterialized forks rehydrate `id` and any cold ancestor outside `dropping` first, then
+    ///   hold `dropping` shared across their joined read.
+    pub(super) fn read_access(&self, id: &str) -> Result<(ReadGuard<'_>, Option<HistoryRef>)> {
+        if HELD.with(|h| h.get()) {
+            let r = self.reference(id)?;
+            return Ok((ReadGuard::Held(Held::Nested), r));
+        }
+        let known_non_fork = {
+            let refs = self.refs.read().unwrap_or_else(|e| e.into_inner());
+            refs.known.contains(id) && !refs.by_fork.contains_key(id)
+        };
+        if known_non_fork {
+            self.active_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let guard = ReadGuard::Direct(&self.active_reads);
+            if !self.cold_committing.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok((guard, None));
+            }
+            drop(guard);
+        }
+        let mut tried: Vec<String> = Vec::new();
+        loop {
+            let held = self.shared();
+            let r = self.reference(id)?;
+            let Some(hr) = r else {
+                // `held` excludes `commit_cold`, so `cold_committing` is false here; incrementing
+                // `active_reads` before releasing `held` forces any later `commit_cold` to back off.
+                self.active_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let guard = ReadGuard::Direct(&self.active_reads);
+                drop(held);
+                return Ok((guard, None));
+            };
+            if let Some(cold_id) = self.first_cold_in_chain(id, &hr, &tried)? {
+                drop(held);
+                tried.push(cold_id.clone());
+                self.inner.rehydrate(&cold_id)?;
+                continue;
+            }
+            return Ok((ReadGuard::Held(held), Some(hr)));
+        }
+    }
+
+    fn first_cold_in_chain(
+        &self,
+        id: &str,
+        hr: &HistoryRef,
+        tried: &[String],
+    ) -> Result<Option<String>> {
+        if !tried.iter().any(|t| t == id) && self.inner.is_cold(id) {
+            return Ok(Some(id.to_owned()));
+        }
+        let mut cur = hr.session.clone();
+        for _ in 0..64 {
+            if !tried.iter().any(|t| t == &cur) && self.inner.is_cold(&cur) {
+                return Ok(Some(cur));
+            }
+            match self.reference(&cur)? {
+                Some(parent) => cur = parent.session,
+                None => break,
+            }
+        }
+        Ok(None)
+    }
+
+    /// Rehydrates `id` and any cold ancestors in its fork chain while not holding `dropping`.
+    pub(super) fn warm_fork_chain(&self, id: &str, hr: &HistoryRef) -> Result<()> {
+        if HELD.with(|h| h.get()) {
+            return Ok(());
+        }
+        let mut tried: Vec<String> = Vec::new();
+        loop {
+            let cold = {
+                let _reading = self.shared();
+                self.first_cold_in_chain(id, hr, &tried)?
+            };
+            let Some(cold_id) = cold else { return Ok(()) };
+            tried.push(cold_id.clone());
+            self.inner.rehydrate(&cold_id)?;
+        }
+    }
+
+    /// Rehydrates any forks of `id` (and `id` + its ancestors) outside `dropping` before an
+    /// exclusive operation that materializes them (`delete`, `commit_compaction`, `truncate_after`,
+    /// `release_history`). Does nothing when `id` has no forks.
+    pub(super) fn warm_forks_of(&self, id: &str) -> Result<()> {
+        if HELD.with(|h| h.get()) {
+            return Ok(());
+        }
+        let forks = {
+            let _reading = self.shared();
+            match self.forks_of(id) {
+                Ok(forks) => forks,
+                Err(_) => return Ok(()),
+            }
+        };
+        if forks.is_empty() {
+            return Ok(());
+        }
+        let mut cold_ids: Vec<String> = Vec::new();
+        {
+            let _reading = self.shared();
+            let mut cur = id.to_owned();
+            for _ in 0..64 {
+                if !cold_ids.contains(&cur) && self.inner.is_cold(&cur) {
+                    cold_ids.push(cur.clone());
+                }
+                match self.reference(&cur) {
+                    Ok(Some(parent)) => cur = parent.session,
+                    _ => break,
+                }
+            }
+            for fork in &forks {
+                if !cold_ids.contains(fork) && self.inner.is_cold(fork) {
+                    cold_ids.push(fork.clone());
+                }
+            }
+        }
+        for cold_id in cold_ids {
+            self.inner.rehydrate(&cold_id)?;
+        }
+        Ok(())
+    }
+
     /// `f` under `dropping` ([`Self::exclusive`]), run again while a fork it must write is still
     /// being made ([`ForkUnsaved`]: reserved, its meta not saved yet). That fork saves in moments,
     /// under this same lock, so the lock is let go between tries, for at most
@@ -290,8 +416,8 @@ impl ForkView {
         after: u64,
         limit: usize,
     ) -> Result<Vec<EventRecord>> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner.events_preview(id, after, limit);
         };
         let mut out = Vec::new();
@@ -322,8 +448,8 @@ impl ForkView {
         after: u64,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner.scan_preview(id, after, visit);
         };
         let mut going = true;
@@ -345,10 +471,10 @@ impl ForkView {
     }
 
     pub(super) fn read_blob_fork(&self, id: &str, blake3_hex: &str) -> Result<String> {
-        let _held = self.shared();
+        let (_held, r) = self.read_access(id)?;
         match self.inner.read_blob(id, blake3_hex) {
             Ok(text) => Ok(text),
-            Err(err) => match self.reference(id)? {
+            Err(err) => match r {
                 Some(r) => self.read_blob(&r.session, blake3_hex),
                 None => Err(err),
             },
@@ -356,8 +482,8 @@ impl ForkView {
     }
 
     pub(super) fn hydrate_record_fork(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
-        let _held = self.shared();
-        if let Some(r) = self.reference(id)?
+        let (_held, r) = self.read_access(id)?;
+        if let Some(r) = r
             && record.seq <= r.through_seq
         {
             return self.hydrate_record(&r.session, record);
@@ -406,9 +532,8 @@ impl ForkView {
         visit: &mut dyn FnMut(EventRecord) -> bool,
         read: Back,
     ) -> Result<()> {
-        let _held = self.shared();
-
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner_back(read, id, after, before, skip, may_match, visit);
         };
         let mut going = true;

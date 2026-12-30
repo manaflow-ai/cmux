@@ -158,7 +158,7 @@ impl BulkReceiver {
                 got: frame.offset,
             });
         }
-        let end = t.received + frame.bytes.len() as u64;
+        let end = t.received.saturating_add(frame.bytes.len() as u64);
         if end > t.granted {
             return Err(BulkError::OutOfOrder {
                 transfer: frame.transfer,
@@ -167,8 +167,8 @@ impl BulkReceiver {
             });
         }
         t.received = end;
-        let credit = (t.granted - t.received <= INITIAL_CREDIT / 2).then(|| {
-            t.granted = t.received + INITIAL_CREDIT;
+        let credit = (t.granted.saturating_sub(t.received) <= INITIAL_CREDIT / 2).then(|| {
+            t.granted = t.received.saturating_add(INITIAL_CREDIT);
             BulkCredit { transfer: frame.transfer, offset: t.granted }
         });
         Ok(Accepted { bytes: frame.bytes.clone(), credit })

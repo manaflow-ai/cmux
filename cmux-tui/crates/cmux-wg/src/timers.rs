@@ -71,7 +71,7 @@ impl TimerSchedule {
     /// Whether boringtun's timers can still fire: the session carried
     /// traffic within the active window.
     pub fn is_active(&self, now: Instant) -> bool {
-        now < self.last_activity + ACTIVE_WINDOW
+        self.last_activity.checked_add(ACTIVE_WINDOW).is_some_and(|t| now < t)
     }
 
     /// Whether `update_timers` must run at `now`: a tick or more has passed
@@ -81,25 +81,27 @@ impl TimerSchedule {
     /// overdue never runs, `next_tick` stays in the past, and the driver
     /// wakes for it without pause.
     pub fn due(&self, now: Instant) -> bool {
-        now >= self.last_tick + TIMER_TICK || self.next_tick().is_some_and(|tick| tick <= now)
+        self.last_tick.checked_add(TIMER_TICK).is_some_and(|t| now >= t)
+            || self.next_tick().is_some_and(|tick| tick <= now)
     }
 
     /// `update_timers` ran at `now`.
     pub fn on_tick(&mut self, now: Instant) {
         self.last_tick = now;
-        if now >= self.last_activity + EXPIRY_SWEEP {
+        if self.last_activity.checked_add(EXPIRY_SWEEP).is_some_and(|t| now >= t) {
             self.swept = true;
         }
     }
 
     /// When `update_timers` must run next, or `None` to wait for an event.
     pub fn next_tick(&self) -> Option<Instant> {
-        let regular = self.last_tick + TIMER_TICK;
-        if regular <= self.last_activity + ACTIVE_WINDOW {
+        let regular = self.last_tick.checked_add(TIMER_TICK)?;
+        if self.last_activity.checked_add(ACTIVE_WINDOW).is_some_and(|w| regular <= w) {
             return Some(regular);
         }
-        let keepalive = self.persistent_keepalive.then(|| self.last_tick + KEEPALIVE_TICK);
-        let sweep = (!self.swept).then(|| self.last_activity + EXPIRY_SWEEP);
+        let keepalive =
+            self.persistent_keepalive.then(|| self.last_tick.checked_add(KEEPALIVE_TICK)).flatten();
+        let sweep = (!self.swept).then(|| self.last_activity.checked_add(EXPIRY_SWEEP)).flatten();
         match (keepalive, sweep) {
             (Some(keepalive), Some(sweep)) => Some(keepalive.min(sweep)),
             (one, other) => one.or(other),
@@ -133,7 +135,7 @@ impl QuietKeepalive {
             self.last_sent = self.last_sent.max(self.last_check);
         }
         self.last_check = now;
-        now >= self.last_sent + self.every
+        self.last_sent.checked_add(self.every).is_some_and(|t| now >= t)
     }
 
     /// A keepalive or handshake datagram left at `now`.
@@ -172,7 +174,7 @@ impl AirGap {
         if tx_bytes != self.tx_bytes {
             return None;
         }
-        Some(self.last_own? + gap)
+        self.last_own?.checked_add(gap)
     }
 
     /// The probes of a pass are out: `before` and `after` are the sent

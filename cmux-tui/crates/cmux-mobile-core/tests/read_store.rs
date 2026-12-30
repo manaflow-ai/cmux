@@ -175,3 +175,29 @@ fn writes_leave_no_temp_files() {
         .collect();
     assert_eq!(names.len(), 1, "{names:?}");
 }
+
+#[test]
+fn read_store_handles_empty_utf8_and_exact_limit_payloads_in_place() {
+    let dir = std::env::temp_dir().join(format!("cmux-read-store-edge-{}", std::process::id(),));
+    let _ = fs::remove_dir_all(&dir);
+    let limits = ReadStoreLimits { max_entries: 2, max_value_bytes: 16 };
+    let store = ReadStore::open(&dir, limits).unwrap();
+    let utf8_key = ReadKey::new("acct/日本語", "mac-🚀", "surface:café");
+
+    // Empty payload round-trips cleanly.
+    store.put(&utf8_key, b"").unwrap();
+    assert_eq!(store.get(&utf8_key).as_deref(), Some(b"".as_slice()));
+
+    // Exact max_value_bytes payload succeeds; +1 byte is refused.
+    let exact = b"0123456789abcdef";
+    store.put(&utf8_key, exact).unwrap();
+    assert_eq!(store.get(&utf8_key).as_deref(), Some(exact.as_slice()));
+    assert!(matches!(
+        store.put(&utf8_key, b"0123456789abcdef0"),
+        Err(ReadStoreError::TooLarge { size: 17, limit: 16 })
+    ));
+
+    store.remove(&utf8_key).unwrap();
+    assert_eq!(store.get(&utf8_key), None);
+    let _ = fs::remove_dir_all(&dir);
+}

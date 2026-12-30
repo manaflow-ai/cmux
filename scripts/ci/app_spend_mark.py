@@ -38,6 +38,7 @@ as an alias of DEFAULT_FLOOR so a pinned checkout that passes it still parses.
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import re
@@ -47,6 +48,18 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+_CI_DIR = str(Path(__file__).resolve().parent)
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+try:
+    import deadline_http  # noqa: E402
+    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=2)
+    atexit.register(_HTTP_POOL.close)
+except ImportError:
+    _HTTP_POOL = None
+
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 # The calls left in the cmux-bot hour that only HQ's NOW reconciler (fleet-reconciler-now, which reads this repository
@@ -73,8 +86,12 @@ def read_pool(token: str, *, opener: Callable[..., Any] = urllib.request.urlopen
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-app-spend-mark"})
     try:
-        with opener(request, timeout=timeout) as response:
-            core = json.load(response)["resources"]["core"]
+        if opener is _STDLIB_URLOPEN and _HTTP_POOL is not None:
+            _, raw, _ = _HTTP_POOL.request(request, timeout, follow_redirects=True, raise_errors=True)
+            core = json.loads(raw)["resources"]["core"]
+        else:
+            with opener(request, timeout=timeout) as response:
+                core = json.load(response)["resources"]["core"]
         return {key: int(core[key]) for key in ("limit", "used", "remaining", "reset")}
     except Exception:  # noqa: BLE001 - an unread pool never stops a job
         return None

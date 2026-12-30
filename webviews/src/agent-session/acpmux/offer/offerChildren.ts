@@ -14,6 +14,7 @@ export const CHILD_WATCH_LIMIT = 5;
 const CHILD_PAGE = 20;
 
 const running = (status: string | undefined) => status === "running" || status === "waiting";
+const SWALLOW = () => undefined;
 
 export class OfferChildren {
   private readonly attached = new Set<string>();
@@ -38,14 +39,19 @@ export class OfferChildren {
   /// Attaches to `children` (each started chat with its status) that run and are not watched yet,
   /// up to the limit; detaches from watched ones that stopped.
   want(children: readonly { child: string; status?: string }[]): void {
-    for (const { child, status } of children) {
+    for (let i = 0; i < children.length; i += 1) {
+      const { child, status } = children[i]!;
       if (status === undefined || running(status)) continue;
       // A chat that stopped: a later turn of it is watched again.
-      if (this.attached.has(child) && !this.pinned.has(child)) this.finish(child);
-      else if (!this.attached.has(child)) this.ended.delete(child);
+      if (this.attached.has(child)) {
+        if (!this.pinned.has(child)) this.finish(child);
+      } else {
+        this.ended.delete(child);
+      }
     }
-    for (const { child, status } of children) {
+    for (let i = 0; i < children.length; i += 1) {
       if (this.attached.size >= CHILD_WATCH_LIMIT) break;
+      const { child, status } = children[i]!;
       if (running(status) && !this.attached.has(child) && !this.ended.has(child)) void this.attach(child, CHILD_PAGE);
     }
   }
@@ -93,8 +99,10 @@ export class OfferChildren {
         eventStream: true,
         visible: false,
       });
-      const events: ChildRecord[] = Array.isArray(result?.events) ? result.events : [];
-      for (const record of events) this.read(child, { ...record, sessionId: child });
+      if (Array.isArray(result?.events)) {
+        const events = result.events as ChildRecord[];
+        for (let i = 0; i < events.length; i += 1) this.read(child, events[i]!);
+      }
     } catch {
       // A chat acpmux would not attach shows its status alone.
       this.attached.delete(child);
@@ -126,6 +134,6 @@ export class OfferChildren {
 
   private detach(child: string): void {
     if (this.shown() === child) return;
-    void this.request("_acpmux/detach", { sessionId: child }).catch(() => undefined);
+    void this.request("_acpmux/detach", { sessionId: child }).catch(SWALLOW);
   }
 }

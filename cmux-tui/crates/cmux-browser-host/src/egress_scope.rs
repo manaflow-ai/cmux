@@ -366,8 +366,16 @@ impl EgressRule {
     pub fn literal_refusal(&self, url: &Url) -> Option<String> {
         let host = url.host()?;
         if let Host::Domain(name) = &host {
-            let name = name.trim_end_matches('.').to_ascii_lowercase();
-            if !(is_metadata_name(&name) || name == "localhost" || name.ends_with(".localhost")) {
+            let trimmed = name.trim_end_matches('.');
+            let is_local_sub = trimmed
+                .len()
+                .checked_sub(".localhost".len())
+                .and_then(|start| trimmed.as_bytes().get(start..))
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(b".localhost"));
+            if !(is_metadata_name(trimmed)
+                || trimmed.eq_ignore_ascii_case("localhost")
+                || is_local_sub)
+            {
                 return None;
             }
         }
