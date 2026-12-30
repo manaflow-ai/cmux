@@ -5,14 +5,15 @@
 package nonisolated struct HoverRestores: Equatable, Sendable {
     /// Oldest first.
     package private(set) var pages: [String] = []
+    private var pageSet: Set<String> = []
     package private(set) var loading: Set<String> = []
 
     package init() {}
 
-    package func contains(_ key: String) -> Bool { pages.contains(key) }
+    package func contains(_ key: String) -> Bool { pageSet.contains(key) }
 
     package mutating func restored(_ key: String) {
-        guard !pages.contains(key) else { return }
+        guard pageSet.insert(key).inserted else { return }
         pages.append(key)
         loading.insert(key)
     }
@@ -21,7 +22,9 @@ package nonisolated struct HoverRestores: Equatable, Sendable {
 
     /// No longer a hover restore to send back (shown, closed, discarded, or kept by its own page).
     package mutating func drop(_ key: String) {
-        pages.removeAll { $0 == key }
+        if pageSet.remove(key) != nil {
+            pages.removeAll { $0 == key }
+        }
         loading.remove(key)
     }
 
@@ -35,12 +38,29 @@ package nonisolated struct HoverRestores: Equatable, Sendable {
 
     /// The oldest pages not in `keeping` beyond `room`, to discard now; they stop counting as in flight.
     package mutating func retire(keeping: Set<String>, room: Int) -> [String] {
-        let older = pages.filter { !keeping.contains($0) }
-        let retired = Array(older.prefix(max(0, older.count - max(0, room))))
-        loading.subtract(retired)
+        let allowed = max(0, room)
+        var olderCount = 0
+        for page in pages where !keeping.contains(page) { olderCount += 1 }
+        let dropCount = olderCount - allowed
+        guard dropCount > 0 else { return [] }
+        var retired: [String] = []
+        retired.reserveCapacity(dropCount)
+        for page in pages where !keeping.contains(page) {
+            retired.append(page)
+            loading.remove(page)
+            if retired.count == dropCount { break }
+        }
         return retired
     }
 
     /// Restores still loading, not counting `keys`.
-    package func loading(excluding keys: some Sequence<String>) -> Int { loading.subtracting(keys).count }
+    package func loading(excluding keys: some Sequence<String>) -> Int {
+        guard !loading.isEmpty else { return 0 }
+        var excluded = 0
+        var seen: Set<String> = []
+        for key in keys where loading.contains(key) {
+            if seen.insert(key).inserted { excluded += 1 }
+        }
+        return loading.count - excluded
+    }
 }

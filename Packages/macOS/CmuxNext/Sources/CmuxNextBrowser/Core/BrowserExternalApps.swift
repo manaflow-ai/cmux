@@ -84,26 +84,41 @@ public final class BrowserExternalApps {
     /// newest last. A vendor's page need not look like a ``SignInPage``, so the tab is known by the
     /// address it was opened at, not guessed from it.
     private var flowPages: [String] = []
+    private var flowPageSet: Set<String> = []
     private static let flowPageLimit = 16
 
     /// Records that the app is opening a tab at `url` for a flow whose return hands back to the app,
     /// so that tab's return goes straight to the app and the tab closes (``openOwn``).
     public func noteFlowPage(_ url: URL) {
-        flowPages.removeAll { $0 == url.absoluteString }
-        flowPages.append(url.absoluteString)
-        if flowPages.count > Self.flowPageLimit { flowPages.removeFirst(flowPages.count - Self.flowPageLimit) }
+        let absolute = url.absoluteString
+        if !flowPageSet.insert(absolute).inserted {
+            if flowPages.last == absolute { return }
+            flowPages.removeAll { $0 == absolute }
+        }
+        flowPages.append(absolute)
+        while flowPages.count > Self.flowPageLimit {
+            flowPageSet.remove(flowPages.removeFirst())
+        }
     }
 
     /// Whether a tab that first loaded `requested` (and first showed `first`) was opened for a flow.
     func startedFlow(first: URL?, requested: URL?) -> Bool {
         if closesHandoffTab?(first) == true || closesHandoffTab?(requested) == true { return true }
-        return [first, requested].contains { page in page.map { flowPages.contains($0.absoluteString) } ?? false }
+        guard !flowPageSet.isEmpty else { return false }
+        if let first, flowPageSet.contains(first.absoluteString) { return true }
+        if let requested, flowPageSet.contains(requested.absoluteString) { return true }
+        return false
     }
 
     /// Forgets a flow's page once its tab handed back (a later tab at the same address is a new flow).
     private func endFlow(first: URL?, requested: URL?) {
-        let ended = Set([first, requested].compactMap { $0?.absoluteString })
-        flowPages.removeAll { ended.contains($0) }
+        guard !flowPageSet.isEmpty else { return }
+        let firstStr = first?.absoluteString
+        let requestedStr = requested?.absoluteString
+        let removedFirst = firstStr.map { flowPageSet.remove($0) != nil } ?? false
+        let removedRequested = requestedStr.map { flowPageSet.remove($0) != nil } ?? false
+        guard removedFirst || removedRequested else { return }
+        flowPages.removeAll { $0 == firstStr || $0 == requestedStr }
     }
 
     /// The app macOS opens a URL with (Launch Services), nil when none does.
@@ -182,7 +197,9 @@ public final class BrowserExternalApps {
             // ending, so cmux tells them instead of the flow just stopping.
             // A page that retries in a loop is told once per tab and scheme every few seconds.
             let key = NoAppKey(tab: tab, scheme: scheme), at = now()
-            toldNoApp = toldNoApp.filter { at.timeIntervalSince($0.value) <= Self.noAppQuiet }
+            if !toldNoApp.isEmpty && toldNoApp.values.contains(where: { at.timeIntervalSince($0) > Self.noAppQuiet }) {
+                toldNoApp = toldNoApp.filter { at.timeIntervalSince($0.value) <= Self.noAppQuiet }
+            }
             if !userGesture, toldNoApp[key] == nil {
                 toldNoApp[key] = at
                 ask(.noAppForScheme(scheme: scheme), page.flatMap(PageInfoSite.origin(of:)) ?? "") { _ in }
