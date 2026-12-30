@@ -31,6 +31,8 @@ type RowProgress =
   | { kind: "failed"; reason: string; shown?: string; retryInstall?: string; retrySignIn?: boolean; login?: string };
 
 const SIGN_IN_WAIT_MS = 3 * 60 * 1000;
+const EMPTY_HEALTH: Record<string, HarnessHealth | undefined> = {};
+const EMPTY_PROGRESS: Record<string, RowProgress | undefined> = {};
 
 async function rescanHarness(
   harness: string,
@@ -117,11 +119,11 @@ export function PostOnboardingAgents({
 }) {
   const t = useT();
   const nt = useNt();
-  const [health, setHealth] = useState<Record<string, HarnessHealth | undefined>>({});
+  const [health, setHealth] = useState<Record<string, HarnessHealth | undefined>>(EMPTY_HEALTH);
   const [checks, setChecks] = useState(0);
-  const [progress, setProgress] = useState<Record<string, RowProgress | undefined>>({});
+  const [progress, setProgress] = useState<Record<string, RowProgress | undefined>>(EMPTY_PROGRESS);
   const live = useRef(true);
-  const launching = useRef(new Set<string>());
+  const launching = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     live.current = true;
@@ -271,16 +273,21 @@ export function PostOnboardingAgents({
   };
 
   const runSignIn = (row: HarnessRow, login: string) => {
-    if (launching.current.has(row.harness)) return;
-    launching.current.add(row.harness);
+    let active = launching.current;
+    if (!active) {
+      active = new Set<string>();
+      launching.current = active;
+    }
+    if (active.has(row.harness)) return;
+    active.add(row.harness);
     mark(row.harness, { kind: "launching" });
     void callNative("tab.open", loginTerminal(login, cwd)).then(
       () => {
-        launching.current.delete(row.harness);
+        launching.current?.delete(row.harness);
         if (live.current) mark(row.harness, { kind: "waiting" });
       },
       (error) => {
-        launching.current.delete(row.harness);
+        launching.current?.delete(row.harness);
         mark(row.harness, {
           kind: "failed",
           reason: error instanceof Error ? error.message : String(error),
