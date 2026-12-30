@@ -24,14 +24,40 @@ else
   cli=(npx --no-install playwright)
 fi
 
+pw_prism="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/playwright_prism_cache.py"
+prism_restored=0
+if [ -f "$pw_prism" ] && command -v python3 > /dev/null 2>&1; then
+  if python3 -I "$pw_prism" restore --project-dir "$PWD" -- "$@" > /dev/null 2>&1; then
+    prism_restored=1
+    echo "playwright-install.sh: restored $* from prism-cas"
+  fi
+fi
+
 can_apt=0
 if [ "$(uname -s)" != Linux ] || [ "$(id -u)" = 0 ] || sudo -n true 2> /dev/null; then can_apt=1; fi
 if [ "$can_apt" = 1 ]; then
-  exec "${cli[@]}" install --with-deps "$@"
+  if [ "$prism_restored" = 1 ]; then
+    if [ "$(uname -s)" != Linux ]; then
+      exit 0
+    fi
+    if "${cli[@]}" install-deps "$@"; then
+      exit 0
+    fi
+  fi
+  "${cli[@]}" install --with-deps "$@"
+  if [ -f "$pw_prism" ] && command -v python3 > /dev/null 2>&1; then
+    python3 -I "$pw_prism" store --project-dir "$PWD" -- "$@" > /dev/null 2>&1 || true
+  fi
+  exit 0
 fi
 
-echo "playwright-install.sh: no passwordless sudo here; installing $* without system packages, then checking them"
-"${cli[@]}" install "$@"
+if [ "$prism_restored" != 1 ]; then
+  echo "playwright-install.sh: no passwordless sudo here; installing $* without system packages, then checking them"
+  "${cli[@]}" install "$@"
+  if [ -f "$pw_prism" ] && command -v python3 > /dev/null 2>&1; then
+    python3 -I "$pw_prism" store --project-dir "$PWD" -- "$@" > /dev/null 2>&1 || true
+  fi
+fi
 
 if ! command -v dpkg-query > /dev/null; then
   echo "playwright-install.sh: no dpkg on this host; the libraries are not checked (a launch says what is missing)" >&2
