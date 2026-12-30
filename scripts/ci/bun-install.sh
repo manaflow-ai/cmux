@@ -40,6 +40,14 @@ if [ "$#" -eq 0 ]; then
   set -- --frozen-lockfile
 fi
 
+bun_install_prism="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/bun_install_prism_cache.py"
+if [ -f "$bun_install_prism" ] && command -v python3 >/dev/null 2>&1; then
+  if python3 -I "$bun_install_prism" restore --project-dir "$PWD" -- "$@" >/dev/null 2>&1; then
+    echo "bun-install: restored node_modules from prism-cas"
+    exit 0
+  fi
+fi
+
 # One timed request to the registry, so the log says how it answered from this runner before the install.
 probe() {
   curl --silent --output /dev/null --connect-timeout 5 --max-time 10 \
@@ -54,6 +62,9 @@ while :; do
   code=$?
   took=$((SECONDS - started))
   if [ "$code" -eq 0 ]; then
+    if [ -f "$bun_install_prism" ] && command -v python3 >/dev/null 2>&1; then
+      python3 -I "$bun_install_prism" store --project-dir "$PWD" -- "$@" >/dev/null 2>&1 || true
+    fi
     echo "bun-install: installed in ${took}s (attempt ${attempt}/${attempts})"
     exit 0
   fi

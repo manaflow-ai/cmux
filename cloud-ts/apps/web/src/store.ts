@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { KEEP_CURSOR } from "@cloud-ts/client";
 import type { CreateThreadRequest, Ext, FromControl, MachineInfo, PromptPart, QueuedPrompt, SlashCommand, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, markUnconfirmed, revive, type Transcript } from "./transcript.ts";
 
@@ -70,6 +71,12 @@ export function forgetSavedThreads(kv: Pick<Storage, "removeItem"> & { length: n
     for (const k of keys) if (k.startsWith("cloud-ts.t.") || k === LISTS_KEY || k.startsWith("cloud-ts.draft.")) store.removeItem(k);
   }
 }
+
+function openCard(item: Item): boolean {
+  if (item.k === "tool") return item.status === "pending" || item.status === "running";
+  return (item.k === "question" || item.k === "permission") && !item.stale;
+}
+
 const MAX_CACHED_THREADS = 20;
 const MAX_CACHED_BYTES = 400_000;
 
@@ -82,7 +89,7 @@ export class Store {
   private listListeners = new Set<() => void>();
   private transcripts = new Map<string, Transcript>();
   private views = new Map<string, ThreadView>();
-  private meta = new Map<string, { loaded: boolean; fromCache: boolean; loadMs?: number; subAt?: number; open: number }>();
+  private meta = new Map<string, { loaded: boolean; fromCache: boolean; replayCards?: boolean; loadMs?: number; subAt?: number; open: number }>();
   private threadListeners = new Map<string, Set<() => void>>();
   private held = new Map<string, (QueuedPrompt & { content?: PromptPart[] })[]>(); // typed before the thread could take a prompt
   private heldN = 0;
@@ -208,8 +215,17 @@ export class Store {
         return this.setLists({ machines });
       }
       case "snapshot": {
-        const t = this.transcript(m.threadId);
+        let t = this.transcript(m.threadId);
         const meta = this.metaOf(m.threadId);
+        const replay = meta.replayCards;
+        if (replay) {
+          // A sub from zero includes the complete compacted log. Replace the
+          // preview only when the log covers both its cursor and the server's
+          // advertised tail. Otherwise the next socket still needs the prefix.
+          if ((m.events.at(-1)?.seq ?? 0) < Math.max(t.lastSeq, m.thread.lastSeq)) return KEEP_CURSOR;
+          this.transcripts.set(m.threadId, (t = emptyTranscript()));
+          meta.replayCards = false;
+        }
         const before = t.lastSeq;
         if (meta.loaded && m.thread.lastSeq < before && (m.events.at(-1)?.seq ?? 0) <= before) return;
         t.promptReceipts = m.promptReceipts;
@@ -221,10 +237,11 @@ export class Store {
         meta.loaded = true;
         this.touch(m.threadId);
         this.setThread(m.thread);
-        if (!t.working) this.persist(m.threadId);
+        if (replay || !t.working) this.persist(m.threadId);
         return;
       }
       case "event": {
+        if (this.meta.get(m.threadId)?.replayCards) return KEEP_CURSOR;
         const t = this.transcript(m.threadId);
         if (!apply(t, m.e)) return;
         this.touch(m.threadId);
@@ -305,7 +322,7 @@ export class Store {
     const status = this.lists.threads[id]?.status;
     v = {
       // A prompt waiting in the queue is in the queue strip, not in the timeline.
-      items: t ? t.items.filter((i) => !(i.k === "user" && i.q)) : [],
+      items: t ? t.items.filter((i) => !(i.k === "user" && i.q) && !(meta?.replayCards && openCard(i))) : [],
       working: !!t?.working || status === "working" || !!t?.awaiting.size,
       busy: this.busy(id),
       loaded: !!meta?.loaded,
@@ -331,24 +348,34 @@ export class Store {
     if (meta.open++ > 0 || isLocal(id)) return;
     let t = this.transcripts.get(id);
     if (!t) {
-      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[]; working?: boolean; activeTurn?: string }>(T_KEY(id));
+      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[]; working?: boolean; activeTurn?: string; turnFrom?: number; cardsChecked?: boolean }>(T_KEY(id));
       if (cached?.items) {
         this.transcripts.set(id, (t = revive(cached.items, cached.lastSeq)));
         t.commands = cached.commands ?? [];
         t.working = !!cached.working;
         t.activeTurn = cached.activeTurn;
+        const from = cached.turnFrom;
+        if (t.working && from !== undefined && Number.isInteger(from) && from >= 0 && from <= t.items.length) t.turnFrom = from;
+        // Older caches can still offer a question from a stopped turn if a
+        // steer followed it. Keep text and queue visible while checking the log.
+        const boundary = t.turnFrom ?? t.items.length;
+        meta.replayCards = !cached.cardsChecked && (
+          (t.working && t.turnFrom === undefined) || t.items.some((item, i) => i < boundary && openCard(item))
+        );
         meta.fromCache = true;
         this.touch(id);
       }
     }
     meta.subAt = now();
-    this.transport.send({ op: "sub", threadId: id, since: t?.lastSeq ?? 0 });
+    this.transport.send({ op: "sub", threadId: id, since: meta.replayCards ? 0 : t?.lastSeq ?? 0 });
   }
 
   /** The server's list has no such thread for this account: drop this browser's copy of it, shown or saved. */
   forget(id: string) {
     this.transcripts.delete(id);
-    this.metaOf(id).fromCache = false;
+    const meta = this.metaOf(id);
+    meta.fromCache = false;
+    meta.replayCards = false;
     try {
       this.kv?.removeItem(T_KEY(id));
     } catch {}
@@ -547,8 +574,16 @@ export class Store {
 
   private persist(id: string) {
     const t = this.transcripts.get(id);
-    if (!saving || !this.kv || !t || !t.lastSeq || isLocal(id)) return;
-    const s = JSON.stringify({ lastSeq: t.lastSeq, working: t.working, activeTurn: t.activeTurn, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
+    if (!saving || !this.kv || !t || !t.lastSeq || this.meta.get(id)?.replayCards || isLocal(id)) return;
+    // Keep the turn boundary in the coordinates of the saved rows.
+    let omittedBeforeTurn = 0;
+    const items = t.items.filter((item, i) => {
+      if (item.k !== "user" || !item.pending) return true;
+      if (i < (t.turnFrom ?? 0)) omittedBeforeTurn++;
+      return false;
+    });
+    const turnFrom = t.turnFrom === undefined ? undefined : t.turnFrom - omittedBeforeTurn;
+    const s = JSON.stringify({ cardsChecked: true, lastSeq: t.lastSeq, working: t.working, activeTurn: t.activeTurn, turnFrom, items, commands: t.commands });
     const index = (this.read<string[]>(INDEX_KEY) ?? []).filter((x) => x !== id);
     if (s.length > MAX_CACHED_BYTES) {
       this.kv.removeItem(T_KEY(id));

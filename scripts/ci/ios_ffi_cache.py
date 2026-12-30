@@ -894,6 +894,25 @@ def cache_lock(cache, exclusive, wait=True):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def _prism_fetch(cache, key):
+    try:
+        import ios_ffi_prism_cache as prism_cache  # noqa: PLC0415
+
+        res = prism_cache.restore_entry(ffi_key=key, dest_entry=cache / key)
+        return "prism-cas" if res.get("hit") else ""
+    except Exception:
+        return ""
+
+
+def _prism_store(entry, key):
+    try:
+        import ios_ffi_prism_cache as prism_cache  # noqa: PLC0415
+
+        prism_cache.store_entry(ffi_key=key, src_entry=entry)
+    except Exception:
+        pass
+
+
 def restore(root, key, inputs_file=None):
     cache = cache_root()
     if cache is None or not valid_key(key):
@@ -902,7 +921,7 @@ def restore(root, key, inputs_file=None):
     entry = cache / key
     fleet = ""
     if not entry.is_dir():
-        fleet = fleet_fetch(cache, key) or seed_fetch(root, cache, key)
+        fleet = _prism_fetch(cache, key) or fleet_fetch(cache, key) or seed_fetch(root, cache, key)
         if not fleet and inputs_file:
             fleet = coalesce(cache, key, json.loads(pathlib.Path(inputs_file).read_text()).get("manifest"))
         if not fleet:
@@ -924,6 +943,8 @@ def restore(root, key, inputs_file=None):
             hit = False
     if hit:
         if fleet:
+            if fleet != "prism-cas":
+                _prism_store(entry, key)
             # A worker that only gets hits never stores, so a fetched entry bounds the cache here (after the
             # shared lock: prune takes the exclusive one; the new entry is busy, so it stays).
             prune(cache)
@@ -1661,6 +1682,7 @@ def store_build(root, cache, key, want, recorded, tip_file):
         shutil.rmtree(tmp, ignore_errors=True)
         raise
     print("ios-ffi cache: stored %s (%s)" % (key[:12], how))
+    _prism_store(cache / key, key)
     exported = export(cache / key, key, recorded.get("manifest"))
     removed = prune(cache)
     if removed:

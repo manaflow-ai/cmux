@@ -169,9 +169,13 @@ impl Customize {
                     overlay.app_abi.unwrap_or_default()
                 ))
             } else {
-                since
-                    .filter(|at| now.saturating_sub(*at) > MAX_AGE_MS)
-                    .map(|at| format!("installed {} ago, past {}", age(now - at), age(MAX_AGE_MS)))
+                since.filter(|at| now.saturating_sub(*at) > MAX_AGE_MS).map(|at| {
+                    format!(
+                        "installed {} ago, past {}",
+                        age(now.saturating_sub(at)),
+                        age(MAX_AGE_MS)
+                    )
+                })
             };
             if let Some(why) = why {
                 let off = WebBase {
@@ -229,9 +233,9 @@ impl Customize {
             };
             let wait = if next > now {
                 retries = 0;
-                next - now
+                next.saturating_sub(now)
             } else if retries < RETRIES {
-                retries += 1;
+                retries = retries.saturating_add(1);
                 1_000
             } else {
                 // Still on past its time: `library status` says so and turns

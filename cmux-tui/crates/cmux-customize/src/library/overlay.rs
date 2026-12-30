@@ -56,11 +56,13 @@ impl Customize {
         let installed = manifest.is_some();
         let manifest = manifest.unwrap_or(Value::Null);
         let commit = manifest.get("commit").and_then(Value::as_str).map(str::to_owned);
-        let abi = manifest.get("abi").and_then(Value::as_u64).map(|abi| abi as u32);
+        let abi =
+            manifest.get("abi").and_then(Value::as_u64).and_then(|abi| u32::try_from(abi).ok());
         let installed_ms =
             manifest.get("stamp").and_then(Value::as_str).and_then(stamp_ms).or_else(|| {
                 let modified = std::fs::metadata(&manifest_path).ok()?.modified().ok()?;
-                Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
+                let ms = modified.duration_since(UNIX_EPOCH).ok()?.as_millis();
+                Some(u64::try_from(ms).unwrap_or(u64::MAX))
             });
         let refused = matches!((abi, app_abi), (Some(want), Some(have)) if want != have);
         Some(Overlay {
@@ -124,14 +126,31 @@ pub(super) fn age(ms: u64) -> String {
     }
 }
 
+#[inline]
+fn parse_ascii_digits(bytes: &[u8]) -> Option<i64> {
+    let mut acc = 0i64;
+    for &b in bytes {
+        let d = b.checked_sub(b'0')?;
+        if d > 9 {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add(i64::from(d))?;
+    }
+    Some(acc)
+}
+
 /// web-overlay.sh's stamp, `20261112T081500Z-4242`, as ms since 1970.
 fn stamp_ms(stamp: &str) -> Option<u64> {
-    let digits = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
-    if stamp.get(8..9)? != "T" || stamp.get(15..16)? != "Z" {
+    let bytes = stamp.as_bytes();
+    if bytes.get(8) != Some(&b'T') || bytes.get(15) != Some(&b'Z') {
         return None;
     }
-    let (year, month, day) = (digits(0..4)?, digits(4..6)?, digits(6..8)?);
-    let (hour, minute, second) = (digits(9..11)?, digits(11..13)?, digits(13..15)?);
+    let year = parse_ascii_digits(bytes.get(0..4)?)?;
+    let month = parse_ascii_digits(bytes.get(4..6)?)?;
+    let day = parse_ascii_digits(bytes.get(6..8)?)?;
+    let hour = parse_ascii_digits(bytes.get(9..11)?)?;
+    let minute = parse_ascii_digits(bytes.get(11..13)?)?;
+    let second = parse_ascii_digits(bytes.get(13..15)?)?;
     if !(1..=12).contains(&month)
         || !(1..=31).contains(&day)
         || hour > 23
@@ -140,26 +159,41 @@ fn stamp_ms(stamp: &str) -> Option<u64> {
     {
         return None;
     }
-    let days = days_from_civil(year, month, day);
-    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
-    u64::try_from(seconds).ok().map(|seconds| seconds * 1_000)
+    let days = days_from_civil(year, month, day)?;
+    let seconds = days
+        .checked_mul(86_400)?
+        .checked_add(hour.checked_mul(3_600)?)?
+        .checked_add(minute.checked_mul(60)?)?
+        .checked_add(second)?;
+    u64::try_from(seconds).ok().and_then(|seconds| seconds.checked_mul(1_000))
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
 /// `days_from_civil`).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
+fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    let year = if month <= 2 { year.checked_sub(1)? } else { year };
     let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    let year_of_era = year.rem_euclid(400);
+    let month_index = month.checked_add(9)?.rem_euclid(12);
+    let day_of_year = month_index
+        .checked_mul(153)?
+        .checked_add(2)?
+        .checked_div(5)?
+        .checked_add(day)?
+        .checked_sub(1)?;
+    let day_of_era = year_of_era
+        .checked_mul(365)?
+        .checked_add(year_of_era.checked_div(4)?)?
+        .checked_sub(year_of_era.checked_div(100)?)?
+        .checked_add(day_of_year)?;
+    era.checked_mul(146_097)?.checked_add(day_of_era)?.checked_sub(719_468)
 }
 
 /// Now, in ms since 1970.
 pub(crate) fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

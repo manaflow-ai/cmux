@@ -2,6 +2,7 @@
 
 use super::json_helpers::zone_json;
 use super::*;
+use crate::particles::f64_to_u64_sat;
 
 pub(super) fn parse(json: &str) -> Value {
     serde_json::from_str(json).unwrap_or(Value::Null)
@@ -30,7 +31,7 @@ pub(super) fn install_native<'js>(
                     return Ok(());
                 }
                 let (name, params, options) = (text(&name)?, text(&params)?, text(&options)?);
-                let cb = cb as u64;
+                let cb = f64_to_u64_sat(cb);
                 let mut shared = s.borrow_mut();
                 // A repeated id (app code calling the native function itself)
                 // never counts twice toward the cap or reaches the supervisor.
@@ -49,7 +50,7 @@ pub(super) fn install_native<'js>(
                     return Ok(());
                 }
                 shared.pending_calls.insert(cb);
-                let bytes = name.len() + params.len() + options.len();
+                let bytes = name.len().saturating_add(params.len()).saturating_add(options.len());
                 shared.push(
                     FromHost::Call { cb, name, params: parse(&params), options: parse(&options) },
                     bytes,
@@ -70,13 +71,13 @@ pub(super) fn install_native<'js>(
                 let (stream, filter) = (text(&stream)?, text(&filter)?);
                 let mut shared = s.borrow_mut();
                 let sub = shared.next_sub;
-                shared.next_sub += 1;
+                shared.next_sub = shared.next_sub.saturating_add(1);
                 if shared.subscriptions.len() >= MAX_SUBSCRIPTIONS {
                     shared.flood();
                     return Ok(sub as f64);
                 }
                 shared.subscriptions.insert(sub);
-                let bytes = stream.len() + filter.len();
+                let bytes = stream.len().saturating_add(filter.len());
                 shared.push(FromHost::Subscribe { sub, stream, filter: parse(&filter) }, bytes);
                 Ok(sub as f64)
             },
@@ -90,7 +91,7 @@ pub(super) fn install_native<'js>(
                 return;
             }
             let mut shared = s.borrow_mut();
-            let sub = sub as u64;
+            let sub = f64_to_u64_sat(sub);
             if shared.subscriptions.remove(&sub) || shared.streams.remove(&sub) {
                 shared.push(FromHost::Unsubscribe { sub }, 16);
             }
@@ -112,13 +113,15 @@ pub(super) fn install_native<'js>(
                 let (name, params, mount) = (text(&name)?, text(&params)?, text(&mount)?);
                 let mut shared = s.borrow_mut();
                 let watch = shared.next_sub;
-                shared.next_sub += 1;
-                if shared.subscriptions.len() + shared.watches.len() >= MAX_SUBSCRIPTIONS {
+                shared.next_sub = shared.next_sub.saturating_add(1);
+                if shared.subscriptions.len().saturating_add(shared.watches.len())
+                    >= MAX_SUBSCRIPTIONS
+                {
                     shared.flood();
                     return Ok(watch as f64);
                 }
                 shared.watches.insert(watch);
-                let bytes = name.len() + params.len() + mount.len();
+                let bytes = name.len().saturating_add(params.len()).saturating_add(mount.len());
                 let message = FromHost::Watch {
                     watch,
                     name,
@@ -139,7 +142,7 @@ pub(super) fn install_native<'js>(
                 return;
             }
             let mut shared = s.borrow_mut();
-            let watch = watch as u64;
+            let watch = f64_to_u64_sat(watch);
             if !shared.watches.contains(&watch) {
                 return;
             }
@@ -157,7 +160,7 @@ pub(super) fn install_native<'js>(
                 return Ok(());
             }
             let (mount, ops) = (text(&mount)?, text(&ops)?);
-            let bytes = mount.len() + ops.len();
+            let bytes = mount.len().saturating_add(ops.len());
             let mut ops = parse(&ops);
             // Single-pass validation of `Particles {choreography}` and `cmux.motion/1` props.
             let refused = crate::motion::sanitize_scene_batch(&mut ops);
@@ -178,18 +181,21 @@ pub(super) fn install_native<'js>(
             }
             let mut shared = s.borrow_mut();
             let id = shared.next_timer;
-            shared.next_timer += 1;
+            shared.next_timer = shared.next_timer.saturating_add(1);
             if shared.timers.len() >= MAX_TIMERS {
                 shared.flood();
                 return id as f64;
             }
-            let every =
-                Duration::from_millis(if ms.is_finite() && ms > 0.0 { ms as u64 } else { 0 });
+            let every = Duration::from_millis(if ms.is_finite() { f64_to_u64_sat(ms) } else { 0 });
             let floor = if repeat || shared.in_timer { SLOW_TIMER } else { MIN_TIMER };
             let every = every.max(floor);
-            shared
-                .timers
-                .insert(id, Timer { due: Instant::now() + every, repeat: repeat.then_some(every) });
+            shared.timers.insert(
+                id,
+                Timer {
+                    due: Instant::now().checked_add(every).unwrap_or_else(Instant::now),
+                    repeat: repeat.then_some(every),
+                },
+            );
             id as f64
         })?,
     )?;
@@ -197,7 +203,7 @@ pub(super) fn install_native<'js>(
     native.set(
         "clearTimer",
         Function::new(ctx.clone(), move |id: f64| {
-            s.borrow_mut().timers.remove(&(id as u64));
+            s.borrow_mut().timers.remove(&f64_to_u64_sat(id));
         })?,
     )?;
     let (s, g) = (shared.clone(), gate.clone());
@@ -250,7 +256,7 @@ pub(super) fn install_native<'js>(
                 let json = text(&json)?;
                 let bytes = json.len();
                 s.borrow_mut()
-                    .push(FromHost::Done { cb: cb as u64, ok, body: parse(&json) }, bytes);
+                    .push(FromHost::Done { cb: f64_to_u64_sat(cb), ok, body: parse(&json) }, bytes);
                 Ok(())
             },
         )?,

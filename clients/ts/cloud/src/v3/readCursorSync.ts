@@ -81,6 +81,8 @@ export interface ReadCursorSyncOptions {
   readonly onSyncError?: (sessionId: string, error: Error) => void
   /** Called whenever any session's effective `last_read_seq` advances (locally or from remote). */
   readonly onCursorChange?: (sessionId: string, lastReadSeq: number) => void
+  /** Called whenever any session's server-confirmed `syncedSeq` advances. */
+  readonly onSyncedChange?: (sessionId: string, syncedSeq: number) => void
   readonly setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   readonly clearTimer?: (handle: ReturnType<typeof setTimeout>) => void
 }
@@ -186,8 +188,12 @@ export class ReadCursorSync {
       return false
     }
     state.fencingEpoch = Math.max(state.fencingEpoch, fencingEpoch)
+    const prevSynced = state.syncedSeq
     if (lastReadSeq <= state.lastReadSeq) {
       state.syncedSeq = Math.max(state.syncedSeq, lastReadSeq)
+      if (state.syncedSeq > prevSynced) {
+        this.options.onSyncedChange?.(sessionId, state.syncedSeq)
+      }
       return false
     }
 
@@ -198,6 +204,9 @@ export class ReadCursorSync {
       state.timer = null
     }
     this.options.onCursorChange?.(sessionId, lastReadSeq)
+    if (state.syncedSeq > prevSynced) {
+      this.options.onSyncedChange?.(sessionId, state.syncedSeq)
+    }
     return true
   }
 
@@ -228,11 +237,15 @@ export class ReadCursorSync {
     let shouldReschedule = false
     const run = this.sendCursorUpdate(sessionId, targetSeq, epochToSend, signal)
       .then((reply) => {
+        const prevSynced = state.syncedSeq
         const merged = Math.max(state.lastReadSeq, reply.last_read_seq)
         state.syncedSeq = Math.max(state.syncedSeq, targetSeq, reply.last_read_seq)
         if (merged > state.lastReadSeq) {
           state.lastReadSeq = merged
           this.options.onCursorChange?.(sessionId, merged)
+        }
+        if (state.syncedSeq > prevSynced) {
+          this.options.onSyncedChange?.(sessionId, state.syncedSeq)
         }
         if (!this.disposed && state.lastReadSeq > state.syncedSeq && state.timer === null) {
           shouldReschedule = true
@@ -363,6 +376,22 @@ export class ReadCursorSync {
 
   getSyncedSeq(sessionId: string = DEFAULT_SESSION_ID): number {
     return this.sessions.get(sessionId)?.syncedSeq ?? 0
+  }
+
+  getAllCursors(): Readonly<Record<string, number>> {
+    const result: Record<string, number> = Object.create(null) as Record<string, number>
+    for (const [sessionId, state] of this.sessions.entries()) {
+      result[sessionId] = state.lastReadSeq
+    }
+    return result
+  }
+
+  getAllSyncedCursors(): Readonly<Record<string, number>> {
+    const result: Record<string, number> = Object.create(null) as Record<string, number>
+    for (const [sessionId, state] of this.sessions.entries()) {
+      result[sessionId] = state.syncedSeq
+    }
+    return result
   }
 
   dispose(): void {
