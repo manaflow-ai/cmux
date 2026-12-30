@@ -545,6 +545,35 @@ def main() -> int:
     parser.add_argument("--allowlist", type=Path, default=ALLOWLIST)
     parser.add_argument("--update", action="store_true", help="regenerate the baseline from the current tree")
     args = parser.parse_args()
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    if not args.update:
+        try:
+            import short_timeouts_prism_cache as prism_cache  # noqa: PLC0415
+
+            prism_sock = prism_cache.resolve_prism_socket()
+            if prism_sock:
+                prism_digest, prism_meta = prism_cache.compute_ac_key(
+                    root=args.root,
+                    prefixes=PATH_PREFIXES,
+                    allowlist_path=args.allowlist,
+                    script_paths=[Path(__file__).resolve()],
+                )
+                if prism_digest and prism_meta is not None:
+                    cached = prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta)
+                    if cached is not None:
+                        print(
+                            f"short timeout guard passed ({cached['total_hits']} retained hits "
+                            f"in {cached['entry_count']} file:pattern entries)"
+                        )
+                        return 0
+        except Exception:
+            prism_sock = ""
+            prism_digest = None
+            prism_meta = None
+
     hit_lines = scan_tree_lines(args.root)
     found = {key: len(v) for key, v in hit_lines.items()}
     allow = load(args.allowlist)
@@ -557,7 +586,15 @@ def main() -> int:
         print("short timeout guard failed:")
         print("\n".join(f"  {error}" for error in errors))
         return 1
-    print(f"short timeout guard passed ({sum(found.values())} retained hits in {len(found)} file:pattern entries)")
+    total_hits = sum(found.values())
+    if prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(
+                prism_sock, prism_digest, prism_meta, total_hits=total_hits, entry_count=len(found)
+            )
+        except Exception:
+            pass
+    print(f"short timeout guard passed ({total_hits} retained hits in {len(found)} file:pattern entries)")
     return 0
 
 

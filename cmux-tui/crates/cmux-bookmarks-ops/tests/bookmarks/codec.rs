@@ -248,3 +248,50 @@ fn a_sixty_three_folder_path_counts_the_bookmark() {
     ];
     assert!(import_plan::source("default", "T", "k", &items).is_ok());
 }
+
+#[test]
+fn netscape_add_date_and_import_plan_edge_boundaries() {
+    let html = concat!(
+        "<DL><p>",
+        "<DT><A HREF=\"https://zero.test/\" ADD_DATE=\"0\">Zero</A>",
+        "<DT><A HREF=\"https://neg.test/\" ADD_DATE=\"-5\">Neg</A>",
+        "<DT><A HREF=\"https://sec.test/\" ADD_DATE=\"1700000000\">Sec</A>",
+        "<DT><A HREF=\"https://ms.test/\" ADD_DATE=\"1700000000123\">Ms</A>",
+        "<DT><A HREF=\"https://us.test/\" ADD_DATE=\"1700000000123456\">Us</A>",
+        "<DT><A HREF=\"https://flt.test/\" ADD_DATE=\"1700000000.9\">Flt</A>",
+        "<DT><A HREF=\"https://us-ok.test/\" ADD_DATE=\"9000000000000000\">UsOk</A>",
+        "<DT><A HREF=\"https://big.test/\" ADD_DATE=\"9000000000000000000\">Big</A>",
+        "<DT><A HREF=\"https://bigf.test/\" ADD_DATE=\"9e18\">BigF</A>",
+        "<DT><A HREF=\"https://nan.test/\" ADD_DATE=\"NaN\">Nan</A>",
+        "</DL><p>",
+    );
+    let doc = netscape::read(html);
+    let dates: Vec<Option<u64>> = doc.other.iter().map(|n| n.created_ms).collect();
+    assert_eq!(
+        dates,
+        vec![
+            None,
+            None,
+            Some(1_700_000_000_000),
+            Some(1_700_000_000_123),
+            Some(1_700_000_000_123),
+            Some(1_700_000_000_900),
+            Some(9_000_000_000_000),
+            None,
+            None,
+            None,
+        ]
+    );
+    assert_eq!(doc.count(), 10);
+
+    let empty = import_plan::source("default", "Empty", "k", &[]).unwrap();
+    assert_eq!((empty.added, empty.duplicates, empty.skipped), (0, 0, 0));
+
+    let items = [
+        item("Café 1", "https://dup.test/", &["日本語", "Folder"]),
+        item("Café 2", "https://dup.test/", &["日本語", "Folder"]),
+        item("Café 3", "https://dup.test/", &["日本語", "Other"]),
+    ];
+    let plan = import_plan::source("default", "T", "k", &items).unwrap();
+    assert_eq!((plan.added, plan.duplicates, plan.skipped), (2, 1, 0));
+}

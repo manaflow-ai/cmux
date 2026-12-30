@@ -113,23 +113,48 @@ export type OlderReserveInput = {
   windowPrompts?: number;
 };
 
+type PromptCountEntry = {
+  length: number;
+  first: AcpmuxRow | undefined;
+  last: AcpmuxRow | undefined;
+  count: number;
+};
+
+const loadedPromptsCache = new WeakMap<readonly AcpmuxRow[], PromptCountEntry>();
+
 /// The pin's current index, tracked through prepended pages or a search; -1 if it left the rows.
 function findPin(state: OlderReserve, rows: readonly AcpmuxRow[]): number {
-  if (rows[state.pinIndex]?.id === state.pinId) return state.pinIndex;
+  const pinId = state.pinId;
+  if (rows[state.pinIndex]?.id === pinId) return state.pinIndex;
   const shifted = state.pinIndex + rows.length - state.rowCount;
-  if (rows[shifted]?.id === state.pinId) return shifted;
-  return rows.findIndex((row) => row.id === state.pinId);
+  if (rows[shifted]?.id === pinId) return shifted;
+  for (let index = 0; index < rows.length; index += 1) {
+    if (rows[index]!.id === pinId) return index;
+  }
+  return -1;
 }
 
 /// First prompt among the rows (bounded: pages start with whole turns), else the first row.
 function firstPrompt(rows: readonly AcpmuxRow[]): number {
-  for (let index = 0; index < Math.min(rows.length, 64); index += 1) if (rows[index]!.kind === "user") return index;
+  const limit = rows.length < 64 ? rows.length : 64;
+  for (let index = 0; index < limit; index += 1) if (rows[index]!.kind === "user") return index;
   return 0;
 }
 
 function loadedPrompts(rows: readonly AcpmuxRow[]): number {
+  const len = rows.length;
+  if (len === 0) return 0;
+  const first = rows[0];
+  const last = rows[len - 1];
+  const cached = loadedPromptsCache.get(rows);
+  if (cached !== undefined && cached.length === len && cached.first === first && cached.last === last) {
+    return cached.count;
+  }
   let loaded = 0;
-  for (const row of rows) if (row.kind === "user") loaded += 1;
+  for (let index = 0; index < len; index += 1) {
+    if (rows[index]!.kind === "user") loaded += 1;
+  }
+  loadedPromptsCache.set(rows, { length: len, first, last, count: loaded });
   return loaded;
 }
 
@@ -144,14 +169,33 @@ function unloadedPrompts(input: OlderReserveInput, loaded: number): number {
   return input.windowPrompts !== undefined ? Math.min(unloaded, input.windowPrompts) : unloaded;
 }
 
-/// Estimated height of unloaded history: loaded height per prompt times unloaded prompts.
-/// Undefined when that count is unknown.
-export function estimateOlderHeight(input: OlderReserveInput, knownPrompts = 0): number | undefined {
-  const loaded = loadedPrompts(input.rows);
+function estimateOlderHeightWithLoaded(
+  input: OlderReserveInput,
+  loaded: number,
+  knownPrompts: number,
+): number | undefined {
   const unloaded = Math.max(unloadedPrompts(input, loaded), knownPrompts - loaded);
   if (!(unloaded > 0) || input.rowsHeight <= 0) return undefined;
   const perPrompt = input.rowsHeight / Math.max(1, loaded);
   return Math.min(OLDER_RESERVE_MAX, Math.round(unloaded * perPrompt * OLDER_RESERVE_LEAN));
+}
+
+/// Estimated height of unloaded history: loaded height per prompt times unloaded prompts.
+/// Undefined when that count is unknown.
+export function estimateOlderHeight(input: OlderReserveInput, knownPrompts = 0): number | undefined {
+  return estimateOlderHeightWithLoaded(input, loadedPrompts(input.rows), knownPrompts);
+}
+
+function computeEstimate(
+  input: OlderReserveInput,
+  known: number | undefined,
+  top: number,
+  loaded: number,
+  prompts: number | undefined,
+): number | undefined {
+  return known !== undefined
+    ? Math.min(OLDER_RESERVE_MAX, Math.max(0, Math.round(known - top)))
+    : estimateOlderHeightWithLoaded(input, loaded, prompts ?? 0);
 }
 
 /// This pass's room and the next pass's state.
@@ -163,9 +207,11 @@ export function olderReserve(
   const rose = input.rose ?? 0;
   const same = state?.sessionId === input.sessionId ? state : undefined;
   // Scroll-up since the last pass pays owed room first.
-  const previous = same
-    ? { ...(input.dragging ? same : payOlderRoom(same, rose - (same.rose ?? rose))!), rose }
-    : undefined;
+  let previous: OlderReserve | undefined;
+  if (same) {
+    const paid = input.dragging ? same : payOlderRoom(same, rose - (same.rose ?? rose))!;
+    previous = paid.rose === rose ? paid : { ...paid, rose };
+  }
   // Zero is final (no pin search or scan after exhaustion) unless never seeded.
   if (previous?.room === 0 && !previous.unseeded) return { reserve: 0, state: previous };
   // An empty first snapshot has nothing to estimate; once room was held, keep the exhausted state
@@ -183,10 +229,6 @@ export function olderReserve(
   const loaded = loadedPrompts(rows);
   const unloaded = unloadedPrompts(input, loaded);
   const prompts = Math.max(previous?.prompts ?? 0, unloaded > 0 ? loaded + unloaded : 0) || undefined;
-  const estimate = () =>
-    known !== undefined
-      ? Math.min(OLDER_RESERVE_MAX, Math.max(0, Math.round(known - top)))
-      : estimateOlderHeight(input, prompts);
   let reserve: number;
   let unseeded: true | undefined;
   let owed = 0;
@@ -197,7 +239,7 @@ export function olderReserve(
     deferred = true;
   } else if (!input.canLoadOlder) reserve = 0;
   else if (!previous || previous.unseeded) {
-    const first = estimate();
+    const first = computeEstimate(input, known, top, loaded, prompts);
     reserve = first ?? 0;
     unseeded = first === undefined ? true : undefined;
   } else {
@@ -215,7 +257,9 @@ export function olderReserve(
       if (landed || previous.deferred) deferred = true;
     } else {
       const refined =
-        (landed || previous.deferred) && held > 0 ? refine(estimate(), input, pin, top, prompts, known) : undefined;
+        (landed || previous.deferred) && held > 0
+          ? refine(computeEstimate(input, known, top, loaded, prompts), input, pin, top, loaded, prompts, known)
+          : undefined;
       if (refined !== undefined && held - refined > OLDER_RESERVE_REFINE_PX) {
         reserve = refined;
         owed = 0;
@@ -257,6 +301,7 @@ function refine(
   input: OlderReserveInput,
   pin: number,
   top: number,
+  loaded: number,
   prompts: number | undefined,
   known: number | undefined,
 ): number | undefined {
@@ -264,7 +309,6 @@ function refine(
   let above = 0;
   for (let index = 0; index < pin; index += 1) if (input.rows[index]!.kind === "user") above += 1;
   if (above === 0 || !(top > 0)) return overall;
-  const loaded = loadedPrompts(input.rows);
   const unloaded = Math.max(unloadedPrompts(input, loaded), (prompts ?? 0) - loaded);
   if (!(unloaded > 0)) return overall;
   const recent = Math.min(OLDER_RESERVE_MAX, Math.round((top / above) * unloaded * OLDER_RESERVE_LEAN));
@@ -278,13 +322,19 @@ export function payOlderRoom(state: OlderReserve | undefined, rose: number): Old
   const pay = Math.min(state.owed, rose * OLDER_RESERVE_PAY_SHARE, OLDER_RESERVE_MAX - state.room);
   if (!(pay > 0.5)) return state;
   const owed = state.owed - pay;
-  const { owed: _paid, ...rest } = state;
   const next: OlderReserve = {
-    ...rest,
-    room: state.room + pay,
+    sessionId: state.sessionId,
+    pinId: state.pinId,
+    pinIndex: state.pinIndex,
+    rowCount: state.rowCount,
     end: state.end + pay,
+    room: state.room + pay,
     height: state.height + pay,
   };
+  if (state.unseeded) next.unseeded = state.unseeded;
+  if (state.prompts !== undefined) next.prompts = state.prompts;
   if (owed > 0.5) next.owed = owed;
+  if (state.rose !== undefined) next.rose = state.rose;
+  if (state.deferred) next.deferred = state.deferred;
   return next;
 }

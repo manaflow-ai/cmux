@@ -148,11 +148,14 @@ const coldCount = (value: unknown) => (typeof value === "number" && Number.isFin
 export function coldArchive(value: unknown): ColdArchive | undefined {
   if (!value || typeof value !== "object") return undefined;
   const cold = value as Record<string, unknown>;
-  const last = (Array.isArray(cold.last) ? cold.last : []).flatMap((item) => {
-    const message = item as Record<string, unknown> | null;
-    const body = text(message?.text);
-    return body ? [{ role: text(message?.role) ?? "assistant", text: body, at: coldCount(message?.at) }] : [];
-  });
+  const last: ColdArchive["last"] = [];
+  if (Array.isArray(cold.last)) {
+    for (let i = 0; i < cold.last.length; i += 1) {
+      const message = cold.last[i] as Record<string, unknown> | null;
+      const body = text(message?.text);
+      if (body) last.push({ role: text(message?.role) ?? "assistant", text: body, at: coldCount(message?.at) });
+    }
+  }
   return {
     archivedAt: coldCount(cold.archivedAt),
     messages: coldCount(cold.messages),

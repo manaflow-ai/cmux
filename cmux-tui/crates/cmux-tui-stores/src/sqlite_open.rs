@@ -201,6 +201,13 @@ pub fn format_prefixed_uuid_v4_compact(prefix: &str, mut bytes: [u8; 16]) -> Str
     out
 }
 
+pub fn try_new_prefixed_uuid_v4_compact(prefix: &str) -> anyhow::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("operating system randomness unavailable"))?;
+    Ok(format_prefixed_uuid_v4_compact(prefix, bytes))
+}
+
 pub fn new_prefixed_uuid_v4_compact(prefix: &str) -> String {
     format_prefixed_uuid_v4_compact(prefix, uuid_v4_bytes_or_fallback())
 }

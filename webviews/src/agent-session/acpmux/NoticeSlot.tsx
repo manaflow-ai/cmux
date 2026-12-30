@@ -4,8 +4,10 @@ import { useCountedRender } from "./perfRender";
 /// The one place above the composer where notices show: of every notice that wants to show, only
 /// the highest tier draws (the first to ask, on a tie); the rest wait, mounted with their state,
 /// and show once it clears. Notices outside a slot (a gallery, a test) always draw.
+const EMPTY_ENTRIES: ReadonlyMap<string, Entry> = new Map();
+
 export function NoticeSlot({ children }: { children: ReactNode }) {
-  const [entries, setEntries] = useState<ReadonlyMap<string, Entry>>(() => new Map());
+  const [entries, setEntries] = useState<ReadonlyMap<string, Entry>>(EMPTY_ENTRIES);
   const order = useRef(0);
   const claim = useCallback((id: string, tier: number) => {
     setEntries((current) => {
@@ -19,6 +21,7 @@ export function NoticeSlot({ children }: { children: ReactNode }) {
   const release = useCallback((id: string) => {
     setEntries((current) => {
       if (!current.has(id)) return current;
+      if (current.size === 1) return EMPTY_ENTRIES;
       const next = new Map(current);
       next.delete(id);
       return next;

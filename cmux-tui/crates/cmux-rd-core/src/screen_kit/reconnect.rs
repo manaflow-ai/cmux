@@ -24,7 +24,7 @@ pub fn backoff_delay(attempt: i64) -> f64 {
     if attempt <= 1 {
         return 0.0;
     }
-    2f64.powi((attempt - 2).min(16) as i32).min(8.0)
+    2f64.powi(i32::try_from(attempt.saturating_sub(2).min(16)).unwrap_or(16)).min(8.0)
 }
 
 /// The session's phase, as far as its card cares.

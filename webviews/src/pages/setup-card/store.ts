@@ -20,8 +20,7 @@ export class SetupCardStore {
     this.listeners.add(listener);
     this.listenersSnapshot = null;
     return () => {
-      this.listeners.delete(listener);
-      this.listenersSnapshot = null;
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
     };
   };
 
@@ -59,7 +58,14 @@ export class SetupCardStore {
 
   private set(next: SetupState): void {
     this.state = next;
-    if (this.listeners.size === 0) return;
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      for (const listener of this.listeners) {
+        listener();
+        return;
+      }
+    }
     if (this.listenersSnapshot === null) {
       this.listenersSnapshot = Array.from(this.listeners);
     }

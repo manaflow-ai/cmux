@@ -170,6 +170,7 @@ impl Hub {
                 crate::surge_triage::set_key(&mut answer, "surgeHeld", json!(true));
                 crate::surge_triage::set_key(&mut answer, "threadId", thread);
             }
+            crate::hub::open_delivery::carry_duplicate_outcome(&mut answer, &v);
             name_kept_message(&mut answer, session, &prompt_id);
             answer
         };

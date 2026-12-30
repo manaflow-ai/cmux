@@ -49,7 +49,10 @@ test("a reconnect asks one watch from its cursor and no session pages", async ()
   calls.length = 0;
   const again = await pager.first();
   expect(calls).toEqual([
-    { method: "_acpmux/watch", params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1", fields: SESSION_LIST_FIELDS } },
+    {
+      method: "_acpmux/watch",
+      params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1", fields: SESSION_LIST_FIELDS },
+    },
   ]);
   // Nothing changed: the held rows, whole, with no page after.
   expect(again?.sessions.map((s) => s.sessionId)).toEqual(["a", "b"]);
@@ -291,7 +294,10 @@ test("a paused watch keeps its cursor and the next read follows from it", async 
   const shown = await pager.first();
   expect(calls).toEqual([
     { method: "_acpmux/watch", params: { enabled: false, limit: 1 } },
-    { method: "_acpmux/watch", params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1", fields: SESSION_LIST_FIELDS } },
+    {
+      method: "_acpmux/watch",
+      params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1", fields: SESSION_LIST_FIELDS },
+    },
   ]);
   expect(pager.paused).toBe(false);
   expect(shown?.sessions.find((s) => s.sessionId === "b")?.title).toBe("renamed while hidden");

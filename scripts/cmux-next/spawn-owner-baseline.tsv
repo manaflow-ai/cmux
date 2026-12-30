@@ -145,7 +145,7 @@ cmux-tui/crates/acpmux/src/server/fix_from_link.rs	1
 cmux-tui/crates/acpmux/src/server/media_forward.rs	1
 cmux-tui/crates/acpmux/src/server/mesh_relay.rs	2
 cmux-tui/crates/acpmux/src/server/mod.rs	6
-cmux-tui/crates/acpmux/src/server/outbox.rs	2
+cmux-tui/crates/acpmux/src/server/outbox.rs	1
 cmux-tui/crates/acpmux/src/server/peer_forward.rs	1
 cmux-tui/crates/acpmux/src/server/races/peer.rs	1
 cmux-tui/crates/acpmux/src/server/requests/briefs.rs	1
@@ -159,7 +159,7 @@ cmux-tui/crates/acpmux/src/server/windows_socket.rs	1
 cmux-tui/crates/acpmux/src/server/workflow_activity.rs	2
 cmux-tui/crates/acpmux/src/session_scope.rs	1
 cmux-tui/crates/acpmux/src/ssh_forward.rs	1
-cmux-tui/crates/acpmux/src/subsession_worktree.rs	3
+cmux-tui/crates/acpmux-placement/src/subsession_worktree/mod.rs	3
 cmux-tui/crates/acpmux/src/supervise.rs	2
 cmux-tui/crates/acpmux/src/tailnet.rs	3
 cmux-tui/crates/acpmux/src/tailnet/embedded.rs	2
@@ -261,7 +261,6 @@ cmux-tui/crates/cmux-tui/src/cli/chief/acp.rs	1
 cmux-tui/crates/cmux-tui/src/cli/chief/launch.rs	1
 cmux-tui/crates/cmux-tui/src/cli/cloud_hands.rs	3
 cmux-tui/crates/cmux-tui/src/cli/codex_app_server.rs	2
-cmux-tui/crates/cmux-tui/src/cli/ext/dev.rs	3
 cmux-tui/crates/cmux-tui/src/cli/inference_gateway.rs	2
 cmux-tui/crates/cmux-tui/src/cli/mcp.rs	1
 cmux-tui/crates/cmux-tui/src/cli/mcp/upstream.rs	1

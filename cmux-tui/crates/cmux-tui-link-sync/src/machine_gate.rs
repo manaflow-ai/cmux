@@ -365,17 +365,17 @@ fn attempt(socket: &Path, mut request: Value, budget: Duration) -> Result<Value,
             redial: answered == 0 && failure.unanswered,
             why: failure.why,
         })?;
-        let answer: Value = serde_json::from_slice(&line).map_err(|e| lost(e.to_string()))?;
-        if answer["id"] != json!(1) {
+        let mut answer: Value = serde_json::from_slice(&line).map_err(|e| lost(e.to_string()))?;
+        if answer.get("id").and_then(Value::as_u64) != Some(1) {
             continue;
         }
-        if answer["ok"] == json!(true) {
-            return Ok(answer["data"].clone());
+        if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+            return Ok(answer.get_mut("data").map(Value::take).unwrap_or(Value::Null));
         }
-        let code = answer["error_code"].as_str().unwrap_or("refused");
+        let code = answer.get("error_code").and_then(Value::as_str).unwrap_or("refused");
         return Err(Try::Refused(format!(
             "{code}: {}",
-            answer["error"].as_str().unwrap_or_default()
+            answer.get("error").and_then(Value::as_str).unwrap_or_default()
         )));
     }
     Err(lost("the daemon kept answering other requests".into()))
@@ -445,7 +445,9 @@ fn read_line(
             Some(end) => (end + 1, true),
             None => (available.len(), false),
         };
-        line.extend_from_slice(&available[..taken]);
+        if let Some(slice) = available.get(..taken) {
+            line.extend_from_slice(slice);
+        }
         reader.consume(taken);
         if line.len() as u64 > MAX_ANSWER_BYTES + 1 {
             return Err(failed(format!(

@@ -45,7 +45,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
+import functools
 import importlib.util
 import json
 import os
@@ -72,13 +75,18 @@ def routed_if(job_id: str, route_job: str = ROUTE_JOB) -> str:
     return f"needs.{route_job}.outputs.{output_key(job_id)} != 'false'"
 
 
-def glob_matches(glob: str, path: str) -> bool:
-    """GitHub's `paths:` glob: `**` crosses folders, `*` and `?` do not."""
+@functools.lru_cache(maxsize=None)
+def _compile_glob(glob: str) -> re.Pattern[str]:
     pattern = "".join(".*" if part == "**" else "[^/]*" if part == "*" else "[^/]" if part == "?" else re.escape(part)
                       for part in re.split(r"(\*\*|\*|\?)", glob))
     if glob.startswith("**/"):
         pattern = "(?:.*/)?" + pattern[len(".*/"):]
-    return re.fullmatch(pattern, path) is not None
+    return re.compile(pattern)
+
+
+def glob_matches(glob: str, path: str) -> bool:
+    """GitHub's `paths:` glob: `**` crosses folders, `*` and `?` do not."""
+    return _compile_glob(glob).fullmatch(path) is not None
 
 
 def covered(path: str, entry: str) -> bool:
@@ -228,15 +236,30 @@ def tracked(root: Path) -> list[str]:
 class Tree:
     def __init__(self, files: list[str]):
         self.files = set(files)
-        self.dirs = {"/".join(f.split("/")[:i]) for f in files for i in range(1, f.count("/") + 1)}
+        dirs: set[str] = set()
+        for f in files:
+            parent, sep, _ = f.rpartition("/")
+            while sep and parent not in dirs:
+                dirs.add(parent)
+                parent, sep, _ = parent.rpartition("/")
+        self.dirs = dirs
 
     def exists(self, path: str) -> bool:
         path = path.rstrip("/")
         return path in self.files or path in self.dirs
 
     def any_match(self, entry: str) -> bool:
-        if any(ch in entry for ch in "*?"):
-            return any(glob_matches(entry, f) for f in self.files)
+        if "*" in entry or "?" in entry:
+            idx = min((i for i, ch in enumerate(entry) if ch in "*?"))
+            lit = entry[:idx]
+            if "/" in lit:
+                lit_dir = lit.rsplit("/", 1)[0]
+                if lit_dir and lit_dir not in self.dirs:
+                    return False
+            compiled = _compile_glob(entry)
+            if lit:
+                return any(f.startswith(lit) and compiled.fullmatch(f) is not None for f in self.files)
+            return any(compiled.fullmatch(f) is not None for f in self.files)
         return self.exists(entry)
 
 
@@ -275,34 +298,41 @@ def python_reads(path: Path, rel: str, tree: Tree) -> tuple[set[str], set[str]]:
         module = ast.parse(path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, UnicodeError):
         return set(), set()
-    docstrings = set()
-    for node in ast.walk(module):
-        if isinstance(node, DOCSTRING_PARENTS) and node.body and isinstance(node.body[0], ast.Expr) \
-                and isinstance(node.body[0].value, ast.Constant):
-            docstrings.add(id(node.body[0].value))
+    docstrings: set[int] = set()
     here = rel.rsplit("/", 1)[0] if "/" in rel else ""
-    imports, literals = set(), set()
+    search_folders = tuple(dict.fromkeys((here, "scripts/ci", "scripts")))
+    imports: set[str] = set()
+    literals: set[str] = set()
+    # ast.walk is BFS: every DOCSTRING_PARENTS node is visited before its body[0].value Constant.
     for node in ast.walk(module):
-        names = []
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names = [node.module]
-        for name in names:
-            stem = name.split(".")[0]
-            for folder in (here, "scripts/ci", "scripts"):
-                candidate = f"{folder}/{stem}.py" if folder else f"{stem}.py"
-                if candidate in tree.files:
-                    imports.add(candidate)
-                    break
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+        if isinstance(node, DOCSTRING_PARENTS):
+            if node.body and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant):
+                docstrings.add(id(node.body[0].value))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                stem = alias.name.split(".", 1)[0]
+                for folder in search_folders:
+                    candidate = f"{folder}/{stem}.py" if folder else f"{stem}.py"
+                    if candidate in tree.files:
+                        imports.add(candidate)
+                        break
+        elif isinstance(node, ast.ImportFrom):
+            if node.module and not node.level:
+                stem = node.module.split(".", 1)[0]
+                for folder in search_folders:
+                    candidate = f"{folder}/{stem}.py" if folder else f"{stem}.py"
+                    if candidate in tree.files:
+                        imports.add(candidate)
+                        break
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             value = node.value.strip()
-            if "\n" in value or len(value) > 200:
+            if "/" not in value or "\n" in value or len(value) > 200:
                 continue
-            for word in [value, *PATH_WORD.findall(value)]:
+            for word in (value, *PATH_WORD.findall(value)):
                 word = word[2:] if word.startswith("./") else word
                 if "/" in word and tree.exists(word):
-                    literals.add(word.rstrip("/") + ("/" if word.rstrip("/") in tree.dirs else ""))
+                    trimmed = word.rstrip("/")
+                    literals.add(trimmed + ("/" if trimmed in tree.dirs else ""))
     return imports, literals
 
 
@@ -324,15 +354,17 @@ FOLLOW_DEPTH = 1
 SCRIPT_SUFFIXES = (".py", ".sh")
 
 
-def reads_of(block: str, root: Path, tree: Tree, skip: frozenset[str] = frozenset()) -> dict[str, str]:
+def reads_of(block: str, root: Path, tree: Tree, skip: frozenset[str] = frozenset(), *,
+             _py_cache: dict[str, tuple[set[str], set[str]]] | None = None,
+             _sh_cache: dict[str, set[str]] | None = None) -> dict[str, str]:
     """Each path the job's steps reach (path -> the file that names it): the paths its steps name, and in each script
     it runs (FOLLOW_DEPTH steps of named scripts, any depth of Python imports) the paths that script names. A path in
     SKIP (the check's not_inputs) is not opened."""
     found: dict[str, str] = {}
-    queue = [(p, "the workflow job", 0) for p in sorted(text_reads(block, tree))]
-    seen = set()
+    queue = deque((p, "the workflow job", 0) for p in sorted(text_reads(block, tree)))
+    seen: set[str] = set()
     while queue:
-        path, by, depth = queue.pop(0)
+        path, by, depth = queue.popleft()
         found.setdefault(path, by)
         if path in seen or path.endswith("/") or not path.endswith(SCRIPT_SUFFIXES):
             continue
@@ -341,14 +373,24 @@ def reads_of(block: str, root: Path, tree: Tree, skip: frozenset[str] = frozense
             continue
         file = root / path
         if path.endswith(".py"):
-            imports, named = python_reads(file, path, tree)
+            cached = _py_cache.get(path) if _py_cache is not None else None
+            if cached is None:
+                cached = python_reads(file, path, tree)
+                if _py_cache is not None:
+                    _py_cache[path] = cached
+            imports, named = cached
             queue.extend((n, path, depth) for n in sorted(imports) if n not in seen)
         else:
-            try:
-                named = text_reads("\n".join(line for line in file.read_text(encoding="utf-8").splitlines()
-                                             if not line.lstrip().startswith("#")), tree)
-            except (OSError, UnicodeError):
-                named = set()
+            named_cached = _sh_cache.get(path) if _sh_cache is not None else None
+            if named_cached is None:
+                try:
+                    named_cached = text_reads("\n".join(line for line in file.read_text(encoding="utf-8").splitlines()
+                                                        if not line.lstrip().startswith("#")), tree)
+                except (OSError, UnicodeError):
+                    named_cached = set()
+                if _sh_cache is not None:
+                    _sh_cache[path] = named_cached
+            named = named_cached
         for n in sorted(named):
             found.setdefault(n, path)
             if depth < FOLLOW_DEPTH and n not in seen:
@@ -359,15 +401,45 @@ def reads_of(block: str, root: Path, tree: Tree, skip: frozenset[str] = frozense
 def check(root: Path = ROOT, files: list[str] | None = None) -> list[str]:
     data = load(root)
     tree = Tree(files if files is not None else tracked(root))
-    problems = []
+    items = checks_of(data)
+    wf_paths = list(dict.fromkeys(
+        p for wf, _job_id, spec in items for p in (wf, *(spec.get("push_cover") or ()))
+    ))
     texts: dict[str, str] = {}
-    for workflow, job_id, spec in checks_of(data):
+
+    def _read_wf(rel: str) -> tuple[str, str | None]:
+        p = root / rel
+        if not p.is_file():
+            return rel, None
+        return rel, p.read_text(encoding="utf-8")
+
+    if len(wf_paths) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(wf_paths))) as pool:
+            for rel, content in pool.map(_read_wf, wf_paths):
+                if content is not None:
+                    texts[rel] = content
+    else:
+        for rel in wf_paths:
+            _, content = _read_wf(rel)
+            if content is not None:
+                texts[rel] = content
+
+    pushes_cache: dict[str, bool] = {}
+
+    def _pushes(rel: str) -> bool:
+        if rel not in pushes_cache:
+            content = texts.get(rel)
+            pushes_cache[rel] = content is not None and pushes_branch(content)
+        return pushes_cache[rel]
+
+    py_cache: dict[str, tuple[set[str], set[str]]] = {}
+    sh_cache: dict[str, set[str]] = {}
+    problems = []
+    for workflow, job_id, spec in items:
         where = f"{MAP} {workflow} {job_id}"
         if workflow not in texts:
-            if not (root / workflow).is_file():
-                problems.append(f"{where}: {workflow} does not exist")
-                continue
-            texts[workflow] = (root / workflow).read_text(encoding="utf-8")
+            problems.append(f"{where}: {workflow} does not exist")
+            continue
         text = texts[workflow]
         for entry in spec.get("inputs", []):
             if not tree.any_match(entry):
@@ -396,11 +468,11 @@ def check(root: Path = ROOT, files: list[str] | None = None) -> list[str]:
             if f"fast_check_route.py route --workflow {workflow}" not in route_block:
                 problems.append(f"{where}: {route_job} does not run fast_check_route.py route for {workflow}")
         covers = spec.get("push_cover")
-        if covers is None and not pushes_branch(text):
+        if covers is None and not _pushes(workflow):
             problems.append(f"{where}: no {BRANCH} push starts {workflow} and the check names no push_cover, so a "
                             f"pull request's skip would run it nowhere")
         for cover in covers or []:
-            if not (root / cover).is_file() or not pushes_branch((root / cover).read_text(encoding="utf-8")):
+            if not _pushes(cover):
                 problems.append(f"{where}: push_cover {cover} is not a workflow a {BRANCH} push starts")
         inputs = [*spec.get("inputs", []), workflow]
         not_inputs = frozenset(spec.get("not_inputs", {}))
@@ -409,7 +481,7 @@ def check(root: Path = ROOT, files: list[str] | None = None) -> list[str]:
             # what the job's steps name.
             reads = {p: "the workflow job" for p in text_reads(block, tree)}
         else:
-            reads = reads_of(block, root, tree, not_inputs)
+            reads = reads_of(block, root, tree, not_inputs, _py_cache=py_cache, _sh_cache=sh_cache)
         for path, by in sorted(reads.items()):
             if path in not_inputs or (spec.get("generated") and generated_path(path, root)):
                 continue

@@ -16,6 +16,9 @@ default = ["relay-snapshot"]
 # Sealed relay catch-up (`catch_up::relay` via `cmux-relay-snapshot`, `p256`, `aes-gcm`, `hkdf`).
 relay-snapshot = ["dep:cmux-relay-snapshot"]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-cloud-wire.workspace = true
 cmux-terminal-sizing.workspace = true

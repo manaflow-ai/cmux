@@ -97,39 +97,79 @@ def fail(message: str) -> int:
     return 2
 
 
-def read_picture(path: Path) -> list[str]:
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
+def _sha256_file(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+    h = hashlib.sha256()
+    buf = bytearray(256 << 10)
+    view = memoryview(buf)
+    with path.open("rb") as handle:
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+    return h.hexdigest()
+
+
+def read_picture(path: Path, *, parallel_modes: bool = False) -> list[str]:
     """Lines tesseract reads in one picture, both modes, in first-seen order."""
     # On stdin: Leptonica rewrites a /tmp path to its own temp folder and then misses the file.
     data = path.read_bytes()
-    lines: list[str] = []
-    for mode in MODES:
+
+    def _run_mode(mode: str) -> list[str]:
         try:
             done = run_bounded(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
-                                  capture_output=True, timeout=TIMEOUT, env=TOOL_ENV)
+                               capture_output=True, timeout=TIMEOUT, env=TOOL_ENV)
         except subprocess.TimeoutExpired:
             print(f"pr-media-ocr: {path.name} --psm {mode} ran past {TIMEOUT:g} s; reading it again with "
                   f"{RETRY_TIMEOUT:g} s", file=sys.stderr, flush=True)
             done = run_bounded(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
-                                  capture_output=True, timeout=RETRY_TIMEOUT, env=TOOL_ENV)
+                               capture_output=True, timeout=RETRY_TIMEOUT, env=TOOL_ENV)
         if done.returncode != 0:
             raise RuntimeError(f"tesseract exited {done.returncode}")
         text = done.stdout.decode("utf-8", errors="replace")
-        lines += [line.strip() for line in text.splitlines() if line.strip()]
+        return [line.strip() for line in text.splitlines() if line.strip()]
+
+    if parallel_modes and len(MODES) > 1:
+        with ThreadPoolExecutor(max_workers=len(MODES)) as pool:
+            batches = [fut.result() for fut in [pool.submit(_run_mode, mode) for mode in MODES]]
+    else:
+        batches = [_run_mode(mode) for mode in MODES]
+    lines: list[str] = []
+    for batch in batches:
+        lines.extend(batch)
     return list(dict.fromkeys(lines))
 
 
 def frames(media: Path, into: Path) -> list[Path]:
     """One PNG per second plus the last frame, identical frames dropped."""
     run = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
-    run_bounded([*run, "-i", str(media), "-vf", "fps=1", str(into / "%05d.png")],
-                   check=True, capture_output=True, timeout=600, env=TOOL_ENV)
-    # The last frame: -update keeps overwriting one file, so it ends as the final frame.
-    run_bounded([*run, "-i", str(media), "-update", "1", str(into / "last.png")],
-                   capture_output=True, timeout=600, env=TOOL_ENV)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fps_fut = pool.submit(
+            run_bounded, [*run, "-i", str(media), "-vf", "fps=1", str(into / "%05d.png")],
+            check=True, capture_output=True, timeout=600, env=TOOL_ENV,
+        )
+        # The last frame: -update keeps overwriting one file, so it ends as the final frame.
+        last_fut = pool.submit(
+            run_bounded, [*run, "-i", str(media), "-update", "1", str(into / "last.png")],
+            capture_output=True, timeout=600, env=TOOL_ENV,
+        )
+        fps_fut.result()
+        last_fut.result()
+    ordered = sorted(into.glob("*.png"), key=lambda path: (path.stem == "last", path.name))
+    if len(ordered) > 1:
+        with ThreadPoolExecutor(max_workers=min(worker_count(), len(ordered))) as pool:
+            digests = list(pool.map(_sha256_file, ordered))
+    else:
+        digests = [_sha256_file(path) for path in ordered]
     seen: set[str] = set()
     distinct = []
-    for path in sorted(into.glob("*.png"), key=lambda path: (path.stem == "last", path.name)):
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    for path, digest in zip(ordered, digests):
         if digest not in seen:
             seen.add(digest)
             distinct.append(path)
@@ -147,7 +187,7 @@ def main(argv: list[str]) -> int:
     suffix = media.suffix.lower()
     try:
         if suffix in STILLS:
-            print("\n".join(read_picture(media)))
+            print("\n".join(read_picture(media, parallel_modes=worker_count() > 1)))
             return 0
         if suffix not in MOVING:
             return fail(f"not an image or video: {media.name}")

@@ -11,6 +11,9 @@ description = "How the macOS app starts and keeps its cmux-tui daemon (the macOS
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

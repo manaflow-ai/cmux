@@ -54,7 +54,7 @@ done
 
 # 2. Unset without CMUX_CI_CACHE_DIR -> falls back to XDG_CACHE_HOME/cmux/webviews-transform-cache.
 rm -f "$TMP"/*.env
-env -u CMUX_VITE_TRANSFORM_CACHE -u CMUX_CI_CACHE_DIR PATH="$TMP/bin:$PATH" XDG_CACHE_HOME="$TMP/xdg" \
+env -u CMUX_VITE_TRANSFORM_CACHE -u CMUX_CI_CACHE_DIR -u CI_SHARED_CACHE_DIR PATH="$TMP/bin:$PATH" XDG_CACHE_HOME="$TMP/xdg" \
   "$fake/scripts/cmux-next/build-web-bundles.sh" --out-root "$TMP/out2" >"$TMP/log" 2>&1 \
   || fail "default XDG cache build failed" "$(cat "$TMP/log")"
 grep -qx "cache=$TMP/xdg/cmux/webviews-transform-cache" "$TMP/app.env" \
@@ -79,6 +79,8 @@ grep -qx "cache=" "$TMP/app.env" \
 # 5. Standalone builders (build-agent-pane-web.sh, build-pages-web.sh, build-webviews-app.sh)
 # also default CMUX_VITE_TRANSFORM_CACHE identically when invoked directly (e.g. web-bundle-matrix.sh).
 standalone="$TMP/standalone"
+mkdir -p "$standalone/webviews/src/agent-session/acpmux/chatFonts"
+: > "$standalone/webviews/src/agent-session/acpmux/chatFonts/demo.woff2"
 mkdir -p "$standalone/scripts/cmux-next/lib" "$standalone/scripts/lib" "$standalone/scripts/ci/oops" \
   "$standalone/webviews/node_modules" "$standalone/webviews/src/agent-session/acpmux" \
   "$standalone/webviews/src/pages/cloud" "$standalone/Resources/markdown-viewer" "$TMP/sbin"
@@ -109,6 +111,7 @@ case "${1:-}" in
       printf 'cache=%s\n' "${CMUX_VITE_TRANSFORM_CACHE:-}" > "$CAPTURE_FILE"
       mkdir -p "$(dirname "${4:-}")/chunks"
       printf '/* KaTeX_Main */\n' > "$(dirname "${4:-}")/chunks/katex.js"
+      printf 'data:font/woff2;base64,AA==' > "$(dirname "${4:-}")/chunks/demo-1.js"
     fi
     out="${4:-}"
     mkdir -p "$(dirname "$out")"
@@ -197,9 +200,13 @@ check_standalone() {
         STANDALONE_ROOT="$standalone" CAPTURE_FILE="$cap" CMUX_CI_CACHE_DIR="$TMP/ci-cache" \
         "$@" >"$TMP/log" 2>&1 || fail "$label (ci) failed" "$(cat "$TMP/log")" ;;
     xdg)
-      env -u CMUX_VITE_TRANSFORM_CACHE -u CMUX_CI_CACHE_DIR PATH="$TMP/sbin:$PATH" CMUX_WEB_BUNDLES_PREPARED=1 \
+      env -u CMUX_VITE_TRANSFORM_CACHE -u CMUX_CI_CACHE_DIR -u CI_SHARED_CACHE_DIR PATH="$TMP/sbin:$PATH" CMUX_WEB_BUNDLES_PREPARED=1 \
         STANDALONE_ROOT="$standalone" CAPTURE_FILE="$cap" XDG_CACHE_HOME="$TMP/xdg" \
         "$@" >"$TMP/log" 2>&1 || fail "$label (xdg) failed" "$(cat "$TMP/log")" ;;
+    fleet)
+      env -u CMUX_VITE_TRANSFORM_CACHE -u CMUX_CI_CACHE_DIR PATH="$TMP/sbin:$PATH" CMUX_WEB_BUNDLES_PREPARED=1 \
+        STANDALONE_ROOT="$standalone" CAPTURE_FILE="$cap" CI_SHARED_CACHE_DIR="$TMP/fleet-shared" \
+        "$@" >"$TMP/log" 2>&1 || fail "$label (fleet) failed" "$(cat "$TMP/log")" ;;
     explicit)
       PATH="$TMP/sbin:$PATH" CMUX_WEB_BUNDLES_PREPARED=1 CMUX_VITE_TRANSFORM_CACHE="$TMP/custom" \
         STANDALONE_ROOT="$standalone" CAPTURE_FILE="$cap" CMUX_CI_CACHE_DIR="$TMP/ci-cache" \
@@ -215,6 +222,7 @@ check_standalone() {
 
 for mode_pair in \
   "ci:$TMP/ci-cache/webviews-transform-cache" \
+  "fleet:$TMP/fleet-shared/webviews-transform-cache" \
   "xdg:$TMP/xdg/cmux/webviews-transform-cache" \
   "explicit:$TMP/custom" \
   "empty:"; do

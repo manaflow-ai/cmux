@@ -12,7 +12,9 @@ for the controller's publisher, Object Read for VMs. Each S3 credential (access 
 the token value) is written sealed (RSA-OAEP-SHA256) to SEAL_PUBKEY, a base64 DER public key whose private half
 lives only on the fleet controller. Nothing secret is printed or written unsealed. Re-running mints fresh tokens.
 """
+import atexit
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -26,6 +28,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402  (scripts/ci: every call ends by its deadline)
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+
+
+def _http_request(request, timeout):
+    if deadline_http.request is not _ORIG_DEADLINE_REQUEST:
+        return deadline_http.request(request, timeout, raise_errors=True)
+    return _HTTP_POOL.request(request, timeout, raise_errors=True)
 
 BUCKET = "cmux-repo-archive"
 PREFIX = "repo-archive/"
@@ -62,7 +74,7 @@ def api(path, method="GET", value=None):
         headers={"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}", "Content-Type": "application/json"},
         method=method)
     try:
-        _, raw, _ = deadline_http.request(request, 30, raise_errors=True)
+        _, raw, _ = _http_request(request, 30)
         body = json.loads(raw)
     except urllib.error.HTTPError as error:
         try:
@@ -107,16 +119,20 @@ def assert_private(fix, fix_rule=None):
     with no token minted; a public bucket still fails the check."""
     if fix_rule is None:
         fix_rule = fix
-    managed = api(f"r2/buckets/{BUCKET}/domains/managed")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        managed_fut = pool.submit(api, f"r2/buckets/{BUCKET}/domains/managed")
+        custom_fut = pool.submit(api, f"r2/buckets/{BUCKET}/domains/custom")
+        lifecycle_fut = pool.submit(api, f"r2/buckets/{BUCKET}/lifecycle")
+        managed = managed_fut.result()
+        custom = custom_fut.result().get("domains", [])
+        rules = (lifecycle_fut.result() or {}).get("rules", [])
     if managed.get("enabled"):
         if not fix:
             raise RuntimeError(f"{BUCKET} has r2.dev on")
         api(f"r2/buckets/{BUCKET}/domains/managed", "PUT", {"enabled": False})
         print("r2.dev was on; turned it off")
-    custom = api(f"r2/buckets/{BUCKET}/domains/custom").get("domains", [])
     if custom:
         raise RuntimeError(f"{BUCKET} has {len(custom)} custom domain(s); this store must have none")
-    rules = (api(f"r2/buckets/{BUCKET}/lifecycle") or {}).get("rules", [])
     others = [r for r in rules if r.get("id") != RULE_ID]
     ours = [r for r in rules if r.get("id") == RULE_ID]
     good = len(ours) == 1 and ours[0].get("enabled") is True \
@@ -151,14 +167,22 @@ def can_mint():
 
 
 def check():
-    print(f"bucket list: {can('r2/buckets?per_page=1')}")
-    groups = can('tokens/permission_groups')
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        buckets_fut = pool.submit(can, "r2/buckets?per_page=1")
+        groups_fut = pool.submit(can, "tokens/permission_groups")
+        tokens_fut = pool.submit(can, "tokens?per_page=1")
+        exists_fut = pool.submit(bucket_exists)
+        buckets = buckets_fut.result()
+        groups = groups_fut.result()
+        tokens = tokens_fut.result()
+        exists = exists_fut.result()
+    print(f"bucket list: {buckets}")
     print(f"token permission groups: {groups}")
-    print(f"account tokens: {can('tokens?per_page=1')}")
+    print(f"account tokens: {tokens}")
     if groups != "yes":
         print(f"::warning title=create cannot mint::a dispatch of create would stop before changing anything: "
               f"CLOUDFLARE_API_TOKEN lacks {MINT_PERMISSION}")
-    if bucket_exists():
+    if exists:
         # The rule is config, not a secret: a check sets it to EXPIRE_DAYS when it differs, so a changed expiry takes
         # effect on the next check run instead of failing every check until someone dispatches create (which mints
         # fresh tokens). r2.dev and custom domains are still only reported here.
@@ -192,10 +216,15 @@ def create(out_dir):
         print(f"{BUCKET}: created")
     assert_private(fix=True)
     os.makedirs(out_dir, exist_ok=True)
+    plans = []
     for kind, (name, permission) in TOKENS.items():
         group = next((g for g in groups if g.get("name") == permission), None)
         if not group:
             raise RuntimeError(f"no permission group named {permission!r}")
+        plans.append((kind, name, permission, group))
+
+    def _mint_and_seal(plan):
+        kind, name, permission, group = plan
         token = api("tokens", "POST", {
             "name": name,
             "policies": [{"effect": "allow", "permission_groups": [{"id": group["id"]}],
@@ -209,7 +238,15 @@ def create(out_dir):
         path = os.path.join(out_dir, f"{SEALED}-{kind}.sealed")
         with open(path, "wb") as f:
             f.write(seal(credential, pubkey))
-        print(f"minted token id {token['id']} ({permission} on {BUCKET}); sealed: {path}")
+        return f"minted token id {token['id']} ({permission} on {BUCKET}); sealed: {path}"
+
+    if len(plans) > 1:
+        with ThreadPoolExecutor(max_workers=len(plans)) as pool:
+            messages = list(pool.map(_mint_and_seal, plans))
+    else:
+        messages = [_mint_and_seal(plan) for plan in plans]
+    for message in messages:
+        print(message)
 
 
 if __name__ == "__main__":

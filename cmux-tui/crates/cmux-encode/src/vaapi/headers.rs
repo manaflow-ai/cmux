@@ -19,8 +19,8 @@ impl Vaapi {
             (62, 139_264, 16_711_680),
             (62, u64::MAX, u64::MAX),
         ];
-        let fs = u64::from(self.mbs_wide() * self.mbs_high());
-        let mbps = fs * u64::from(self.fps);
+        let fs = u64::from(self.mbs_wide()).saturating_mul(u64::from(self.mbs_high()));
+        let mbps = fs.saturating_mul(u64::from(self.fps));
         LEVELS
             .iter()
             .find(|&&(_, max_fs, max_mbps)| fs <= max_fs && mbps <= max_mbps)
@@ -38,7 +38,10 @@ impl Vaapi {
 
     pub(super) fn crop(&self) -> (u32, u32) {
         // In 4:2:0 the crop unit is 2 pixels.
-        ((self.mbs_wide() * 16 - self.width) / 2, (self.mbs_high() * 16 - self.height) / 2)
+        (
+            self.mbs_wide().saturating_mul(16).saturating_sub(self.width) >> 1,
+            self.mbs_high().saturating_mul(16).saturating_sub(self.height) >> 1,
+        )
     }
 
     /// The SPS as an Annex-B NAL unit (start code included).
@@ -60,8 +63,8 @@ impl Vaapi {
         b.ue(2); // pic_order_cnt_type: picture order follows frame_num (no B-frames)
         b.ue(1); // max_num_ref_frames
         b.put(0, 1); // gaps_in_frame_num_value_allowed_flag
-        b.ue(self.mbs_wide() - 1);
-        b.ue(self.mbs_high() - 1);
+        b.ue(self.mbs_wide().saturating_sub(1));
+        b.ue(self.mbs_high().saturating_sub(1));
         b.put(1, 1); // frame_mbs_only_flag
         b.put(1, 1); // direct_8x8_inference_flag
         let (crop_right, crop_bottom) = self.crop();
@@ -141,8 +144,9 @@ pub(super) struct BitWriter {
 impl BitWriter {
     pub(super) fn put(&mut self, value: u32, n: u8) {
         for i in (0..n).rev() {
-            self.cur = (self.cur << 1) | ((value >> i) & 1) as u8;
-            self.bits += 1;
+            let bit = u8::from((value >> i) & 1 != 0);
+            self.cur = (self.cur << 1) | bit;
+            self.bits = self.bits.saturating_add(1);
             if self.bits == 8 {
                 self.bytes.push(self.cur);
                 self.cur = 0;
@@ -152,16 +156,20 @@ impl BitWriter {
     }
 
     pub(super) fn ue(&mut self, value: u32) {
-        let v = u64::from(value) + 1;
-        let len = 64 - v.leading_zeros() as u8;
-        self.put(0, len - 1);
+        let v = u64::from(value).saturating_add(1);
+        let len = 64u8.saturating_sub(u8::try_from(v.leading_zeros()).unwrap_or(64));
+        self.put(0, len.saturating_sub(1));
         for i in (0..len).rev() {
-            self.put(((v >> i) & 1) as u32, 1);
+            self.put(u32::from((v >> i) & 1 != 0), 1);
         }
     }
 
     pub(super) fn se(&mut self, value: i32) {
-        let mapped = if value > 0 { 2 * value as u32 - 1 } else { 2 * value.unsigned_abs() };
+        let mapped = if value > 0 {
+            value.unsigned_abs().saturating_mul(2).saturating_sub(1)
+        } else {
+            value.unsigned_abs().saturating_mul(2)
+        };
         self.ue(mapped);
     }
 
@@ -178,13 +186,13 @@ impl BitWriter {
 /// An Annex-B NAL unit: start code, header byte, RBSP with emulation prevention bytes.
 pub(super) fn nal(header: u8, rbsp: Vec<u8>) -> Vec<u8> {
     let mut out = vec![0, 0, 0, 1, header];
-    let mut zeros = 0;
+    let mut zeros = 0u32;
     for byte in rbsp {
         if zeros >= 2 && byte <= 3 {
             out.push(3);
             zeros = 0;
         }
-        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        zeros = if byte == 0 { zeros.saturating_add(1) } else { 0 };
         out.push(byte);
     }
     out
