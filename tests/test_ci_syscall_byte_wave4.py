@@ -1255,6 +1255,75 @@ class OwnedBuildStateWave150Tests(unittest.TestCase):
             self.assertFalse(locate_called)
 
 
+class NodeProductCacheWave152Tests(unittest.TestCase):
+    """Wave 152: node_product_cache.py single-pass publish hashing, native pigz/gzip receipt scan, scandir bases."""
+
+    def test_seed_hashes_archive_once_and_reads_receipts_via_native_stream(self) -> None:
+        import io  # noqa: PLC0415
+        import tarfile  # noqa: PLC0415
+
+        npc = _load_file("node_product_cache_w152", CI / "node_product_cache.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "app-host-products.tar.gz"
+            contract = {"xcode": "27.2", "sdk": "27B52"}
+            rev = "a" * 40
+            reuse_doc = json.dumps({"contract": contract, "revision": rev}).encode("utf-8")
+            prod_doc = json.dumps({"revision": rev}).encode("utf-8")
+            with tarfile.open(archive, "w:gz") as tar:
+                for name, payload in ((npc.REUSE_RECEIPT, reuse_doc), (npc.PRODUCT_RECEIPT, prod_doc)):
+                    ti = tarfile.TarInfo(name=name)
+                    ti.size = len(payload)
+                    tar.addfile(ti, io.BytesIO(payload))
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            ident = npc.Identity(
+                repository="manaflow-ai/cmux",
+                producer_run_id=100,
+                producer_run_attempt=1,
+                artifact_id=200,
+                source_revision=rev,
+                product_contract=npc._canonical_contract_key(contract),
+                provider_digest=digest,
+                archive_digest=digest,
+            )
+            store = npc.Store(root / "store")
+            sha_calls = 0
+            real_sha = npc._sha256
+
+            def spy_sha(p: Path) -> str:
+                nonlocal sha_calls
+                sha_calls += 1
+                return real_sha(p)
+
+            provider_meta = lambda _id: {
+                "id": 200, "expired": False, "digest": f"sha256:{digest}",
+                "workflow_run": {"id": 100}, "created_at": "2026-12-30T00:00:00Z",
+            }
+            with mock.patch.object(npc, "_sha256", new=spy_sha), \
+                 mock.patch.object(npc, "_clonefile", return_value=False):
+                res = npc.seed(store, ident, archive, provider_metadata=provider_meta)
+            self.assertEqual(res["status"], "seeded")
+            # Streaming copy hashed while writing -> 0 redundant _sha256(archive) calls!
+            self.assertEqual(sha_calls, 0)
+
+            # Corrupt gzip archive fails closed (never publishes).
+            bad = root / "bad.tar.gz"
+            bad.write_bytes(b"not a gzip stream at all")
+            bad_digest = hashlib.sha256(bad.read_bytes()).hexdigest()
+            bad_ident = npc.Identity(
+                repository="manaflow-ai/cmux", producer_run_id=101, producer_run_attempt=1,
+                artifact_id=201, source_revision=rev,
+                product_contract=npc._canonical_contract_key(contract),
+                provider_digest=bad_digest, archive_digest=bad_digest,
+            )
+            bad_meta = lambda _id: {
+                "id": 201, "expired": False, "digest": f"sha256:{bad_digest}",
+                "workflow_run": {"id": 101}, "created_at": "2026-12-30T00:00:00Z",
+            }
+            res_bad = npc.seed(store, bad_ident, bad, provider_metadata=bad_meta)
+            self.assertEqual(res_bad["status"], "cache-error")
+
+
 
 
 

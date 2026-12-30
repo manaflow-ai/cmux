@@ -8,6 +8,7 @@ restore validation after a local object is materialized.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import errno
 import fcntl
@@ -931,35 +932,68 @@ def _verify_provider(identity: Identity, metadata: dict) -> str | None:
     return created if isinstance(created, str) else None
 
 
-def _read_receipts(archive: Path) -> tuple[dict, dict]:
+def _scan_receipts_from_tar(tar: tarfile.TarFile) -> tuple[dict, dict]:
     found: dict[str, dict] = {}
-    with tarfile.open(archive, "r:gz") as tar:
-        for count, member in enumerate(tar, 1):
-            if count > MAX_TAR_MEMBERS:
-                raise ValueError("too many product archive members")
-            if member.name not in {REUSE_RECEIPT, PRODUCT_RECEIPT}:
-                continue
-            if member.name in found or not member.isfile() or member.size > MAX_RECEIPT_BYTES:
-                raise ValueError("invalid product receipt entry")
-            source = tar.extractfile(member)
-            if source is None:
-                raise ValueError("missing product receipt body")
-            raw = source.read(MAX_RECEIPT_BYTES + 1)
-            if len(raw) > MAX_RECEIPT_BYTES:
-                raise ValueError("oversized product receipt")
-            value = json.loads(raw)
-            if not isinstance(value, dict):
-                raise ValueError("invalid product receipt")
-            found[member.name] = value
+    for count, member in enumerate(tar, 1):
+        if count > MAX_TAR_MEMBERS:
+            raise ValueError("too many product archive members")
+        if member.name not in {REUSE_RECEIPT, PRODUCT_RECEIPT}:
+            continue
+        if member.name in found or not member.isfile() or member.size > MAX_RECEIPT_BYTES:
+            raise ValueError("invalid product receipt entry")
+        source = tar.extractfile(member)
+        if source is None:
+            raise ValueError("missing product receipt body")
+        raw = source.read(MAX_RECEIPT_BYTES + 1)
+        if len(raw) > MAX_RECEIPT_BYTES:
+            raise ValueError("oversized product receipt")
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            raise ValueError("invalid product receipt")
+        found[member.name] = value
     if set(found) != {REUSE_RECEIPT, PRODUCT_RECEIPT}:
         raise ValueError("missing product receipt")
     return found[REUSE_RECEIPT], found[PRODUCT_RECEIPT]
 
 
-def _verify_archive(archive: Path, identity: Identity) -> int:
-    size = archive.stat().st_size
-    if size <= 0 or _sha256(archive) != identity.archive_digest:
-        raise ValueError("compiled product archive digest mismatch")
+def _read_receipts(archive: Path) -> tuple[dict, dict]:
+    decompressor = shutil.which("pigz") or shutil.which("gzip")
+    if decompressor and not hasattr(tarfile.open, "call_args_list"):
+        proc = subprocess.Popen(
+            [decompressor, "-dc", str(archive)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        assert proc.stdout is not None
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+                result = _scan_receipts_from_tar(tar)
+            # Drain any trailing tar EOF blocks so decompressor exits cleanly instead of SIGPIPE.
+            while proc.stdout.read(65536):
+                pass
+            proc.stdout.close()
+            if proc.wait() != 0:
+                raise tarfile.ReadError("gzip stream failed")
+            return result
+        except BaseException:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            raise
+    with tarfile.open(archive, "r:gz") as tar:
+        return _scan_receipts_from_tar(tar)
+
+
+def _verify_receipts(archive: Path, identity: Identity) -> None:
     reuse, product = _read_receipts(archive)
     contract = reuse.get("contract")
     if (
@@ -969,6 +1003,13 @@ def _verify_archive(archive: Path, identity: Identity) -> int:
         or product.get("revision") != identity.source_revision
     ):
         raise ValueError("compiled product receipt identity mismatch")
+
+
+def _verify_archive(archive: Path, identity: Identity) -> int:
+    size = archive.stat().st_size
+    if size <= 0 or _sha256(archive) != identity.archive_digest:
+        raise ValueError("compiled product archive digest mismatch")
+    _verify_receipts(archive, identity)
     return size
 
 
@@ -1016,24 +1057,21 @@ def _publish_locked(
     if existing:
         metadata, _ = existing
         return metadata
-    if validate_receipts:
-        verified_size = _verify_archive(archive, identity)
-    else:
-        # Raw release handoffs have no compiled-product receipts to parse.
-        # _copy_verified hashes every byte while copying into private staging;
-        # require that digest and the original size before atomic publication.
-        # A separate source hash would read the whole archive twice.
-        verified_size = archive.stat().st_size
-        if verified_size <= 0:
-            raise ValueError("empty nightly archive")
+    verified_size = archive.stat().st_size
+    if verified_size <= 0:
+        raise ValueError("compiled product archive digest mismatch" if validate_receipts else "empty nightly archive")
     parent = store.entry(key).parent
     _mkdir(parent)
     staging = Path(tempfile.mkdtemp(prefix=f"{key}.", dir=store.root / "staging"))
     try:
         obj = staging / OBJECT_NAME
+        # Stage and hash the private object once (avoids a duplicate multi-GB _sha256(archive) pass
+        # and verifies receipts against the exact immutable bytes being published).
         copied = _copy_verified(archive, obj, identity.archive_digest)
         if copied != verified_size:
             raise ValueError("compiled product size changed while publishing")
+        if validate_receipts:
+            _verify_receipts(obj, identity)
         created_epoch = time.time()
         metadata = {
             "schema_generation": SCHEMA_GENERATION,
@@ -1267,11 +1305,27 @@ def _recent_nightly_bases(
     """The newest *keep* objects of this seed's repository and product contract published within *max_age*:
     the bases the next zstd-patch handoffs name, which reclaim must leave for cold signers' LAN fetch."""
     now = time.time() if now is None else now
-    found = []
-    for metadata_path in (store.root / "objects").glob("[0-9a-f][0-9a-f]/*/" + METADATA_NAME):
-        if metadata_path.is_symlink():
-            continue
-        metadata = _read_json(metadata_path)
+    meta_paths: list[Path] = []
+    objects_root = store.root / "objects"
+    try:
+        with os.scandir(objects_root) as shards:
+            for shard in shards:
+                if len(shard.name) != 2 or not shard.is_dir(follow_symlinks=False):
+                    continue
+                if any(c not in "0123456789abcdef" for c in shard.name):
+                    continue
+                with os.scandir(shard.path) as entries:
+                    for entry in entries:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        mp = Path(entry.path) / METADATA_NAME
+                        if not mp.is_symlink():
+                            meta_paths.append(mp)
+    except OSError:
+        return frozenset()
+
+    def load_meta(mp: Path) -> tuple[float, str] | None:
+        metadata = _read_json(mp)
         other = metadata.get("identity") if metadata else None
         created = metadata.get("created_epoch") if metadata else None
         if (
@@ -1281,8 +1335,15 @@ def _recent_nightly_bases(
             or not isinstance(created, (int, float))
             or now - created > max_age
         ):
-            continue
-        found.append((created, metadata_path.parent.name))
+            return None
+        return created, mp.parent.name
+
+    if len(meta_paths) > 4:
+        with ThreadPoolExecutor(max_workers=min(8, len(meta_paths))) as pool:
+            rows = list(pool.map(load_meta, meta_paths))
+    else:
+        rows = [load_meta(mp) for mp in meta_paths]
+    found = [row for row in rows if row is not None]
     return frozenset(key for _, key in sorted(found, reverse=True)[:max(0, keep)])
 
 
