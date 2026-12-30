@@ -543,7 +543,7 @@ impl SenderWake {
     /// The queue changed: the sender looks again.
     pub fn notify(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.generation += 1;
+        state.generation = state.generation.saturating_add(1);
         self.changed.notify_all();
     }
 

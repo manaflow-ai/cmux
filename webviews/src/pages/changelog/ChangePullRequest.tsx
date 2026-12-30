@@ -46,19 +46,19 @@ export function routeChipHost(client: PageClient | null): void {
 export function ChangePullRequest({ pr, title }: { pr: number | string; title: string }) {
   const ref = pullRequest(pr);
   if (!ref) return <span className="cl-change-link">{title}</span>;
-  return <ValidChangePullRequest ref={ref} title={title} />;
+  return <ValidChangePullRequest prRef={ref} title={title} />;
 }
 
 function ValidChangePullRequest({
-  ref,
+  prRef,
   title,
 }: {
-  ref: { href: string; repo: string; number: number };
+  prRef: { href: string; repo: string; number: number };
   title: string;
 }) {
   const hover = useHoverCard();
   const [anchor, setAnchor] = useState<HTMLAnchorElement | null>(null);
-  const href = ref.href;
+  const href = prRef.href;
   const mark = <GitHubMark size={14} className="cv-chip__icon cv-chip__icon--gh" />;
   return (
     <>
@@ -97,14 +97,14 @@ function ValidChangePullRequest({
         }}
       >
         {mark}
-        <span className="cv-chip__label">#{ref.number}</span>
+        <span className="cv-chip__label">#{prRef.number}</span>
       </a>
       <LinkHoverCard
         href={href}
         anchor={anchor}
         hover={hover}
         mark={mark}
-        pullRequest={{ repo: ref.repo, number: ref.number, title }}
+        pullRequest={{ repo: prRef.repo, number: prRef.number, title }}
       />
     </>
   );

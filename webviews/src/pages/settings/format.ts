@@ -8,7 +8,13 @@ import { intl } from "../../ui/intl";
 /** The settings file's name from the path the app loaded (cmux-next.json, or the file
  * CMUX_NEXT_CONFIG_FILE names); "Settings File" until the host lists arrive. */
 export function settingsFileName(host: HostLists | null): string {
-  return host?.settings_file?.split("/").at(-1) || t("settingsWindow.settingsFile");
+  const path = host?.settings_file;
+  if (path) {
+    const slash = path.lastIndexOf("/");
+    const name = slash >= 0 ? path.slice(slash + 1) : path;
+    if (name) return name;
+  }
+  return t("settingsWindow.settingsFile");
 }
 
 export function isFraction(range: NumberRange | undefined): boolean {
@@ -24,6 +30,34 @@ const MINUTE = 60;
 const QUARTER_HOUR = 15 * MINUTE;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const MS_UNIT_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "millisecond", unitDisplay: "short" };
+const HOUR_UNIT_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "hour", unitDisplay: "short" };
+const DAY_UNIT_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "day", unitDisplay: "long" };
+const PERCENT_OPTS: Intl.NumberFormatOptions = { style: "percent" };
+
+let unitCacheLocale = "";
+let unitCacheMs: string | undefined;
+let unitCacheHour: string | undefined;
+let unitCacheDay: string | undefined;
+let unitCachePercent: string | undefined;
+
+function partValue(
+  loc: string,
+  options: Intl.NumberFormatOptions,
+  sample: number,
+  partType: string,
+  fallback: string,
+): string {
+  const parts = intl.NumberFormat(loc, options).formatToParts(sample);
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i]!.type === partType) return parts[i]!.value;
+  }
+  return fallback;
+}
+
+function isWholeSpan(min: number, step: number, seconds: number, span: number): boolean {
+  return (min * seconds) % span === 0 && (step * seconds) % span === 0;
+}
 
 /**
  * The unit a range is shown in, and how many stored units make one shown unit. A seconds range
@@ -35,9 +69,10 @@ export function shownUnit(range: NumberRange | undefined): { unit: ShownUnit | u
   const unit = range?.unit;
   if (!range || (unit !== "seconds" && unit !== "minutes")) return { unit, factor: 1 };
   const seconds = unit === "seconds" ? 1 : MINUTE;
-  const whole = (span: number) => (range.min * seconds) % span === 0 && (range.step * seconds) % span === 0;
-  if (whole(QUARTER_HOUR) && range.max * seconds >= DAY) return { unit: "hours", factor: HOUR / seconds };
-  if (unit === "seconds" && whole(MINUTE)) return { unit: "minutes", factor: MINUTE };
+  if (isWholeSpan(range.min, range.step, seconds, QUARTER_HOUR) && range.max * seconds >= DAY)
+    return { unit: "hours", factor: HOUR / seconds };
+  if (unit === "seconds" && isWholeSpan(range.min, range.step, seconds, MINUTE))
+    return { unit: "minutes", factor: MINUTE };
   return { unit, factor: 1 };
 }
 
@@ -50,8 +85,10 @@ export function displayNumber(value: number, range: NumberRange | undefined): st
 
 /** Parses a field's text (in the shown unit) back into a stored number, or null. */
 export function parseNumber(input: string, range: NumberRange | undefined): number | null {
-  const number = Number(input.trim().replace(",", "."));
-  if (input.trim() === "" || !Number.isFinite(number)) return null;
+  const trimmed = input.trim();
+  if (trimmed === "") return null;
+  const number = Number(trimmed.includes(",") ? trimmed.replace(",", ".") : trimmed);
+  if (!Number.isFinite(number)) return null;
   return isFraction(range) ? number / 100 : number * shownUnit(range).factor;
 }
 
@@ -62,60 +99,64 @@ export function clamp(value: number, range: NumberRange | undefined): number {
 
 /** The unit beside a number field ("pt", "ms", "s", "min", "hr", "days", "%", or nothing for counts). */
 export function unitLabel(range: NumberRange | undefined): string {
-  switch (shownUnit(range).unit) {
-    case "points":
-      return unitSuffix("settingsPage.points");
+  const unit = shownUnit(range).unit;
+  if (unit === "points") return unitSuffix("settingsPage.points");
+  if (unit === "seconds") return unitSuffix("settingsPage.seconds");
+  if (unit === "minutes") return unitSuffix("settingsPage.minutes");
+  if (unit !== "milliseconds" && unit !== "hours" && unit !== "days" && unit !== "fraction") return "";
+  const loc = locale();
+  if (loc !== unitCacheLocale) {
+    unitCacheLocale = loc;
+    unitCacheMs = undefined;
+    unitCacheHour = undefined;
+    unitCacheDay = undefined;
+    unitCachePercent = undefined;
+  }
+  switch (unit) {
     case "milliseconds":
       // The short millisecond unit of the page's locale ("ms"), from Intl.
-      return (
-        intl
-          .NumberFormat(locale(), { style: "unit", unit: "millisecond", unitDisplay: "short" })
-          .formatToParts(2)
-          .find((part) => part.type === "unit")?.value ?? "ms"
-      );
-    case "seconds":
-      return unitSuffix("settingsPage.seconds");
-    case "minutes":
-      return unitSuffix("settingsPage.minutes");
+      if (unitCacheMs === undefined) unitCacheMs = partValue(loc, MS_UNIT_OPTS, 2, "unit", "ms");
+      return unitCacheMs;
     case "hours":
       // The short hour unit of the page's locale ("hr"), from Intl.
-      return (
-        intl
-          .NumberFormat(locale(), { style: "unit", unit: "hour", unitDisplay: "short" })
-          .formatToParts(2)
-          .find((part) => part.type === "unit")?.value ?? "h"
-      );
+      if (unitCacheHour === undefined) unitCacheHour = partValue(loc, HOUR_UNIT_OPTS, 2, "unit", "h");
+      return unitCacheHour;
     case "days":
       // The plural day unit of the page's locale ("days", "日"), from Intl.
-      return (
-        intl
-          .NumberFormat(locale(), { style: "unit", unit: "day", unitDisplay: "long" })
-          .formatToParts(2)
-          .find((part) => part.type === "unit")?.value ?? ""
-      );
+      if (unitCacheDay === undefined) unitCacheDay = partValue(loc, DAY_UNIT_OPTS, 2, "unit", "");
+      return unitCacheDay;
     case "fraction":
-      return (
-        intl
-          .NumberFormat(locale(), { style: "percent" })
-          .formatToParts(1)
-          .find((part) => part.type === "percentSign")?.value ?? "%"
-      );
-    default:
-      return "";
+      if (unitCachePercent === undefined) unitCachePercent = partValue(loc, PERCENT_OPTS, 1, "percentSign", "%");
+      return unitCachePercent;
   }
 }
 
 /** Searchable text of a row's current value. */
 export function valueText(row: SchemaRow, value: unknown): string {
   if (value === null || value === undefined) return text(row.default_label);
-  const choice = row.choices?.find((item) => item.value === value);
-  if (choice) return `${text(choice.title)} ${choice.value}`;
+  const choices = row.choices;
+  if (choices) {
+    for (let i = 0; i < choices.length; i += 1) {
+      const choice = choices[i]!;
+      if (choice.value === value) return `${text(choice.title)} ${choice.value}`;
+    }
+  }
   if (row.kind === "sound") return soundTitle(String(value));
   if (typeof value === "number") return `${displayNumber(value, row.range)} ${unitLabel(row.range)}`;
   if (typeof value === "boolean") return "";
   if (Array.isArray(value)) return value.join(" ");
   // A map (browser.siteEngines) is found by its keys too: "spotify.com webkit".
-  if (typeof value === "object") return Object.entries(value).flat().join(" ");
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    let out = "";
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      const entry = record[key];
+      const formatted = entry === null || entry === undefined ? "" : String(entry);
+      out = out ? `${out} ${key} ${formatted}` : `${key} ${formatted}`;
+    }
+    return out;
+  }
   return String(value);
 }
 

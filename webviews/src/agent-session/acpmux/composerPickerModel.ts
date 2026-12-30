@@ -299,13 +299,20 @@ export function carriedEffortForModel(
   model: { efforts?: readonly string[]; defaultEffort?: string } | undefined,
 ): string | undefined {
   if (!model?.efforts?.length) return undefined;
-  const choices: Choice[] = model.efforts.map((id) => ({
-    id,
-    name: id,
-    ...(id === model.defaultEffort ? { recommended: true } : {}),
-  }));
+  const efforts = model.efforts;
+  const choices: Choice[] = [];
+  let recommendedId: string | undefined;
+  for (let i = 0; i < efforts.length; i += 1) {
+    const id = efforts[i]!;
+    if (id === model.defaultEffort) {
+      choices.push({ id, name: id, recommended: true });
+      if (recommendedId === undefined) recommendedId = id;
+    } else {
+      choices.push({ id, name: id });
+    }
+  }
   const current = now && now !== "default" ? now : undefined;
-  return nearestLevel(current, choices) ?? model.defaultEffort ?? choices.find((choice) => choice.recommended)?.id;
+  return nearestLevel(current, choices) ?? model.defaultEffort ?? recommendedId;
 }
 
 /// Whether a live session's `model` configOption explicitly lists models and no longer includes

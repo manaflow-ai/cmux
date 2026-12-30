@@ -211,7 +211,7 @@ impl Finder {
             });
         }
         saved.sort_by(|a, b| b.date.cmp(&a.date).then(a.rank.cmp(&b.rank)));
-        let mut out = Vec::with_capacity(saved.len() * 3);
+        let mut out = Vec::with_capacity(saved.len().saturating_mul(3));
         for item in saved {
             if item.primary_reg {
                 out.push((item.primary, item.channel.to_string()));
@@ -238,7 +238,7 @@ impl Finder {
             .enumerate()
             .filter_map(|(index, path)| {
                 let stat = std::fs::symlink_metadata(path).ok()?;
-                if index == CHANNELS.len() * 2 {
+                if index == CHANNELS.len().saturating_mul(2) {
                     if !stat.is_dir() {
                         return None;
                     }

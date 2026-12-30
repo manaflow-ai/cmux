@@ -255,7 +255,7 @@ export class HandoffClient {
         receipt.handoffId !== record.handoffId ||
         receipt.targetSessionId !== record.target.sessionId ||
         receipt.promptId !== params.promptId ||
-        !["started", "already_started"].includes(receipt.outcome)
+        (receipt.outcome !== "started" && receipt.outcome !== "already_started")
       )
         // l10n-allow: a malformed host reply; the user sees it only as the generic failure
         throw new Error("Invalid continuation acknowledgement.");

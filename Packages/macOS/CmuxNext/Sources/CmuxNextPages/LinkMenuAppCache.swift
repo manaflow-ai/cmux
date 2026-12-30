@@ -18,17 +18,63 @@ nonisolated final class LinkMenuAppCache: Sendable {
         var refreshing = false
     }
 
-    private static let maxEntries = 128
-    private static let maxIcons = 128
-    private let entries = Mutex<[String: Entry]>([:])
+    private struct Store {
+        var map: [String: Entry] = [:]
+        var order: [String] = []
+
+        mutating func insert(_ entry: Entry, for key: String, maxEntries: Int) {
+            if map[key] == nil {
+                if order.count >= maxEntries {
+                    let evicted = order.removeFirst()
+                    map.removeValue(forKey: evicted)
+                }
+                order.append(key)
+            }
+            map[key] = entry
+        }
+    }
+
+    @MainActor final class IconStore {
+        private let maxIcons: Int
+        private var icons: [String: NSImage] = [:]
+        private var order: [String] = []
+        private(set) var missCount = 0
+        var count: Int { icons.count }
+
+        nonisolated init(maxIcons: Int = 128) {
+            self.maxIcons = max(1, maxIcons)
+        }
+
+        func resolve(key: String, make: () -> NSImage?) -> NSImage? {
+            if let cached = icons[key] { return cached }
+            missCount += 1
+            guard let image = make() else { return nil }
+            if order.count >= maxIcons {
+                let evicted = order.removeFirst()
+                icons.removeValue(forKey: evicted)
+            }
+            order.append(key)
+            icons[key] = image
+            return image
+        }
+    }
+
+    private let maxEntries: Int
+    private let entries = Mutex<Store>(Store())
     private let ttl: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
+    let iconStore: IconStore
+    var entryCount: Int { entries.withLock { $0.map.count } }
 
     init(
         ttl: Duration = LinkMenuAppCache.defaultTTL,
+        maxEntries: Int = 128,
+        maxIcons: Int = 128,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.ttl = ttl
+        self.maxEntries = max(1, maxEntries)
+        self.iconStore = IconStore(maxIcons: maxIcons)
         self.now = now
     }
 
@@ -41,15 +87,15 @@ nonisolated final class LinkMenuAppCache: Sendable {
         }
 
         let current = now()
-        let lookup = entries.withLock { entries -> Lookup in
-            guard var entry = entries[key] else { return .missing }
+        let lookup = entries.withLock { store -> Lookup in
+            guard var entry = store.map[key] else { return .missing }
             if entry.refreshedAt.duration(to: current) < ttl {
                 return .fresh(entry.apps)
             }
             let refresh = !entry.refreshing
             if refresh {
                 entry.refreshing = true
-                entries[key] = entry
+                store.map[key] = entry
             }
             return .stale(entry.apps, refresh: refresh)
         }
@@ -57,9 +103,8 @@ nonisolated final class LinkMenuAppCache: Sendable {
         case .missing:
             let apps = compute()
             let stamp = now()
-            entries.withLock { map in
-                if map[key] == nil, map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
-                map[key] = Entry(apps: apps, refreshedAt: stamp)
+            entries.withLock { store in
+                store.insert(Entry(apps: apps, refreshedAt: stamp), for: key, maxEntries: maxEntries)
             }
             return apps
         case let .fresh(apps):
@@ -70,9 +115,8 @@ nonisolated final class LinkMenuAppCache: Sendable {
                 Task.detached(priority: .utility) { [self] in
                     let fresh = compute()
                     let stamp = now()
-                    entries.withLock { map in
-                        if map[key] == nil, map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
-                        map[key] = Entry(apps: fresh, refreshedAt: stamp)
+                    entries.withLock { store in
+                        store.insert(Entry(apps: fresh, refreshedAt: stamp), for: key, maxEntries: maxEntries)
                     }
                 }
             }
@@ -81,24 +125,19 @@ nonisolated final class LinkMenuAppCache: Sendable {
     }
 
     /// App icons by path (16 pt) and menu SF Symbols (template), cached once per process.
-    @MainActor private static var icons: [String: NSImage] = [:]
-
     @MainActor static func icon(for app: URL) -> NSImage {
-        if let icon = icons[app.path] { return icon }
-        let icon = NSWorkspace.shared.icon(forFile: app.path)
-        icon.size = NSSize(width: 16, height: 16)
-        if icons.count >= Self.maxIcons { icons.removeAll(keepingCapacity: true) }
-        icons[app.path] = icon
-        return icon
+        shared.iconStore.resolve(key: app.path) {
+            let icon = NSWorkspace.shared.icon(forFile: app.path)
+            icon.size = NSSize(width: 16, height: 16)
+            return icon
+        } ?? NSWorkspace.shared.icon(forFile: app.path)
     }
 
     @MainActor static func symbol(named name: String) -> NSImage? {
-        let key = "\0symbol:" + name
-        if let cached = icons[key] { return cached }
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
-        image.isTemplate = true
-        if icons.count >= Self.maxIcons { icons.removeAll(keepingCapacity: true) }
-        icons[key] = image
-        return image
+        shared.iconStore.resolve(key: "\0symbol:" + name) {
+            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+            image.isTemplate = true
+            return image
+        }
     }
 }

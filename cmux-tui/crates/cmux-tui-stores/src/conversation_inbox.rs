@@ -163,7 +163,8 @@ fn next_position(connection: &Connection, participant: &str) -> anyhow::Result<u
         params![participant],
         |row| row.get(0),
     )?;
-    let next = last.and_then(|last| u64::try_from(last).ok()).map_or(0, |last| last + 1);
+    let next =
+        last.and_then(|last| u64::try_from(last).ok()).map_or(0, |last| last.saturating_add(1));
     anyhow::ensure!(
         next <= MAX_PIN_POSITION,
         "bad request: no pin position is left after the last pin"

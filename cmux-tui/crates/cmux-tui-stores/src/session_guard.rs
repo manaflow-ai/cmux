@@ -190,7 +190,7 @@ fn owner_written_files(root: &Path, component: &str) -> Vec<fs::Metadata> {
 pub fn session_owner_mark(root: &Path, component: &str) -> String {
     let (mut newest, mut size, mut files) = (0_u128, 0_u64, 0_usize);
     for metadata in owner_written_files(root, component) {
-        files += 1;
+        files = files.saturating_add(1);
         size = size.saturating_add(metadata.len());
         let modified = metadata
             .modified()
@@ -363,10 +363,10 @@ impl SessionLease {
     }
 
     pub fn acquire_coordinator(path: &Path) -> anyhow::Result<Self> {
-        Self::acquire_coordinator_until(
-            path,
-            std::time::Instant::now() + SESSION_GUARD_COORDINATOR_TIMEOUT,
-        )
+        Self::acquire_coordinator_until(path, {
+            let now = std::time::Instant::now();
+            now.checked_add(SESSION_GUARD_COORDINATOR_TIMEOUT).unwrap_or(now)
+        })
     }
 
     pub fn acquire_coordinator_until(
@@ -591,7 +591,8 @@ impl SessionCoordinatorWaiter {
                     return Ok(false);
                 }
                 let timeout_ms =
-                    remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
+                    i32::try_from(remaining.as_millis().saturating_add(1).min(i32::MAX as u128))
+                        .unwrap_or(i32::MAX);
                 let mut descriptor = libc::pollfd {
                     fd: self.signal_reader.as_raw_fd(),
                     events: libc::POLLIN,

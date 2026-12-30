@@ -137,12 +137,14 @@ export type SinceLook = "line" | "worked" | "pill";
 const countOf = (mark: string, unread: UnreadView | undefined, forced?: number): number | undefined =>
   forced ?? (unread?.mark === mark && unread.count ? unread.count : undefined);
 
+const EMPTY_EXTRA_ITEMS: readonly ContextMenuItem[] = [];
+
 /// The banner and the line share one menu shape: what the reader can do with the unread marker.
 function unreadMenu(
   t: ReturnType<typeof useT>,
   mark: string,
   mode: UnreadBannerMode,
-  extra: ContextMenuItem[] = [],
+  extra: readonly ContextMenuItem[] = EMPTY_EXTRA_ITEMS,
 ): ContextMenuItem[] {
   return [
     ...extra,
@@ -241,11 +243,15 @@ export function SinceDivider({
 
 let clock: Intl.DateTimeFormat | undefined;
 /// 3:42 PM, in the person's locale.
-const clockLabel = (at: number) =>
-  (clock ??= intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  })).format(new Date(at));
+function clockLabel(at: number): string {
+  if (!clock) {
+    clock = intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+  return clock.format(new Date(at));
+}
 
 /// The moving view: in the transcript's top-start zone (VirtualTranscript.tsx places it from
 /// overlayLayout.ts) while the "New" line is out of view and not yet reached. Mounted with the mark

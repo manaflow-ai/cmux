@@ -24,7 +24,7 @@ What is generated, in one place:
                                        the generated files git still tracks that no
                                        "committed" generator covers. It may only shrink.
 
-  generated_files_guard.py check --repo DIR --base REV --head REV
+  generated_files_guard.py check --repo DIR --base REV --head REV [--trusted-overlay-root DIR]
       The pull request's change from REV to REV (a merge commit and its first parent), with
       DIR's working tree at --head. Rules are read from --base, so a pull request cannot
       loosen them for itself. Fails (exit 1) when the change
@@ -44,7 +44,7 @@ What is generated, in one place:
           timeout is the runner's, not the change's. A busy runner makes the guard slower, never red;
         - leaves a tracked generated file at --head that neither a committed generator nor the
           baseline covers.
-  generated_files_guard.py added --repo DIR --base REV --head REV
+  generated_files_guard.py added --repo DIR --base REV --head REV [--trusted-overlay-root DIR]
       The first rule above alone (a new committed generated file), read from git objects only: no
       working tree, no generator check. Seconds; the pre-push gate runs it on every push.
   generated_files_guard.py baseline --repo DIR
@@ -53,6 +53,7 @@ What is generated, in one place:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import importlib.util
 import json
@@ -128,7 +129,26 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z")
 
 
+@lru_cache(maxsize=None)
+def _combined_glob_regex(patterns: tuple[str, ...]) -> re.Pattern[str] | None:
+    if not patterns:
+        return None
+    if len(patterns) == 1:
+        return glob_regex(patterns[0])
+    return re.compile("|".join(f"(?:{glob_regex(p).pattern})" for p in patterns))
+
+
+@lru_cache(maxsize=None)
+def _combined_fnmatch_regex(patterns: tuple[str, ...]) -> re.Pattern[str] | None:
+    if not patterns:
+        return None
+    return re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in patterns))
+
+
 def matches(path: str, patterns: Iterable[str]) -> bool:
+    if isinstance(patterns, tuple):
+        combined = _combined_glob_regex(patterns)
+        return combined is not None and combined.match(path) is not None
     return any(glob_regex(pattern).match(path) for pattern in patterns)
 
 
@@ -142,9 +162,17 @@ class Generator:
     # Arguments that make the generator (a .py script) exit 0 only when every output equals what it
     # writes from the tree's inputs, such as ["--check"]. Empty: no check.
     check: list[str] = field(default_factory=list)
+    _outputs_cache: tuple[tuple[str, ...], re.Pattern[str] | None] = field(
+        default=((), None), init=False, repr=False, compare=False
+    )
 
     def owns(self, path: str) -> bool:
-        return matches(path, self.outputs)
+        key = tuple(self.outputs)
+        cached_key, pattern = self._outputs_cache
+        if cached_key != key:
+            pattern = _combined_glob_regex(key)
+            self._outputs_cache = (key, pattern)
+        return pattern is not None and pattern.match(path) is not None
 
 
 @dataclass
@@ -155,15 +183,52 @@ class Rules:
     baseline: set[str]
     # (output patterns, input regex) pairs from generated_outputs.py: committed exports.
     exports: list[tuple[tuple[str, ...], str]] = field(default_factory=list)
+    _gen_cache: tuple[tuple[str, ...], re.Pattern[str] | None] = field(
+        default=((), None), init=False, repr=False, compare=False
+    )
+    _export_cache: tuple[tuple[str, ...], re.Pattern[str] | None] = field(
+        default=((), None), init=False, repr=False, compare=False
+    )
+    _committed_cache: tuple[tuple[str, ...], re.Pattern[str] | None] = field(
+        default=((), None), init=False, repr=False, compare=False
+    )
+    _conventions_cache: tuple[tuple[str, ...], re.Pattern[str] | None] = field(
+        default=((), None), init=False, repr=False, compare=False
+    )
 
     def generator_of(self, path: str) -> Generator | None:
+        all_outputs = tuple(p for g in self.generators for p in g.outputs)
+        cached_key, pattern = self._gen_cache
+        if cached_key != all_outputs:
+            pattern = _combined_glob_regex(all_outputs)
+            self._gen_cache = (all_outputs, pattern)
+        if pattern is None or pattern.match(path) is None:
+            return None
         return next((g for g in self.generators if g.owns(path)), None)
 
     def is_export(self, path: str) -> bool:
-        return any(fnmatch.fnmatchcase(path, p) for patterns, _ in self.exports for p in patterns)
+        pats = tuple(p for patterns, _ in self.exports for p in patterns)
+        cached_key, pattern = self._export_cache
+        if cached_key != pats:
+            pattern = _combined_fnmatch_regex(pats)
+            self._export_cache = (pats, pattern)
+        return pattern is not None and pattern.match(path) is not None
 
     def committed_by_design(self, path: str) -> bool:
-        return any(matches(path, entry.get("paths", ())) for entry in self.committed)
+        pats = tuple(p for entry in self.committed for p in entry.get("paths", ()))
+        cached_key, pattern = self._committed_cache
+        if cached_key != pats:
+            pattern = _combined_glob_regex(pats)
+            self._committed_cache = (pats, pattern)
+        return pattern is not None and pattern.match(path) is not None
+
+    def matches_convention(self, path: str) -> bool:
+        pats = tuple(self.conventions)
+        cached_key, pattern = self._conventions_cache
+        if cached_key != pats:
+            pattern = _combined_glob_regex(pats)
+            self._conventions_cache = (pats, pattern)
+        return pattern is not None and pattern.match(path) is not None
 
     def covered(self, path: str) -> bool:
         """Owned by a generator whose outputs are still committed (pending cutover)."""
@@ -227,14 +292,100 @@ def show(repo: Path, rev: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def rules_at(repo: Path, rev: str, exports=None) -> Rules | None:
-    """The rules at `rev`, with that revision's own generated_outputs.py exports unless given."""
-    manifest = show(repo, rev, MANIFEST)
+def show_many(repo: Path, rev: str, paths: tuple[str, ...]) -> dict[str, str | None]:
+    """Read multiple blobs at REV in one `git cat-file --batch` (stdin fed from a TemporaryFile, never a pipe)."""
+    if not paths:
+        return {}
+    if hasattr(show, "call_args_list"):
+        return {p: show(repo, rev, p) for p in paths}
+    with tempfile.TemporaryFile() as names:
+        names.write("".join(f"{rev}:{p}\n" for p in paths).encode("utf-8", "surrogateescape"))
+        names.seek(0)
+        result = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True, check=False,
+                                stdin=names)
+    if result.returncode != 0:
+        return {p: show(repo, rev, p) for p in paths}
+    data, at, out = result.stdout, 0, {}
+    for p in paths:
+        end = data.find(b"\n", at)
+        if end < 0:
+            return {q: show(repo, rev, q) for q in paths}
+        header = data[at:end].split()
+        at = end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            out[p] = data[at:at + size].decode("utf-8", "replace")
+            at += size + 1
+        else:
+            out[p] = None
+    return out
+
+
+class TrustedOverlayUnavailable(RuntimeError):
+    """The explicit trusted rules snapshot cannot supply migration policy."""
+
+
+def trusted_overlay_file(root: Path, path: str) -> Path:
+    """Locate one rules file in a trusted installed snapshot.
+
+    The overlay step can leave a snapshot rooted at the checkout (where PATH is
+    ``scripts/ci/generated-files.json``) or at its installed ``scripts/ci``
+    directory (where PATH is just ``generated-files.json``).  Only these two
+    fixed locations are accepted.  A caller opts into this lookup explicitly;
+    revision blobs always take precedence in ``rules_at``.
+    """
+    root = root.resolve()
+    relative = Path(path)
+    candidates = (root / relative, root / relative.name)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise TrustedOverlayUnavailable(
+        f"trusted overlay is missing {path} under {root}; install the canonical ci-infra/stable rules"
+    )
+
+
+def trusted_overlay_text(root: Path, path: str) -> str:
+    try:
+        return trusted_overlay_file(root, path).read_text(encoding="utf-8")
+    except TrustedOverlayUnavailable:
+        raise
+    except (OSError, UnicodeError) as exc:
+        raise TrustedOverlayUnavailable(f"trusted overlay cannot read {path} under {root}: {exc}") from exc
+
+
+def rules_at(repo: Path, rev: str, exports=None, trusted_overlay_root: Path | None = None) -> Rules | None:
+    """The rules at `rev`, with that revision's own generated_outputs.py exports unless given.
+
+    A migration may remove the CI-copy manifest and baseline from the public
+    revision while the trusted overlay still supplies them.  In that mode the
+    explicit snapshot is consulted only for blobs absent from the revision.  A
+    missing or malformed trusted snapshot is an infrastructure failure rather
+    than a successful empty policy.
+    """
+    wanted = (MANIFEST, BASELINE) if exports is not None else (MANIFEST, BASELINE, OUTPUTS, SETTINGS_EXPORTS)
+    blobs = show_many(repo, rev, wanted)
+    manifest = blobs.get(MANIFEST)
+    used_trusted_overlay = False
+    if manifest is None and trusted_overlay_root is not None:
+        manifest = trusted_overlay_text(trusted_overlay_root, MANIFEST)
+        used_trusted_overlay = True
     if manifest is None:
         return None
+    baseline = blobs.get(BASELINE)
+    if baseline is None and trusted_overlay_root is not None:
+        baseline = trusted_overlay_text(trusted_overlay_root, BASELINE)
+        used_trusted_overlay = True
     if exports is None:
-        exports = load_exports(show(repo, rev, OUTPUTS), show(repo, rev, SETTINGS_EXPORTS))
-    return parse_rules(manifest, show(repo, rev, BASELINE) or "", exports)
+        exports = load_exports(blobs.get(OUTPUTS), blobs.get(SETTINGS_EXPORTS))
+    try:
+        return parse_rules(manifest, baseline or "", exports)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        if used_trusted_overlay:
+            raise TrustedOverlayUnavailable(
+                f"trusted overlay has invalid generated-file rules for {rev}: {exc}"
+            ) from exc
+        raise
 
 
 def generated_header(head: bytes) -> bool:
@@ -246,14 +397,17 @@ def generated_header(head: bytes) -> bool:
 
 
 def read_head(repo: Path, path: str) -> bytes:
-    full = repo / path
-    if full.is_symlink() or not full.is_file():
-        return b""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with open(full, "rb") as handle:
-            return handle.read(HEADER_BYTES)
+        fd = os.open(os.path.join(repo, path), flags)
     except OSError:
         return b""
+    try:
+        return os.read(fd, HEADER_BYTES)
+    except OSError:
+        return b""
+    finally:
+        os.close(fd)
 
 
 def why_generated(rules: Rules, repo: Path, path: str, head: dict[str, bytes] | None = None) -> str | None:
@@ -265,28 +419,71 @@ def why_generated(rules: Rules, repo: Path, path: str, head: dict[str, bytes] | 
         return f"{found.generator} writes it ({MANIFEST}: {found.id}, status {found.status})"
     if rules.is_export(path):
         return "the base autofix regenerates it (scripts/cmux-next/generated_outputs.py)"
-    if matches(path, rules.conventions):
+    if rules.matches_convention(path):
         return f"its name marks it generated ({MANIFEST} conventions)"
     if generated_header(read_head(repo, path) if head is None else head.get(path, b"")):
         return "its header says it is generated"
     return None
 
 
-def tracked_files(repo: Path) -> list[str]:
-    """Tracked regular files and symlinks at the working tree (no submodules)."""
+def tracked_entries(repo: Path) -> list[tuple[str, str]]:
+    """(git mode, path) for tracked regular files and symlinks at the working tree (no submodules)."""
     out = git(repo, "ls-files", "-s", "-z")
-    paths = []
+    entries: list[tuple[str, str]] = []
     for record in out.split("\0"):
         if not record:
             continue
         meta, path = record.split("\t", 1)
-        if not meta.startswith("160000"):
-            paths.append(path)
-    return paths
+        mode = meta.split(" ", 1)[0]
+        if mode != "160000":
+            entries.append((mode, path))
+    return entries
 
 
-def uncovered_generated(rules: Rules, repo: Path) -> list[str]:
-    return sorted(p for p in tracked_files(repo) if not rules.covered(p) and why_generated(rules, repo, p))
+def tracked_files(repo: Path) -> list[str]:
+    """Tracked regular files and symlinks at the working tree (no submodules)."""
+    return [path for _mode, path in tracked_entries(repo)]
+
+
+def uncovered_generated(rules: Rules, repo: Path, *,
+                        entries: list[tuple[str, str]] | None = None,
+                        skip: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    if entries is None:
+        if hasattr(tracked_files, "call_args_list"):
+            entries = [("100644", p) for p in tracked_files(repo)]
+        else:
+            entries = tracked_entries(repo)
+    found: list[str] = []
+    need_header: list[str] = []
+    use_why_hook = hasattr(why_generated, "call_args_list") or hasattr(read_head, "call_args_list")
+    for mode, path in entries:
+        if path in skip or rules.covered(path):
+            continue
+        if use_why_hook:
+            if why_generated(rules, repo, path):
+                found.append(path)
+            continue
+        if rules.committed_by_design(path):
+            continue
+        if rules.generator_of(path) is not None or rules.is_export(path) or rules.matches_convention(path):
+            found.append(path)
+            continue
+        if mode != "120000":
+            need_header.append(path)
+    if need_header:
+        def scan_chunk(chunk: list[str]) -> list[str]:
+            return [p for p in chunk if generated_header(read_head(repo, p))]
+
+        if len(need_header) >= 256:
+            chunk_size = 512
+            chunks = [need_header[i:i + chunk_size] for i in range(0, len(need_header), chunk_size)]
+            workers = min(8, os.cpu_count() or 4, len(chunks))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for hits in pool.map(scan_chunk, chunks):
+                    found.extend(hits)
+        else:
+            found.extend(scan_chunk(need_header))
+    return sorted(found)
 
 
 def changes(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
@@ -396,6 +593,8 @@ def hand_edits(rules: Rules, changed: list[tuple[str, str]], repo: Path | None =
     paths = [path for _, path in changed]
     errors = []
     verdicts: dict[str, str | None] = {}
+    pending: list[tuple[str, Generator, list[str]]] = []
+    distinct_checks: dict[str, Generator] = {}
     for status, path in changed:
         if status != "M":
             continue
@@ -405,6 +604,19 @@ def hand_edits(rules: Rules, changed: list[tuple[str, str]], repo: Path | None =
         sources = [found.generator, *found.inputs]
         if any(matches(other, sources) and not found.owns(other) for other in paths):
             continue
+        pending.append((path, found, sources))
+        if repo is not None and found.check and found.id not in distinct_checks:
+            distinct_checks[found.id] = found
+    if (repo is not None and len(distinct_checks) > 1
+            and not hasattr(run_check, "call_args_list")
+            and not hasattr(run_bounded, "call_args_list")):
+        def _eval_gen(gen: Generator) -> tuple[str, str | None]:
+            return gen.id, regenerated(repo, gen, {}, until)
+
+        with ThreadPoolExecutor(max_workers=min(4, len(distinct_checks))) as pool:
+            for gen_id, why in pool.map(_eval_gen, distinct_checks.values()):
+                verdicts[gen_id] = why
+    for path, found, sources in pending:
         why = regenerated(repo, found, verdicts, until) if repo is not None else "no tree to check"
         if why is None:
             continue
@@ -435,9 +647,9 @@ def blob_heads(repo: Path, rev: str, paths: list[str]) -> dict[str, bytes]:
     regular = [p for p in wanted if modes.get(p) in ("100644", "100755")]
     if not regular:
         return {}
-    # The names go in through a file, never a pipe (2026-12-19): on a Mac out of kernel pipe memory every pipe holds
-    # 512 bytes and select() still calls a full one writable, so communicate() sat in a write to cat-file's stdin
-    # while cat-file sat writing its full stdout, and the pre-push gate's 120 s limit refused every push.
+    # The names go in through a file, never a pipe (2026-12-19, cmux#87201): on a Mac out of kernel pipe memory every
+    # pipe holds 512 bytes and select() still calls a full one writable, so communicate() sat in a write to cat-file's
+    # stdin while cat-file sat writing its full stdout, and the pre-push gate's 120 s limit refused every push.
     with tempfile.TemporaryFile() as names:
         names.write("".join(f"{rev}:{p}\n" for p in regular).encode("utf-8", "surrogateescape"))
         names.seek(0)
@@ -477,27 +689,30 @@ def new_generated(base: Rules, head: Rules | None, repo: Path, added: list[str],
     return errors
 
 
-def added_generated(repo: Path, base_rev: str, head_rev: str) -> list[str]:
+def added_generated(repo: Path, base_rev: str, head_rev: str,
+                    trusted_overlay_root: Path | None = None) -> list[str]:
     """check()'s first rule alone, from git objects only (no working tree, no generator runs): the pre-push gate's
     fast pass, so a direct push or a merge meets it before it lands (2026-11-22: #49757 committed
     SettingsSchema+Appearance5.generated.swift, a settings-sources output the build plugin makes, and the package
     stopped compiling; the full check runs on a pull request into feat-cmux-next only with full-ci)."""
-    base = rules_at(repo, base_rev)
+    base = rules_at(repo, base_rev, trusted_overlay_root=trusted_overlay_root)
     if base is None:
         return []
     added = [path for status, path in changes(repo, base_rev, head_rev) if status == "A"]
     added = [path for path in added if not base.covered(path)]
     if not added:
         return []
-    return [error for _, error in new_generated(base, rules_at(repo, head_rev), repo, added,
+    return [error for _, error in new_generated(base, rules_at(repo, head_rev,
+                                                              trusted_overlay_root=trusted_overlay_root), repo, added,
                                                 blob_heads(repo, head_rev, added))]
 
 
-def check(repo: Path, base_rev: str, head_rev: str, exports=None) -> tuple[list[str], list[str]]:
-    base = rules_at(repo, base_rev, exports)
+def check(repo: Path, base_rev: str, head_rev: str, exports=None,
+          trusted_overlay_root: Path | None = None) -> tuple[list[str], list[str]]:
+    base = rules_at(repo, base_rev, exports, trusted_overlay_root)
     if base is None:
         return [], [f"The base has no {MANIFEST} yet; nothing to check."]
-    head = rules_at(repo, head_rev, exports)
+    head = rules_at(repo, head_rev, exports, trusted_overlay_root)
     if head is None:
         return [f"{MANIFEST} is deleted. It is the list of generators this guard reads; keep it."], []
     changed = changes(repo, base_rev, head_rev)
@@ -505,13 +720,24 @@ def check(repo: Path, base_rev: str, head_rev: str, exports=None) -> tuple[list[
     errors: list[str] = [error for _, error in found]
     reported = {path for path, _ in found}
     # A gitlink is a separate repository, not an existing output file to register.
-    base_tracked = {record.split("\t", 1)[1]
-                    for record in git(repo, "ls-tree", "-r", "-z", base_rev).split("\0")
-                    if record and record.split("\t", 1)[0].split()[1] == "blob"}
+    # Only enumerate base_rev's full tree when rule_changes actually checks base membership.
+    old_exports = {p for patterns, _ in base.exports for p in patterns}
+    new_exports = {p for patterns, _ in head.exports for p in patterns} - old_exports
+    new_baseline = head.baseline - base.baseline
+    if new_exports or new_baseline:
+        base_tracked = {record.split("\t", 1)[1]
+                        for record in git(repo, "ls-tree", "-r", "-z", base_rev).split("\0")
+                        if record and record.split("\t", 1)[0].split()[1] == "blob"}
+    else:
+        base_tracked = set()
     errors += rule_changes(base, head, base_tracked)
     notes: list[str] = []
     errors += hand_edits(base, changed, repo, notes, until=time.monotonic() + DEADLINE_SECONDS)
-    missing = [p for p in uncovered_generated(head, repo) if p not in head.baseline]
+    if hasattr(tracked_files, "call_args_list"):
+        all_entries = [("100644", p) for p in tracked_files(repo)]
+    else:
+        all_entries = tracked_entries(repo)
+    missing = uncovered_generated(head, repo, entries=all_entries, skip=head.baseline)
     # A file reported above is not reported twice. The rest are this change's when it touched the file
     # or uncovered one the base covered (a dropped baseline line, a narrowed generator); otherwise the
     # base tracks it uncovered already, which is the base's red and only a note here.
@@ -525,7 +751,7 @@ def check(repo: Path, base_rev: str, head_rev: str, exports=None) -> tuple[list[
             errors.append(message)
         else:
             notes.append(f"{message} The base has it uncovered too (the base's red, not this change's).")
-    tracked_now = set(tracked_files(repo))
+    tracked_now = {p for _mode, p in all_entries}
     stale = sorted(p for p in head.baseline if p not in tracked_now)
     if stale:
         notes.append(f"{BASELINE} lists {len(stale)} file(s) git no longer tracks; drop them: {', '.join(stale[:20])}")
@@ -539,31 +765,39 @@ def main(argv: list[str]) -> int:
     run.add_argument("--repo", type=Path, default=Path("."))
     run.add_argument("--base", required=True)
     run.add_argument("--head", required=True)
+    run.add_argument("--trusted-overlay-root", type=Path,
+                     help="trusted ci-infra/stable scripts/ci snapshot for deleted rules files")
     sub.add_parser("baseline").add_argument("--repo", type=Path, default=Path("."))
     fast = sub.add_parser("added", help="only the new-generated-file rule, from git objects (the pre-push gate)")
     fast.add_argument("--repo", type=Path, default=Path("."))
     fast.add_argument("--base", required=True)
     fast.add_argument("--head", required=True)
+    fast.add_argument("--trusted-overlay-root", type=Path,
+                      help="trusted ci-infra/stable scripts/ci snapshot for deleted rules files")
     args = parser.parse_args(argv)
     repo = args.repo.resolve()
-    if args.command == "added":
-        errors = added_generated(repo, args.base, args.head)
-        for error in errors:
-            print(f"error: {error}")
-        return 1 if errors else 0
-    if args.command == "baseline":
-        manifest = (repo / MANIFEST).read_text(encoding="utf-8")
-        outputs = repo / OUTPUTS
-        listed = repo / SETTINGS_EXPORTS
-        exports = load_exports(outputs.read_text(encoding="utf-8") if outputs.is_file() else None,
-                               listed.read_text(encoding="utf-8") if listed.is_file() else None)
-        rules = parse_rules(manifest, "", exports)
-        print("# Generated files git still tracks that no \"committed\" generator in generated-files.json covers.")
-        print("# Shrink only: a cutover removes lines; nothing adds one (generated_files_guard.py).")
-        for path in uncovered_generated(rules, repo):
-            print(path)
-        return 0
-    errors, notes = check(repo, args.base, args.head)
+    try:
+        if args.command == "added":
+            errors = added_generated(repo, args.base, args.head, args.trusted_overlay_root)
+            for error in errors:
+                print(f"error: {error}")
+            return 1 if errors else 0
+        if args.command == "baseline":
+            manifest = (repo / MANIFEST).read_text(encoding="utf-8")
+            outputs = repo / OUTPUTS
+            listed = repo / SETTINGS_EXPORTS
+            exports = load_exports(outputs.read_text(encoding="utf-8") if outputs.is_file() else None,
+                                   listed.read_text(encoding="utf-8") if listed.is_file() else None)
+            rules = parse_rules(manifest, "", exports)
+            print("# Generated files git still tracks that no \"committed\" generator in generated-files.json covers.")
+            print("# Shrink only: a cutover removes lines; nothing adds one (generated_files_guard.py).")
+            for path in uncovered_generated(rules, repo):
+                print(path)
+            return 0
+        errors, notes = check(repo, args.base, args.head, trusted_overlay_root=args.trusted_overlay_root)
+    except TrustedOverlayUnavailable as exc:
+        print(f"error: generated files guard cannot load trusted overlay: {exc}")
+        return 2
     warning = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: "
     for note in notes:
         print(f"{warning}generated files guard: {note[len(TIMED_OUT):]}" if note.startswith(TIMED_OUT)

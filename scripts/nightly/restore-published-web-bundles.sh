@@ -47,7 +47,15 @@ has_all_outputs() {
 }
 
 started=$SECONDS
-local_cache_root="${CMUX_WEB_BUNDLE_CACHE_DIR:-$HOME/.cache/cmux-web-bundles}"
+if [ -n "${CMUX_WEB_BUNDLE_CACHE_DIR:-}" ]; then
+  local_cache_root="$CMUX_WEB_BUNDLE_CACHE_DIR"
+elif [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
+  local_cache_root="${CI_SHARED_CACHE_DIR%/}/published-web-bundles"
+elif [ -n "${CMUX_CI_CACHE_DIR:-}" ]; then
+  local_cache_root="${CMUX_CI_CACHE_DIR%/}/published-web-bundles"
+else
+  local_cache_root="$HOME/.cache/cmux-web-bundles"
+fi
 local_entry="$local_cache_root/$key"
 
 if [ -d "$local_entry" ] && has_all_outputs "$local_entry"; then
@@ -55,6 +63,7 @@ if [ -d "$local_entry" ] && has_all_outputs "$local_entry"; then
   mkdir -p "$(dirname "$out")"
   cp -cR "$local_entry" "$out" 2>/dev/null || { rm -rf "$out"; cp -R "$local_entry" "$out"; }
   if has_all_outputs "$out"; then
+    touch "$local_entry" 2>/dev/null || true
     echo "restore-published-web-bundles: hit local host cache ($local_entry) in $((SECONDS - started)) s"
     set_hit true
     exit 0
@@ -94,6 +103,19 @@ if mkdir -p "$local_cache_root" 2>/dev/null && [ ! -d "$local_entry" ]; then
   if [ -n "$cache_stage" ]; then
     if { cp -cR "$out/." "$cache_stage/" 2>/dev/null || cp -R "$out/." "$cache_stage/" 2>/dev/null; } && has_all_outputs "$cache_stage"; then
       mv "$cache_stage" "$local_entry" 2>/dev/null || rm -rf "$cache_stage"
+      # Keep the host cache bounded by pruning the oldest non-staging entries beyond CMUX_WEB_BUNDLE_CACHE_KEEP.
+      keep="${CMUX_WEB_BUNDLE_CACHE_KEEP:-8}"
+      if [[ "$keep" =~ ^[1-9][0-9]*$ ]]; then
+        kept=0
+        while IFS= read -r old_entry; do
+          [ -n "$old_entry" ] || continue
+          case "$old_entry" in .*) continue ;; esac
+          kept=$((kept + 1))
+          if [ "$kept" -gt "$keep" ] && [ "$old_entry" != "$key" ]; then
+            rm -rf "$local_cache_root/$old_entry" 2>/dev/null || true
+          fi
+        done < <(ls -1t "$local_cache_root" 2>/dev/null || true)
+      fi
     else
       rm -rf "$cache_stage"
     fi
