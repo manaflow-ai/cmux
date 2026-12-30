@@ -42,6 +42,7 @@ usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -631,6 +632,7 @@ def states(man: dict, root: Path, rev: str, idx: dict | None = None) -> list[tup
     children: dict[str, list[tuple[str, str]]] | None = None
     tails = set(man.get("import_tails", []))
     out = []
+    wanted_dirs: set[str] | None = None
     for path, kind in man["entries"].items():
         mode, typ, oid = idx.get(path, ("", "absent", ""))
         if kind == "F":
@@ -640,11 +642,13 @@ def states(man: dict, root: Path, rev: str, idx: dict | None = None) -> list[tup
                 st = typ
             else:
                 if children is None:
+                    wanted_dirs = {p for p, k in man["entries"].items() if k in ("N", "M")}
                     children = {}
                     for p, (_m, t, _o) in idx.items():
                         if p:
                             parent, _, name = p.rpartition("/")
-                            children.setdefault(parent, []).append((name, f"{t[0]}:{name}"))
+                            if parent in wanted_dirs:
+                                children.setdefault(parent, []).append((name, f"{t[0]}:{name}"))
                 rows = [row for name, row in children.get(path, [])
                         if kind == "N" or import_tail_matches(name, tails)]
                 st = hashlib.sha256("\n".join(sorted(rows)).encode("utf-8", "surrogateescape")).hexdigest()
@@ -688,6 +692,17 @@ def cmd_entries(a: argparse.Namespace) -> int:
 ROW_KIND = {"F": "blob", "E": "blob", "N": "names", "M": "names", "T": "tree"}  # M exports as all its names
 
 
+def _has_ancestor_in(path: str, targets: set[str], *, include_self: bool = False) -> bool:
+    if include_self and path in targets:
+        return True
+    cur = path
+    while "/" in cur:
+        cur = cur.rpartition("/")[0]
+        if cur in targets:
+            return True
+    return False
+
+
 def compact(entries: dict[str, str], idx: dict[str, tuple[str, str, str]]) -> dict[str, str]:
     """Fold each directory the check listed and read whole (every entry a file it read, or a directory it read whole)
     into one T (tree) entry. A tree id covers exactly what its entries keyed (names, contents, and any absent path
@@ -701,9 +716,8 @@ def compact(entries: dict[str, str], idx: dict[str, tuple[str, str, str]]) -> di
         if entries.get(d) == "N" and all(c in full if idx[c][1] == "tree" else entries.get(c) == "F"
                                          for c in children.get(d, [])):
             full.add(d)
-    tops = {d for d in full if not any(d.startswith(a + "/") for a in _ancestors(d) if a in full)}
-    out = {p: k for p, k in entries.items() if not any(p == t or p.startswith(t + "/") for t in _ancestors(p) | {p}
-                                                        if t in tops)}
+    tops = {d for d in full if not _has_ancestor_in(d, full)}
+    out = {p: k for p, k in entries.items() if not _has_ancestor_in(p, tops, include_self=True)}
     out.update({t: "T" for t in tops})
     return out
 
@@ -805,7 +819,14 @@ def cmd_audit(a: argparse.Namespace) -> int:
 def cmd_shadow(a: argparse.Namespace) -> int:
     root = Path(a.root)
     old, new = load(a.manifest_old), load(a.manifest_new)
-    idx_now, idx_prior = tree_index(root, a.rev), tree_index(root, a.prior_rev)
+    if not hasattr(tree_index, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_now = pool.submit(tree_index, root, a.rev)
+            f_prior = pool.submit(tree_index, root, a.prior_rev)
+            idx_now = f_now.result()
+            idx_prior = f_prior.result()
+    else:
+        idx_now, idx_prior = tree_index(root, a.rev), tree_index(root, a.prior_rev)
     k_old_now, why = compute_key(old, root, a.rev, a.salt, idx=idx_now)
     k_old_prior, _ = compute_key(old, root, a.prior_rev, a.salt, idx=idx_prior)
     would = bool(k_old_now) and k_old_now == k_old_prior

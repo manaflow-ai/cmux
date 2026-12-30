@@ -1691,6 +1691,198 @@ class WebSubareasReceiptAndFleetIosWave156Tests(unittest.TestCase):
             self.assertEqual(attempts[0], 2)
 
 
+class RegistryRecoveryAndTracedInputsWave158Tests(unittest.TestCase):
+    """Wave 158: test_execution_registry.py single ls-tree + parallel reads, resolve-notarization-recovery.py streaming pigz + overlap, traced_inputs.py parallel shadow."""
+
+    @staticmethod
+    def _load(mod_name: str, filename: str):
+        spec = importlib.util.spec_from_file_location(mod_name, CI / filename)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_test_execution_registry_single_ls_tree_and_parallel_fragment_reads(self) -> None:
+        reg = self._load("test_execution_registry_w158", "test_execution_registry.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            frag_dir = repo / "tests" / "test-execution.d"
+            frag_dir.mkdir(parents=True)
+            for idx in range(20):
+                (frag_dir / f"test_case_{idx:02d}.toml").write_text(
+                    f'[[test]]\npath = "tests/test_case_{idx:02d}.py"\nlane = "direct"\n',
+                    encoding="utf-8",
+                )
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+                check=True,
+            )
+
+            # Working-tree parallel read preserves exact sorted order.
+            sources = reg.registry_sources(repo)
+            self.assertEqual([p for p, _ in sources], [f"tests/test-execution.d/test_case_{i:02d}.toml" for i in range(20)])
+
+            # registry_sources_at and extract_tree_at each run `git ls-tree` ONCE (not twice via prefetch_at).
+            ls_calls: list[list[str]] = []
+            real_run = reg.subprocess.run
+
+            def spy_run(cmd, *a, **kw):
+                if "ls-tree" in cmd:
+                    ls_calls.append(list(cmd))
+                return real_run(cmd, *a, **kw)
+
+            with mock.patch.object(reg.subprocess, "run", new=spy_run):
+                at_sources = reg.registry_sources_at(repo, "HEAD")
+                self.assertEqual(len(ls_calls), 1)
+                self.assertEqual(at_sources, sources)
+                ls_calls.clear()
+                dest = Path(tmp) / "extracted"
+                dest.mkdir()
+                reg.extract_tree_at(repo, "HEAD", ["tests/test-execution.d"], dest)
+                self.assertEqual(len(ls_calls), 1)
+            self.assertTrue((dest / "tests/test-execution.d/test_case_19.toml").is_file())
+
+    def test_resolve_notarization_recovery_streaming_extract_overlap_and_atomic_rejection(self) -> None:
+        import shutil
+        import tarfile
+
+        rec = self._load("resolve_notarization_recovery_w158", "resolve-notarization-recovery.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_src = root / "src" / "cmux NIGHTLY.app"
+            (app_src / "Contents/MacOS").mkdir(parents=True)
+            (app_src / "Contents/MacOS/cmux").write_bytes(b"signed-bin")
+            (app_src / "Contents/Current").symlink_to("MacOS/cmux")
+            archive = root / "cmux-nightly-notarization-recovery-app.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(app_src, arcname="cmux NIGHTLY.app")
+
+            for disable_pigz in ("0", "1"):
+                out_root = root / f"out-{disable_pigz}"
+                out_root.mkdir()
+                with mock.patch.dict(os.environ, {"CMUX_DISABLE_PIGZ": disable_pigz}, clear=False):
+                    rec.extract_app_archive(out_root, archive, "cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app")
+                extracted = out_root / "cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app"
+                self.assertEqual((extracted / "Contents/MacOS/cmux").read_bytes(), b"signed-bin")
+                self.assertTrue((extracted / "Contents/Current").is_symlink())
+                self.assertFalse(any(p.name.startswith(".recovery-app-stage-") for p in extracted.parent.iterdir()))
+
+            # Traversal link must fail and leave destination empty.
+            bad_archive = root / "bad.tar.gz"
+            with tarfile.open(bad_archive, "w:gz") as tar:
+                tar.add(app_src / "Contents/MacOS/cmux", arcname="cmux NIGHTLY.app/Contents/MacOS/cmux")
+                bad_link = tarfile.TarInfo(name="cmux NIGHTLY.app/Contents/Escape")
+                bad_link.type = tarfile.SYMTYPE
+                bad_link.linkname = "../../../../etc/passwd"
+                tar.addfile(bad_link)
+            bad_out = root / "bad-out"
+            bad_out.mkdir()
+            with mock.patch.dict(os.environ, {"CMUX_DISABLE_PIGZ": "0"}, clear=False):
+                with self.assertRaises(ValueError):
+                    rec.extract_app_archive(bad_out, bad_archive, "cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app")
+            self.assertFalse((bad_out / "cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app").exists())
+
+            # resolve_files(..., extract_app=True) overlaps extract_app_archive, _sha256_file, and resolve_state.
+            bundle_dir = root / "bundle"
+            bundle_dir.mkdir()
+            dmg = bundle_dir / "cmux-nightly-macos-arm64.dmg"
+            dmg.write_bytes(b"dmg-bytes")
+            dmg_sha = hashlib.sha256(b"dmg-bytes").hexdigest()
+            (bundle_dir / "cmux-nightly-macos-arm64.dmg.notarization.log").write_text("ok\n", encoding="utf-8")
+            (bundle_dir / "cmux-nightly-macos-arm64.dmg.notarization.state").write_text(
+                f"submission_id=sub-1\ndmg_sha256={dmg_sha}\nsubmit_exit=0\n", encoding="utf-8"
+            )
+            shutil.copyfile(archive, bundle_dir / "cmux-nightly-notarization-recovery-app.tar.gz")
+            manifest = {
+                "recovery_kind": "dmg",
+                "source_run_id": "123",
+                "head_sha": "a" * 40,
+                "channel": "nightly",
+                "variant": "arm64",
+                "release_tag": "nightly",
+                "dmg_prefix": "cmux-nightly-macos",
+                "build": "42",
+                "dmg_path": "cmux-nightly-macos-arm64.dmg",
+                "immutable_path": "cmux-nightly-macos-arm64-42.dmg",
+                "app_path": "cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app",
+                "app_archive_path": "cmux-nightly-notarization-recovery-app.tar.gz",
+                "state_path": "cmux-nightly-macos-arm64.dmg.notarization.state",
+                "log_path": "cmux-nightly-macos-arm64.dmg.notarization.log",
+                "dmg_sha256": dmg_sha,
+                "submission_id": "sub-1",
+            }
+            manifest_path = bundle_dir / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            barrier = threading.Barrier(3, timeout=5.0)
+            real_extract = rec.extract_app_archive
+            real_sha = rec._sha256_file
+            real_state = rec.resolve_state
+
+            def spy_extract(*a, **kw):
+                barrier.wait()
+                return real_extract(*a, **kw)
+
+            def spy_sha(p):
+                barrier.wait()
+                return real_sha(p)
+
+            def spy_state(*a, **kw):
+                barrier.wait()
+                return real_state(*a, **kw)
+
+            with mock.patch.object(rec, "extract_app_archive", new=spy_extract), \
+                    mock.patch.object(rec, "_sha256_file", new=spy_sha), \
+                    mock.patch.object(rec, "resolve_state", new=spy_state):
+                vals = rec.resolve_files(manifest, manifest_path, extract_app=True)
+            self.assertEqual(vals["BUILD"], "42")
+
+    def test_traced_inputs_shadow_overlaps_tree_index_and_compact_states_parity(self) -> None:
+        import io
+
+        ti = self._load("traced_inputs_w158", "traced_inputs.py")
+        idx = {
+            "": ("040000", "tree", "0" * 40),
+            "pkg": ("040000", "tree", "1" * 40),
+            "pkg/a.py": ("100644", "blob", "2" * 40),
+            "pkg/b.py": ("100644", "blob", "3" * 40),
+            "other": ("040000", "tree", "4" * 40),
+            "other/z.py": ("100644", "blob", "5" * 40),
+        }
+        man = {
+            "command": ["python3", "check.py"],
+            "entries": {"pkg": "N", "pkg/a.py": "F", "pkg/b.py": "F"},
+            "risks": {"network": [], "untracked_reads": []},
+        }
+        self.assertEqual(ti.compact(man["entries"], idx), {"pkg": "T"})
+        st = ti.states(man, Path("/tmp"), "HEAD", idx=idx)
+        self.assertEqual(len(st), 3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            m1 = Path(tmp) / "m1.json"
+            m2 = Path(tmp) / "m2.json"
+            m1.write_text(json.dumps(man), encoding="utf-8")
+            m2.write_text(json.dumps(man), encoding="utf-8")
+            barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_tree_index(_root, _rev):
+                barrier.wait()
+                return idx
+
+            args = argparse.Namespace(
+                root=tmp, manifest_old=str(m1), manifest_new=str(m2),
+                rev="HEAD", prior_rev="HEAD~1", salt="",
+            )
+            buf = io.StringIO()
+            with mock.patch.object(ti, "tree_index", new=fake_tree_index), \
+                    mock.patch("sys.stdout", buf):
+                rc = ti.cmd_shadow(args)
+            self.assertEqual(rc, 0)
+            self.assertIn('"would_reuse":true', buf.getvalue())
+
+
 def _run_pool_case(item):
     cls_name, method_name = item
     cls = globals()[cls_name]

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import re
 import os
 import subprocess
@@ -115,8 +116,15 @@ def registry_sources(root: Path) -> list[tuple[str, str]]:
     if directory.is_dir():
         with os.scandir(directory) as it:
             names = sorted(entry.name for entry in it if entry.name.endswith(".toml"))
-        for name in names:
-            sources.append((f"{FRAGMENTS}/{name}", (directory / name).read_text(encoding="utf-8")))
+        if len(names) >= 16:
+            def _read_frag(name: str) -> tuple[str, str]:
+                return f"{FRAGMENTS}/{name}", (directory / name).read_text(encoding="utf-8")
+
+            with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(names))) as pool:
+                sources.extend(pool.map(_read_frag, names))
+        else:
+            for name in names:
+                sources.append((f"{FRAGMENTS}/{name}", (directory / name).read_text(encoding="utf-8")))
     if not sources:
         raise FileNotFoundError(f"{root / FRAGMENTS}: no test execution registry (nor {LEGACY})")
     return sources
@@ -126,19 +134,17 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=root, text=True)
 
 
-def prefetch_at(root: Path, ref: str, paths: list[str]) -> None:
-    """In a blobless (partial) clone, fetch the blobs under `paths` at `ref` that it lacks in one
-    request. Without it each `git show` or `git archive` read lazily fetches one blob per request:
-    agent-preflight's blobless head clone spent its whole 30 s bound reading the base's 23 registry
-    fragments that way. Best effort: on any failure the reads fetch lazily as before."""
+def _promisor_remotes(root: Path) -> list[str]:
     promisor = _git_quiet(root, "config", "--get-regexp", r"^remote\..*\.promisor$")
-    remotes = [line.split()[0][len("remote."):-len(".promisor")]
-               for line in (promisor or "").splitlines() if line.split()[-1:] == ["true"]]
-    if not remotes or not paths:
-        return
-    listing = _git_quiet(root, "ls-tree", "-r", "--format=%(objecttype) %(objectname)", ref, "--", *paths)
-    blobs = [line.split()[1] for line in (listing or "").splitlines() if line.startswith("blob ")]
+    return [line.split()[0][len("remote."):-len(".promisor")]
+            for line in (promisor or "").splitlines() if line.split()[-1:] == ["true"]]
+
+
+def _prefetch_blobs(root: Path, blobs: list[str]) -> None:
     if not blobs:
+        return
+    remotes = _promisor_remotes(root)
+    if not remotes:
         return
     try:
         check = subprocess.run(
@@ -157,13 +163,24 @@ def prefetch_at(root: Path, ref: str, paths: list[str]) -> None:
         return
 
 
+def prefetch_at(root: Path, ref: str, paths: list[str]) -> None:
+    """In a blobless (partial) clone, fetch the blobs under `paths` at `ref` that it lacks in one
+    request. Without it each `git show` or `git archive` read lazily fetches one blob per request:
+    agent-preflight's blobless head clone spent its whole 30 s bound reading the base's 23 registry
+    fragments that way. Best effort: on any failure the reads fetch lazily as before."""
+    if not paths or not _promisor_remotes(root):
+        return
+    listing = _git_quiet(root, "ls-tree", "-r", "--format=%(objecttype) %(objectname)", ref, "--", *paths)
+    blobs = [line.split()[1] for line in (listing or "").splitlines() if line.startswith("blob ")]
+    _prefetch_blobs(root, blobs)
+
+
 def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
     """Write the files under `paths` at `ref` into `dest`, read with one `git cat-file --batch`.
 
     `git archive` of .github, tests and scripts/ci took 83 s in agent-preflight's blobless head
     clone even with every blob already fetched, past the check's 30 s bound; one batch read of the
     same blobs after one prefetch takes seconds. Regular files only (no symlinks or submodules)."""
-    prefetch_at(root, ref, paths)
     listing = subprocess.run(
         ["git", "ls-tree", "-r", "-z", "--format=%(objectmode) %(objectname)%x09%(path)", ref, "--", *paths],
         cwd=root, capture_output=True, check=True,
@@ -178,6 +195,7 @@ def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
             files.append((mode, oid, path))
     if not files:
         return
+    _prefetch_blobs(root, [oid for _, oid, _ in files])
     batch = subprocess.run(
         ["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
         input="".join(f"{oid}\n" for _, oid, _ in files).encode(),
@@ -187,6 +205,7 @@ def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
     base_str = os.fspath(base)
     base_prefix = base_str + os.sep
     created_dirs: set[str] = {base_str}
+    writes: list[tuple[str, bytes, bool]] = []
     for mode, oid, path in files:
         end = batch.index(b"\n", offset)
         header = batch[offset:end].decode().split()
@@ -202,15 +221,25 @@ def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
         if parent_str not in created_dirs:
             os.makedirs(parent_str, exist_ok=True)
             created_dirs.add(parent_str)
+        writes.append((target_str, body, mode == "100755"))
+
+    def _write_one(item: tuple[str, bytes, bool]) -> None:
+        target_str, body, is_exec = item
         with open(target_str, "wb") as out_fh:
             out_fh.write(body)
-        if mode == "100755":
+        if is_exec:
             os.chmod(target_str, 0o755)
+
+    if len(writes) >= 32:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(writes))) as pool:
+            list(pool.map(_write_one, writes))
+    else:
+        for item in writes:
+            _write_one(item)
 
 
 def registry_sources_at(root: Path, ref: str) -> list[tuple[str, str]]:
     """registry_sources for the tree of `ref`, read with git (a base commit has no checkout)."""
-    prefetch_at(root, ref, [LEGACY, f"{FRAGMENTS}/"])
     oids: dict[str, str] = {}
     for line in _git(root, "ls-tree", ref, "--", LEGACY, f"{FRAGMENTS}/").splitlines():
         meta, _, name = line.partition("\t")
@@ -218,9 +247,11 @@ def registry_sources_at(root: Path, ref: str) -> list[tuple[str, str]]:
     names = ([LEGACY] if LEGACY in oids else []) + sorted(name for name in oids if FRAGMENT_PATH_RE.fullmatch(name))
     if not names:
         raise ValueError(f"{ref}: no test execution registry")
+    blob_oids = [oids[name] for name in names]
+    _prefetch_blobs(root, blob_oids)
     # One `git cat-file --batch` for every file: a `git show` per fragment cost a process each (~0.2 s
     # in a large checkout, 30 of them), and agent preflight gives the whole validator 30 s.
-    return list(zip(names, read_blobs(root, [oids[name] for name in names])))
+    return list(zip(names, read_blobs(root, blob_oids)))
 
 
 def read_blobs(root: Path, oids: list[str]) -> list[str]:
