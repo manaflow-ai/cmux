@@ -242,9 +242,13 @@ pub(super) fn stream_ends(
         .collect()
 }
 
+/// Threshold below which reading a tail/segment file in one syscall beats repeated `pread64` jumps.
+const INLINE_SCAN_MAX_BYTES: u64 = 64 * 1024;
+
 /// (generation, snapshot offset, largest frame end) of a tail file from its
-/// header and frame headers using stack-buffered reads and `pread64` jumps
-/// (never reading compressed frame bodies into memory). A cut frame ends the walk.
+/// header and frame headers: single-syscall in-memory walk for small files (`<= 64 KiB`),
+/// and stack-buffered header read + `pread64` jumps for large files (never reading
+/// megabytes of compressed bodies into memory). A cut frame ends the walk.
 fn header_extent(file: &Path) -> Option<(String, u64, u64)> {
     use crate::terminal_host_protocol::{wire_u32, wire_u64};
     let mut handle = fs::File::open(file).ok()?;
@@ -252,8 +256,51 @@ fn header_extent(file: &Path) -> Option<(String, u64, u64)> {
     if len > MAX_TAIL_FILE_BYTES || len < MAGIC.len() as u64 {
         return None;
     }
+    if len <= INLINE_SCAN_MAX_BYTES {
+        let len_usize = usize::try_from(len).ok()?;
+        let mut buf = vec![0_u8; len_usize];
+        let mut filled = 0_usize;
+        while filled < len_usize {
+            let dst = buf.get_mut(filled..)?;
+            let n = handle.read(dst).ok()?;
+            if n == 0 {
+                break;
+            }
+            filled = filled.saturating_add(n);
+        }
+        let contents = buf.get(..filled)?;
+        let rest = contents.strip_prefix(MAGIC)?;
+        let newline = memchr::memchr(b'\n', rest)?;
+        let header: TailHeader = serde_json::from_slice(rest.get(..newline)?).ok()?;
+        let body = rest.get(newline.saturating_add(1)..)?;
+        let mut at = 0_usize;
+        let mut end = header.start;
+        while body.len().saturating_sub(at) >= FRAME_HEADER_BYTES {
+            let (Some(start), Some(compressed), Some(raw)) = (
+                wire_u64(body, at),
+                wire_u32(body, at.saturating_add(8)),
+                wire_u32(body, at.saturating_add(12)),
+            ) else {
+                break;
+            };
+            let Some(next) = at
+                .saturating_add(FRAME_HEADER_BYTES)
+                .checked_add(compressed as usize)
+                .filter(|next| *next <= body.len())
+            else {
+                break;
+            };
+            if raw > MAX_FRAME_RAW_BYTES {
+                break;
+            }
+            end = end.max(start.saturating_add(u64::from(raw)));
+            at = next;
+        }
+        return Some((header.generation, header.start, end));
+    }
+
     let mut head_buf = [0_u8; MAGIC.len() + MAX_HEADER_BYTES];
-    let want = usize::try_from(len).unwrap_or(head_buf.len()).min(head_buf.len());
+    let want = head_buf.len();
     let mut filled = 0_usize;
     while filled < want {
         let dst = head_buf.get_mut(filled..want)?;

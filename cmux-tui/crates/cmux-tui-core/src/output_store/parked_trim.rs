@@ -203,10 +203,9 @@ pub(super) fn low_disk(directory: &Path, min_free: u64) -> bool {
             clippy::useless_conversion,
             reason = "libc::statvfs fields are u32 on macOS and u64 on Linux"
         )]
-        let (unit, available, capacity) = {
+        let (available, capacity) = {
             let unit = u64::from(stat.f_frsize);
             (
-                unit,
                 u64::from(stat.f_bavail).saturating_mul(unit),
                 u64::from(stat.f_blocks).saturating_mul(unit),
             )

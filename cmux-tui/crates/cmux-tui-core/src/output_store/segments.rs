@@ -540,14 +540,46 @@ struct FrameHeader {
     compressed: u64,
 }
 
-/// The frames of a segment file read from their headers only (`pread64`, no
-/// decompression), in file order, the bytes of whole frames, and the open file handle.
+/// Threshold below which scanning frame headers from a single `pread64` beats per-frame jumps.
+const INLINE_HEADER_SCAN_MAX_BYTES: u64 = 64 * 1024;
+
+/// The frames of a segment file read from their headers only (single read for small files
+/// `<= 64 KiB`, `pread64` jumps for larger files, no decompression), in file order, the bytes
+/// of whole frames, and the open file handle.
 fn frame_headers_with_file(path: &Path) -> Option<(Vec<FrameHeader>, u64, fs::File)> {
     use crate::terminal_host_protocol::{wire_u32, wire_u64};
     let file = fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    let mut at = 0_u64;
     let mut frames = Vec::new();
+    if len <= INLINE_HEADER_SCAN_MAX_BYTES {
+        let len_usize = usize::try_from(len).ok()?;
+        let mut buf = vec![0_u8; len_usize];
+        if len_usize > 0 {
+            read_exact_at_file(&file, 0, &mut buf).ok()?;
+        }
+        let mut at = 0_usize;
+        while buf.len().saturating_sub(at) >= FRAME_HEADER_BYTES {
+            let start = wire_u64(&buf, at)?;
+            let compressed_u32 = wire_u32(&buf, at.saturating_add(8))?;
+            let raw = wire_u32(&buf, at.saturating_add(12))?;
+            let body = at.saturating_add(FRAME_HEADER_BYTES);
+            let Some(next) = body.checked_add(compressed_u32 as usize) else { break };
+            if next > buf.len() || raw > MAX_FRAME_RAW_BYTES {
+                break;
+            }
+            let end = start.checked_add(u64::from(raw))?;
+            frames.push(FrameHeader {
+                start,
+                end,
+                raw,
+                body: body as u64,
+                compressed: u64::from(compressed_u32),
+            });
+            at = next;
+        }
+        return Some((frames, at as u64, file));
+    }
+    let mut at = 0_u64;
     let mut header = [0_u8; FRAME_HEADER_BYTES];
     while len.saturating_sub(at) >= FRAME_HEADER_BYTES as u64 {
         read_exact_at_file(&file, at, &mut header).ok()?;
