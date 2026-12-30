@@ -835,5 +835,98 @@ class PrismHydrateArtifactsTests(unittest.TestCase):
             )
             self.assertNotEqual(p_acp_off.returncode, 0)
 
+    def test_parallel_multi_artifact_hydrate_and_status_summary(self) -> None:
+        real_art = Path("/opt/cmux/prism/prism-artifact")
+        real_prismd = Path("/opt/cmux/prism/prismd")
+        if not (real_art.is_file() and real_prismd.is_file()):
+            self.skipTest("real prism-artifact/prismd not installed on host")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "ghostty" / "include").mkdir(parents=True)
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src").mkdir(parents=True)
+            (repo / "scripts" / "cmux-tui-client-pin.txt").write_text("pin-v1\n", encoding="utf-8")
+            (repo / "scripts" / "cmux-next" / "cmux-tui.pin").write_text("tui-v1\n", encoding="utf-8")
+            (repo / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (repo / "cmux-tui" / "Cargo.lock").write_text("# lock-v1\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "Cargo.toml").write_text("[package]\nname=\"cmux-app-ffi\"\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src" / "lib.rs").write_text("pub extern \"C\" fn f() {}\n", encoding="utf-8")
+            (repo / "ghostty" / "include" / "ghostty.h").write_text("/* h */\n", encoding="utf-8")
+
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "config", "user.name", "test"], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "config", "user.email", "t@e.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "commit", "-q", "-m", "g"], check=True)
+
+            cas_dir = base / "cas"
+            ac_dir = base / "ac"
+            cas_dir.mkdir(); ac_dir.mkdir()
+            sock = base / "prismd.sock"
+            proc = subprocess.Popen(
+                [str(real_prismd), "serve", str(cas_dir), "--read-only", "--socket", str(sock), "--ac-cache-dir", str(ac_dir), "--ac-cache-mb", "16"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
+            for _ in range(50):
+                if sock.exists():
+                    break
+                time.sleep(0.05)
+
+            env = {
+                **os.environ,
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+
+            gk_src = base / "gk"
+            gk_src.mkdir()
+            (gk_src / "Info.plist").write_text("<plist>gk</plist>", encoding="utf-8")
+            acp_src = base / "acp"
+            acp_src.mkdir()
+            (acp_src / "acpmux").write_bytes(b"#!/bin/sh\necho acp\n")
+            tui_src = base / "tui"
+            tui_src.mkdir()
+            (tui_src / "cmux-tui").write_bytes(b"#!/bin/sh\necho tui\n")
+            ffi_src = base / "ffi"
+            (ffi_src / "CCmuxAppFFI.xcframework").mkdir(parents=True)
+            (ffi_src / "CCmuxAppFFI.xcframework" / "Info.plist").write_text("<plist>ffi</plist>", encoding="utf-8")
+            (ffi_src / "macos").mkdir(parents=True)
+            (ffi_src / "macos" / "libcmux_app_ffi.a").write_bytes(b"A" * 1024)
+            (ffi_src / "macos" / "libcmux_app_ffi.dylib").write_bytes(b"D" * 1024)
+
+            for art, sdir in (("ghosttykit", gk_src), ("acpmux", acp_src), ("app-ffi", ffi_src), ("cmux-tui", tui_src)):
+                r = subprocess.run(
+                    [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", art, "--repo", str(repo), "--src", str(sdir), "--json"],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertTrue(json.loads(r.stdout)["stored"])
+
+            st_p = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "status", "--artifact", "ghosttykit,acpmux,app-ffi,cmux-tui", "--repo", str(repo), "--jobs", "4"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(st_p.returncode, 0, st_p.stdout + st_p.stderr)
+            self.assertIn("Summary: 4/4 warm in Prism CAS (100%)", st_p.stdout)
+
+            hy1 = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "hydrate", "--artifact", "ghosttykit,acpmux,app-ffi,cmux-tui", "--repo", str(repo), "--jobs", "4", "--strict"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(hy1.returncode, 0, hy1.stdout + hy1.stderr)
+            self.assertIn("Summary: 4/4 hydrated (100%), early_cutoff=0", hy1.stdout)
+
+            hy2 = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "hydrate", "--artifact", "ghosttykit,acpmux,app-ffi,cmux-tui", "--repo", str(repo), "--jobs", "4", "--strict"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(hy2.returncode, 0, hy2.stdout + hy2.stderr)
+            self.assertIn("Summary: 4/4 hydrated (100%), early_cutoff=4, restored=0 B", hy2.stdout)
+
 if __name__ == "__main__":
     unittest.main()
