@@ -299,6 +299,12 @@ import Testing
         #expect(record.phases == nil && record.mainMs == 470.8)
     }
 
+    @Test func supportDirectoryCanBeRootedForAnIsolatedLaunch() {
+        let support = URL(fileURLWithPath: "/tmp/probe-home/Library/Application Support", isDirectory: true)
+        #expect(LaunchTimesFile.supportDirectory(bundleID: "com.cmuxterm.app.nightly", applicationSupport: support).path
+                == "/tmp/probe-home/Library/Application Support/com.cmuxterm.app.nightly")
+    }
+
     @Test func noTestProcessWritesThePersonsFile() {
         #expect(LaunchTimesFile.app(bundleID: "com.cmuxterm.app.nightly") == nil)
     }

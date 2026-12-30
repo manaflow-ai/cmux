@@ -63,7 +63,7 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
     /// (package tests, tools), so they never write it.
     public nonisolated static func forAppRun() -> AgentPageFlickerLog? {
         guard Bundle.main.bundleURL.pathExtension == "app", let bundle = Bundle.main.bundleIdentifier, !bundle.isEmpty,
-              let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+              let support = NextSupport.applicationSupportDirectory() else { return nil }
         return AgentPageFlickerLog(directory: support.appending(path: bundle).appending(path: "diagnostics", directoryHint: .isDirectory))
     }
 
