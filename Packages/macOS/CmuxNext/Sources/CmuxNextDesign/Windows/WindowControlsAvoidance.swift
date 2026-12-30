@@ -58,13 +58,18 @@ public final class WindowControlsAvoiders {
             batchedUpdate = true
             return
         }
+        guard !entries.isEmpty else { return }
+        var stale: [ObjectIdentifier]?
         for (id, entry) in entries {
             guard let view = entry.view, view.window === window else {
-                entries[id] = nil
+                if stale == nil { stale = [id] } else { stale?.append(id) }
                 continue
             }
             guard !view.isHiddenOrHasHiddenAncestor else { continue }
             view.updateWindowControlsAvoidance()
+        }
+        if let stale {
+            for id in stale where entries[id]?.view == nil || entries[id]?.view?.window !== window { entries.removeValue(forKey: id) }
         }
     }
 
@@ -92,8 +97,17 @@ extension WindowTitlebar {
     public static func windowControlsMaxX(over rect: CGRect, shown: CGRect, lights: CGRect?, accessory: CGRect?) -> CGFloat? {
         let visible = rect.intersection(shown)
         guard !visible.isNull else { return nil }
-        return [lights, accessory].compactMap(\.self).filter { frame in
-            visible.minY < frame.maxY && visible.maxY > frame.minY && visible.minX < frame.maxX && visible.maxX > frame.minX
-        }.map(\.maxX).max()
+        var maxX: CGFloat?
+        if let lights,
+           visible.minY < lights.maxY, visible.maxY > lights.minY,
+           visible.minX < lights.maxX, visible.maxX > lights.minX {
+            maxX = lights.maxX
+        }
+        if let accessory,
+           visible.minY < accessory.maxY, visible.maxY > accessory.minY,
+           visible.minX < accessory.maxX, visible.maxX > accessory.minX {
+            maxX = maxX.map { max($0, accessory.maxX) } ?? accessory.maxX
+        }
+        return maxX
     }
 }

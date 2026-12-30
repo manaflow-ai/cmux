@@ -13,8 +13,19 @@ final class FileInfoWindow: NSObject, NSWindowDelegate {
     private let grid = NSGridView()
     private let locked = NSButton(checkboxWithTitle: FilesStrings.infoLocked, target: nil, action: nil)
     private let hideExtension = NSButton(checkboxWithTitle: FilesStrings.infoHideExtension, target: nil, action: nil)
+    private struct AppliedInfoKey: Equatable {
+        let info: FileInfo
+        let fontScale: CGFloat
+    }
+
     private var loading: Task<Void, Never>?
     private var onClose: (() -> Void)?
+    private var appliedInfoKey: AppliedInfoKey?
+    private var appliedFolderSize: FolderSize?
+    private var sizeValueField: NSTextField?
+    var gridRebuildCount = 0
+    var sizeUpdateCount = 0
+    var infoGrid: NSGridView { grid }
     private static let dates: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .full
@@ -80,17 +91,35 @@ final class FileInfoWindow: NSObject, NSWindowDelegate {
         return formatter
     }()
 
-    private func fill(_ info: FileInfo, folderSize: FolderSize?) {
-        while grid.numberOfRows > 0 { grid.removeRow(at: 0) }
+    private static func sizeText(for info: FileInfo, folderSize: FolderSize?) -> String {
         let bytes = Self.byteFormatter
-        let sizeText: String
         if let size = info.size {
-            sizeText = FilesStrings.infoBytes(bytes.string(fromByteCount: size), size)
+            return FilesStrings.infoBytes(bytes.string(fromByteCount: size), size)
         } else if let folderSize {
-            sizeText = FilesStrings.infoFolderSize(bytes.string(fromByteCount: folderSize.bytes), folderSize.items)
+            return FilesStrings.infoFolderSize(bytes.string(fromByteCount: folderSize.bytes), folderSize.items)
         } else {
-            sizeText = FilesStrings.infoCalculating
+            return FilesStrings.infoCalculating
         }
+    }
+
+    func fill(_ info: FileInfo, folderSize: FolderSize?) {
+        let key = AppliedInfoKey(info: info, fontScale: Typography.userScale)
+        if appliedInfoKey == key, let sizeValueField {
+            if appliedFolderSize == folderSize { return }
+            appliedFolderSize = folderSize
+            let nextSize = Self.sizeText(for: info, folderSize: folderSize)
+            if sizeValueField.stringValue != nextSize {
+                sizeValueField.stringValue = nextSize
+                sizeUpdateCount += 1
+            }
+            return
+        }
+        appliedInfoKey = key
+        appliedFolderSize = folderSize
+        sizeValueField = nil
+        gridRebuildCount += 1
+        while grid.numberOfRows > 0 { grid.removeRow(at: 0) }
+        let sizeText = Self.sizeText(for: info, folderSize: folderSize)
         var rows: [(String, String)] = [
             (FilesStrings.infoKind, info.kind),
             (FilesStrings.infoSize, sizeText),
@@ -101,27 +130,47 @@ final class FileInfoWindow: NSObject, NSWindowDelegate {
         if let opened = info.lastOpened { rows.append((FilesStrings.infoOpened, Self.dates.string(from: opened))) }
         if let owner = info.owner { rows.append((FilesStrings.infoOwner, owner)) }
         rows.append((FilesStrings.infoPermissions, Self.permissionText(info.permissions)))
+        let labelFont = Typography.system(size: TypeScale.caption, weight: .semibold)
+        let valueFont = Typography.system(size: TypeScale.caption)
         for (title, value) in rows {
             let label = NSTextField(labelWithString: title)
-            label.font = Typography.system(size: TypeScale.caption, weight: .semibold)
+            label.font = labelFont
             label.alignment = .right
             let text = NSTextField(wrappingLabelWithString: value)
-            text.font = Typography.system(size: TypeScale.caption)
+            text.font = valueFont
             text.isSelectable = true
             text.focusRingType = .none
             text.preferredMaxLayoutWidth = 200
+            if title == FilesStrings.infoSize { sizeValueField = text }
             grid.addRow(with: [label, text])
         }
-        locked.state = info.isLocked ? .on : .off
-        hideExtension.state = info.isExtensionHidden ? .on : .off
-        hideExtension.isEnabled = !info.url.pathExtension.isEmpty
+        let lockedState: NSControl.StateValue = info.isLocked ? .on : .off
+        if locked.state != lockedState { locked.state = lockedState }
+        let hideState: NSControl.StateValue = info.isExtensionHidden ? .on : .off
+        if hideExtension.state != hideState { hideExtension.state = hideState }
+        let hideEnabled = !info.url.pathExtension.isEmpty
+        if hideExtension.isEnabled != hideEnabled { hideExtension.isEnabled = hideEnabled }
     }
 
     /// `rwxr-xr-x` style text plus the octal mode.
-    private static func permissionText(_ mode: Int) -> String {
-        let marks: [Character] = ["r", "w", "x"]
-        let text = (0..<9).map { bit in mode & (1 << (8 - bit)) != 0 ? String(marks[bit % 3]) : "-" }.joined()
-        return text + " (" + String(mode & 0o7777, radix: 8) + ")"
+    static func permissionText(_ mode: Int) -> String {
+        var text = String()
+        text.reserveCapacity(16)
+        for bit in 0..<9 {
+            if mode & (1 << (8 - bit)) != 0 {
+                switch bit % 3 {
+                case 0: text.append("r")
+                case 1: text.append("w")
+                default: text.append("x")
+                }
+            } else {
+                text.append("-")
+            }
+        }
+        text.append(" (")
+        text.append(String(mode & 0o7777, radix: 8))
+        text.append(")")
+        return text
     }
 
     @objc private func lockedChanged() {

@@ -41,20 +41,38 @@ public struct ThemedPicker<ID: Hashable>: NSViewRepresentable {
     }
 
     public func updateNSView(_ popup: ThemedPopUpButton, context: Context) {
-        let choices = choices, binding = $selection
-        context.coordinator.choose = { index in
+        apply(to: popup, coordinator: context.coordinator)
+    }
+
+    func apply(to popup: ThemedPopUpButton, coordinator: ThemedPickerTarget) {
+        let binding = $selection
+        Self.apply(to: popup, coordinator: coordinator, choices: choices, selection: selection,
+                   identifier: identifier) { binding.wrappedValue = $0 }
+    }
+
+    static func apply(to popup: ThemedPopUpButton, coordinator: ThemedPickerTarget, choices: [Choice],
+                      selection: ID, identifier: String?, onSelect: @escaping (ID) -> Void) {
+        coordinator.choose = { index in
             guard choices.indices.contains(index) else { return }
-            binding.wrappedValue = choices[index].id
+            onSelect(choices[index].id)
         }
-        let titles = choices.map(\.title)
-        if popup.itemTitles != titles {
+        if !Self.matchesMenuTitles(popup, choices: choices) {
             popup.removeAllItems()
             // addItems(withTitles:) drops duplicate titles; the menu keeps every choice.
-            for title in titles { popup.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+            for choice in choices { popup.menu?.addItem(withTitle: choice.title, action: nil, keyEquivalent: "") }
+            coordinator.menuRebuildCount += 1
         }
         let index = choices.firstIndex { $0.id == selection } ?? -1
         if popup.indexOfSelectedItem != index { popup.selectItem(at: index) }
         if let identifier, popup.accessibilityIdentifier() != identifier { popup.setAccessibilityIdentifier(identifier) }
+    }
+
+    private static func matchesMenuTitles(_ popup: NSPopUpButton, choices: [Choice]) -> Bool {
+        guard let menu = popup.menu, menu.numberOfItems == choices.count else { return false }
+        for index in choices.indices {
+            if menu.item(at: index)?.title != choices[index].title { return false }
+        }
+        return true
     }
 }
 
@@ -64,6 +82,7 @@ public struct ThemedPicker<ID: Hashable>: NSViewRepresentable {
 /// package targeted macOS 14.
 @MainActor public final class ThemedPickerTarget: NSObject {
     fileprivate var choose: (Int) -> Void = { _ in }
+    var menuRebuildCount = 0
 
-    @objc fileprivate func chose(_ popup: NSPopUpButton) { choose(popup.indexOfSelectedItem) }
+    @objc func chose(_ popup: NSPopUpButton) { choose(popup.indexOfSelectedItem) }
 }

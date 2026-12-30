@@ -39,7 +39,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FileSidebarView.swift	visible-on
 Packages/macOS/CmuxNext/Sources/CmuxNextFloating/QuickComposer/QuickComposerPanel.swift	visible-only-subviews-teardown	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeGroupInfoView.swift	visible-only-eager-stack-in-scroll	2
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeGroupMemberRow.swift	visible-only-foreach-unstable-id	1
-Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeRequestsSheet.swift	visible-only-subviews-teardown	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/McpConnect/McpConnectCardParts.swift	visible-only-foreach-unstable-id	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/McpConnect/McpConnectPermissionSheet.swift	visible-only-foreach-unstable-id	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeAgentPillCard.swift	visible-only-stack-set-views	1
