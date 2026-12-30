@@ -26,17 +26,17 @@ export function readTurnRetry(msg: Record<string, unknown>): AcpmuxTurnRetry {
     typeof msg.showAfterMs === "number" && Number.isFinite(msg.showAfterMs) && msg.showAfterMs >= 0
       ? msg.showAfterMs
       : undefined;
-  return {
-    ...(attempt !== undefined && { attempt }),
-    ...(maxRetries !== undefined && (attempt === undefined || attempt <= maxRetries) && { maxRetries }),
-    ...(errorStatus !== undefined && { errorStatus }),
-    ...(error !== undefined && { error }),
-    ...(cause !== undefined && { cause }),
-    ...(host !== undefined && { host }),
-    ...(retryAt !== undefined && { retryAt }),
-    ...(line !== undefined && { line }),
-    ...(showAfterMs !== undefined && { showAfterMs }),
-  };
+  const out: AcpmuxTurnRetry = {};
+  if (attempt !== undefined) out.attempt = attempt;
+  if (maxRetries !== undefined && (attempt === undefined || attempt <= maxRetries)) out.maxRetries = maxRetries;
+  if (errorStatus !== undefined) out.errorStatus = errorStatus;
+  if (error !== undefined) out.error = error;
+  if (cause !== undefined) out.cause = cause;
+  if (host !== undefined) out.host = host;
+  if (retryAt !== undefined) out.retryAt = retryAt;
+  if (line !== undefined) out.line = line;
+  if (showAfterMs !== undefined) out.showAfterMs = showAfterMs;
+  return out;
 }
 
 /// A session log record (acpmux's `SessionEvent`); the pane reads `msg`, a raw JSON-RPC message

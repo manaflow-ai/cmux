@@ -65,14 +65,18 @@ export class ChatAdapter {
       this.#projected = new WeakMap();
     }
     const { rows, tailTurnId } = this.project(snapshot);
+    const entries = snapshot.queue.entries;
+    const queue: QueuedPrompt[] = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      // A cut entry's whole text is a `prompt:<id>` blob once read.
+      const whole = snapshot.bodies.get(`prompt:${entry.id}`);
+      queue.push({ id: entry.id, prompt: typeof whole === "string" ? whole : entry.text });
+    }
     return {
       rows,
       tailTurnId,
-      // A cut entry's whole text is a `prompt:<id>` blob once read.
-      queue: snapshot.queue.entries.map((entry) => {
-        const whole = snapshot.bodies.get(`prompt:${entry.id}`);
-        return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
-      }),
+      queue,
       canLoadOlder: snapshot.canLoadOlder,
     };
   }
@@ -84,12 +88,19 @@ export class ChatAdapter {
     const previous = byApart?.get(snapshot.apart);
     if (previous) return previous;
     const held = new Map<number, ChatRow>();
-    for (const entry of snapshot.rows) if (entry.row) held.set(entry.id, entry.row);
-    for (const entry of snapshot.apart) if (entry.row) held.set(entry.id, entry.row);
+    for (let i = 0; i < snapshot.rows.length; i += 1) {
+      const entry = snapshot.rows[i]!;
+      if (entry.row) held.set(entry.id, entry.row);
+    }
+    for (let i = 0; i < snapshot.apart.length; i += 1) {
+      const entry = snapshot.apart[i]!;
+      if (entry.row) held.set(entry.id, entry.row);
+    }
     const rows: AcpmuxRow[] = [];
     let tailTurnId: string | undefined;
-    for (const entries of [snapshot.rows, snapshot.apart])
-      for (const entry of entries) {
+    const append = (entries: readonly ChatRowEntry[]) => {
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
         const row = entry.row;
         if (!row) continue;
         // A turn's end and its replies read their group row (the turn header): its time, calls, start.
@@ -100,8 +111,11 @@ export class ChatAdapter {
           this.#made.set(row, made);
         }
         if (made.rows.length) tailTurnId = row.turn === undefined ? undefined : String(row.turn);
-        rows.push(...made.rows);
+        for (let m = 0; m < made.rows.length; m += 1) rows.push(made.rows[m]!);
       }
+    };
+    append(snapshot.rows);
+    append(snapshot.apart);
     const projected = { rows, tailTurnId };
     if (!byApart) {
       byApart = new WeakMap();
@@ -121,71 +135,84 @@ export function adaptRow(
   const row = entry.row;
   if (!row) return [];
   const body = (row.body ?? {}) as Record<string, any>;
-  const head = { id: `row-${row.id}`, version: row.rev, at: row.at * 1000 };
+  const id = `row-${row.id}`;
+  const version = row.rev;
+  const at = row.at * 1000;
   switch (row.kind) {
-    case "user":
-      return [
-        {
-          ...head,
-          kind: "user",
-          ...turnOf(row),
-          ...userPrompt(body as UserBody, context.incoming),
-          // A steer waits while its row is open (the translate contract keeps it open until read).
-          ...(body.steer ? { steer: row.open ? ("waiting" as const) : ("landed" as const) } : {}),
-          ...(body.continues ? { continues: true } : {}),
-          ...(body.steerPromptId ? { steerPromptId: body.steerPromptId } : {}),
-          ...(body.promptId ? { promptId: body.promptId } : {}),
-          ...(body.inlineParts?.length ? { inlineParts: body.inlineParts } : {}),
-          ...(body.pasted?.length ? { pasted: body.pasted } : {}),
-          ...(body.from ? { from: body.from } : {}),
-        },
-      ];
-    case "text":
-      return [
-        {
-          ...head,
-          kind: "assistant",
-          text: String(body.text ?? ""),
-          streaming: row.open,
-          ...turnStart(row.group ? held.get(row.group) : undefined),
-        },
-      ];
-    case "thinking":
-      return [
-        {
-          ...head,
-          kind: "activity",
-          ...(row.group !== undefined ? { foldId: row.group } : {}),
-          items: [{ kind: "thought", text: String(body.text ?? "") }],
-          streaming: row.open,
-        },
-      ];
+    case "user": {
+      const adapted: AcpmuxRow = {
+        id,
+        version,
+        at,
+        kind: "user",
+        ...userPrompt(body as UserBody, context.incoming),
+      };
+      if (row.turn !== undefined) adapted.turnId = String(row.turn);
+      // A steer waits while its row is open (the translate contract keeps it open until read).
+      if (body.steer) adapted.steer = row.open ? "waiting" : "landed";
+      if (body.continues) adapted.continues = true;
+      if (body.steerPromptId) adapted.steerPromptId = body.steerPromptId;
+      if (body.promptId) adapted.promptId = body.promptId;
+      if (body.inlineParts?.length) adapted.inlineParts = body.inlineParts;
+      if (body.pasted?.length) adapted.pasted = body.pasted;
+      if (body.from) adapted.from = body.from;
+      return [adapted];
+    }
+    case "text": {
+      const adapted: AcpmuxRow = {
+        id,
+        version,
+        at,
+        kind: "assistant",
+        text: String(body.text ?? ""),
+        streaming: row.open,
+      };
+      const start = turnStartMs(row.group ? held.get(row.group) : undefined);
+      if (start !== undefined) adapted.turnStartedAtMs = start;
+      return [adapted];
+    }
+    case "thinking": {
+      const adapted: AcpmuxRow = {
+        id,
+        version,
+        at,
+        kind: "activity",
+        items: [{ kind: "thought", text: String(body.text ?? "") }],
+        streaming: row.open,
+      };
+      if (row.group !== undefined) adapted.foldId = row.group;
+      return [adapted];
+    }
     case "tool": {
       const item = timed(
         mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content)),
         body,
       );
-      return [
-        {
-          ...head,
-          kind: "activity",
-          ...(row.group !== undefined ? { foldId: row.group } : {}),
-          toolCount: 1,
-          items: [item],
-          streaming: row.open,
-        },
-      ];
+      const adapted: AcpmuxRow = {
+        id,
+        version,
+        at,
+        kind: "activity",
+        toolCount: 1,
+        items: [item],
+        streaming: row.open,
+      };
+      if (row.group !== undefined) adapted.foldId = row.group;
+      return [adapted];
     }
     case "notice":
       if (body.notice === "correction_unconfirmed")
-        return [{ ...head, kind: "notice", text: translate("queue.correctionUnconfirmed") }];
+        return [{ id, version, at, kind: "notice", text: translate("queue.correctionUnconfirmed") }];
       if (body.notice === "correction_incomplete")
-        return [{ ...head, kind: "notice", text: translate("queue.correctionIncomplete") }];
-      return body.notice === "turn_result"
-        ? [{ ...turnSummary(head, body, row.group ? held.get(row.group) : undefined), ...turnOf(row) }]
-        : [];
+        return [{ id, version, at, kind: "notice", text: translate("queue.correctionIncomplete") }];
+      if (body.notice === "turn_result") {
+        const summary = turnSummary(id, version, at, body, row.group ? held.get(row.group) : undefined);
+        if (row.turn !== undefined) summary.turnId = String(row.turn);
+        return [summary];
+      }
+      return [];
     case "ask":
-      return body.ask === "permission" ? permissionRecord(head, body, context) : [];
+      return body.ask === "permission" ? permissionRecord(id, version, at, body, context) : [];
     default:
       return [];
   }
@@ -196,48 +223,44 @@ export function adaptRow(
 function timed(item: AcpmuxActivity, body: Record<string, unknown>): AcpmuxActivity {
   const { startedAt, endedAt } = body;
   if (!item.tool || (typeof startedAt !== "number" && typeof endedAt !== "number")) return item;
-  return {
-    ...item,
-    tool: {
-      ...item.tool,
-      ...(typeof startedAt === "number" ? { startedAt } : {}),
-      ...(typeof endedAt === "number" ? { endedAt } : {}),
-    },
-  };
+  const tool = { ...item.tool };
+  if (typeof startedAt === "number") tool.startedAt = startedAt;
+  if (typeof endedAt === "number") tool.endedAt = endedAt;
+  return { ...item, tool };
 }
 
 /// The turn's start from its group row, the turn header (`startMs`, set when the daemon bore it).
-function turnStart(group?: ChatRow): { turnStartedAtMs?: number } {
+function turnStartMs(group?: ChatRow): number | undefined {
   const start = (group?.body as { startMs?: unknown } | undefined)?.startMs;
-  return typeof start === "number" ? { turnStartedAtMs: start } : {};
+  return typeof start === "number" ? start : undefined;
 }
 
 /// The turn-end notice: its own fields, and the turn's time and calls from its group row (home b).
 /// A record with no `status` ended its turn: the page reads it `completed`, as v1 does.
-function turnSummary(
-  head: Pick<AcpmuxRow, "id" | "version" | "at">,
-  body: Record<string, any>,
-  group?: ChatRow,
-): AcpmuxRow {
+function turnSummary(id: string, version: number, at: number, body: Record<string, any>, group?: ChatRow): AcpmuxRow {
   const turn = (group?.body ?? {}) as { ms?: number; calls?: number };
-  return {
-    ...head,
+  const out: AcpmuxRow = {
+    id,
+    version,
+    at,
     kind: "turnSummary",
-    ...turnStart(group),
-    ...(typeof body.seq === "number" ? { seq: body.seq } : {}),
-    ...(typeof turn.ms === "number" ? { durationMs: turn.ms } : {}),
-    ...(typeof turn.calls === "number" ? { toolCount: turn.calls } : {}),
-    ...(body.tokens ? { tokens: body.tokens } : {}),
     status: typeof body.status === "string" ? body.status : "completed",
-    ...(body.continued ? { continued: true } : {}),
-    // The daemon's translator decides it (acpmux-book `end_turn`); the page only draws it.
-    ...(body.failedAgain ? { failedAgain: true as const } : {}),
     error: typeof body.error === "string" ? body.error : undefined,
-    ...(typeof body.errorCode === "string" && body.errorCode ? { errorCode: body.errorCode } : {}),
-    ...(typeof body.harness === "string" && body.harness ? { harness: body.harness } : {}),
-    ...(body.checkpoint ? { checkpoint: body.checkpoint } : {}),
-    ...(body.stopForced ? { stopForced: true as const } : {}),
   };
+  const start = turnStartMs(group);
+  if (start !== undefined) out.turnStartedAtMs = start;
+  if (typeof body.seq === "number") out.seq = body.seq;
+  if (typeof turn.ms === "number") out.durationMs = turn.ms;
+  if (typeof turn.calls === "number") out.toolCount = turn.calls;
+  if (body.tokens) out.tokens = body.tokens;
+  if (body.continued) out.continued = true;
+  // The daemon's translator decides it (acpmux-book `end_turn`); the page only draws it.
+  if (body.failedAgain) out.failedAgain = true;
+  if (typeof body.errorCode === "string" && body.errorCode) out.errorCode = body.errorCode;
+  if (typeof body.harness === "string" && body.harness) out.harness = body.harness;
+  if (body.checkpoint) out.checkpoint = body.checkpoint;
+  if (body.stopForced) out.stopForced = true;
+  return out;
 }
 
 /// A permission ask's receipt (decision 245): the card's permission read from `request` by v1's
@@ -245,7 +268,9 @@ function turnSummary(
 /// approval reads on the call it approved (the tool row's `approved`, on `notYet` until the
 /// translator writes it), never as a receipt line, as v1 draws it.
 function permissionRecord(
-  head: Pick<AcpmuxRow, "id" | "version" | "at">,
+  id: string,
+  version: number,
+  at: number,
   body: Record<string, any>,
   context: ChatRowsContext,
 ): AcpmuxRow[] {
@@ -258,22 +283,24 @@ function permissionRecord(
   const approved = decision.kind === "allowed" || decision.kind === "allowedAlways" || decision.kind === "fullAccess";
   if (approved && permission.toolCallId) return [];
   const action = permission.title?.trim() || translate("permission.required");
-  return [
-    {
-      ...head,
-      kind: PERMISSION_RECORD,
-      permission,
-      decision,
-      ...(answeredBy(body.answeredBy) && { answeredBy: answeredBy(body.answeredBy) }),
-      text:
-        decision.kind === "fullAccess"
-          ? translate(DECISION_TEXT.fullAccess, { action, mode: decision.mode })
-          : translate(DECISION_TEXT[decision.kind], {
-              action,
-              option: decision.kind === "answered" ? decision.option : "",
-            }),
-    },
-  ];
+  const out: AcpmuxRow = {
+    id,
+    version,
+    at,
+    kind: PERMISSION_RECORD,
+    permission,
+    decision,
+    text:
+      decision.kind === "fullAccess"
+        ? translate(DECISION_TEXT.fullAccess, { action, mode: decision.mode })
+        : translate(DECISION_TEXT[decision.kind], {
+            action,
+            option: decision.kind === "answered" ? decision.option : "",
+          }),
+  };
+  const responder = answeredBy(body.answeredBy);
+  if (responder) out.answeredBy = responder;
+  return [out];
 }
 
 /// The row's decision as the view names it: an answered option by its name in the ask's options,
@@ -299,10 +326,4 @@ export function askDecision(body: Record<string, any>, context: ChatRowsContext)
     default:
       return undefined;
   }
-}
-
-/// A turn's identity is its prompt's rowId (`row.turn`), not acpmux's turn id: the view only
-/// compares it with other rows' (turns.ts).
-function turnOf(row: ChatRow): Pick<AcpmuxRow, "turnId"> {
-  return row.turn !== undefined ? { turnId: String(row.turn) } : {};
 }

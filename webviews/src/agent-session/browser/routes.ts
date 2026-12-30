@@ -1,5 +1,6 @@
 // Browser navigation is a view of the existing chat route. Resolution and authorization stay
 // with acpmux; a link never supplies a transport endpoint or a device credential.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { cmuxLinkTarget } from "../acpmux/conversation/cmuxLinks";
 
 export type BrowserChatRoute = { session: string; message?: string; turn?: string };
@@ -28,7 +29,11 @@ function row(params: URLSearchParams, key: string): string | undefined {
 function sessionRoute(value: string): BrowserChatRoute | undefined {
   if (SESSION.test(value) || PEER_SESSION.test(value)) return { session: value };
   const target = cmuxLinkTarget(value);
-  if (target?.kind === "session") return { session: target.session, ...(target.turn && { turn: target.turn }) };
+  if (target?.kind === "session") {
+    const out: BrowserChatRoute = { session: target.session };
+    if (target.turn) out.turn = target.turn;
+    return out;
+  }
   if (target?.kind !== "agent") return undefined;
 
   // Rebuild from the shared parser's routing fields. Do not copy unknown query parameters or
@@ -42,7 +47,9 @@ function sessionRoute(value: string): BrowserChatRoute | undefined {
     // The resolver accepts a harness-free link by its session id, as sessionRefs.agentRef does.
     const query = new URL(decodeAmp(value)).searchParams;
     const message = row(query, "message");
-    return { session: target.session, ...(message && { message }) };
+    const out: BrowserChatRoute = { session: target.session };
+    if (message) out.message = message;
+    return out;
   } else return undefined;
   if (target.host) params.set("host", target.host);
   if (target.name) params.set("name", target.name);
@@ -50,10 +57,9 @@ function sessionRoute(value: string): BrowserChatRoute | undefined {
   const machine = single(query, "machine");
   if (machine && MACHINE.test(machine)) params.set("machine", machine);
   const message = row(query, "message");
-  return {
-    session: `https://cmux.com/deeplink/agent?${params}`,
-    ...(message && { message }),
-  };
+  const out: BrowserChatRoute = { session: `https://cmux.com/deeplink/agent?${params}` };
+  if (message) out.message = message;
+  return out;
 }
 
 /** A session key, native chat link, public agent link, or this listener's /app/ URL. */
@@ -76,7 +82,10 @@ export function browserChatRoute(href: string, baseURL: string): BrowserChatRout
   if (!route) return undefined;
   const message = row(url.searchParams, "message") ?? route.message;
   const turn = row(url.searchParams, "turn") ?? route.turn;
-  return { session: route.session, ...(message && { message }), ...(turn && { turn }) };
+  const out: BrowserChatRoute = { session: route.session };
+  if (message) out.message = message;
+  if (turn) out.turn = turn;
+  return out;
 }
 
 /** A shareable listener-relative URL, with routing fields only. */
@@ -92,11 +101,15 @@ export function installBrowserNavigation(
   select: (route: BrowserChatRoute | undefined) => void,
   browser: Window = window,
 ): { navigate: (href: string) => boolean; dispose: () => void } {
+  const doc = browser.document;
+  let lastHref = browser.location.href;
   const read = () => {
-    const route = browserChatRoute(browser.location.href, browser.location.href);
+    lastHref = browser.location.href;
+    const route = browserChatRoute(lastHref, lastHref);
     // The shell has already consumed the launch token. Canonicalize the entry too, so going
     // Back never restores auth or transport fields from a pasted URL.
     if (route) browser.history.replaceState(null, "", browserChatHref(route));
+    lastHref = browser.location.href;
     select(route);
   };
   const navigate = (href: string): boolean => {
@@ -105,6 +118,7 @@ export function installBrowserNavigation(
     const next = browserChatHref(route);
     if (`${browser.location.pathname}${browser.location.search}` !== next || browser.location.hash)
       browser.history.pushState(null, "", next);
+    lastHref = browser.location.href;
     select(route);
     return true;
   };
@@ -118,22 +132,48 @@ export function installBrowserNavigation(
       event.altKey
     )
       return;
-    const anchor = event.composedPath().find((node) => node instanceof Element && node.matches("a[href]")) as
-      | HTMLAnchorElement
-      | undefined;
+    const path = event.composedPath();
+    let anchor: HTMLAnchorElement | undefined;
+    for (let i = 0; i < path.length; i += 1) {
+      const node = path[i];
+      if (node instanceof Element && node.matches("a[href]")) {
+        anchor = node as HTMLAnchorElement;
+        break;
+      }
+    }
     if (!anchor || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
     if (!navigate(anchor.href)) return;
     event.preventDefault();
     event.stopPropagation();
   };
-  browser.addEventListener("popstate", read);
-  browser.document.addEventListener("click", click, true);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    browser.addEventListener("popstate", read);
+    doc.addEventListener("click", click, true);
+    attached = true;
+  };
+  const detach = () => {
+    if (!attached) return;
+    browser.removeEventListener("popstate", read);
+    doc.removeEventListener("click", click, true);
+    attached = false;
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+    } else {
+      attach();
+      if (browser.location.href !== lastHref) read();
+    }
+  }, doc);
   read();
   return {
     navigate,
     dispose: () => {
-      browser.removeEventListener("popstate", read);
-      browser.document.removeEventListener("click", click, true);
+      stopVisibility();
+      detach();
     },
   };
 }

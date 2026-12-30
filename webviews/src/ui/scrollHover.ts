@@ -10,6 +10,7 @@
 //   real pointermove. Such an enter waits until the pointer itself moves on its target.
 //
 // One document listener pair serves every card on the page.
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 export type PointerPlace = { x: number; y: number };
 
@@ -17,43 +18,65 @@ let hasLast = false;
 let lastX = 0;
 let lastY = 0;
 let installedOn: Document | undefined;
+let stopInstalled: (() => void) | undefined;
 const wheelListeners = new Set<(target: EventTarget | null) => void>();
 let wheelSnapshot: ((target: EventTarget | null) => void)[] | null = null;
 
+function onPointerMove(event: PointerEvent) {
+  if (event.pointerType === "touch") return;
+  hasLast = true;
+  lastX = event.clientX;
+  lastY = event.clientY;
+}
+
+function onWheelEvent(event: WheelEvent) {
+  const size = wheelListeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    wheelListeners.values().next().value!(event.target);
+    return;
+  }
+  // Cached snapshot: a card's listener may unsubscribe (unmount) while the wheel is handled.
+  if (wheelSnapshot === null) {
+    wheelSnapshot = [];
+    for (const listener of wheelListeners) wheelSnapshot.push(listener);
+  }
+  const snapshot = wheelSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(event.target);
+}
+
 function install(doc: Document) {
   if (installedOn === doc) return;
+  stopInstalled?.();
   installedOn = doc;
   hasLast = false;
-  // Capture, so the place is current before any element's own handler reads it.
-  doc.addEventListener(
-    "pointermove",
-    (event) => {
-      if (event.pointerType === "touch") return;
-      hasLast = true;
-      lastX = event.clientX;
-      lastY = event.clientY;
-    },
-    true,
-  );
-  doc.addEventListener(
-    "wheel",
-    (event) => {
-      const size = wheelListeners.size;
-      if (size === 0) return;
-      if (size === 1) {
-        wheelListeners.values().next().value!(event.target);
-        return;
-      }
-      // Cached snapshot: a card's listener may unsubscribe (unmount) while the wheel is handled.
-      if (wheelSnapshot === null) {
-        wheelSnapshot = [];
-        for (const listener of wheelListeners) wheelSnapshot.push(listener);
-      }
-      const snapshot = wheelSnapshot;
-      for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(event.target);
-    },
-    { capture: true, passive: true },
-  );
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    // Capture, so the place is current before any element's own handler reads it.
+    doc.addEventListener("pointermove", onPointerMove, true);
+    doc.addEventListener("wheel", onWheelEvent, { capture: true, passive: true });
+    attached = true;
+  };
+  const detach = () => {
+    if (!attached) return;
+    doc.removeEventListener("pointermove", onPointerMove, true);
+    doc.removeEventListener("wheel", onWheelEvent, { capture: true });
+    attached = false;
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+      hasLast = false;
+    } else {
+      attach();
+    }
+  }, doc);
+  stopInstalled = () => {
+    stopVisibility();
+    detach();
+  };
 }
 
 /** Starts tracking the pointer on `doc` (once per document); a hover card's hook calls it on mount. */
@@ -93,6 +116,8 @@ export function onWheel(listener: (target: EventTarget | null) => void): () => v
 
 /** @internal Tests: forget the pointer and the document. */
 export function resetPointerRestForTests() {
+  stopInstalled?.();
+  stopInstalled = undefined;
   hasLast = false;
   installedOn = undefined;
   wheelListeners.clear();

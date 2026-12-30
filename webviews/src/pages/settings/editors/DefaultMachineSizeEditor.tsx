@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useStore } from "../context";
 import type { CloudPlanLimits } from "../ops";
 import { Select } from "./Select";
@@ -17,6 +18,7 @@ export function DefaultMachineSizeEditor({ row, value, disabled, labelId }: Edit
   const [plan, setPlan] = useState<CloudPlanLimits | null>(null);
   useEffect(() => {
     let live = true;
+    const doc = typeof document === "undefined" ? undefined : document;
     const read = () => {
       void store
         .cloudPlan()
@@ -25,11 +27,33 @@ export function DefaultMachineSizeEditor({ row, value, disabled, labelId }: Edit
         })
         .catch(() => undefined);
     };
-    read();
-    window.addEventListener("focus", read);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      window.addEventListener("focus", read);
+      attached = true;
+    };
+    const detach = () => {
+      if (!attached) return;
+      window.removeEventListener("focus", read);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) {
+      read();
+      attach();
+    }
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        detach();
+      } else {
+        attach();
+        read();
+      }
+    }, doc);
     return () => {
       live = false;
-      window.removeEventListener("focus", read);
+      stopVisibility();
+      detach();
     };
   }, [store]);
 

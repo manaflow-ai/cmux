@@ -23,15 +23,22 @@ import {
 
 /// An acpmux background task's id as its notices name it ("Background task finished: bg-5356…").
 const TASK_ID = /\bbg-[0-9a-f]{6,}\b/i;
+const TRAILING_NEWLINE_RE = /\n$/;
+
+function matchTaskId(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const match = TASK_ID.exec(text);
+  return match ? match[0] : undefined;
+}
 
 /// The `bg-…` task a turn answered, from its notice's own words or its line's label.
 export function backgroundTurnTaskId(turn: AcpmuxBackgroundTurn, label?: string): string | undefined {
-  for (const text of [turn.cause?.summary, label, turn.reason, turn.source?.command])
-    if (text) {
-      const match = TASK_ID.exec(text);
-      if (match) return match[0];
-    }
-  return undefined;
+  return (
+    matchTaskId(turn.cause?.summary) ??
+    matchTaskId(label) ??
+    matchTaskId(turn.reason) ??
+    matchTaskId(turn.source?.command)
+  );
 }
 
 /// What an opened line shows: the command as typed, how it ended, and the end of its output.
@@ -56,10 +63,10 @@ export function backgroundTurnOpensTask(turn: AcpmuxBackgroundTurn, label?: stri
 
 /// What the line knows without a read: its source's command and its notice's status.
 export function backgroundTurnTaskKnown(turn: AcpmuxBackgroundTurn): BackgroundTurnTask {
-  return {
-    ...(turn.source?.command && { command: turn.source.command }),
-    ...(turn.cause?.status && { state: turn.cause.status }),
-  };
+  const out: BackgroundTurnTask = {};
+  if (turn.source?.command) out.command = turn.source.command;
+  if (turn.cause?.status) out.state = turn.cause.status;
+  return out;
 }
 
 /// One `_acpmux/bg/output` reply as what a line shows.
@@ -72,14 +79,17 @@ export function taskFromBgOutput(reply: unknown): BackgroundTurnTask {
     (plain ? { output: plain, cut: typeof raw.fromByte === "number" && raw.fromByte > 0 } : undefined);
   const started = typeof raw.startedAt === "number" ? raw.startedAt : undefined;
   const ended = typeof raw.endedAt === "number" ? raw.endedAt : undefined;
-  return {
-    ...(typeof raw.command === "string" && raw.command && { command: raw.command }),
-    ...(typeof raw.description === "string" && raw.description && { description: raw.description }),
-    ...(typeof raw.state === "string" && { state: raw.state }),
-    ...(Number.isInteger(raw.exitCode) && { exitCode: raw.exitCode as number }),
-    ...(text?.output && { output: text.output, cut: text.cut }),
-    ...(started !== undefined && ended !== undefined && ended >= started && { tookMs: ended - started }),
-  };
+  const out: BackgroundTurnTask = {};
+  if (typeof raw.command === "string" && raw.command) out.command = raw.command;
+  if (typeof raw.description === "string" && raw.description) out.description = raw.description;
+  if (typeof raw.state === "string") out.state = raw.state;
+  if (Number.isInteger(raw.exitCode)) out.exitCode = raw.exitCode as number;
+  if (text?.output) {
+    out.output = text.output;
+    out.cut = text.cut;
+  }
+  if (started !== undefined && ended !== undefined && ended >= started) out.tookMs = ended - started;
+  return out;
 }
 
 const READS_KEPT = 128;
@@ -108,11 +118,15 @@ export function readBackgroundTurnTask(
   const read: Promise<BackgroundTurnTask> =
     id && tailTask
       ? tailTask(id, BACKGROUND_TAIL_BYTES).then((reply) => ({ ...known, ...taskFromBgOutput(reply) }))
-      : prefetchBackgroundTaskOutput(reader, origin!).then((output) => ({
-          ...known,
-          ...(output.exitCode !== undefined && { exitCode: output.exitCode }),
-          ...(output.output && { output: output.output, cut: output.cut }),
-        }));
+      : prefetchBackgroundTaskOutput(reader, origin!).then((output) => {
+          const merged: BackgroundTurnTask = { ...known };
+          if (output.exitCode !== undefined) merged.exitCode = output.exitCode;
+          if (output.output) {
+            merged.output = output.output;
+            merged.cut = output.cut;
+          }
+          return merged;
+        });
   const settled = read.catch(() => {
     kept.delete(key);
     return known;
@@ -166,7 +180,7 @@ export function backgroundTurnTaskCard(task: BackgroundTurnTask): {
   exitCode?: number;
   ended?: "completed" | "failed" | "stopped";
 } {
-  const whole = task.output?.replace(/\n$/, "");
+  const whole = task.output?.replace(TRAILING_NEWLINE_RE, "");
   const output = tailLines(whole, BACKGROUND_TURN_TAIL_LINES);
   const failed = task.exitCode !== undefined && task.exitCode !== 0;
   const ended =
@@ -177,11 +191,18 @@ export function backgroundTurnTaskCard(task: BackgroundTurnTask): {
         : task.state === "stopped" || task.state === "killed"
           ? "stopped"
           : undefined;
-  return {
-    ...(task.command && { command: task.command }),
-    ...(output && { output }),
+  const card: {
+    command?: string;
+    output?: string;
+    cut: boolean;
+    exitCode?: number;
+    ended?: "completed" | "failed" | "stopped";
+  } = {
     cut: Boolean(task.cut || (output !== undefined && output !== whole)),
-    ...(task.exitCode !== undefined && { exitCode: task.exitCode }),
-    ...(ended && !failed && { ended }),
   };
+  if (task.command) card.command = task.command;
+  if (output) card.output = output;
+  if (task.exitCode !== undefined) card.exitCode = task.exitCode;
+  if (ended && !failed) card.ended = ended;
+  return card;
 }

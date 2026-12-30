@@ -24,13 +24,27 @@ export function isRtlLanguage(language: string): boolean {
 /** Apple localization code for a BCP 47 language tag, among the codes the table has. */
 export function resolveLanguage(tags: readonly string[], available: readonly string[]): string {
   const has = new Set(available);
-  for (const raw of tags) {
+  for (let i = 0; i < tags.length; i += 1) {
+    const raw = tags[i]!;
     const tag = raw.includes("_") ? raw.replaceAll("_", "-") : raw;
     if (has.has(tag)) return tag;
-    const [base, ...rest] = tag.split("-");
-    const lower = base.toLowerCase();
+    const dash = tag.indexOf("-");
+    const lower = (dash < 0 ? tag : tag.slice(0, dash)).toLowerCase();
     if (lower === "zh") {
-      const traditional = rest.some((part) => ZH_TRAD_RE.test(part));
+      let traditional = false;
+      if (dash >= 0) {
+        let start = dash + 1;
+        while (start <= tag.length) {
+          const next = tag.indexOf("-", start);
+          const part = next < 0 ? tag.slice(start) : tag.slice(start, next);
+          if (ZH_TRAD_RE.test(part)) {
+            traditional = true;
+            break;
+          }
+          if (next < 0) break;
+          start = next + 1;
+        }
+      }
       const code = traditional ? "zh-Hant" : "zh-Hans";
       if (has.has(code)) return code;
       continue;
