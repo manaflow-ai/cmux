@@ -63,7 +63,7 @@ impl Hub {
     /// that `restore_auto_resume` could schedule. Uses the same indexed tail scan as
     /// `restore_auto_resume`.
     fn has_restorable_auto_resume(&self, session: &Session) -> bool {
-        if session.auto_resume.lock().is_some() {
+        if self.continuation_pending(session) {
             return true;
         }
         if session.auto_resume_restored.load(Ordering::SeqCst)
