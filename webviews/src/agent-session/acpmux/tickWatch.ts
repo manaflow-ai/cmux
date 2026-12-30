@@ -125,16 +125,30 @@ function abortWatch(): void {
   done?.stop();
 }
 
+const FRAME_BUDGET_MS = 1000 / 120;
+
 function finish(nominal?: number): Record<string, unknown> {
   const done = watch;
   watch = undefined;
   if (!done) return { error: "no watch" };
   done.stop();
-  const intervals = done.timestamps.slice(1).map((time, index) => time - done.timestamps[index]!);
+  let resolvedNominal = nominal && nominal > 0 ? nominal : 0;
+  if (resolvedNominal === 0) {
+    const count = Math.max(0, done.timestamps.length - 1);
+    const intervals: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      intervals.push(done.timestamps[i + 1]! - done.timestamps[i]!);
+    }
+    resolvedNominal = Math.max(1, median(intervals));
+  }
+  let workOver8ms = 0;
+  for (let i = 0; i < done.work.length; i += 1) {
+    if (done.work[i]! > FRAME_BUDGET_MS) workOver8ms += 1;
+  }
   return {
-    frames: frameStats(done.timestamps, nominal && nominal > 0 ? nominal : Math.max(1, median(intervals))),
+    frames: frameStats(done.timestamps, resolvedNominal),
     work: { n: done.work.length, ...summary(done.work) },
-    work_over_8ms: done.work.filter((ms) => ms > 1000 / 120).length,
+    work_over_8ms: workOver8ms,
     moved_frames: done.moved,
     wheel_events: done.wheels,
     notch_events: done.notches,

@@ -122,12 +122,23 @@ export type SignInStarted = {
 };
 
 const GITHUB_HOSTS = new Set(["github.com"]);
+const CANONICAL_GITHUB_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._~:/?#=&%+-]*$/;
+const ENCODED_DOT_RE = /%2e/i;
+const GITHUB_HOST_HINT_RE = /github\.com/i;
+const PUNYCODE_HINT_RE = /xn--/i;
+const PLAIN_ASCII_NO_PERCENT_RE = /^[\x21-\x24\x26-\x7e]+$/;
 
 /** `raw` as a page the card may name: a Claude, OpenAI or GitHub sign-in page over https. */
 export function accountSignInURL(raw: unknown): string | undefined {
   const known = signInURL(raw);
   if (known) return known;
   if (typeof raw !== "string") return undefined;
+  if (CANONICAL_GITHUB_URL_RE.test(raw) && !raw.includes("/.") && !ENCODED_DOT_RE.test(raw)) {
+    return raw;
+  }
+  if (!GITHUB_HOST_HINT_RE.test(raw) && PLAIN_ASCII_NO_PERCENT_RE.test(raw) && !PUNYCODE_HINT_RE.test(raw)) {
+    return undefined;
+  }
   try {
     const url = new URL(raw);
     if (url.protocol !== "https:" || url.username || url.password || url.port) return undefined;

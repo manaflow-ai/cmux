@@ -4,6 +4,18 @@ import { ICON_FLOOR, ICON_STROKE, ROW_VIEWBOX } from "./iconSize";
 import { opticalRowFit } from "./opticalFit";
 import type { IconLayer } from "./types";
 
+const ICON_ID_INVALID_RE = /[^\w-]/g;
+
+function viewBoxSpan(viewBox: string): number {
+  if (viewBox === "0 0 24 24") return 24;
+  const first = viewBox.indexOf(" ");
+  if (first < 0) return Number.NaN;
+  const second = viewBox.indexOf(" ", first + 1);
+  if (second < 0) return Number.NaN;
+  const third = viewBox.indexOf(" ", second + 1);
+  return Number(third < 0 ? viewBox.slice(second + 1) : viewBox.slice(second + 1, third));
+}
+
 export interface IconSvgProps {
   id: string;
   name: string;
@@ -38,11 +50,11 @@ export function renderIconSvg({
   style: cssStyle,
   layerPaint,
 }: IconSvgProps): ReactElement {
-  const cleanId = id.replace(/[^\w-]/g, "");
+  const cleanId = id.replace(ICON_ID_INVALID_RE, "");
   const fitted = row && fit ? opticalRowFit(layers) : undefined;
   const px = Math.max(ICON_FLOOR, size);
   const viewBox = fitted?.viewBox ?? (row ? ROW_VIEWBOX : "0 0 24 24");
-  const span = Number(viewBox.split(" ")[2]);
+  const span = viewBoxSpan(viewBox);
   // Normalize in viewBox units, including the optical crop. The same glyph then
   // has the same rendered stroke in a row, a fitted column, or a plain button.
   const strokeWidth = selected ? undefined : (ICON_STROKE * span) / 16;

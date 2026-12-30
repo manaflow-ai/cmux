@@ -25,7 +25,11 @@ export function WriteLabel({ tool, write, t }: { tool: Tool; write: WriteCall; t
   const cwd = useContext(SessionCwdContext);
   const done = tool.status === "completed";
   if (!write.path) return <ToolLabel text={t(done ? "tools.wrote.unnamed" : "tools.writing.unnamed")} />;
-  const [before, after = ""] = t(done ? "tools.wrote.file" : "tools.writing.file", { file: "\u0000" }).split("\u0000");
+  const label = t(done ? "tools.wrote.file" : "tools.writing.file", { file: "\u0000" });
+  const slot = label.indexOf("\u0000");
+  const before = slot < 0 ? label : label.slice(0, slot);
+  const nextSlot = slot < 0 ? -1 : label.indexOf("\u0000", slot + 1);
+  const after = slot < 0 ? "" : nextSlot < 0 ? label.slice(slot + 1) : label.slice(slot + 1, nextSlot);
   const counts = done ? write.counts : undefined;
   const name = <WriteFileName path={write.path} cwd={cwd} />;
   return (
@@ -49,9 +53,15 @@ export function WriteLabel({ tool, write, t }: { tool: Tool; write: WriteCall; t
 /// The written file's name, plain text (Lucas, 2026-11-06: no link on a Wrote row). The row's
 /// context menu still opens it (Open, `data-path`); a path no chip opens (a key, `.env`) and a
 /// read-only transcript carry no path.
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function WriteFileName({ path, cwd }: { path: string; cwd?: string }) {
   const name = fileName(path);
-  const folder = cwd?.replace(/\/+$/, "");
+  const folder = cwd ? trimTrailingSlashes(cwd) : "";
   const full = path.startsWith("/") || path.startsWith("~") || !folder ? path : `${folder}/${path}`;
   const readOnly = useTranscriptReadOnly();
   if (isDeniedPath(full) || readOnly) return <span className="cv-tool__file">{name}</span>;

@@ -9,9 +9,21 @@ import { WithFacts } from "../chips/FactsHoverCard";
 
 /// "Read <file name>" in the reader's language, the name showing its full path on its hover card
 /// (chips/FactsHoverCard.tsx: a tooltip only names a control that shows no text).
+function readFileName(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  return slash < 0 ? (end === path.length ? path : path.slice(0, end)) : path.slice(slash + 1, end);
+}
+
 export function ReadLabel({ path, full, t }: { path: string; full: string; t: Translate }) {
-  const name = path.replace(/\/+$/, "").split("/").pop() || path;
-  const [before = "", after = ""] = t("command.read", { file: "\u0000" }).split("\u0000");
+  const name = readFileName(path);
+  const label = t("command.read", { file: "\u0000" });
+  const slot = label.indexOf("\u0000");
+  const before = slot < 0 ? label : label.slice(0, slot);
+  const nextSlot = slot < 0 ? -1 : label.indexOf("\u0000", slot + 1);
+  const after = slot < 0 ? "" : nextSlot < 0 ? label.slice(slot + 1) : label.slice(slot + 1, nextSlot);
   const file = (
     <WithFacts facts={[{ value: full, code: true }]}>
       {(facts) => (

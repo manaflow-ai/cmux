@@ -2,13 +2,17 @@ import type { DiffViewerLabelResolver } from "./labels";
 
 export type DiffMetadataKind = "binary" | "mode";
 
+const BINARY_MARKER_RE = /(?:^|\n)(?:GIT binary patch|Binary files .* differ)(?:\n|$)/;
+
 export function annotateDiffMetadata(fileDiff: any, patchText?: string): void {
   if (fileDiff == null || typeof fileDiff !== "object") {
     return;
   }
   const hunks = Array.isArray(fileDiff.hunks) ? fileDiff.hunks : [];
   const hasBinaryMarker =
-    patchText != null && /(?:^|\n)(?:GIT binary patch|Binary files .* differ)(?:\n|$)/.test(patchText);
+    patchText != null &&
+    (patchText.includes("Binary files ") || patchText.includes("GIT binary patch")) &&
+    BINARY_MARKER_RE.test(patchText);
   const isParsedBinary =
     fileDiff.type === "change" &&
     hunks.length === 0 &&

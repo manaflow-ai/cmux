@@ -23,11 +23,17 @@ import iconStableLight from "../assets/app-icon-stable.png";
 
 type AppIconChannel = "nightly" | "rc" | "dev" | "stable";
 
+const DEV_WORD_RE = /\bdev\b/;
+const RC_WORD_RE = /\brc\b/;
+const YOU_HAVE_RE = /^You have\s+(.+)$/i;
+const NEXT_ID_RE = /next/i;
+const NEXT_CHECK_LABEL_RE = /next check/i;
+
 function detectChannel(status: string, channelSetting: unknown, devBuild: boolean | undefined): AppIconChannel {
   const s = status.toLowerCase();
   const c = typeof channelSetting === "string" ? channelSetting.toLowerCase() : "";
-  if (devBuild || /\bdev\b/.test(s)) return "dev";
-  if (/\brc\b/.test(s) || s.includes("release candidate")) return "rc";
+  if (devBuild || DEV_WORD_RE.test(s)) return "dev";
+  if (RC_WORD_RE.test(s) || s.includes("release candidate")) return "rc";
   if (s.includes("nightly")) return "nightly";
   if (c === "nightly" || c === "canary") return "nightly";
   if (c === "rc") return "rc";
@@ -46,9 +52,10 @@ function parseHeroHeading(
   status: string,
   channel: AppIconChannel,
 ): { title: string; version: string | null; upToDate: boolean } {
-  const match = /^You have\s+(.+)$/i.exec(status.trim());
+  const match = YOU_HAVE_RE.exec(status.trim());
   if (!match) return { title: status, version: null, upToDate: false };
-  const version = match[1]!.replace(/\.$/, "");
+  const rawVersion = match[1]!;
+  const version = rawVersion.endsWith(".") ? rawVersion.slice(0, -1) : rawVersion;
   const title =
     channel === "nightly" ? "cmux Nightly" : channel === "rc" ? "cmux RC" : channel === "dev" ? "cmux Dev" : "cmux";
   return { title, version, upToDate: true };
@@ -100,7 +107,9 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
     setRunning(null);
   };
   const progress = state.progress;
-  const lastUpdated = state.schedule?.find((line) => !/next/i.test(line.id) && !/next check/i.test(line.label));
+  const lastUpdated = state.schedule?.find(
+    (line) => !NEXT_ID_RE.test(line.id) && !NEXT_CHECK_LABEL_RE.test(line.label),
+  );
 
   if (embedded) {
     const channel = detectChannel(state.status, channelSetting, devBuild);
@@ -243,7 +252,10 @@ type AppUpdatePRs = NonNullable<AppUpdateState["prs"]>;
  * that'd be useful per thing?"): the waiting update's PRs, every skipped nightly's included, grouped
  * by area, folded like the other cards' details. The host groups, orders and words it. */
 function AppUpdatePullRequests({ prs }: { prs: AppUpdatePRs }) {
-  const count = prs.groups.reduce((total, group) => total + group.items.length, 0);
+  let count = 0;
+  for (let i = 0; i < prs.groups.length; i += 1) {
+    count += prs.groups[i]!.items.length;
+  }
   return (
     <details className="app-update-prs" data-app-update-prs="">
       <summary>{`${prs.title} (${count})`}</summary>

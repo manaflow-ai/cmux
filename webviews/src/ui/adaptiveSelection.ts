@@ -31,8 +31,10 @@ export const SELECTION_BASE =
 const installed = new WeakSet<Document>();
 
 /** macOS WebKit paints an opaque `::selection` blended with white (webKitSelectionColor). */
-const isWebKit = (view: Window) =>
-  /AppleWebKit/.test(view.navigator.userAgent) && !/Chrom/.test(view.navigator.userAgent);
+const isWebKit = (view: Window) => {
+  const ua = view.navigator.userAgent;
+  return ua.includes("AppleWebKit") && !ua.includes("Chrom");
+};
 
 /** Sets `--cmux-selection-fill` for the selection now in `doc`; leaves it while nothing is selected. */
 export function updateSelectionFill(doc: Document, floor: HighlightFloor = HIGHLIGHT_FLOORS.selection): void {
@@ -43,7 +45,7 @@ export function updateSelectionFill(doc: Document, floor: HighlightFloor = HIGHL
   // A field's selection (the composer, Find's field, the Markdown source) is not the document's: it
   // draws in the config's color, never in a fill fit to another surface earlier.
   const active = doc.activeElement;
-  if (active && /^(INPUT|TEXTAREA)$/.test(active.tagName)) {
+  if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
     root.style.removeProperty(SELECTION_FILL_PROPERTY);
     return;
   }

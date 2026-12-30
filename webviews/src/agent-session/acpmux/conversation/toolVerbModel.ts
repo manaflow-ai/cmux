@@ -27,5 +27,11 @@ export function leadingVerb(before: string): string | undefined {
 
 /// Verbs as one CSS string, a verb a line (`\A`), quotes and backslashes escaped.
 export function verbsCss(verbs: readonly string[]): string {
-  return `"${verbs.map((verb) => verb.replace(CSS_ESCAPE_RE, (c) => `\\${c}`)).join("\\A ")}"`;
+  let out = '"';
+  for (let i = 0; i < verbs.length; i += 1) {
+    if (i > 0) out += "\\A ";
+    const verb = verbs[i]!;
+    out += verb.includes("\\") || verb.includes('"') ? verb.replace(CSS_ESCAPE_RE, (c) => `\\${c}`) : verb;
+  }
+  return `${out}"`;
 }

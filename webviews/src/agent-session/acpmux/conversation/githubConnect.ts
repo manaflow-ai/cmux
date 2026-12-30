@@ -53,8 +53,14 @@ export type GitHubConnectNeed = {
 
 /// A GitHub account or org name as GitHub allows it (1 to 39 letters, digits and inner dashes);
 /// the Mac checks the same (AgentPaneRequest+Decoding.swift `isGitHubOwner`).
+const GITHUB_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const GIT_GH_COMMAND_RE = /(?:^|[\s;&|(])(?:git|gh)\s/;
+const CMUX_REFUSAL_PREFIX_RE = /^cmux (?:github\b|could not get a token\b)/;
+const BRACKET_CODE_SUFFIX_RE = /\[[a-z_.]+(?: [a-z_]+)?\]$/;
+const GITHUB_CONNECT_CLI_TICK = `\`${GITHUB_CONNECT_CLI}\``;
+
 export function isGitHubOwner(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value);
+  return typeof value === "string" && GITHUB_OWNER_RE.test(value);
 }
 
 /// acpmux's `settings_ask` tool (acpmux_mcp_settings_ask.rs; Leo, 2026-11-25: "what about just a
@@ -170,12 +176,12 @@ export function githubConnectCall(tool: Tool): Omit<GitHubConnectNeed, "callId">
     const argsRepo = repoOfArgs(mcp.args);
     const structured = structuredNeed(parseJSON(text));
     // The call's own arguments name the repository; the error's `repo` only when they name none.
-    if (structured) return { reason: structured.reason, ...pick(argsRepo ?? structured.repo) };
+    if (structured) return withValidRepo(structured.reason, argsRepo ?? structured.repo);
     const reason = lineReason(text);
-    return reason ? { reason, ...pick(argsRepo) } : undefined;
+    return reason ? withValidRepo(reason, argsRepo) : undefined;
   }
   // A shell call that ran git or gh: the agent side's refusal line, no repository.
-  if (!tool.command || !/(?:^|[\s;&|(])(?:git|gh)\s/.test(tool.command)) return undefined;
+  if (!tool.command || !GIT_GH_COMMAND_RE.test(tool.command)) return undefined;
   const reason = lineReason(text);
   return reason ? { reason } : undefined;
 }
@@ -202,7 +208,9 @@ export function githubConnectNeed(rows: readonly AcpmuxRow[]): GitHubConnectNeed
   return undefined;
 }
 
-const pick = (repo: string | undefined) => (isGitHubRepo(repo) ? { repo } : {});
+function withValidRepo(reason: GitHubConnectReason, repo: string | undefined): Omit<GitHubConnectNeed, "callId"> {
+  return isGitHubRepo(repo) ? { reason, repo } : { reason };
+}
 
 /// The refusal's one line: it starts with the agent side's own prefix (`cmux github credential:`,
 /// `cmux github gh:`, or the MCP text's `cmux could not get a token`), names the CLI command, and
@@ -210,11 +218,23 @@ const pick = (repo: string | undefined) => (isGitHubRepo(repo) ? { repo } : {});
 /// and gh's stderr: `… [policy.denied owner_not_connected]`). A file that merely mentions the
 /// words (a source file read, a grep) is not one.
 function refusalLine(text: string): string | undefined {
-  for (const raw of text.split("\n")) {
+  if (!text.includes(GITHUB_CONNECT_CLI_TICK)) return undefined;
+  let start = 0;
+  const len = text.length;
+  while (start <= len) {
+    const end = text.indexOf("\n", start);
+    const raw = end < 0 ? text.slice(start) : text.slice(start, end);
     const line = raw.trim();
-    if (!/^cmux (?:github\b|could not get a token\b)/.test(line)) continue;
-    if (!line.includes(`\`${GITHUB_CONNECT_CLI}\``) || !CODE.test(line)) continue;
-    if (line.includes("Next: ") || /\[[a-z_.]+(?: [a-z_]+)?\]$/.test(line)) return line;
+    if (
+      CMUX_REFUSAL_PREFIX_RE.test(line) &&
+      line.includes(GITHUB_CONNECT_CLI_TICK) &&
+      CODE.test(line) &&
+      (line.includes("Next: ") || BRACKET_CODE_SUFFIX_RE.test(line))
+    ) {
+      return line;
+    }
+    if (end < 0) break;
+    start = end + 1;
   }
   return undefined;
 }
