@@ -38,6 +38,12 @@ export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "spac
   return u;
 }
 
+/**
+ * Return synchronously from a live handler when a snapshot or event could not
+ * be applied. Other return values (including void) accept the frame as usual.
+ */
+export const KEEP_CURSOR = Symbol("keep live subscription cursor");
+
 export class CloudClient {
   constructor(readonly o: ClientOpts) {}
 
@@ -139,7 +145,7 @@ export class CloudClient {
   }
 
   /** One live socket; reconnects and re-subscribes with `since` so nothing is lost. */
-  live(onMessage: (m: FromControl) => void, onState?: (state: "open" | "closed") => void, watch?: LineWatch): LiveSocket {
+  live(onMessage: (m: FromControl) => unknown, onState?: (state: "open" | "closed") => void, watch?: LineWatch): LiveSocket {
     return new LiveSocket(this.o, onMessage, onState, watch);
   }
 }
@@ -225,7 +231,7 @@ export class LiveSocket {
 
   constructor(
     private readonly o: ClientOpts,
-    private readonly onMessage: (m: FromControl) => void,
+    private readonly onMessage: (m: FromControl) => unknown,
     /** Told each time the socket opens and each time it closes without `close()`: what rode on it alone (a terminal) is gone. */
     private readonly onState?: (state: "open" | "closed") => void,
     private readonly watch?: LineWatch,
@@ -271,7 +277,12 @@ export class LiveSocket {
           return;
         }
         const seq = m.op === "event" ? m.e.seq : m.events.at(-1)?.seq;
-        if (since !== undefined && seq !== undefined && seq > since) this.subs.set(m.threadId, seq);
+        // Only resume past what the consumer applied. It can also unsubscribe
+        // or change its cursor while handling the message.
+        if (this.onMessage(m) === KEEP_CURSOR) return;
+        if (since !== undefined && seq !== undefined && seq > since && this.subs.get(m.threadId) === since)
+          this.subs.set(m.threadId, seq);
+        return;
       }
       if (m.op === "ext" && m.id && this.extWaiters.has(m.id)) {
         this.extWaiters.get(m.id)!(m);

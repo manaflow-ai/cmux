@@ -239,3 +239,27 @@ fn only_a_mac_without_the_service_falls_back_to_todays_calls() {
         matches!(&requests[0], crate::catch_up::Request::Workspaces { known: Some(r), .. } if r == "r1")
     );
 }
+
+#[test]
+fn foreground_request_skips_recent_sets_chat_kinds_and_dedups_utf8_ids() {
+    let mut cursors = cursors();
+    let mut ask = Ask::new(Wake::Foreground { chat: Some("café-1".into()), terminal: None });
+    ask.chats = vec![
+        ("café-1".into(), Some(42)),
+        ("".into(), Some(1)),
+        ("café-1".into(), Some(99)),
+        ("chat-2".into(), None),
+    ];
+    ask.chat_kinds = vec!["message".into(), "tool".into()];
+    cursors.chats.insert("chat-2".into(), ChatCursor { last_seq: 11, opened_at: 10 });
+
+    let req = request(&cursors, &ask);
+    assert_eq!(req["chatKinds"], json!(["message", "tool"]));
+    let chats = req["chats"].as_array().unwrap();
+    // Foreground recent == 0 must not pull unrelated chats from cursors.chats.
+    assert_eq!(chats.len(), 2);
+    assert_eq!(chats[0]["sessionId"], "café-1");
+    assert_eq!(chats[0]["lastSeq"], 42);
+    assert_eq!(chats[1]["sessionId"], "chat-2");
+    assert_eq!(chats[1]["lastSeq"], 11);
+}

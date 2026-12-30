@@ -150,3 +150,6 @@ mod wave157_perf_parity_tests {
         assert!(!gate::fetch::forbidden_header("X-Custom"));
     }
 }
+
+#[cfg(test)]
+mod wave177_parity_tests;
