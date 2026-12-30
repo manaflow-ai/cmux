@@ -149,7 +149,7 @@ public final class AgentPaneExternalAttach {
 
     /// The session that synchronously received `url`, if it did. A queued or failed attach, and an
     /// unrelated delivery that replaced the batch, return nil without changing composer history.
-    func session(for url: URL) -> String? {
+    package func session(for url: URL) -> String? {
         guard opening == nil, lastAttachedURLs.contains(url) else { return nil }
         return last?.model.sessionId
     }

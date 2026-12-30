@@ -183,13 +183,13 @@ fn open_pty(
         }
         if PTY_OPEN_REFUSED_FOR_A_MOMENT.contains(&code) && second_tries < PTY_OPEN_SECOND_TRIES {
             std::thread::sleep(std::time::Duration::from_millis(1 << second_tries.min(6)));
-            second_tries += 1;
+            second_tries = second_tries.saturating_add(1);
             continue;
         }
         let counts = pty_table_counts();
         let message = format!(
             "open a PTY: {error}, {} tries ({})",
-            second_tries + 1,
+            second_tries.saturating_add(1),
             format_pty_table(counts)
         );
         if is_pty_exhausted_errno(code, counts) {
@@ -255,7 +255,7 @@ fn ptmx_max() -> Option<usize> {
             0,
         )
     };
-    (read == 0 && value > 0).then_some(value as usize)
+    (read == 0 && value > 0).then(|| usize::try_from(value).ok()).flatten()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -304,7 +304,7 @@ impl Start {
             let n =
                 unsafe { libc::read(self.pipe.as_raw_fd(), room.as_mut_ptr().cast(), room.len()) };
             if n > 0 {
-                self.got += n as usize;
+                self.got = self.got.saturating_add(usize::try_from(n).unwrap_or(0));
                 if self.got == REPORT_BYTES {
                     return Some(Err(self.failure()));
                 }
@@ -447,7 +447,10 @@ fn program_candidates(program: &[u8], env: &[Vec<u8>]) -> io::Result<Vec<CString
         .unwrap_or(&b"/usr/bin:/bin"[..]);
     path.split(|byte| *byte == b':')
         .map(|dir| {
-            let mut candidate = if dir.is_empty() { b".".to_vec() } else { dir.to_vec() };
+            let prefix = if dir.is_empty() { &b"."[..] } else { dir };
+            let mut candidate =
+                Vec::with_capacity(prefix.len().saturating_add(1).saturating_add(program.len()));
+            candidate.extend_from_slice(prefix);
             candidate.push(b'/');
             candidate.extend_from_slice(program);
             CString::new(candidate).map_err(nul)
@@ -472,17 +475,16 @@ fn c_strings(values: &[Vec<u8>]) -> io::Result<Vec<CString>> {
 /// The holder never scans the process table for more (pty-holder.md 4).
 /// Never the holder's own group.
 pub fn signal_terminal(leader: libc::pid_t, master: libc::c_int, signal: libc::c_int) {
-    let mut groups = vec![leader];
     // SAFETY: tcgetpgrp on a master this holder keeps open.
     let foreground = unsafe { libc::tcgetpgrp(master) };
-    if foreground > 0 {
-        groups.push(foreground);
-    }
     // SAFETY: getpgrp cannot fail.
     let own = unsafe { libc::getpgrp() };
-    groups.sort_unstable();
-    groups.dedup();
-    for group in groups {
+    let (first, second) = if foreground > 0 && foreground != leader {
+        if foreground < leader { (foreground, Some(leader)) } else { (leader, Some(foreground)) }
+    } else {
+        (leader, None)
+    };
+    for group in std::iter::once(first).chain(second) {
         if group > 1 && group != own {
             // SAFETY: signals one process group of this terminal.
             unsafe { libc::killpg(group, signal) };

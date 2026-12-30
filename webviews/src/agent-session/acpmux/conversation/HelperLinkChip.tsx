@@ -8,7 +8,6 @@ import { Tooltip } from "../../../ui/Tooltip";
 import { AgentMark } from "../../shared/AgentMark";
 import { Icon } from "../icons/Icon";
 import { SUBAGENT_FALLBACK } from "../subagents/agentIdentityModel";
-import { openSessionAttributes } from "./menuParts";
 import { helperDisplayTitle, isHelperIdText, type HelperLinkTarget } from "./helperLinks";
 import "../started/startedSessions.css";
 import "../chips/cmuxLinkChip.css";
@@ -49,7 +48,7 @@ export function HelperLinkChip({
         data-helper-kind={helper.kind}
         data-helper-id={helper.id}
         aria-label={accessibleName}
-        {...(helper.kind === "subsession" ? openSessionAttributes(helper.id) : {})}
+        data-open-session={helper.kind === "subsession" ? helper.id : undefined}
         onClick={() => helper.open()}
       >
         <span className="cv-cmux-link__icon" aria-hidden="true">

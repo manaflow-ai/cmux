@@ -14,9 +14,17 @@ import AppKit
         let accessibilityDescription: String?
     }
 
+    private let maxEntries: Int
     private var entries: [Key: NSImage] = [:]
+    private var order: [Key] = []
     private var cachedPointSize: CGFloat = 0
     private var cachedConfiguration: NSImage.SymbolConfiguration?
+    private(set) var lookupCount = 0
+    var count: Int { entries.count }
+
+    init(maxEntries: Int = ActionMenuIconCache.maxEntries) {
+        self.maxEntries = max(1, maxEntries)
+    }
 
     func symbol(
         named name: String,
@@ -26,16 +34,22 @@ import AppKit
     ) -> NSImage? {
         if cachedPointSize != pointSize {
             entries.removeAll(keepingCapacity: true)
+            order.removeAll(keepingCapacity: true)
             cachedPointSize = pointSize
             cachedConfiguration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular, scale: .medium)
         }
         let key = Key(name: name, accessibilityDescription: accessibilityDescription)
         if let cached = entries[key] { return cached }
+        lookupCount += 1
         let configuration = cachedConfiguration
             ?? NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular, scale: .medium)
         guard let image = lookup(name, accessibilityDescription, configuration) else { return nil }
         image.isTemplate = true
-        if entries.count >= Self.maxEntries { entries.removeAll(keepingCapacity: true) }
+        if order.count >= maxEntries {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+        order.append(key)
         entries[key] = image
         return image
     }

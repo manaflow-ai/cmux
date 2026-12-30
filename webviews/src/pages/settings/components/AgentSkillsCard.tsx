@@ -53,7 +53,8 @@ function NewCommandForm({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [prompt, setPrompt] = useState("");
-  const typed = name.trim().replace(/^\//, "");
+  const trimmedName = name.trim();
+  const typed = trimmedName.startsWith("/") ? trimmedName.slice(1) : trimmedName;
   const nameOk = COMMAND_NAME.test(typed) && !typed.includes("..") && !typed.endsWith(".md");
   const saved =
     added && !open ? (
@@ -137,22 +138,20 @@ function NewCommandForm({
           className="button"
           data-agent-skill-action="confirmNewCommand"
           disabled={busy || !nameOk || prompt.trim() === ""}
-          onClick={() =>
-            void onAdd({
-              action: "add",
-              agent,
-              name: typed,
-              prompt,
-              ...(description.trim() ? { description: description.trim() } : {}),
-            }).then((next) => {
+          onClick={() => {
+            const trimmedDescription = description.trim();
+            const payload: AgentSkillsRun = trimmedDescription
+              ? { action: "add", agent, name: typed, prompt, description: trimmedDescription }
+              : { action: "add", agent, name: typed, prompt };
+            void onAdd(payload).then((next) => {
               if (next && next.refusal?.path !== NEW_COMMAND) {
                 setOpen(false);
                 setName("");
                 setDescription("");
                 setPrompt("");
               }
-            })
-          }
+            });
+          }}
         >
           {t("settingsWindow.agentSkills.newCommand.save")}
         </Button>
@@ -179,12 +178,11 @@ function SkillRow({
 }) {
   const labelId = useId();
   const [enabled, holdEnabled] = useHeldValue(row.enabled);
-  const tags = [
-    row.kind === "command" ? t("settingsWindow.agentSkills.kind.command") : null,
-    t(`settingsWindow.agentSkills.scope.${row.scope}`),
-    row.plugin ?? null,
-    row.override && row.override !== "off" ? row.override : null,
-  ].filter((tag): tag is string => !!tag);
+  let tags = row.kind === "command" ? t("settingsWindow.agentSkills.kind.command") : "";
+  const scopeTag = t(`settingsWindow.agentSkills.scope.${row.scope}`);
+  if (scopeTag) tags = tags ? `${tags} · ${scopeTag}` : scopeTag;
+  if (row.plugin) tags = tags ? `${tags} · ${row.plugin}` : row.plugin;
+  if (row.override && row.override !== "off") tags = tags ? `${tags} · ${row.override}` : row.override;
   return (
     <div
       className="row accounts-row"
@@ -198,7 +196,7 @@ function SkillRow({
             {sigil}
             {row.name}
           </div>
-          <div className="row-help">{tags.join(" · ")}</div>
+          <div className="row-help">{tags}</div>
           {row.description && <div className="row-help selectable agent-skill-description">{row.description}</div>}
           <div className="row-help selectable font-mono agent-skill-path">{row.path}</div>
           {refusal !== null && (
@@ -281,23 +279,34 @@ export function AgentSkillsCard() {
   );
   const shown: Shown | null = state && state.enabled ? state : null;
   const query = filter.trim().toLowerCase();
-  const rows = useMemo(
-    () =>
-      (shown?.skills ?? []).filter(
-        (row) =>
-          !query ||
-          row.name.toLowerCase().includes(query) ||
-          row.description.toLowerCase().includes(query) ||
-          row.path.toLowerCase().includes(query),
-      ),
-    [shown, query],
-  );
+  const groups = useMemo(() => {
+    const make = () => ({ s: [0, 0], c: [0, 0], mine: [] as AgentSkillRow[], problems: [] as Shown["problems"] });
+    const byAgent = { claude: make(), codex: make() };
+    if (!shown) return byAgent;
+    for (const row of shown.skills) {
+      const b = row.agent === "claude" ? byAgent.claude : row.agent === "codex" ? byAgent.codex : undefined;
+      if (!b) continue;
+      const pair = row.kind === "skill" ? b.s : row.kind === "command" ? b.c : undefined;
+      if (pair) {
+        pair[1] += 1;
+        if (row.enabled) pair[0] += 1;
+      }
+      if (
+        !query ||
+        row.name.toLowerCase().includes(query) ||
+        row.description.toLowerCase().includes(query) ||
+        row.path.toLowerCase().includes(query)
+      )
+        b.mine.push(row);
+    }
+    for (const p of shown.problems) {
+      if (p.agent === "claude") byAgent.claude.problems.push(p);
+      else if (p.agent === "codex") byAgent.codex.problems.push(p);
+    }
+    return byAgent;
+  }, [shown, query]);
   // Labs off (or a host without the card): nothing at all.
   if (state === null || !state.enabled) return null;
-  const count = (agent: string, kind: string) => {
-    const all = state.skills.filter((row) => row.agent === agent && row.kind === kind);
-    return { on: all.filter((row) => row.enabled).length, all: all.length };
-  };
   return (
     <section className="group" data-card="agentSkills">
       <div className="group-title">{t("settingsWindow.agentSkills.title")}</div>
@@ -342,10 +351,7 @@ export function AgentSkillsCard() {
         </div>
       )}
       {AGENTS.map((agent) => {
-        const skills = count(agent.id, "skill");
-        const commands = count(agent.id, "command");
-        const mine = rows.filter((row) => row.agent === agent.id);
-        const skipped = state.problems.filter((problem) => problem.agent === agent.id);
+        const bucket = groups[agent.id];
         return (
           <div key={agent.id} data-agent-skills-agent={agent.id}>
             <div className="row-main agent-skills-heading">
@@ -354,13 +360,13 @@ export function AgentSkillsCard() {
               </span>
               <div className="row-title">{agent.name}</div>
               <div className="row-help" data-agent-skills-count="">
-                {t("settingsWindow.agentSkills.skillsOn", skills.on, skills.all)}
-                {commands.all > 0 && ` · ${t("settingsWindow.agentSkills.commandsOn", commands.on, commands.all)}`}
+                {t("settingsWindow.agentSkills.skillsOn", bucket.s[0]!, bucket.s[1]!)}
+                {bucket.c[1]! > 0 && ` · ${t("settingsWindow.agentSkills.commandsOn", bucket.c[0]!, bucket.c[1]!)}`}
               </div>
             </div>
-            {mine.length > 0 ? (
+            {bucket.mine.length > 0 ? (
               <div className="rows">
-                {mine.map((row) => (
+                {bucket.mine.map((row) => (
                   <SkillRow
                     key={`${row.kind}:${row.path}`}
                     row={row}
@@ -378,7 +384,7 @@ export function AgentSkillsCard() {
                 </div>
               )
             )}
-            {skipped.map((problem) => (
+            {bucket.problems.map((problem) => (
               <div className="row-error selectable" key={problem.path} data-agent-skills-skipped="">
                 {t("settingsWindow.agentSkills.skipped", problem.path, problem.message)}
               </div>

@@ -6,10 +6,21 @@ import QuartzCore
 /// The strip's edge fades: a gradient mask on the tabs' clip, shown only while tabs are hidden beyond
 /// an edge. The strip holds one and calls `update` after each frame application.
 @MainActor final class TabEdgeFade {
+    struct MaskGeometryKey: Equatable {
+        let bounds: CGRect
+        let start: CGFloat
+        let fade: CGFloat
+    }
+
+    private static let opaqueColor = NSColor.black.cgColor
+    private static let clearColor = NSColor.clear.cgColor
+    private static let opaqueColors = Array(repeating: opaqueColor, count: 6)
+
     private weak var strip: TabStripView?
     let mask = CAGradientLayer()
     /// Edges whose fade is shown or fading in (`update`).
     private(set) var edges: (leading: Bool, trailing: Bool) = (false, false)
+    private(set) var appliedMaskGeometry: MaskGeometryKey?
     /// The strip starts after a field in its row (``PaneTabRowFieldRow/followsField(_:)``).
     private var followsField: Bool { strip.map { PaneTabRowFieldRow.followsField($0) } ?? false }
     /// What the strip keeps before a tab it brings into view at its leading edge; nil: the fade's length.
@@ -44,16 +55,29 @@ import QuartzCore
         }
         let fade = min(strip.metrics.scrollFadeWidth, max(0, width - band) / 2) / max(width, 1)
         let start = band / max(width, 1)
-        fadeMask.frame = tabsClip.bounds
-        fadeMask.locations = [0, start, start, start + fade, 1 - fade, 1].map { NSNumber(value: Double($0)) }
+        let maskKey = MaskGeometryKey(bounds: tabsClip.bounds, start: start, fade: fade)
+        if appliedMaskGeometry != maskKey {
+            if fadeMask.frame != tabsClip.bounds { fadeMask.frame = tabsClip.bounds }
+            if appliedMaskGeometry?.start != start || appliedMaskGeometry?.fade != fade {
+                fadeMask.locations = [
+                    NSNumber(value: 0.0),
+                    NSNumber(value: Double(start)),
+                    NSNumber(value: Double(start)),
+                    NSNumber(value: Double(start + fade)),
+                    NSNumber(value: Double(1 - fade)),
+                    NSNumber(value: 1.0),
+                ]
+            }
+            appliedMaskGeometry = maskKey
+        }
         guard edges != self.edges else { return }
         let wasFaded = self.edges.leading || self.edges.trailing
         let isFaded = edges.leading || edges.trailing
         self.edges = edges
         generation += 1
         let gen = generation
-        let opaque = NSColor.black.cgColor
-        let clear = NSColor.clear.cgColor
+        let opaque = Self.opaqueColor
+        let clear = Self.clearColor
         let colors = [opaque, opaque, edges.leading ? clear : opaque, opaque, opaque, edges.trailing ? clear : opaque]
         let hadMask = tabsClip.layer?.mask === fadeMask
         if isFaded, !hadMask { tabsClip.layer?.mask = fadeMask }
@@ -66,10 +90,9 @@ import QuartzCore
         if animates {
             // A freshly installed mask starts from fully opaque, not from
             // the colors it had when it came off.
-            let opaqueColors = Array(repeating: opaque, count: colors.count)
-            Motion.tabs.set(fadeMask, "colors", to: colors, fade: .hover, from: hadMask ? nil : opaqueColors)
+            Motion.tabs.set(fadeMask, "colors", to: colors, fade: .hover, from: hadMask ? nil : Self.opaqueColors)
         } else {
-            fadeMask.removeAnimation(forKey: "colors")
+            if fadeMask.animation(forKey: "colors") != nil { fadeMask.removeAnimation(forKey: "colors") }
             Motion.tabs.transaction(nil) { fadeMask.colors = colors }
         }
         CATransaction.commit()

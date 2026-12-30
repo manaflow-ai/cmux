@@ -36,10 +36,16 @@ const COMMANDS: { key: Command; label: string; help: string; placeholder: string
   },
 ];
 
+const LINE_SPLIT_RE = /\r?\n/;
+const EMPTY_RECIPE: WorktreeRecipe = {};
+
 /** The first line of a script, for the one-line note under its field. */
 function firstLine(script: string): string {
-  const lines = script.trim().split(/\r?\n/);
-  return lines.length > 1 ? `${lines[0]} …` : (lines[0] ?? "");
+  const trimmed = script.trim();
+  const nl = trimmed.indexOf("\n");
+  if (nl < 0) return trimmed;
+  const end = nl > 0 && trimmed.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+  return `${trimmed.slice(0, end)} …`;
 }
 
 const same = (left: WorktreeRecipe | null, right: WorktreeRecipe | null) => sameJson(left, right);
@@ -129,8 +135,11 @@ export function WorktreeSetupCard() {
       store.rememberCard(MEMORY, account, { projects, unavailable, path, recipe } satisfies Seen);
   }, [store, account, projects, unavailable, path, recipe, loaded]);
 
-  const edited = useMemo(() => savedRecipe({ ...draft, include: includeText.split(/\r?\n/) }), [draft, includeText]);
-  const stored = savedRecipe(recipe?.saved ?? project?.saved ?? {});
+  const edited = useMemo(
+    () => savedRecipe({ ...draft, include: includeText.split(LINE_SPLIT_RE) }),
+    [draft, includeText],
+  );
+  const stored = savedRecipe(recipe?.saved ?? project?.saved ?? EMPTY_RECIPE);
   const dirty = !same(edited, stored);
   const locked = busy || !path || loaded !== path;
 
@@ -155,7 +164,7 @@ export function WorktreeSetupCard() {
     return execute().finally(() => setBusy(false));
   };
 
-  const repository = recipe?.repository ?? {};
+  const repository = recipe?.repository ?? EMPTY_RECIPE;
   return (
     <section className="group" data-card="worktreeSetup">
       <h3 className="group-title">{t("settingsPage.worktreeSetup.title")}</h3>
@@ -280,7 +289,18 @@ export function WorktreeSetupCard() {
       )}
       {(error || recipe?.problems?.length) && (
         <div className="row-error" data-worktree-error="" role="alert">
-          {[error, ...(recipe?.problems ?? [])].filter(Boolean).join(" ")}
+          {(() => {
+            let text = error || "";
+            const problems = recipe?.problems;
+            if (problems) {
+              for (let i = 0; i < problems.length; i += 1) {
+                const problem = problems[i];
+                if (!problem) continue;
+                text = text ? `${text} ${problem}` : problem;
+              }
+            }
+            return text;
+          })()}
         </div>
       )}
     </section>

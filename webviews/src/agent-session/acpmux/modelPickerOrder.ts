@@ -89,7 +89,7 @@ function notifyListeners(): void {
   }
   let snapshot = listenersSnapshot;
   if (snapshot === null) {
-    snapshot = [...listeners];
+    snapshot = Array.from(listeners);
     listenersSnapshot = snapshot;
   }
   for (let i = 0; i < snapshot.length; i += 1) {
@@ -147,7 +147,7 @@ export function setModelPickerOrder(order: readonly string[]) {
     // A blocked store keeps the order for this page only.
   }
   // The default order is empty: the file keeps only a person's order.
-  changeChatDisplay(MODEL_PICKER_ORDER_KEY, next.length === 0 ? null : [...next]);
+  changeChatDisplay(MODEL_PICKER_ORDER_KEY, next.length === 0 ? null : next.slice());
   notifyListeners();
 }
 
@@ -156,7 +156,7 @@ function onStorage(event: StorageEvent) {
   if (event.key !== STORAGE_KEY && event.key !== null) return;
   local = stored();
   // Another page's order is the newest: it stands over the host's last value until the host's push.
-  if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
+  if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? local.slice() : null);
   notifyListeners();
 }
 
@@ -191,7 +191,7 @@ function subscribe(listener: () => void) {
           hiddenRaw = undefined;
           cachedStored = undefined;
           local = stored();
-          notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
+          notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? local.slice() : null);
           notifyListeners();
         } else {
           hiddenRaw = undefined;
@@ -264,8 +264,9 @@ export function movedOrder(keys: readonly string[], key: string, to: number): st
  *  a harness the order names that this rail does not show keeps its place, and the shown ones take
  *  the slots the shown ones had, in their new order. */
 export function droppedOrder(saved: readonly string[], shown: readonly string[], key: string, to: number): string[] {
-  const visible = new Set(shown);
   const next = movedOrder(shown, key, to);
+  if (saved.length === 0) return next;
+  const visible = new Set(shown);
   const savedSet = new Set(saved);
   const out: string[] = [];
   let at = 0;

@@ -542,17 +542,32 @@ def binary_delta_tool(path, work):
     if path:
         return path
     import hashlib
-    cache = os.path.expanduser(f"~/Library/Caches/cmux-ci/sparkle/Sparkle-{SPARKLE_VERSION}-{SPARKLE_TARBALL_SHA256[:16]}.tar.xz")
+    cache_base = (
+        os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+        or os.environ.get("CMUX_CI_CACHE_DIR", "").strip()
+        or os.path.expanduser("~/Library/Caches/cmux-ci")
+    )
+    cache = os.path.join(cache_base, "sparkle", f"Sparkle-{SPARKLE_VERSION}-{SPARKLE_TARBALL_SHA256[:16]}.tar.xz")
     tarball = cache
+    downloaded = False
     if not os.path.exists(cache):
         tarball = os.path.join(work, "Sparkle.tar.xz")
         run(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "4", "--retry-all-errors",
              "--max-time", "300", "-o", tarball,
              f"https://github.com/sparkle-project/Sparkle/releases/download/{SPARKLE_VERSION}/Sparkle-{SPARKLE_VERSION}.tar.xz"])
+        downloaded = True
     with open(tarball, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     if digest != SPARKLE_TARBALL_SHA256:
         raise SystemExit(f"Sparkle {SPARKLE_VERSION} tarball {tarball} checksum mismatch: {digest}")
+    if downloaded:
+        try:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            tmp = f"{cache}.part.{os.getpid()}"
+            shutil.copy2(tarball, tmp)
+            os.replace(tmp, cache)
+        except OSError:
+            pass
     tools = os.path.join(work, "sparkle-tools")
     os.makedirs(tools, exist_ok=True)
     run(["tar", "-xf", tarball, "-C", tools, "./bin/BinaryDelta"])

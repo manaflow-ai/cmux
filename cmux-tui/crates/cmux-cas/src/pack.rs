@@ -5,11 +5,11 @@
 //! A pack is write-once and named by its own BLAKE3 (`packs/<id>.pack`, its index
 //! `packs/<id>.idx.json`), so a CDN or a regional cache may hold it forever.
 
+use crate::id::{IdBuildHasher, IdHashMap};
 use crate::manifest::Chunk;
 use crate::store::{self, Store};
 use crate::{Id, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 /// One chunk file's place in a pack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +73,7 @@ pub struct Range {
 impl Range {
     /// Bytes it moves.
     pub fn len(&self) -> u64 {
-        self.end - self.start
+        self.end.saturating_sub(self.start)
     }
 
     /// Whether it moves nothing.
@@ -90,7 +90,8 @@ pub const GAP: u64 = 256 << 10;
 /// no index holds is returned in the second list.
 pub fn ranges(indexes: &[Index], want: &[Chunk], gap: u64) -> (Vec<Range>, Vec<Id>) {
     let total_entries: usize = indexes.iter().map(|idx| idx.entries.len()).sum();
-    let mut at: HashMap<Id, (Id, Entry)> = HashMap::with_capacity(total_entries);
+    let mut at: IdHashMap<(Id, Entry)> =
+        IdHashMap::with_capacity_and_hasher(total_entries, IdBuildHasher::default());
     for idx in indexes {
         let Some(pack) = idx.pack else { continue };
         for e in &idx.entries {
@@ -98,7 +99,7 @@ pub fn ranges(indexes: &[Index], want: &[Chunk], gap: u64) -> (Vec<Range>, Vec<I
         }
     }
     let mut missing = Vec::new();
-    let mut by_pack: HashMap<Id, Vec<Entry>> = HashMap::new();
+    let mut by_pack: IdHashMap<Vec<Entry>> = IdHashMap::default();
     for c in want {
         match at.get(&c.id) {
             Some((pack, e)) => by_pack.entry(*pack).or_default().push(*e),
@@ -113,9 +114,9 @@ pub fn ranges(indexes: &[Index], want: &[Chunk], gap: u64) -> (Vec<Range>, Vec<I
         es.dedup_by_key(|e| e.offset);
         let mut cur: Option<Range> = None;
         for e in es {
-            let end = e.offset + u64::from(e.len);
+            let end = e.offset.saturating_add(u64::from(e.len));
             match cur.as_mut() {
-                Some(r) if e.offset <= r.end + gap => {
+                Some(r) if e.offset <= r.end.saturating_add(gap) => {
                     r.end = r.end.max(end);
                     r.entries.push(e);
                 }

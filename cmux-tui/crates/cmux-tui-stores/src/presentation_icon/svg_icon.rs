@@ -133,7 +133,7 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
             Event::DocType(_) => bail!("bad request: svg icon may not contain a DOCTYPE"),
             Event::PI(_) | Event::Comment(_) => {}
             Event::Start(start) => {
-                elements += 1;
+                elements = elements.saturating_add(1);
                 anyhow::ensure!(
                     elements <= MAX_SVG_ICON_ELEMENTS,
                     "bad request: svg icon has more than {MAX_SVG_ICON_ELEMENTS} elements"

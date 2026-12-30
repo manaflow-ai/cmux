@@ -46,7 +46,9 @@ export class BtwNotes {
       anchorId: anchor?.id,
     };
     if (harness) note.harness = harness;
-    this.set([...this.notes, note]);
+    const next = this.notes.slice();
+    next.push(note);
+    this.set(next);
     // No side effect is deferred past a chat switch: ask captures and validates its source id.
     const run = () => {
       if (this.indexOfNote(note.id) < 0) return;
@@ -96,14 +98,31 @@ export class BtwNotes {
   }
 
   private insertSequential(rows: AcpmuxRow[], notes: readonly BtwNote[]): AcpmuxRow[] {
-    const result = [...rows];
-    for (const note of notes) {
+    const result = rows.slice();
+    for (let n = 0; n < notes.length; n += 1) {
+      const note = notes[n]!;
       const row = this.renderNote(note);
-      const anchor = result.findIndex((entry) => entry.id === note.anchorId);
+      let anchor = -1;
+      if (note.anchorId !== undefined) {
+        for (let i = 0; i < result.length; i += 1) {
+          if (result[i]!.id === note.anchorId) {
+            anchor = i;
+            break;
+          }
+        }
+      }
       // A collapsed/finished turn can remove the anchor: retain the ask's place by time.
-      let at = anchor < 0 ? result.findIndex((entry) => entry.at > note.at) : anchor + 1;
-      if (at < 0) at = result.length;
-      while (at < result.length && result[at].kind === "btw" && result[at].at <= note.at) at++;
+      let at = anchor + 1;
+      if (anchor < 0) {
+        at = result.length;
+        for (let i = 0; i < result.length; i += 1) {
+          if (result[i]!.at > note.at) {
+            at = i;
+            break;
+          }
+        }
+      }
+      while (at < result.length && result[at]!.kind === "btw" && result[at]!.at <= note.at) at += 1;
       result.splice(at, 0, row);
     }
     return result;
@@ -213,7 +232,11 @@ export class BtwNotes {
   private set(notes: readonly BtwNote[]): void {
     this.notes = notes;
     if (this.listeners.size === 0) return;
-    this.listenersSnapshot ??= Array.from(this.listeners);
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
     const snapshot = this.listenersSnapshot;
     for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }

@@ -66,6 +66,13 @@ WEB_BUNDLES = [
 ]
 
 
+# Packages/macOS/CmuxNext only depends on Packages/macOS/CmuxUpdater and Packages/Shared/*;
+# iOS-only packages under Packages/iOS are never compiled by regenerate-swift-exports.sh.
+NON_EXPORT_DIRS = [
+    "Packages/iOS",
+]
+
+
 def file_digest(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -74,17 +81,68 @@ def file_digest(path):
     return h.hexdigest()
 
 
+def git_blob_oid(path):
+    """Git SHA-1 blob object id of PATH on disk (matches git ls-files --stage)."""
+    size = os.path.getsize(path)
+    h = hashlib.sha1()
+    h.update(f"blob {size}\0".encode())
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def source_key(root):
-    excluded = [f":(exclude){path}" for path in OUTPUTS + WEB_BUNDLES]
-    listed = subprocess.run(
-        ["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *INPUTS, *excluded],
+    excluded = [f":(exclude){path}" for path in OUTPUTS + WEB_BUNDLES + NON_EXPORT_DIRS]
+    # Clean tracked files use git index blob OIDs directly (zero file reads); only working-tree
+    # modified or untracked files are read from disk using the same git blob OID format so
+    # committed, staged, and uncommitted identical bytes produce the exact same key.
+    staged_raw = subprocess.run(
+        ["git", "-C", root, "ls-files", "-z", "--stage", "--", *INPUTS, *excluded],
         check=True, capture_output=True).stdout.split(b"\0")
-    h = hashlib.sha256()
-    for rel in sorted({p for p in listed if p}):
-        path = os.path.join(root, os.fsdecode(rel))
-        # A tracked file deleted in the worktree is listed but absent.
+    entries = {}
+    for rec in staged_raw:
+        if not rec:
+            continue
+        meta, sep, rel_b = rec.partition(b"\t")
+        if not sep:
+            continue
+        parts = meta.split(b" ")
+        if len(parts) < 2:
+            continue
+        mode, oid = parts[0], parts[1]
+        if mode in (b"120000", b"160000"):
+            continue
+        entries[rel_b] = oid
+
+    dirty = set()
+    wt_raw = subprocess.run(
+        ["git", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *INPUTS, *excluded],
+        check=True, capture_output=True).stdout
+    tokens = wt_raw.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        idx += 1
+        if len(tok) < 4:
+            continue
+        x, y = tok[0:1], tok[1:2]
+        rel_b = tok[3:]
+        if x in (b"R", b"C") or y in (b"R", b"C"):
+            idx += 1
+        if y != b" " or x == b"?":
+            dirty.add(rel_b)
+
+    for rel_b in dirty:
+        path = os.path.join(root, os.fsdecode(rel_b))
         if os.path.isfile(path) and not os.path.islink(path):
-            h.update(rel + b"\0" + file_digest(path).encode() + b"\n")
+            entries[rel_b] = git_blob_oid(path).encode()
+        else:
+            entries.pop(rel_b, None)
+
+    h = hashlib.sha256()
+    for rel_b in sorted(entries):
+        h.update(rel_b + b"\0" + entries[rel_b] + b"\n")
     return h.hexdigest()
 
 

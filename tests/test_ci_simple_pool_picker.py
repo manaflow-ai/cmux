@@ -524,8 +524,56 @@ class ApiBudgetTests(unittest.TestCase):
         self.assertEqual(self.run_main({"GH_TOKEN": "g", "RUN_MACOS": "true"}), ["snapshot"])
 
     def test_the_routing_token_lists_the_org_runners(self):
-        self.assertEqual(self.run_main({"GH_TOKEN": "g", "ROUTE_TOKEN": "r", "RUN_MACOS": "true"}),
-                         ["runners", "snapshot"])
+        self.assertCountEqual(self.run_main({"GH_TOKEN": "g", "ROUTE_TOKEN": "r", "RUN_MACOS": "true"}),
+                              ["runners", "snapshot"])
+
+    def test_observe_fetches_runners_and_snapshot_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        class Concurrent(picker.LiveState):
+            def runners(self):
+                barrier.wait()
+                return [std_runner(0, busy=False)]
+
+            def snapshot(self):
+                barrier.wait()
+                return {"pools": {picker.BLACKSMITH[0]: {"queued": 1, "running": 2}}}
+
+        original = picker.LiveState
+        picker.LiveState = Concurrent
+        try:
+            state = picker.observe(token="tok", repository="manaflow-ai/cmux", jobs=1, env=OWNED_ENV, fork=False)
+        finally:
+            picker.LiveState = original
+        self.assertTrue(state.owned)
+        by_label = {p.label: p for p in state.blacksmith}
+        self.assertEqual((by_label[picker.BLACKSMITH[0]].queued, by_label[picker.BLACKSMITH[0]].running), (1, 2))
+
+    def test_org_runners_fallback_fetches_remaining_pages_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        class Paged(picker.LiveState):
+            def _group_runners(self):
+                raise RuntimeError("group unread")
+
+            def _get(self, path):
+                page = int(path.rsplit("page=", 1)[1])
+                if page > 1:
+                    barrier.wait()
+                count = 100 if page < 3 else 15
+                start = (page - 1) * 100
+                return {
+                    "total_count": 215,
+                    "runners": [{"id": start + i, "status": "online", "busy": False, "labels": []} for i in range(count)],
+                }
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            found = Paged("tok", "manaflow-ai/cmux").runners()
+        self.assertEqual([item["id"] for item in found], list(range(215)))
 
 
 class LiveReaderTests(unittest.TestCase):
