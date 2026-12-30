@@ -137,14 +137,26 @@ export function UserBubble({
   // Only a recorded companion relation or an exact retained original path ties a file to an image; an unrelated file after an image stays visible on replay. The ordered bubble skips them by the same rule.
   const originals = imageOriginals(row);
   const recorded = recordedFiles(row.inlineParts, originals);
-  const files = (
-    recorded?.length
-      ? recorded
-      : // A video, with or without frames, is its tile (sentVideos.ts), left out below.
-        row.retryAttachments?.flatMap((file): FileAttachmentInfo[] =>
-          file.kind === "link" ? [{ ...file, size: file.mimeType || file.size > 0 ? file.size : undefined }] : [],
-        )
-  )?.filter((file) => !sentVideoFor(file, videos));
+  let files: FileAttachmentInfo[] | undefined;
+  if (recorded?.length) {
+    files = [];
+    for (let i = 0; i < recorded.length; i += 1) {
+      const file = recorded[i]!;
+      if (!sentVideoFor(file, videos)) files.push(file);
+    }
+  } else if (row.retryAttachments) {
+    // A video, with or without frames, is its tile (sentVideos.ts), left out below.
+    files = [];
+    for (let i = 0; i < row.retryAttachments.length; i += 1) {
+      const file = row.retryAttachments[i]!;
+      if (file.kind !== "link") continue;
+      const info: FileAttachmentInfo = {
+        ...file,
+        size: file.mimeType || file.size > 0 ? file.size : undefined,
+      };
+      if (!sentVideoFor(info, videos)) files.push(info);
+    }
+  }
   // Every recorded non-text part is an attachment, including documents, audio and pasted blocks that are not legacy file chips.
   const hasAttachment = Boolean(
     row.images?.length ||
