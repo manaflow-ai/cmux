@@ -37,7 +37,8 @@ unless input is blocked; leaving dismisses the keyboard.
 ## Zones
 
 - Stable: the grid, the theme-colored ground under the safe areas, the key bar (28 pt row, 8 pt
-  above the bottom).
+  above the bottom). Keys running past either end of the key bar fade out rather than being cut;
+  the fade clears once the row is scrolled to that end.
 - Dynamic overlays: reconnect capsule, detached card, send pill (top trailing, hidden under the
   composer), account pill, creation banner (pushes content down), letterbox and size chip, zoom
   HUD, artifact and Files chips.

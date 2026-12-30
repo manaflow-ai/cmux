@@ -42,6 +42,9 @@ struct OnboardingBalancedText: UIViewRepresentable {
     /// (the onboarding visual takes the remaining height) reserve the space so
     /// a one-line body and a two-line body produce identically sized visuals.
     let reservesMaximumLines: Bool
+    /// Lines the label claims even when the text needs fewer, without capping
+    /// longer text the way `maximumNumberOfLines` does.
+    let minimumNumberOfLines: Int?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -50,13 +53,15 @@ struct OnboardingBalancedText: UIViewRepresentable {
         role: Role,
         alignment: TextAlignment,
         maximumNumberOfLines: Int? = nil,
-        reservesMaximumLines: Bool = false
+        reservesMaximumLines: Bool = false,
+        minimumNumberOfLines: Int? = nil
     ) {
         self.text = text
         self.role = role
         self.alignment = alignment
         self.maximumNumberOfLines = maximumNumberOfLines
         self.reservesMaximumLines = reservesMaximumLines
+        self.minimumNumberOfLines = minimumNumberOfLines
     }
 
     func makeUIView(context: Context) -> OnboardingBalancedLabel {
@@ -125,10 +130,13 @@ struct OnboardingBalancedText: UIViewRepresentable {
             ? balancedSize.width
             : nil
         var height = balancedSize.height
-        if reservesMaximumLines, let maximumNumberOfLines, maximumNumberOfLines > 0 {
+        let reservedNumberOfLines = reservesMaximumLines
+            ? maximumNumberOfLines
+            : minimumNumberOfLines
+        if let reservedNumberOfLines, reservedNumberOfLines > 0 {
             height = max(
                 height,
-                ceil(label.font.lineHeight * CGFloat(maximumNumberOfLines)) + 1
+                ceil(label.font.lineHeight * CGFloat(reservedNumberOfLines)) + 1
             )
         }
         return CGSize(width: width, height: height)

@@ -63,6 +63,10 @@ struct OnboardingPageViewport<PageContent: View>: View {
             .scrollPosition(id: $scrolledStage)
             .defaultScrollAnchor(initialAnchor)
         }
+        // The scroll view reaches into a horizontal safe area (the unfolded
+        // iPhone Duo's status strip held sideways) while pages are as wide as
+        // the safe area, so the next page would show there.
+        .clipped()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: stage) { _, newStage in
             guard scrolledStage != newStage else { return }
