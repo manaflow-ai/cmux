@@ -4,7 +4,8 @@ public import Foundation
 
 /// Recovered drafts that belong to the file pages: local files only (a draft never writes a remote
 /// file into a local one).
-public nonisolated enum FilePageRecovery {
+public nonisolated struct FilePageRecovery {
+    public nonisolated init() {}
     public static func document(of draft: RecoveryDraft) -> URL? {
         guard let parts = QuitParticipantID.parse(draft.id), parts.host == QuitParticipantID.localHost,
               draft.host == QuitParticipantID.localHost, draft.filePath == parts.path else { return nil }

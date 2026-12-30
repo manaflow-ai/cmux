@@ -42,7 +42,8 @@ public nonisolated enum FilePageKind: String, Sendable, CaseIterable {
 }
 
 /// The file pages' host strings (table `FilePages`). The pages' own labels ship with the pages.
-public nonisolated enum FilePageStrings {
+public nonisolated struct FilePageStrings {
+    public nonisolated init() {}
     public static var markdownTitle: String {
         String(localized: "filePages.markdown.tabTitle", defaultValue: "Markdown", table: "FilePages", bundle: .module.inAppLanguage)
     }

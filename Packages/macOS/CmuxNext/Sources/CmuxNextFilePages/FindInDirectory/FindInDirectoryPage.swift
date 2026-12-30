@@ -11,7 +11,8 @@ import CmuxNextWindowRules
 /// file path and the line number. A row opens its file in cmux at the matching line and column
 /// (the Find section's open, ``FindSectionModel/open(_:effects:)``), else in its default app.
 @MainActor
-public enum FindInDirectoryPage {
+public struct FindInDirectoryPage {
+    public init() {}
     /// What Insert Path sends text to: the terminal the search ran from.
     public typealias Insert = @MainActor (String) -> Void
 
@@ -70,7 +71,8 @@ public enum FindInDirectoryPage {
     }
 }
 
-public enum FindInDirectoryStrings {
+public struct FindInDirectoryStrings {
+    public init() {}
     private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
         String(localized: key, defaultValue: value, table: "FindInDirectory", bundle: .module.inAppLanguage)
     }
