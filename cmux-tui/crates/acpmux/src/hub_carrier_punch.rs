@@ -182,7 +182,9 @@ pub(crate) enum Claim {
     /// to it.
     Dial(tokio::sync::oneshot::Sender<(TcpStream, SocketAddr)>),
     /// An offer this machine answers: a connection the dialer's SYN made is the responder's.
-    Answer,
+    /// Consumed on the first accepted connection, signalling `serve_offer_now` to cancel its
+    /// outbound `open_toward` attempts so duplicate connections do not race into handshake errors.
+    Answer(tokio::sync::oneshot::Sender<()>),
 }
 
 /// What a listener does with a connection whose preamble it read.
@@ -229,6 +231,10 @@ impl std::fmt::Display for PunchMiss {
 mod candidates;
 pub use candidates::{candidate_ip, host_bridge, local_candidates, own_address, tailnet_ip};
 
+#[path = "hub_carrier_punch_hold.rs"]
+mod hold;
+pub(crate) use hold::{PunchHold, hold_for, is_terminal_offer_failure};
+
 /// The far side's candidates this side opens toward: no wildcard, loopback only from loopback
 /// (tests), none of this machine's own addresses, at most [`MAX_CANDIDATES`].
 fn usable_toward(candidates: &[SocketAddr]) -> Vec<SocketAddr> {
@@ -271,28 +277,14 @@ pub(crate) struct Punches {
     held: Mutex<HashMap<String, PunchHold>>,
     /// When a punch last connected, by machine and lane (`PUNCH_STABLE`).
     punched_at: Mutex<HashMap<(String, CircuitLane), Instant>>,
+    /// When a short-lived `far_closed` was last forgiven, by machine and lane (`PUNCH_STABLE`).
+    far_close_forgiven: Mutex<HashMap<(String, CircuitLane), Instant>>,
     /// Offers being answered now (`MAX_ANSWERS_AT_ONCE`).
     answering: std::sync::atomic::AtomicUsize,
     /// Claimed punches running now, by nonce ([`Claim`]).
     claims: Mutex<HashMap<u64, Claim>>,
     /// Counts for `_acpmux/carrier` and the tests.
     pub(crate) stats: PunchStats,
-}
-
-/// One machine's hold off the punch: until when, and the misses in a row that set it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PunchHold {
-    pub(crate) until: Instant,
-    pub(crate) misses: u32,
-}
-
-/// The hold after `misses` misses in a row: `PUNCH_HOLD` doubled per miss after the first,
-/// never past `PUNCH_HOLD_MAX`, spread by `jitter` (0 to 1) over 75% to 125% so 200 peers'
-/// holds do not end together.
-pub(crate) fn hold_for(misses: u32, jitter: f64) -> Duration {
-    let doubled = PUNCH_HOLD.saturating_mul(1u32 << misses.saturating_sub(1).min(16));
-    let base = doubled.min(PUNCH_HOLD_MAX);
-    base.mul_f64(0.75 + 0.5 * jitter.clamp(0.0, 1.0)).min(PUNCH_HOLD_MAX)
 }
 
 /// An offer being answered, counted in `Punches::answering` until it drops.
@@ -339,116 +331,24 @@ impl Punches {
         local_candidates(port, addresses, mapped.into_iter().chain(reflexive))
     }
 
-    fn held_off(&self, daemon: &str) -> bool {
-        self.held_off_at(daemon, Instant::now())
-    }
-
-    /// An ended hold keeps its count, so the next miss holds longer; only a punched link that
-    /// lasted (`may_start`) forgets it.
-    pub(crate) fn held_off_at(&self, daemon: &str, now: Instant) -> bool {
-        let held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        held.get(daemon).is_some_and(|h| now < h.until)
-    }
-
-    /// A punch to `daemon` failed (or its punched path did): hold it off, longer for each miss
-    /// in a row.
-    pub(crate) fn miss(&self, daemon: &str) {
-        self.miss_at(daemon, Instant::now(), crate::peer_link::jitter());
-    }
-
-    /// A punch to `daemon` whose offer went unanswered: hold it off for one `PUNCH_HOLD`
-    /// (jittered) without counting a miss, so a relay hiccup does not grow the hold the way a
-    /// network that refuses every SYN does.
-    pub(crate) fn pause(&self, daemon: &str) {
-        self.pause_at(daemon, Instant::now(), crate::peer_link::jitter());
-    }
-
-    pub(crate) fn pause_at(&self, daemon: &str, now: Instant, jitter: f64) -> PunchHold {
-        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        let misses = held.get(daemon).map_or(0, |h| h.misses);
-        let until = now + hold_for(1, jitter);
-        let hold = match held.get(daemon) {
-            Some(h) if h.until > until => *h,
-            _ => PunchHold { until, misses },
-        };
-        held.insert(daemon.to_owned(), hold);
-        hold
-    }
-
     /// Wait on `nonce` for a connection the far side's SYN made: as `claim` says.
     fn claim_nonce(&self, nonce: u64, claim: Claim) -> ClaimGuard<'_> {
         self.claims.lock().unwrap_or_else(|e| e.into_inner()).insert(nonce, claim);
         ClaimGuard { punches: self, nonce }
     }
 
-    /// Who takes a connection whose preamble named `nonce`: a dial's claim is taken (one
-    /// connection each), an answer's stays until the answer ends. None: no punch here knows it.
+    /// Who takes a connection whose preamble named `nonce`: both dial and answer claims are
+    /// consumed on the first accepted connection so duplicate candidate connects are rejected
+    /// before echoing a preamble, and a dial whose receiver already closed is ignored.
     pub(crate) fn claimed(&self, nonce: u64) -> Option<Claimed> {
         let mut claims = self.claims.lock().unwrap_or_else(|e| e.into_inner());
-        match claims.get(&nonce)? {
-            Claim::Answer => Some(Claimed::Answer),
-            Claim::Dial(_) => match claims.remove(&nonce) {
-                Some(Claim::Dial(tx)) => Some(Claimed::Dial(tx)),
-                _ => None,
-            },
-        }
-    }
-
-    pub(crate) fn miss_at(&self, daemon: &str, now: Instant, jitter: f64) -> PunchHold {
-        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        let misses = held.get(daemon).map_or(0, |h| h.misses).saturating_add(1);
-        let hold = PunchHold { until: now + hold_for(misses, jitter), misses };
-        held.insert(daemon.to_owned(), hold);
-        hold
-    }
-
-    /// The hold on `daemon` now, if any (tests).
-    #[cfg(test)]
-    pub(crate) fn hold(&self, daemon: &str) -> Option<PunchHold> {
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).get(daemon).copied()
-    }
-
-    /// A punch to `daemon` on `lane` connected at `now`.
-    pub(crate) fn connected_at(&self, daemon: &str, lane: CircuitLane, now: Instant) {
-        self.punched_at
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert((daemon.to_owned(), lane), now);
-    }
-
-    /// The punched circuit to `daemon` on `lane` ended because the far machine closed it (its
-    /// acpmux restarted, as a self-update does). That says the path carried the close, not that
-    /// the punch failed to last, so the next punch for it is not churn: before, a far restart
-    /// within `PUNCH_STABLE` of a punch counted as a miss, the hold doubled toward
-    /// `PUNCH_HOLD_MAX`, and every call to that machine rode the relay meanwhile.
-    pub(crate) fn far_closed(&self, daemon: &str, lane: CircuitLane) {
-        let key = (daemon.to_owned(), lane);
-        if self.punched_at.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).is_some() {
-            tracing::info!(
-                "hub carrier punch: {daemon}'s punched {} circuit was closed by the far machine; \
-                 the next punch is not churn",
-                lane.name()
-            );
-        }
-    }
-
-    /// A punch to `daemon` on `lane` is wanted at `now`: whether it may start. One asked for
-    /// within `PUNCH_STABLE` of the last that connected is churn (that link did not last): a
-    /// miss, and no punch. One after a link that lasted forgets the misses.
-    pub(crate) fn may_start(&self, daemon: &str, lane: CircuitLane, now: Instant) -> bool {
-        let key = (daemon.to_owned(), lane);
-        let last = self.punched_at.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-        match last {
-            Some(at) if now.saturating_duration_since(at) < PUNCH_STABLE => {
-                self.stats.churned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.miss_at(daemon, now, crate::peer_link::jitter());
-                false
+        match claims.remove(&nonce)? {
+            Claim::Answer(done) => {
+                let _ = done.send(());
+                Some(Claimed::Answer)
             }
-            Some(_) => {
-                self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(daemon);
-                true
-            }
-            None => true,
+            Claim::Dial(tx) if !tx.is_closed() => Some(Claimed::Dial(tx)),
+            Claim::Dial(_) => None,
         }
     }
 
@@ -496,7 +396,25 @@ impl Punches {
         }
     }
 
-    fn take_pending(&self, daemon: &str, lane: CircuitLane) -> Option<(TcpStream, SocketAddr)> {
+    #[cfg(test)]
+    pub(crate) fn pending_for_test(
+        &self,
+        daemon: &str,
+        lane: CircuitLane,
+        tcp: TcpStream,
+        address: SocketAddr,
+    ) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((daemon.to_owned(), lane), (tcp, address, Instant::now()));
+    }
+
+    pub(crate) fn take_pending(
+        &self,
+        daemon: &str,
+        lane: CircuitLane,
+    ) -> Option<(TcpStream, SocketAddr)> {
         let (tcp, address, at) = self
             .pending
             .lock()
@@ -685,6 +603,9 @@ impl HubCarrier {
         {
             KeptOpen::Stream(stream) => stream,
             KeptOpen::Refused(refusal) => return Err(Missed(format!("offer refused: {refusal}"))),
+            KeptOpen::Failed(why) if is_terminal_offer_failure(&why) => {
+                return Err(Missed(format!("no offer stream: {why}")));
+            }
             KeptOpen::Failed(why) | KeptOpen::Lost(why) | KeptOpen::Plain(why) => {
                 return Err(Untraded(format!("no offer stream: {why}")));
             }
@@ -767,7 +688,9 @@ impl HubCarrier {
         };
         // The dialer's nonce, echoed: both sides then open with the preamble.
         let claim = theirs.claim.filter(|&n| n != 0);
-        let _claim = claim.map(|n| self.direct.punch.claim_nonce(n, Claim::Answer));
+        let (claimed_tx, mut claimed_rx) = tokio::sync::oneshot::channel();
+        let claim_guard =
+            claim.map(|n| self.direct.punch.claim_nonce(n, Claim::Answer(claimed_tx)));
         let ours = Offer { candidates: self.direct.punch.candidates(), claim };
         if write_offer(&mut write, &ours).await.is_err() {
             return;
@@ -775,14 +698,23 @@ impl HubCarrier {
         let _ = write.shutdown().await;
         self.direct.punch.stats.answered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let toward = usable_toward(&theirs.candidates);
-        let Some((tcp, from)) = open_toward(port, &toward, PUNCH_WINDOW, claim).await else {
+        let opened = if claim.is_some() {
+            tokio::select! {
+                found = open_toward(port, &toward, PUNCH_WINDOW, claim) => found,
+                // The dialer already reached our listener with this nonce: stop punching back.
+                Ok(()) = &mut claimed_rx => None,
+            }
+        } else {
+            open_toward(port, &toward, PUNCH_WINDOW, None).await
+        };
+        // Drop both the claim and answer slot before `accept` serves the kept circuit for its
+        // full lifetime: holding the claim leaked entries and let stale duplicates race in;
+        // holding the slot capped later offers.
+        drop(claim_guard);
+        drop(slot);
+        let Some((tcp, from)) = opened else {
             return;
         };
-        // The slot bounds offers being answered, not links carried: `accept` serves the kept
-        // circuit for as long as it lives, and a slot held that long left an answerer with
-        // `MAX_ANSWERS_AT_ONCE` live punched links closing every later offer unanswered (the
-        // dialer's "offer: EOF while parsing a value", then a relay hold of up to an hour).
-        drop(slot);
         tracing::info!("hub carrier punch: answered, {from} connected");
         let Some(incoming) = self.direct.incoming() else { return };
         let _ = tcp.set_nodelay(true);

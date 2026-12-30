@@ -246,7 +246,8 @@ async fn a_dialers_connect_reaching_the_answerer_is_the_responders_and_a_strange
     let answerer = punch_listener(0).unwrap();
     let pa = answerer.local_addr().unwrap().port();
     let punches = Arc::new(Punches::default());
-    let _claim = punches.claim_nonce(9, Claim::Answer);
+    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
+    let _claim = punches.claim_nonce(9, Claim::Answer(done_tx));
     let listening = serve_claims(answerer, punches.clone());
     let dialer = punch_listener(0).unwrap();
     let to: SocketAddr = format!("127.0.0.1:{pa}").parse().unwrap();
@@ -262,6 +263,10 @@ async fn a_dialers_connect_reaching_the_answerer_is_the_responders_and_a_strange
     let found = open_toward(pd, &[to], Duration::from_millis(800), Some(9)).await;
     assert!(found.is_some(), "the answerer's listener answered its preamble");
     assert_eq!(listening.await.unwrap(), vec!["unknown", "answer"]);
+    assert!(
+        done_rx.try_recv().is_ok(),
+        "accepting the dialer signals the answerer to stop punching"
+    );
 }
 
 #[tokio::test]
@@ -900,4 +905,71 @@ fn a_punched_link_the_far_machine_closed_is_not_churn() {
     punches.connected_at("far", CircuitLane::Bulk, t2);
     punches.far_closed("far", CircuitLane::Cheap);
     assert!(!punches.may_start("far", CircuitLane::Bulk, t2 + Duration::from_secs(60)));
+}
+
+#[test]
+fn repeated_short_lived_far_closes_within_stable_window_count_as_churn() {
+    let punches = Punches::default();
+    let t0 = Instant::now();
+    // First short-lived far close (e.g. a single peer restart) is forgiven once.
+    punches.connected_at("far", CircuitLane::Cheap, t0);
+    let t1 = t0 + Duration::from_secs(45);
+    punches.far_closed_at("far", CircuitLane::Cheap, t1);
+    assert!(punches.may_start("far", CircuitLane::Cheap, t1));
+    assert!(punches.hold("far").is_none());
+
+    // A second short-lived far close within `PUNCH_STABLE` is NOT forgiven: churn backoff engages.
+    punches.connected_at("far", CircuitLane::Cheap, t1);
+    let t2 = t1 + Duration::from_secs(45);
+    punches.far_closed_at("far", CircuitLane::Cheap, t2);
+    assert!(!punches.may_start("far", CircuitLane::Cheap, t2));
+    assert_eq!(punches.hold("far").map(|h| h.misses), Some(1));
+    assert_eq!(punches.stats.churned.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+    // Once a punched circuit actually lasts `PUNCH_STABLE`, a far close clears both hold and grace.
+    let t3 = punches.hold("far").unwrap().until + Duration::from_secs(1);
+    assert!(punches.may_start("far", CircuitLane::Cheap, t3));
+    punches.connected_at("far", CircuitLane::Cheap, t3);
+    let t4 = t3 + PUNCH_STABLE + Duration::from_secs(1);
+    punches.far_closed_at("far", CircuitLane::Cheap, t4);
+    assert!(punches.hold("far").is_none(), "stable link clears prior hold");
+    assert!(punches.may_start("far", CircuitLane::Cheap, t4));
+
+    // After a stable link, a single short-lived far close is forgiven again.
+    punches.connected_at("far", CircuitLane::Cheap, t4);
+    let t5 = t4 + Duration::from_secs(30);
+    punches.far_closed_at("far", CircuitLane::Cheap, t5);
+    assert!(punches.may_start("far", CircuitLane::Cheap, t5));
+    assert!(punches.hold("far").is_none());
+}
+
+#[test]
+fn terminal_offer_failures_are_classified_for_exponential_backoff() {
+    let off = super::super::refusals::carrier_not_serving(Duration::from_secs(6));
+    assert!(is_terminal_offer_failure(&off));
+    assert!(is_terminal_offer_failure(&super::super::refusals::not_a_teammate_machine("peer")));
+    assert!(is_terminal_offer_failure("peer is missing (machine.unknown)"));
+    assert!(!is_terminal_offer_failure("relay WebSocket connection failed: HTTP status 429"));
+    assert!(!is_terminal_offer_failure("no offer answer in 3s"));
+}
+
+#[test]
+fn answer_claim_is_consumed_once_and_closed_dial_claim_is_ignored() {
+    let punches = Punches::default();
+    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
+    let _answer = punches.claim_nonce(42, Claim::Answer(done_tx));
+    assert!(matches!(punches.claimed(42), Some(Claimed::Answer)));
+    assert!(done_rx.try_recv().is_ok());
+    assert!(
+        punches.claimed(42).is_none(),
+        "second candidate connection with same nonce is rejected before echoing"
+    );
+
+    let (dial_tx, dial_rx) = tokio::sync::oneshot::channel();
+    let _dial = punches.claim_nonce(99, Claim::Dial(dial_tx));
+    drop(dial_rx);
+    assert!(
+        punches.claimed(99).is_none(),
+        "closed dial receiver must not cause listener to echo preamble"
+    );
 }

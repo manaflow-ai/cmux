@@ -255,6 +255,9 @@ impl HubCarrier {
         let slot = self.direct.kept.slot(daemon, lane);
         let mut kept = slot.lock().await;
         if kept.live.as_ref().is_some_and(|mux| !mux.is_closed()) {
+            // Drop any newly parked punched socket immediately instead of leaving it idle until
+            // `PENDING_KEEP` while the far answerer waits out its handshake timeout.
+            drop(self.direct.punch.take_pending(daemon, lane));
             return;
         }
         // A dial that took the punched connection first opened it already.
@@ -430,20 +433,42 @@ impl HubCarrier {
             return false;
         }
         let Some(path) = kept.path else { return false };
+        if matches!(path, Path::Punched) {
+            // A punched circuit cannot be reopened without a fresh offer and simultaneous open;
+            // forward any clean far-close signal to punch churn tracking and clear the slot so the
+            // reopen loop never retries `open_punched` into "no punched connection waits".
+            if kept.live.as_ref().is_some_and(|mux| mux.is_closed() && mux.far_closed()) {
+                self.direct.punch.far_closed(daemon, lane);
+            }
+            kept.live = None;
+            kept.saved_since = None;
+            kept.reopen_at = None;
+            return false;
+        }
         if quiet >= self.timings.kept_idle {
             kept.live = None;
             kept.saved_since = None;
             return false;
         }
+        if matches!(path, Path::Relay)
+            && let Some(rem) = self.capacity.remaining(daemon, lane, Instant::now())
+        {
+            kept.reopen_at = Some(Instant::now() + rem);
+            return false;
+        }
         let why = match self.open_kept(daemon, lane, path).await {
             Ok((mux, said, _)) => match crate::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => {
+                    if matches!(path, Path::Relay) {
+                        self.capacity.record_success(daemon, lane);
+                    }
                     self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
                     self.stats.kept_reopens.fetch_add(1, Ordering::Relaxed);
                     tracing::info!(daemon, ?path, "hub carrier: opened a kept circuit again");
                     if kept.held {
                         mux.hold();
                     }
+                    mux.preserve_quiet(quiet);
                     kept.live = Some(mux);
                     kept.saved_since = None;
                     kept.reopen_at = None;
@@ -466,7 +491,17 @@ impl HubCarrier {
                     mux.ended().unwrap_or_else(|| "no answer to the `mux` hello".into())
                 }
             },
-            Err(e) => e,
+            Err(e) => {
+                if matches!(path, Path::Relay) && capacity::capacity_refusal(&e) {
+                    self.capacity.record_refusal(
+                        daemon,
+                        lane,
+                        &capacity::CAPACITY_WAITS,
+                        Instant::now(),
+                    );
+                }
+                e
+            }
         };
         kept.reopen_wait =
             (kept.reopen_wait * 2).clamp(mux::REOPEN_BACKOFF_MIN, mux::REOPEN_BACKOFF_MAX);
