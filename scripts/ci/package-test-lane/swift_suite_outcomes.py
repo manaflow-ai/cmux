@@ -35,6 +35,14 @@ def write_json(path, value):
     pending.replace(path)
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        while chunk := handle.read(65536):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def probe(command):
     result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=True)
     if not result.stdout.strip():
@@ -51,18 +59,29 @@ def fingerprint(arguments, environment):
     if platform.system() == 'Darwin':
         probe_cmds.extend((['xcodebuild', '-version'], ['xcrun', '--show-sdk-build-version']))
     procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for cmd in probe_cmds]
-    probe_results = []
-    for cmd, proc in zip(probe_cmds, procs):
-        out_text, err_text = proc.communicate(timeout=5)
-        if proc.returncode != 0:
-            raise subprocess.CalledProcessError(proc.returncode, cmd, output=out_text, stderr=err_text)
-        if not out_text.strip():
-            raise ValueError('toolchain probe returned no identity')
-        probe_results.append(out_text.strip())
-    toolchain = [platform.system(), platform.machine(), platform.version(), *probe_results]
+    # Overlap streaming helper SHA-256 hashing with the toolchain subprocess probes.
     helpers = {}
-    for path in (Path(__file__), Path(arguments.lane_script), Path(arguments.lane_script).with_name('require_swift_test_execution.py')):
-        helpers[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        for path in (Path(__file__), Path(arguments.lane_script), Path(arguments.lane_script).with_name('require_swift_test_execution.py')):
+            helpers[path.name] = _sha256_file(path)
+        probe_results = []
+        for cmd, proc in zip(probe_cmds, procs):
+            out_text, err_text = proc.communicate(timeout=5)
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, cmd, output=out_text, stderr=err_text)
+            if not out_text.strip():
+                raise ValueError('toolchain probe returned no identity')
+            probe_results.append(out_text.strip())
+    except BaseException:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+        raise
+    toolchain = [platform.system(), platform.machine(), platform.version(), *probe_results]
     inputs = dict(version=1, context=context, ref=ref, package=arguments.package,
                   filters=arguments.filter, configuration=arguments.configuration,
                   toolchain=toolchain, helpers=helpers,
@@ -100,6 +119,7 @@ def prior_failure(base, state, now):
     deadline = time.monotonic() + 8
     cursor = None
     cursors = set()
+    limited = [p for p in os.environ.get('CMUX_CI_SUITE_FAILURE_PHASES', '').split(',') if p]
     candidates = []
     for page_number in range(MAX_PAGES):
         remaining = deadline - time.monotonic()
@@ -130,7 +150,6 @@ def prior_failure(base, state, now):
             if context != state['context'] or receipt.get('reused_from'):
                 continue
             valid = valid_receipt(receipt, job)
-            limited = [p for p in os.environ.get('CMUX_CI_SUITE_FAILURE_PHASES', '').split(',') if p]
             if valid and limited and receipt.get('phase') != 'passed' and receipt.get('phase') not in limited:
                 valid = False  # a phase this step shape does not reuse (an older receipt of its context)
             if valid and receipt['key'] != state['key']:
@@ -214,10 +233,49 @@ def eligible_failure(phase, status, output):
     return False
 
 
+_LOG_SCAN_CHUNK = 256 * 1024
+_HOST_FAILURE_BYTES_NEEDLES = (
+    b'No space left on device',
+    b'Killed: 9',
+    b'Terminated: 15',
+    b'Abort trap',
+    b'unable to spawn process',
+    b'Resource temporarily unavailable',
+    b'Too many open files',
+    b'Could not resolve host',
+    b'Connection ',
+    b'DaemonWireTypesPlugin needs',
+)
+
+
+def _block_has_host_failure(block: bytes) -> bool:
+    if b'\x1b' not in block:
+        if not any(needle in block for needle in _HOST_FAILURE_BYTES_NEEDLES):
+            return False
+        return HOST_FAILURE.search(block.decode(errors='replace')) is not None
+    text = ANSI.sub('', block.decode(errors='replace'))
+    return HOST_FAILURE.search(text) is not None
+
+
 def host_failure_anywhere(path):
-    """Whether any line of the whole log names a host failure (read line by line, without escape sequences)."""
+    """Whether any line of the whole log names a host failure (streamed in line-aligned chunks, without escapes)."""
     with path.open('rb') as log:
-        return any(HOST_FAILURE.search(ANSI.sub('', line.decode(errors='replace'))) for line in log)
+        carry = b''
+        while True:
+            chunk = log.read(_LOG_SCAN_CHUNK)
+            if not chunk:
+                break
+            buf = carry + chunk
+            nl = buf.rfind(b'\n')
+            if nl == -1:
+                carry = buf
+                continue
+            block, carry = buf[: nl + 1], buf[nl + 1 :]
+            if _block_has_host_failure(block):
+                return True
+        if carry and _block_has_host_failure(carry):
+            return True
+    return False
 
 
 def record(arguments):
