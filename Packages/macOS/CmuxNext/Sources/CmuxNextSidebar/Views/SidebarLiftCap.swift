@@ -16,10 +16,12 @@ import QuartzCore
     let fade: CGFloat
     /// The content layer's mask.
     let mask = CAGradientLayer()
+    private(set) var appliedFrame: CGRect?
 
     init(full: CGFloat, fade: CGFloat) {
         self.full = full
         self.fade = max(1, fade)
+        mask.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "colors": NSNull(), "locations": NSNull()]
         // From the top (the content is flipped, y down): opaque, then clear over the last `fade` points.
         mask.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
         mask.startPoint = CGPoint(x: 0.5, y: 0)
@@ -38,11 +40,13 @@ import QuartzCore
     /// Puts the edge at the bottom of a card `height` tall; `animated`: on the move spring, from where it is on screen.
     func place(height: CGFloat, width: CGFloat, animated: Bool) {
         let target = frame(height: height, width: width)
+        if appliedFrame == target, mask.frame == target { return }
         let start = mask.position
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.frame = target
         CATransaction.commit()
+        appliedFrame = target
         guard animated, start != mask.position else { return }
         let delta = NSValue(point: NSPoint(x: start.x - mask.position.x, y: start.y - mask.position.y))
         let animation = Motion.sidebar.springAnimation(.move, "position", from: delta, to: NSValue(point: .zero))

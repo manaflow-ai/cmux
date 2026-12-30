@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+import CmuxTheme
 
 /// The agents' glow over a window's backdrop (``BackdropAgentGlow``, `appearance.agentGlow`): one
 /// radial gradient, clear in the middle and the machine's color at the edges, over the art, the
@@ -8,9 +9,10 @@ import CmuxNextCompat
 /// It draws only when the glow changes, eased (`scrim`), and then holds: no frame clock, no timer.
 /// Calm, it is hidden, so the setting off (the default) or every agent idle adds nothing to draw.
 final class BackdropAgentGlowView: NSView {
-    private let gradient = CAGradientLayer()
+    let gradient = CAGradientLayer()
     /// The glow shown, or fading in; ``BackdropAgentGlow/calm`` once a fade-out ends.
     private(set) var shown = BackdropAgentGlow.calm
+    private(set) var appliedGradientColor: ThemeRGB?
     /// Bumped by each fade: only the latest fade-out's completion hides the view.
     private var fade = 0
     private var following: Task<Void, Never>?
@@ -18,8 +20,13 @@ final class BackdropAgentGlowView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
         autoresizingMask = [.width, .height]
         isHidden = true
+        gradient.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "colors": NSNull(), "locations": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(),
+        ]
         gradient.type = .radial
         gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
         // Past the corners, so the color rises toward every edge with no ring.
@@ -54,28 +61,32 @@ final class BackdropAgentGlowView: NSView {
     func show(_ glow: BackdropAgentGlow, fades: Bool = true) {
         guard glow != shown else { return }
         shown = glow
-        if let color = glow.color {
+        if let color = glow.color, appliedGradientColor != color {
             gradient.colors = [color.withAlpha(0).cgColor, color.withAlpha(BackdropAgentGlow.edgeAlpha).cgColor]
+            appliedGradientColor = color
         }
         let target = glow.opacity
         guard fades, window?.isVisible == true else {
             fade += 1
-            gradient.removeAnimation(forKey: "opacity")
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            gradient.opacity = target
-            CATransaction.commit()
-            isHidden = target == 0
+            if gradient.animation(forKey: "opacity") != nil { gradient.removeAnimation(forKey: "opacity") }
+            if gradient.opacity != target {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                gradient.opacity = target
+                CATransaction.commit()
+            }
+            let nextHidden = target == 0
+            if isHidden != nextHidden { isHidden = nextHidden }
             return
         }
         fade += 1
         let current = fade
         let wasHidden = isHidden
-        isHidden = false
+        if isHidden { isHidden = false }
         CATransaction.begin()
         CATransaction.setMainCompletion { [weak self] in
             guard let self, self.fade == current, self.shown.level == .calm else { return }
-            self.isHidden = true
+            if !self.isHidden { self.isHidden = true }
         }
         // From what shows now (a reversal mid-fade continues from there), or from 0 when hidden.
         Motion.overlays.set(gradient, "opacity", to: target, fade: .scrim, from: wasHidden ? Float(0) : nil)
