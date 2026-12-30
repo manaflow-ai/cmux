@@ -1,6 +1,8 @@
 //! Segment file reads and appends: gaps, overlaps, cut tails, resume ends.
 
 use super::*;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 
 /// A fresh store directory for one test.
 fn store_directory(name: &str) -> PathBuf {
@@ -125,7 +127,10 @@ fn pending_log(bytes: &[u8]) -> Arc<TerminalLog> {
     Arc::new(TerminalLog {
         terminal_id: terminal(),
         state: std::sync::Mutex::new(super::super::LogState {
-            tail: std::collections::VecDeque::from(bytes.to_vec()),
+            tail: super::super::TailRing::from_vec(
+                bytes.to_vec(),
+                bytes.len().max(super::super::OUTPUT_TAIL_BYTES),
+            ),
             pending: bytes.to_vec(),
             ..super::super::LogState::new(Arc::from("g1"), 0)
         }),
