@@ -392,6 +392,15 @@ fn reference(item: &Value) -> Option<String> {
     is_ref(&reference).then_some(reference)
 }
 
+fn reference_matches_lower(item: &Value, lower_wanted: &str) -> bool {
+    if let Some(r) =
+        item.get("ref").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+    {
+        return is_ref(r) && super::eq_ignore_case_lower(r, lower_wanted);
+    }
+    reference(item).is_some_and(|r| super::eq_ignore_case_lower(&r, lower_wanted))
+}
+
 fn release(value: &Value) -> Option<Release> {
     Some(Release {
         version: string(value, "version")?,
@@ -695,7 +704,7 @@ fn updates_from(
             let reference = source_ref(source)?;
             let current_commit = string(source, "commit").filter(|c| is_commit(c))?;
             let wanted = reference.to_lowercase();
-            let row = rows.iter().find(|r| r.reference.to_lowercase() == wanted)?;
+            let row = rows.iter().find(|r| super::eq_ignore_case_lower(&r.reference, &wanted))?;
             if row.commit.eq_ignore_ascii_case(&current_commit) {
                 return None;
             }

@@ -32,8 +32,8 @@
 // section, unfolds the area that hides it, and marks it for a moment (useFocusScroll).
 // A curated change whose highlight carries a before/after pair shows it under its line
 // (MediaCompare.tsx); the sheet shows no other pictures.
-import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useFocusScroll } from "./useFocusScroll";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import { Button } from "../../ui/Button";
 import { Icon } from "../settings/icons";
@@ -84,7 +84,7 @@ export function SheetPage({
     [focus, found, days, s.inSpan],
   );
   const ready = focusReady(s) && (entry === undefined || found !== undefined);
-  const main = useFocusScroll(focus, ready, (found ?? -1) >= 0, pinned);
+  const main = useFocusScroll(focus, ready, (found ?? -1) >= 0, pinned, FOCUS_MARK_MS);
   const list = useRef<HTMLDivElement>(null);
   const shown = useDayWindow(list, days, sheetDayHeight, pinned);
   // Which days have their Versions open and which areas show every row, kept here: a long list
@@ -478,56 +478,6 @@ export const FOCUS_MARK_MS = 1600;
 export function focusReady(s: ChangelogSnapshot): boolean {
   const needed = s.inSpan.length > 0 ? s.inSpan : s.builds.slice(0, 1).map((b) => b.build);
   return needed.length > 0 && needed.every((build) => !!s.loaded[build] || !!s.unavailable[build]);
-}
-
-/** Scrolls `focus` into view once per click (its `n`), when `ready`: the first row titled
-    `entry` (centered), else the first `area` section (the newest day's, at the top), and marks
-    it with `data-focus` for FOCUS_MARK_MS. A click is handled only once its target is on the
-    page: when a day lists the entry (`listed`), once that row is; else once the `pinned` days
-    (where the area is looked for) are drawn, which a long list does a render after it mounts. Smooth
-    unless the page's motion gate or the system asks for less motion. Other renders scroll
-    nothing. */
-function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, listed: boolean, pinned: readonly number[]) {
-  const main = useRef<HTMLElement>(null);
-  const handled = useRef<string>(undefined);
-  const mark = useRef<{ el: HTMLElement; timer: ReturnType<typeof setTimeout> }>(undefined);
-  const key = focus ? `${focus.area ?? ""}\n${focus.entry ?? ""}\n${focus.n ?? ""}` : undefined;
-  useEffect(() => {
-    const root = main.current;
-    if (!focus || !key || !ready || !root || handled.current === key) return;
-    const entry = focus.entry ? titleKey(focus.entry) : undefined;
-    const row = entry
-      ? [...root.querySelectorAll<HTMLElement>(".cls-row[data-entry]")].find((el) => el.dataset.entry === entry)
-      : undefined;
-    const area = row
-      ? undefined
-      : [...root.querySelectorAll<HTMLElement>(".cls-area[data-area]")].find((el) => el.dataset.area === focus.area);
-    const target = row ?? area;
-    // The days are drawn a render after the list mounts, the focused change's day a render after it
-    // is found: until then the focus waits (a change no day lists falls back to its area's section).
-    if (!row && (listed || !pinned.every((index) => root.querySelector(`.cls-day[data-index="${index}"]`)))) return;
-    handled.current = key;
-    if (!target) return;
-    target.scrollIntoView?.({ block: row ? "center" : "start", behavior: lessMotion() ? "auto" : "smooth" });
-    if (mark.current) {
-      clearTimeout(mark.current.timer);
-      mark.current.el.removeAttribute("data-focus");
-    }
-    target.setAttribute("data-focus", "");
-    const timer = setTimeout(() => {
-      target.removeAttribute("data-focus");
-      mark.current = undefined;
-    }, FOCUS_MARK_MS);
-    mark.current = { el: target, timer };
-    // Each render until it is handled: the focused day mounts a render after it is found.
-  });
-  useEffect(() => () => clearTimeout(mark.current?.timer), []);
-  return main;
-}
-
-function lessMotion(): boolean {
-  const gate = document.documentElement.dataset.cmuxMotion;
-  return gate === "off" || gate === "reduced" || prefersReducedMotion(window);
 }
 
 /** About how many rows a loading day will have: its highlights as the index counts them, else

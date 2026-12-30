@@ -8,6 +8,7 @@
 // the menu"): each row's pin number, crop and tag, edit and delete, and the comment under them. A
 // pointer down in the list keeps it open, so its text can be selected; a click outside or Escape
 // closes it.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
@@ -152,15 +153,33 @@ export function AnnotationList({
   // Pinned by the edge that faces the anchor (its bottom over the chip, its top under a reply's
   // marker), so its own height never moves it onto the anchor, whatever its rows wrap to.
   useLayoutEffect(() => {
-    setStyle(
-      annotationListPlacement(
-        anchor.getBoundingClientRect(),
-        view?.innerWidth ?? POPOVER_WIDTH,
-        view?.innerHeight ?? 0,
-        below,
-      ),
-    );
-  }, [anchor, view, annotations, below]);
+    const place = () => {
+      if (isPageHidden(doc)) return;
+      setStyle(
+        annotationListPlacement(
+          anchor.getBoundingClientRect(),
+          view?.innerWidth ?? POPOVER_WIDTH,
+          view?.innerHeight ?? 0,
+          below,
+        ),
+      );
+    };
+    if (!isPageHidden(doc)) {
+      place();
+      return;
+    }
+    const stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) {
+        stop();
+        place();
+      }
+    }, doc);
+    if (!isPageHidden(doc)) {
+      stop();
+      place();
+    }
+    return stop;
+  }, [anchor, doc, view, annotations, below]);
 
   // The tag and a crop go to the annotation; a click that ends a text selection selects instead.
   const goUnlessSelecting = (annotation: ResponseAnnotation) => {

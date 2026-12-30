@@ -9,6 +9,7 @@ import { Popover, type UiAnchor } from "../../ui/Popover";
 import { Tooltip } from "../../ui/Tooltip";
 import { intl } from "../../ui/intl";
 import { watchPress } from "../../ui/pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { rangeDrag } from "../../ui/rangeRelease";
 import type { Strings } from "../shared/i18n";
 import {
@@ -63,6 +64,39 @@ const isModified = (values: MarkdownReadingValues) => {
 
 /** Pixels of pointer travel per point while scrubbing the font size readout. */
 const FONT_SIZE_SCRUB_PX = 6;
+const pendingPrints = new WeakMap<Document, () => void>();
+
+function scheduleVisiblePrint(doc: Document, onPrint: () => void): void {
+  if (isPageHidden(doc)) return;
+  pendingPrints.get(doc)?.();
+  const view = doc.defaultView ?? window;
+  let frameId = 0;
+  let stopVisibility: (() => void) | undefined;
+  const clear = () => {
+    if (pendingPrints.get(doc) !== clear) return;
+    pendingPrints.delete(doc);
+    if (frameId) {
+      view.cancelAnimationFrame?.(frameId);
+      frameId = 0;
+    }
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  pendingPrints.set(doc, clear);
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) clear();
+  }, doc);
+  if (isPageHidden(doc)) {
+    clear();
+    return;
+  }
+  frameId = view.requestAnimationFrame(() => {
+    if (pendingPrints.get(doc) !== clear) return;
+    frameId = 0;
+    clear();
+    if (!isPageHidden(doc)) onPrint();
+  });
+}
 
 export function ReadingSettings({
   open,
@@ -100,7 +134,7 @@ export function ReadingSettings({
   };
 
   const onSizeScrubStart = (event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
     event.preventDefault();
     endSizeScrub();
     const target = event.currentTarget;
@@ -114,6 +148,7 @@ export function ReadingSettings({
   };
 
   const onSizeScrubMove = (event: PointerEvent<HTMLElement>) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const state = sizeScrub.current;
     if (!state || event.pointerId !== state.pointerId) return;
     const steps = Math.trunc((event.clientX - state.x) / FONT_SIZE_SCRUB_PX);
@@ -289,9 +324,10 @@ export function ReadingSettings({
               <Button
                 bare
                 className="md-reading-foot-btn md-print-button"
-                onClick={() => {
+                onClick={(event) => {
+                  const doc = event.currentTarget.ownerDocument;
                   onOpenChange(false);
-                  requestAnimationFrame(() => onPrint());
+                  scheduleVisiblePrint(doc, onPrint);
                 }}
               >
                 <PrintIcon />

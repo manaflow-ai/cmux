@@ -268,7 +268,7 @@ pub fn mint(prefix: &str) -> String {
             bytes.copy_from_slice(head);
         }
     }
-    let mut out = String::with_capacity(prefix.len() + 1 + 32);
+    let mut out = String::with_capacity(prefix.len().saturating_add(33));
     out.push_str(prefix);
     out.push('_');
     crate::push_hex_lower(&mut out, &bytes);

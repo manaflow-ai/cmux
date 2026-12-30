@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::domains::Domains;
 use crate::schema::{self, Kind, Schema};
-use crate::value::{canonical, char_count, number_value, value_at, with_value};
+use crate::value::{canonical, char_count, number_value, set_value_in_place, value_at};
 
 /// An editor whose settings the code editor can take its defaults from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -677,8 +677,9 @@ pub fn is_language_id(id: &str) -> bool {
 /// Sets a dotted key (`minimap.enabled`) in `section`, keeping the object's other members.
 fn set(section: &mut Map<String, Value>, key: &str, value: Value) {
     let path = split_dots(key);
-    let root = Value::Object(std::mem::take(section));
-    if let Value::Object(members) = with_value(&root, value, &path) {
+    let mut root = Value::Object(std::mem::take(section));
+    set_value_in_place(&mut root, value, &path);
+    if let Value::Object(members) = root {
         *section = members;
     }
 }

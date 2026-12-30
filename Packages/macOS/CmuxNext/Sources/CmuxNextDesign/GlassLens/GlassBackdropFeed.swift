@@ -29,7 +29,7 @@ public final class GlassBackdropFeed {
     private(set) var sent: GlassBackdropPayload?
     private weak var source: WindowMaterialView?
     /// The views whose frame or bounds move the page in the window, and their observers.
-    private var watched: [ObjectIdentifier] = []
+    private(set) var watched: [ObjectIdentifier] = []
     /// The host registered as a frame-notice reader while watched.
     private weak var watchedHost: NSView?
     private var observers: [MainActorObservation] = []
@@ -87,10 +87,11 @@ public final class GlassBackdropFeed {
         guard !dataURL.isEmpty else { return clear() }
         watch(host, backdrop)
         let pageFrame = host.convert(host.bounds, to: nil)
-        let rect = backdrop.glassImageFrame.map { GlassBackdropRect(imageFrame: $0, pageFrame: pageFrame, zoom: zoom()) }
-            ?? GlassBackdropRect(imageSize: image.size, artFrame: backdrop.glassArtFrame, pageFrame: pageFrame, zoom: zoom(),
+        let pageZoom = zoom()
+        let rect = backdrop.glassImageFrame.map { GlassBackdropRect(imageFrame: $0, pageFrame: pageFrame, zoom: pageZoom) }
+            ?? GlassBackdropRect(imageSize: image.size, artFrame: backdrop.glassArtFrame, pageFrame: pageFrame, zoom: pageZoom,
                                  fit: backdrop.artFit, pointsPerPixel: 1 / (host.window?.backingScaleFactor ?? 2))
-        send(GlassBackdropPayload(key: still.key, rect: rect, blur: Double(backdrop.artBlurRadius) / zoom(),
+        send(GlassBackdropPayload(key: still.key, rect: rect, blur: Double(backdrop.artBlurRadius) / pageZoom,
                                   tint: GlassBackdropPayload.css(backdrop.tintColor)), image: dataURL)
     }
 
@@ -116,30 +117,44 @@ public final class GlassBackdropFeed {
         source = backdrop
     }
 
+    /// Zero-allocation check whether `backdrop` and `host`'s ancestor chain match `watched`.
+    private func matchesWatched(host: NSView, backdrop: WindowMaterialView) -> Bool {
+        guard !watched.isEmpty, watched[0] == ObjectIdentifier(backdrop) else { return false }
+        var index = 1
+        var view: NSView? = host
+        while let current = view {
+            guard index < watched.count, watched[index] == ObjectIdentifier(current) else { return false }
+            index += 1
+            view = current.superview
+        }
+        return index == watched.count
+    }
+
     /// Hears frame and bounds changes of `host`, its ancestors and `backdrop`: any of them moves
     /// the page or the art in the window.
     private func watch(_ host: NSView, _ backdrop: WindowMaterialView) {
+        guard !matchesWatched(host: host, backdrop: backdrop) else { return }
+        unwatch()
         var views: [NSView] = [backdrop]
         var view: NSView? = host
         while let current = view {
             views.append(current)
             view = current.superview
         }
-        let ids = views.map(ObjectIdentifier.init)
-        guard ids != watched else { return }
-        unwatch()
-        watched = ids
+        watched = views.map(ObjectIdentifier.init)
         // A resize drag keeps the pane views' frame notices for its end (`FrameNoticeHold`): it tells this
         // feed of the host's moves in the window instead, and never holds the host's own notices.
         host.enclosingFrameNoticeReaders?.add(host) { [weak self] in self?.setNeedsUpdate() }
         watchedHost = host
         let center = NotificationCenter.default
+        observers.reserveCapacity(views.count * 2)
         for watchedView in views {
-            for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
-                observers.append(MainActorObservation(name, object: watchedView, center: center) { [weak self] in
-                    self?.setNeedsUpdate()
-                })
-            }
+            observers.append(MainActorObservation(NSView.frameDidChangeNotification, object: watchedView, center: center) { [weak self] in
+                self?.setNeedsUpdate()
+            })
+            observers.append(MainActorObservation(NSView.boundsDidChangeNotification, object: watchedView, center: center) { [weak self] in
+                self?.setNeedsUpdate()
+            })
         }
     }
 

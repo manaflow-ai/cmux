@@ -123,9 +123,13 @@ enum LiteralFastPath {
         first_is_word: bool,
         last_is_word: bool,
     },
-    /// Case-insensitive ASCII literal search. Used only when the haystack is also pure ASCII,
-    /// where ASCII case-folding is identical to Unicode simple case-folding (no Kelvin sign or
-    /// long-s in ASCII haystacks). Non-ASCII haystacks fall back to `Matcher::regex`.
+    /// Case-insensitive ASCII literal search.
+    ///
+    /// When `utf8_safe` is true (`!whole_word` and the needle contains neither `k` nor `s`, the
+    /// only ASCII letters with non-ASCII Unicode simple case-folding partners `U+212A` and
+    /// `U+017F`), this fast path is valid for arbitrary UTF-8 haystacks (including box-drawing
+    /// characters, spinners, CJK, and emoji). Otherwise it is used for ASCII haystacks and
+    /// non-ASCII haystacks fall back to `Matcher::regex`.
     AsciiCaseInsensitive {
         needle_lower: Box<[u8]>,
         rare_idx: usize,
@@ -133,6 +137,7 @@ enum LiteralFastPath {
         rare_upper: u8,
         check_idx: usize,
         check_lower: u8,
+        utf8_safe: bool,
         whole_word: bool,
         first_is_word: bool,
         last_is_word: bool,
@@ -220,7 +225,12 @@ impl Matcher {
             let bytes = query.as_bytes();
             let first_is_word = bytes.first().is_some_and(|&b| is_ascii_word(b));
             let last_is_word = bytes.last().is_some_and(|&b| is_ascii_word(b));
-            if options.case_sensitive {
+            if options.case_sensitive
+                || (query.is_ascii() && !bytes.iter().any(u8::is_ascii_alphabetic))
+            {
+                // ASCII strings without letters (digits, paths, punctuation) have no Unicode
+                // case-folding equivalents, so case-insensitive search is identical to SIMD
+                // `memmem` even on non-ASCII UTF-8 haystacks.
                 if !options.whole_word || query.is_ascii() {
                     Some(LiteralFastPath::CaseSensitive {
                         finder: Box::new(memmem::Finder::new(bytes).into_owned()),
@@ -234,6 +244,8 @@ impl Matcher {
             } else if query.is_ascii() {
                 let needle_lower: Box<[u8]> =
                     query.bytes().map(|b| b.to_ascii_lowercase()).collect();
+                let utf8_safe =
+                    !options.whole_word && !needle_lower.iter().any(|&b| matches!(b, b'k' | b's'));
                 let (rare_idx, check_idx) = select_rare_and_check(&needle_lower);
                 needle_lower.get(rare_idx).copied().map(|rare_lower| {
                     let check_lower = needle_lower.get(check_idx).copied().unwrap_or(rare_lower);
@@ -244,6 +256,7 @@ impl Matcher {
                         check_idx,
                         check_lower,
                         needle_lower,
+                        utf8_safe,
                         whole_word: options.whole_word,
                         first_is_word,
                         last_is_word,
@@ -267,7 +280,13 @@ impl Matcher {
     /// True when the literal engine handles all UTF-8 haystacks without needing an ASCII check.
     #[inline]
     pub(crate) fn is_utf8_agnostic_literal(&self) -> bool {
-        matches!(self.literal, Some(LiteralFastPath::CaseSensitive { whole_word: false, .. }))
+        matches!(
+            self.literal,
+            Some(
+                LiteralFastPath::CaseSensitive { whole_word: false, .. }
+                    | LiteralFastPath::AsciiCaseInsensitive { utf8_safe: true, .. }
+            )
+        )
     }
 
     /// The byte ranges of every non-empty match in `text`, left to right. A pattern that can
@@ -325,10 +344,11 @@ impl Matcher {
                 rare_upper,
                 check_idx,
                 check_lower,
+                utf8_safe,
                 whole_word,
                 first_is_word,
                 last_is_word,
-            }) if known_ascii.unwrap_or_else(|| text.is_ascii()) => {
+            }) if *utf8_safe || known_ascii.unwrap_or_else(|| text.is_ascii()) => {
                 MatchIter::AsciiCaseInsensitive {
                     haystack: text.as_bytes(),
                     needle_lower,

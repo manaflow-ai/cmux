@@ -51,6 +51,7 @@ path = "src/main.rs"
 required-features = ["full"]
 
 [lib]
+doctest = false
 path = "src/lib.rs"
 
 [lints]

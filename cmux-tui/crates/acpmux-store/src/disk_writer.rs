@@ -109,7 +109,7 @@ impl Writer {
             match item {
                 Item::File(path) => {
                     let Some(bytes) = state.files.remove(&path) else { continue };
-                    state.bytes -= bytes.len();
+                    state.bytes = state.bytes.saturating_sub(bytes.len());
                     state.in_flight = Some(path.clone());
                     drop(state);
                     if let Err(e) = crate::config::write_atomic_now(&path, &bytes) {
@@ -143,7 +143,7 @@ pub fn write_later(path: &Path, bytes: Vec<u8>) {
         let mut state = writer.lock();
         let replaced = state.files.get(path).map_or(0, Vec::len);
         if state.bytes.saturating_sub(replaced).saturating_add(bytes.len()) <= PENDING_BYTES {
-            state.bytes = state.bytes - replaced + bytes.len();
+            state.bytes = state.bytes.saturating_sub(replaced).saturating_add(bytes.len());
             if state.files.insert(path.to_owned(), bytes).is_some() {
                 COALESCED.fetch_add(1, Relaxed);
             } else {
@@ -155,7 +155,7 @@ pub fn write_later(path: &Path, bytes: Vec<u8>) {
         // The writer is behind by its whole bound: this caller pays, as it did before. A
         // waiting copy of the file is older than these bytes: it goes.
         if let Some(old) = state.files.remove(path) {
-            state.bytes -= old.len();
+            state.bytes = state.bytes.saturating_sub(old.len());
         }
     }
     INLINE.fetch_add(1, Relaxed);
@@ -194,7 +194,7 @@ pub fn settle(path: &Path) {
     }
     let mut state = writer.lock();
     if let Some(old) = state.files.remove(path) {
-        state.bytes -= old.len();
+        state.bytes = state.bytes.saturating_sub(old.len());
         COALESCED.fetch_add(1, Relaxed);
     }
     while state.in_flight.as_deref() == Some(path) {
@@ -208,14 +208,18 @@ pub fn flush(bound: Duration) -> bool {
     if ON_WRITER.with(std::cell::Cell::get) {
         return false;
     }
-    let deadline = Instant::now() + bound;
+    let deadline = Instant::now().checked_add(bound);
     let mut state = writer.lock();
     while state.busy || !state.order.is_empty() {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return false;
+        if let Some(deadline) = deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = writer.done.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        } else {
+            state = writer.done.wait(state).unwrap_or_else(|e| e.into_inner());
         }
-        state = writer.done.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
     }
     true
 }

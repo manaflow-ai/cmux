@@ -4,10 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use cmux_remote_protocol::{
-    MUX_CONTROL_LINE_CODECS, MUX_INPUT_V1_FEATURE, MUX_LINE_CODEC_ZLIB, MUX_LINE_ZLIB_V1_FEATURE,
-    RouteId, Service, ServiceControl,
-};
+use cmux_remote_protocol::{MUX_CONTROL_LINE_CODECS, MUX_LINE_CODEC_ZLIB, RouteId, Service};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Mutex, Semaphore, oneshot, watch};
 
@@ -295,12 +292,7 @@ pub(crate) async fn await_opened(stream: &ServiceStream) -> Result<OpenedStream,
             .receive()
             .await?
             .ok_or(BridgeError::Rejected("stream closed before every mux lane was ready".into()))?;
-        let marker =
-            serde_json::from_slice::<serde_json::Value>(&chunk.payload).ok().and_then(|value| {
-                value.get("type").and_then(serde_json::Value::as_str).map(str::to_owned)
-            });
-        if matches!(marker.as_deref(), Some("opened") | Some("rejected")) {
-            let current = decode_opened(&chunk.payload, stream.service())?;
+        if let Some(current) = try_decode_opened_marker(&chunk.payload, stream.service())? {
             if let Some(expected) = &features
                 && expected != &current
             {
@@ -329,24 +321,10 @@ pub(crate) async fn await_opened(stream: &ServiceStream) -> Result<OpenedStream,
     })
 }
 
-fn decode_opened(payload: &[u8], expected: Service) -> Result<ServiceOpenFeatures, BridgeError> {
-    let value = serde_json::from_slice::<serde_json::Value>(payload)?;
-    let listed = |name: &str| {
-        value
-            .get("features")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|features| features.iter().any(|feature| feature.as_str() == Some(name)))
-    };
-    let mux_input_v1 = listed(MUX_INPUT_V1_FEATURE);
-    let mux_line_zlib_v1 = listed(MUX_LINE_ZLIB_V1_FEATURE);
-    match serde_json::from_value::<ServiceControl>(value)? {
-        ServiceControl::Opened { service } if service == expected => {
-            Ok(ServiceOpenFeatures { mux_input_v1, mux_line_zlib_v1 })
-        }
-        ServiceControl::Rejected { message, .. } => Err(BridgeError::Rejected(message)),
-        _ => Err(BridgeError::Rejected("invalid service-open response".into())),
-    }
-}
+#[path = "bridge_open.rs"]
+mod open;
+pub(crate) use open::decode_opened;
+use open::try_decode_opened_marker;
 
 async fn pump_client<R, W>(
     remote: Arc<ServiceStream>,

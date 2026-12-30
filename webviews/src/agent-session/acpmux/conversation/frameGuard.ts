@@ -107,7 +107,7 @@ export class FrameGuard {
       this.deferredWhileHidden = false;
       if (!this.options.node()) return;
       this.moved();
-      this.observer ??= this.makeObserver();
+      if (!this.observer) this.observer = this.makeObserver();
       if (this.observer) this.watch();
       if (this.handle === undefined) this.handle = this.requestFrame(this.tick);
     }, doc);
@@ -128,7 +128,7 @@ export class FrameGuard {
       return;
     }
     this.deferredWhileHidden = false;
-    this.observer ??= this.makeObserver();
+    if (!this.observer) this.observer = this.makeObserver();
     // This frame too, when it can: an observation made now is delivered before this frame paints.
     if (this.observer) this.watch();
     if (this.handle !== undefined) return;

@@ -860,3 +860,44 @@ async fn a_failed_cache_save_is_tried_again_after_its_interval() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+
+#[test]
+fn mark_stale_tracks_direct_and_derived_changes_without_cloning_whole_row() {
+    let mut closed = json!({"sessionId": "c1", "status": "closed", "stale": false});
+    assert!(!mark_stale(&mut closed, Some(10)));
+    assert_eq!(closed["status"], "closed");
+
+    let mut running = json!({
+        "sessionId": "r1",
+        "status": "running",
+        "state": "running",
+        "stuckReason": "slow",
+        "stuckSince": 5,
+        "stuckError": "timeout",
+        "stale": false,
+        "lastSeen": 1,
+        "peer": "box",
+        "turn": {"startedAt": 1},
+    });
+    assert!(mark_stale(&mut running, Some(100)));
+    assert_eq!(running["status"], "unreachable");
+    assert_eq!(running["state"], "unreachable");
+    assert!(running["stuckReason"].is_null());
+    assert!(running["stuckSince"].is_null());
+    assert!(running["stuckError"].is_null());
+    assert_eq!(running["stale"], true);
+    assert_eq!(running["lastSeen"], 100);
+    assert!(running.get("sessionState").is_some());
+
+    // Calling again with identical lastSeen and no derived-field change returns false.
+    assert!(!mark_stale(&mut running, Some(100)));
+
+    // Changing only lastSeen returns true.
+    assert!(mark_stale(&mut running, Some(200)));
+    assert_eq!(running["lastSeen"], 200);
+
+    // If a derived field (indicator/lane/sessionState) was out of date, returns true.
+    running["indicator"] = json!("stale-wrong");
+    assert!(mark_stale(&mut running, Some(200)));
+    assert_ne!(running["indicator"], "stale-wrong");
+}

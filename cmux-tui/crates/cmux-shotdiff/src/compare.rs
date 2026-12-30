@@ -198,16 +198,29 @@ fn clip(r: (u32, u32, u32, u32), scale: u32, w: u32, h: u32) -> (u32, u32, u32, 
 }
 
 #[inline]
-fn luma_int(p: [u8; 4]) -> u32 {
+fn luma_milli(p: [u8; 4]) -> u32 {
     let [r, g, b, _] = p;
-    (299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) / 1000
+    299u32
+        .saturating_mul(u32::from(r))
+        .saturating_add(587u32.saturating_mul(u32::from(g)))
+        .saturating_add(114u32.saturating_mul(u32::from(b)))
+}
+
+#[inline]
+fn luma_int(p: [u8; 4]) -> u32 {
+    luma_milli(p).checked_div(1000).unwrap_or(0)
 }
 
 #[inline]
 fn luma(p: [u8; 4]) -> f64 {
     // Rec. 601 in integers, then to f64: identical on every machine.
-    let [r, g, b, _] = p;
-    ((299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) as f64) / 1000.0
+    f64::from(luma_milli(p)) / 1000.0
+}
+
+#[inline]
+fn diff_gray(p: [u8; 4]) -> u8 {
+    let scaled = 170u32.saturating_add(luma_int(p).checked_div(3).unwrap_or(0));
+    u8::try_from(scaled).unwrap_or(255)
 }
 
 fn ssim_window(a: &[f64], b: &[f64]) -> f64 {
@@ -257,12 +270,12 @@ fn inside(r: &(u32, u32, u32, u32), x: u32, y: u32) -> bool {
 
 /// Window origins along one axis: every STRIDE, plus the last full window so the far edge is covered.
 fn origins(len: u32, win: u32) -> Vec<u32> {
-    if len <= win {
+    let Some(last) = len.checked_sub(win).filter(|&d| d > 0) else {
         return vec![0];
-    }
-    let mut v: Vec<u32> = (0..=len - win).step_by(STRIDE as usize).collect();
-    if *v.last().unwrap_or(&0) != len - win {
-        v.push(len - win);
+    };
+    let mut v: Vec<u32> = (0..=last).step_by(STRIDE as usize).collect();
+    if *v.last().unwrap_or(&0) != last {
+        v.push(last);
     }
     v
 }
@@ -310,7 +323,7 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
     }
 
     let (w, h) = (base.width, base.height);
-    let n = w as usize * h as usize;
+    let n = (w as usize).saturating_mul(h as usize);
 
     // Fast path: byte-identical images with no ignore masks or per-region specs.
     if same_pixels && spec.ignore.is_empty() && spec.regions.is_empty() {
@@ -385,8 +398,8 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
     let default_tol = spec.channel_tolerance;
     if w_usize > 0 {
         for y in 0..h {
-            let row_start = y as usize * w_usize;
-            let row_end = row_start + w_usize;
+            let row_start = (y as usize).saturating_mul(w_usize);
+            let row_end = row_start.saturating_add(w_usize);
             let (Some(b_row), Some(h_row)) =
                 (base_px.get(row_start..row_end), head_px.get(row_start..row_end))
             else {
@@ -398,20 +411,20 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
             if same_pixels && regions.is_empty() {
                 if let Some(ign) = ign_row {
                     let row_ign = ign.iter().filter(|&&v| v).count() as u64;
-                    ignored_count += row_ign;
-                    compared += w as u64 - row_ign;
+                    ignored_count = ignored_count.saturating_add(row_ign);
+                    compared = compared.saturating_add(u64::from(w).saturating_sub(row_ign));
                 } else {
-                    compared += w as u64;
+                    compared = compared.saturating_add(u64::from(w));
                 }
                 continue;
             }
             if regions.is_empty() && ign_row.is_none() && tol_row.is_none() {
-                compared += w as u64;
+                compared = compared.saturating_add(u64::from(w));
                 if let Some(out_row) = chg_row.as_deref_mut() {
                     for ((&a, &b), out) in b_row.iter().zip(h_row).zip(out_row.iter_mut()) {
                         if a != b && pixel_delta(a, b) > default_tol {
                             *out = true;
-                            changed_count += 1;
+                            changed_count = changed_count.saturating_add(1);
                         }
                     }
                 }
@@ -420,10 +433,10 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
             for x in 0..w {
                 let xi = x as usize;
                 if ign_row.and_then(|r| r.get(xi)).copied().unwrap_or(false) {
-                    ignored_count += 1;
+                    ignored_count = ignored_count.saturating_add(1);
                     continue;
                 }
-                compared += 1;
+                compared = compared.saturating_add(1);
                 let is_changed = if same_pixels {
                     false
                 } else {
@@ -433,7 +446,7 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
                         if let Some(out) = chg_row.as_deref_mut().and_then(|r| r.get_mut(xi)) {
                             *out = true;
                         }
-                        changed_count += 1;
+                        changed_count = changed_count.saturating_add(1);
                         true
                     } else {
                         false
@@ -441,9 +454,9 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
                 };
                 for (r, a) in regions.iter().zip(acc.iter_mut()) {
                     if inside(r, x, y) {
-                        a.compared += 1;
+                        a.compared = a.compared.saturating_add(1);
                         if is_changed {
-                            a.changed += 1;
+                            a.changed = a.changed.saturating_add(1);
                         }
                     }
                 }
@@ -458,16 +471,17 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
     let (mut ssim_sum, mut ssim_n) = (0.0f64, 0u64);
     let mut wa = [0.0f64; (WINDOW * WINDOW) as usize];
     let mut wb = [0.0f64; (WINDOW * WINDOW) as usize];
-    let win_len = (ww * wh) as usize;
+    let win_len = ww.saturating_mul(wh) as usize;
     let tiles_x = w.div_ceil(SSIM_TILE) as usize;
-    let mut tiles = vec![(0.0f64, 0u64); tiles_x * h.div_ceil(SSIM_TILE) as usize];
+    let mut tiles = vec![(0.0f64, 0u64); tiles_x.saturating_mul(h.div_ceil(SSIM_TILE) as usize)];
     let xs = origins(w, ww);
     for oy in origins(h, wh) {
+        let oy_end = oy.saturating_add(wh);
         'win: for &ox in &xs {
             if let Some(ign_grid) = ignored.as_deref() {
-                for y in oy..oy + wh {
-                    let s = y as usize * w_usize + ox as usize;
-                    let e = s + ww as usize;
+                for y in oy..oy_end {
+                    let s = (y as usize).saturating_mul(w_usize).saturating_add(ox as usize);
+                    let e = s.saturating_add(ww as usize);
                     let Some(ign) = ign_grid.get(s..e) else { continue 'win };
                     if ign.iter().any(|&b| b) {
                         continue 'win;
@@ -478,9 +492,9 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
                 1.0
             } else {
                 let mut win_same = true;
-                for y in oy..oy + wh {
-                    let st = y as usize * w_usize + ox as usize;
-                    let en = st + ww as usize;
+                for y in oy..oy_end {
+                    let st = (y as usize).saturating_mul(w_usize).saturating_add(ox as usize);
+                    let en = st.saturating_add(ww as usize);
                     let (Some(ra), Some(rb)) = (base_px.get(st..en), head_px.get(st..en)) else {
                         continue 'win;
                     };
@@ -493,14 +507,14 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
                     1.0
                 } else {
                     let mut pos = 0usize;
-                    for y in oy..oy + wh {
-                        let st = y as usize * w_usize + ox as usize;
-                        let en = st + ww as usize;
+                    for y in oy..oy_end {
+                        let st = (y as usize).saturating_mul(w_usize).saturating_add(ox as usize);
+                        let en = st.saturating_add(ww as usize);
                         let (Some(ra), Some(rb)) = (base_px.get(st..en), head_px.get(st..en))
                         else {
                             continue 'win;
                         };
-                        let next_pos = pos + ra.len();
+                        let next_pos = pos.saturating_add(ra.len());
                         if let (Some(dst_a), Some(dst_b)) =
                             (wa.get_mut(pos..next_pos), wb.get_mut(pos..next_pos))
                         {
@@ -517,19 +531,21 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
                 }
             };
             ssim_sum += s;
-            ssim_n += 1;
+            ssim_n = ssim_n.saturating_add(1);
             // A window counts for a tile or region when its center lies inside it, so small regions
             // still get windows.
-            let (cx, cy) = (ox + ww / 2, oy + wh / 2);
-            let t = (cy / SSIM_TILE) as usize * tiles_x + (cx / SSIM_TILE) as usize;
+            let (cx, cy) = (ox.saturating_add(ww >> 1), oy.saturating_add(wh >> 1));
+            let ty = cy.checked_div(SSIM_TILE).unwrap_or(0) as usize;
+            let tx = cx.checked_div(SSIM_TILE).unwrap_or(0) as usize;
+            let t = ty.saturating_mul(tiles_x).saturating_add(tx);
             if let Some(tile) = tiles.get_mut(t) {
                 tile.0 += s;
-                tile.1 += 1;
+                tile.1 = tile.1.saturating_add(1);
             }
             for (r, a) in regions.iter().zip(acc.iter_mut()) {
                 if inside(r, cx, cy) {
                     a.ssim_sum += s;
-                    a.ssim_n += 1;
+                    a.ssim_n = a.ssim_n.saturating_add(1);
                 }
             }
         }
@@ -546,9 +562,19 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
         }
         let ts = round6(sum / k as f64);
         if worst_tile.as_ref().is_none_or(|b| ts < b.ssim) {
-            let (x, y) = ((t % tiles_x) as u32 * SSIM_TILE, (t / tiles_x) as u32 * SSIM_TILE);
-            worst_tile =
-                Some(Tile { x, y, w: SSIM_TILE.min(w - x), h: SSIM_TILE.min(h - y), ssim: ts });
+            let x = u32::try_from(t.checked_rem(tiles_x).unwrap_or(0))
+                .unwrap_or(u32::MAX)
+                .saturating_mul(SSIM_TILE);
+            let y = u32::try_from(t.checked_div(tiles_x).unwrap_or(0))
+                .unwrap_or(u32::MAX)
+                .saturating_mul(SSIM_TILE);
+            worst_tile = Some(Tile {
+                x,
+                y,
+                w: SSIM_TILE.min(w.saturating_sub(x)),
+                h: SSIM_TILE.min(h.saturating_sub(y)),
+                ssim: ts,
+            });
         }
     }
     let mut reasons = Vec::new();
@@ -620,56 +646,63 @@ pub fn compare(base: &Rgba, head: &Rgba, spec: &Spec) -> Comparison {
 /// Connected groups of 16-pixel tiles that hold a changed pixel, as pixel boxes, top to bottom.
 fn changed_boxes(changed: &[bool], w: u32, h: u32) -> Vec<Rect> {
     let (tw, th) = (w.div_ceil(TILE), h.div_ceil(TILE));
-    let mut tiles = vec![false; (tw * th) as usize];
+    // unvisited[j]: tile j has a changed pixel and has not yet been assigned to a box.
+    let mut unvisited = vec![false; tw.saturating_mul(th) as usize];
     for (y, row) in changed.chunks_exact(w as usize).enumerate() {
+        let row_t =
+            u32::try_from(y).unwrap_or(u32::MAX).checked_div(TILE).unwrap_or(0).saturating_mul(tw);
         for (x, _) in row.iter().enumerate().filter(|(_, c)| **c) {
-            let t = (y as u32 / TILE) * tw + x as u32 / TILE;
-            if let Some(tile) = tiles.get_mut(t as usize) {
+            let tx = u32::try_from(x).unwrap_or(u32::MAX).checked_div(TILE).unwrap_or(0);
+            let t = row_t.saturating_add(tx);
+            if let Some(tile) = unvisited.get_mut(t as usize) {
                 *tile = true;
             }
         }
     }
-    // seen[j]: tile j is changed and already in a box; starts true for unchanged tiles.
-    let mut seen: Vec<bool> = tiles.iter().map(|t| !t).collect();
     let mut boxes = Vec::new();
-    for start in 0..seen.len() {
-        match seen.get_mut(start) {
-            Some(s) if !*s => *s = true,
+    let mut stack = Vec::new();
+    for start in 0..unvisited.len() {
+        match unvisited.get_mut(start) {
+            Some(s) if *s => *s = false,
             _ => continue,
         }
         let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
-        let mut stack = vec![start];
+        stack.clear();
+        stack.push(start);
         while let Some(t) = stack.pop() {
-            let (tx, ty) = (t as u32 % tw, t as u32 / tw);
+            let t_u32 = u32::try_from(t).unwrap_or(u32::MAX);
+            let (tx, ty) = (t_u32.checked_rem(tw).unwrap_or(0), t_u32.checked_div(tw).unwrap_or(0));
             x0 = x0.min(tx);
             y0 = y0.min(ty);
             x1 = x1.max(tx);
             y1 = y1.max(ty);
             let mut push = |nx: u32, ny: u32| {
-                let j = (ny * tw + nx) as usize;
-                if let Some(s) = seen.get_mut(j).filter(|s| !**s) {
-                    *s = true;
+                let j = ny.saturating_mul(tw).saturating_add(nx) as usize;
+                if let Some(s) = unvisited.get_mut(j).filter(|s| **s) {
+                    *s = false;
                     stack.push(j);
                 }
             };
-            if tx > 0 {
-                push(tx - 1, ty);
+            if let Some(left) = tx.checked_sub(1) {
+                push(left, ty);
             }
-            if tx + 1 < tw {
-                push(tx + 1, ty);
+            let right = tx.saturating_add(1);
+            if right < tw {
+                push(right, ty);
             }
-            if ty > 0 {
-                push(tx, ty - 1);
+            if let Some(up) = ty.checked_sub(1) {
+                push(tx, up);
             }
-            if ty + 1 < th {
-                push(tx, ty + 1);
+            let down = ty.saturating_add(1);
+            if down < th {
+                push(tx, down);
             }
         }
-        let px0 = x0 * TILE;
-        let py0 = y0 * TILE;
-        let px1 = ((x1 + 1) * TILE).min(w);
-        let py1 = ((y1 + 1) * TILE).min(h);
-        boxes.push(Rect { x: px0, y: py0, w: px1 - px0, h: py1 - py0 });
+        let px0 = x0.saturating_mul(TILE);
+        let py0 = y0.saturating_mul(TILE);
+        let px1 = x1.saturating_add(1).saturating_mul(TILE).min(w);
+        let py1 = y1.saturating_add(1).saturating_mul(TILE).min(h);
+        boxes.push(Rect { x: px0, y: py0, w: px1.saturating_sub(px0), h: py1.saturating_sub(py0) });
         if boxes.len() == MAX_BOXES {
             break;
         }
@@ -679,9 +712,9 @@ fn changed_boxes(changed: &[bool], w: u32, h: u32) -> Vec<Rect> {
 
 fn render_diff_plain(head: &Rgba) -> Rgba {
     let (w, h) = (head.width, head.height);
-    let mut out = Rgba::new(w, h, [0, 0, 0, 255]);
+    let mut out = Rgba::new(w, h, [0, 0, 0, 0]);
     for (o, p) in out.data.as_chunks_mut::<4>().0.iter_mut().zip(head.data.as_chunks::<4>().0) {
-        let gray = (170 + luma_int(*p) / 3) as u8;
+        let gray = diff_gray(*p);
         *o = [gray, gray, gray, 255];
     }
     out
@@ -697,17 +730,18 @@ fn render_diff(
         return render_diff_plain(head);
     }
     let (w, h) = (head.width, head.height);
-    let mut out = Rgba::new(w, h, [0, 0, 0, 255]);
+    let mut out = Rgba::new(w, h, [0, 0, 0, 0]);
     let out_px = out.data.as_chunks_mut::<4>().0;
     let head_px = head.data.as_chunks::<4>().0;
     match (changed, ignored) {
         (Some(changed), Some(ignored)) => {
             for (((o, p), &c), &ign) in out_px.iter_mut().zip(head_px).zip(changed).zip(ignored) {
-                let gray = (170 + luma_int(*p) / 3) as u8;
+                let gray = diff_gray(*p);
                 *o = if c {
                     [255, 0, 64, 255]
                 } else if ign {
-                    [gray / 2, gray / 2 + 40, 255, 255]
+                    let half = gray >> 1;
+                    [half, half.saturating_add(40), 255, 255]
                 } else {
                     [gray, gray, gray, 255]
                 };
@@ -715,27 +749,32 @@ fn render_diff(
         }
         (Some(changed), None) => {
             for ((o, p), &c) in out_px.iter_mut().zip(head_px).zip(changed) {
-                let gray = (170 + luma_int(*p) / 3) as u8;
+                let gray = diff_gray(*p);
                 *o = if c { [255, 0, 64, 255] } else { [gray, gray, gray, 255] };
             }
         }
         (None, Some(ignored)) => {
             for ((o, p), &ign) in out_px.iter_mut().zip(head_px).zip(ignored) {
-                let gray = (170 + luma_int(*p) / 3) as u8;
-                *o =
-                    if ign { [gray / 2, gray / 2 + 40, 255, 255] } else { [gray, gray, gray, 255] };
+                let gray = diff_gray(*p);
+                *o = if ign {
+                    let half = gray >> 1;
+                    [half, half.saturating_add(40), 255, 255]
+                } else {
+                    [gray, gray, gray, 255]
+                };
             }
         }
         (None, None) => {
             for (o, p) in out_px.iter_mut().zip(head_px) {
-                let gray = (170 + luma_int(*p) / 3) as u8;
+                let gray = diff_gray(*p);
                 *o = [gray, gray, gray, 255];
             }
         }
     }
     let outline = [255, 160, 0, 255];
     for b in boxes {
-        let (x1, y1) = (b.x + b.w - 1, b.y + b.h - 1);
+        let (x1, y1) =
+            (b.x.saturating_add(b.w).saturating_sub(1), b.y.saturating_add(b.h).saturating_sub(1));
         for x in b.x..=x1 {
             out.set(x, b.y, outline);
             out.set(x, y1, outline);

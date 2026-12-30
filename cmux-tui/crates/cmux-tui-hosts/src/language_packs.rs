@@ -534,7 +534,17 @@ pub fn download(_pack: &Pack, _archive: &Path) -> Result<(), Code> {
 
 #[cfg(unix)]
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
+    out
 }
 
 /// The relative path of a tar entry, `None` when it is absolute, climbs, or is empty. `.` parts

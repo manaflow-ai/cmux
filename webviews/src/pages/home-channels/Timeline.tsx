@@ -51,6 +51,10 @@ export interface TimelineProps {
   stamp?(at: number): string;
 }
 
+const TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const DAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "long", month: "long", day: "numeric" };
+const EMPTY_PENDING: Record<string, never> = {};
+
 const estimate = (row: TimelineRow) =>
   row.kind === "day" || row.kind === "replies" ? 36 : row.kind === "new" ? 24 : row.head ? 48 : 24;
 
@@ -82,14 +86,8 @@ export function Timeline({
   onDiscard,
   stamp,
 }: TimelineProps) {
-  const timeFormat = useMemo(
-    () => intl.DateTimeFormat(strings.language, { hour: "numeric", minute: "2-digit" }),
-    [strings.language],
-  );
-  const dayFormat = useMemo(
-    () => intl.DateTimeFormat(strings.language, { weekday: "long", month: "long", day: "numeric" }),
-    [strings.language],
-  );
+  const timeFormat = useMemo(() => intl.DateTimeFormat(strings.language, TIME_OPTS), [strings.language]);
+  const dayFormat = useMemo(() => intl.DateTimeFormat(strings.language, DAY_OPTS), [strings.language]);
   const sized = useMemo(() => rows.map((row) => ({ key: row.key, estimate: estimate(row) })), [rows]);
   // Destructured: `scroller` alone is the ref; the rest are plain render values.
   const { items, total, scroller, measure, onScroll } = useTimelineWindow(sized, conversation, highlight);
@@ -187,12 +185,18 @@ export function Timeline({
 
 function dayLabel(at: number, strings: Strings, format: Intl.DateTimeFormat): string {
   const day = new Date(at);
+  const dy = day.getFullYear();
+  const dm = day.getMonth();
+  const dd = day.getDate();
   const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  const same = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-  if (same(day, today)) return strings.t("day.today");
-  if (same(day, yesterday)) return strings.t("day.yesterday");
+  const ty = today.getFullYear();
+  const tm = today.getMonth();
+  const td = today.getDate();
+  if (dy === ty && dm === tm && dd === td) return strings.t("day.today");
+  today.setDate(td - 1);
+  if (dy === today.getFullYear() && dm === today.getMonth() && dd === today.getDate()) {
+    return strings.t("day.yesterday");
+  }
   return format.format(day);
 }
 
@@ -202,7 +206,7 @@ function pendingProps(
   onRetry: TimelineProps["onRetry"],
   onDiscard: TimelineProps["onDiscard"],
 ) {
-  if (!message.id.startsWith(PENDING_PREFIX) || !state) return {};
+  if (!message.id.startsWith(PENDING_PREFIX) || !state) return EMPTY_PENDING;
   const key = message.id.slice(PENDING_PREFIX.length);
   return {
     pending: state(key) ?? "sending",
