@@ -90,10 +90,18 @@ public final class GalleryStageTabs {
 /// and scale tokens. It has no host bridge: a stage is fixture data and calls nothing in the app, and
 /// it stays on its gallery server's origin.
 public final class GalleryStageView: NSView, WKNavigationDelegate {
+    private struct AppliedScaleKey: Equatable {
+        let uiScale: CGFloat
+        let script: String
+    }
+
     public let webView: WKWebView
     private let origin: (scheme: String?, host: String?, port: Int?)
-    /// The theme payload the loaded page last got, so a repaint with the same colors is free.
-    private var appliedTheme: String?
+    /// The theme the loaded page last got, so a repaint with the same colors skips JSON encoding and JS evaluation.
+    private var appliedTheme: WebTheme?
+    private var appliedScaleKey: AppliedScaleKey?
+    internal private(set) var themeApplyCount = 0
+    internal private(set) var scaleApplyCount = 0
     private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
     /// Follows `app.uiScale` and the interface scale, which change without a theme repaint.
     private var scaleObservation: Task<Void, Never>?
@@ -139,7 +147,7 @@ public final class GalleryStageView: NSView, WKNavigationDelegate {
 
     override public func layout() {
         super.layout()
-        webView.frame = bounds
+        if webView.frame != bounds { webView.frame = bounds }
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -154,20 +162,31 @@ public final class GalleryStageView: NSView, WKNavigationDelegate {
 
     /// Gives the page this view's scope colors and the app's scale when they changed; `reload` after
     /// a navigation, whose new document has only the document-start colors.
-    private func applyTheme(reload: Bool = false) {
+    func applyTheme(reload: Bool = false) {
         themeFollower.rebind()
-        if reload { appliedTheme = nil }
+        if reload {
+            appliedTheme = nil
+            appliedScaleKey = nil
+        }
         let theme = performWithTheme { Self.theme(themeScope) }
-        guard theme.payloadJSON != appliedTheme else { return }
-        appliedTheme = theme.payloadJSON
+        guard theme != appliedTheme else { return }
+        appliedTheme = theme
+        themeApplyCount += 1
         webView.evaluateJavaScript(theme.applyScript, completionHandler: nil)
         applyScale()
     }
 
     /// The app's page zoom and its `--cmux-ui-scale` / `--cmux-interface-scale` tokens.
-    private func applyScale() {
-        webView.pageZoom = DesignSettings.shared.uiScale
-        webView.evaluateJavaScript(DesignSettings.shared.interfaceScaleScript(), completionHandler: nil)
+    func applyScale() {
+        let key = AppliedScaleKey(
+            uiScale: DesignSettings.shared.uiScale,
+            script: DesignSettings.shared.interfaceScaleScript()
+        )
+        guard appliedScaleKey != key else { return }
+        appliedScaleKey = key
+        scaleApplyCount += 1
+        if webView.pageZoom != key.uiScale { webView.pageZoom = key.uiScale }
+        webView.evaluateJavaScript(key.script, completionHandler: nil)
     }
 
     private static func theme(_ scope: ThemeScope) -> WebTheme {
