@@ -3,6 +3,8 @@ import { CloudClient } from "@cloud-ts/client";
 import type { FromControl, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { Store } from "../apps/web/src/store.ts";
 import { compact } from "../server/control/src/db.ts";
+import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 const thread: ThreadInfo = { id: "th", sessionId: "session", machineId: "machine", agent: "echo", model: null, title: "chat", status: "idle", createdAt: 1, lastSeq: 0, marks: {} };
 const record = (seq: number, ev: StoredEvent["ev"]): StoredEvent => ({ seq, ts: seq, ev });
@@ -38,7 +40,17 @@ function page(cache = new Map<string, string>()) {
   store.open(thread.id);
   const receive = (m: FromControl) => line.onmessage!(new MessageEvent("message", { data: JSON.stringify(m) }));
   return {
-    wire, store, cache, view: () => store.view(thread.id),
+    sentId() {
+      const m = wire.findLast((msg) => msg.op === "prompt");
+      if (m?.op !== "prompt") throw new Error("no send");
+      return m.submissionId;
+    },
+    close() {
+      const retired = line;
+      retired.onclose!(new CloseEvent("close"));
+      return { retired, redial };
+    },
+    receive, wire, store, cache, view: () => store.view(thread.id),
     event: (e: StoredEvent) => receive({ op: "event", threadId: thread.id, e }),
     snapshot: (events: StoredEvent[], lastSeq = events.at(-1)?.seq ?? 0, status: ThreadInfo["status"] = "idle") =>
       receive({ op: "snapshot", threadId: thread.id, thread: { ...thread, status, lastSeq }, events: compact(events) }),
@@ -58,11 +70,12 @@ for (const acknowledged of [true, false]) {
     const p = page();
     p.snapshot([]);
     p.store.prompt(thread.id, "continue");
-    if (acknowledged) p.event(user);
+    const mine = record(1, { t: "user", id: "p1", text: "continue", submissionId: p.sentId() });
+    if (acknowledged) p.event(mine);
     const key = p.view().items[0]!.key;
     p.reconnect();
     expect(p.wire.at(-1)).toEqual({ op: "sub", threadId: thread.id, since: acknowledged ? 1 : 0 });
-    p.snapshot([...(acknowledged ? [] : [user]), record(2, { t: "turn_end", id: "previous", stop: "end_turn" })]);
+    p.snapshot([...(acknowledged ? [] : [mine]), record(2, { t: "turn_end", id: "previous", stop: "end_turn" })]);
     expect(p.view().busy).toBe(true);
     const tail = [record(3, { t: "text", text: "ok" }), end];
     p.snapshot(tail);
@@ -76,7 +89,7 @@ for (const acknowledged of [true, false]) {
     again.store.prompt(thread.id, "continue");
     again.snapshot([end]);
     expect(again.view().busy).toBe(true);
-    again.snapshot([record(6, { t: "user", text: "continue", id: "p2" }), record(7, { t: "turn_end", id: "p2", stop: "end_turn" })]);
+    again.snapshot([record(6, { t: "user", text: "continue", id: "p2", submissionId: again.sentId() }), record(7, { t: "turn_end", id: "p2", stop: "end_turn" })]);
     expect(again.view().busy).toBe(false);
     const users = again.view().items.filter((i) => i.k === "user");
     expect(users.map((i) => i.id)).toEqual(["p1", "p2"]);
@@ -116,3 +129,134 @@ test("a closed socket and an empty snapshot cannot advance past unseen output", 
   p.snapshot([record(2, { t: "text", text: "actual reply" })]);
   expect(p.view().items.at(-1)).toMatchObject({ text: "actual reply" });
 });
+
+for (const text of ["project:resume", "resume"]) {
+  test(`a different device's resume cannot acknowledge a lost ${text} send`, () => {
+    const a = page(), b = page();
+    a.snapshot([]);
+    b.snapshot([]);
+    a.store.prompt(thread.id, text);
+    a.reconnect();
+    b.store.prompt(thread.id, "resume");
+    const other = record(1, { t: "user", text: "resume", id: "b", submissionId: b.sentId() });
+    const done = record(2, { t: "turn_end", id: "b", stop: "end_turn" });
+    for (const p of [a, b]) p.snapshot([other, done]);
+    expect(a.view().items).toMatchObject([{ text, pending: true }, { text: "resume", id: "b" }]);
+    expect(a.view().busy).toBe(true);
+    expect(b.view().busy).toBe(false);
+    expect(a.sentId()).not.toBe(b.sentId());
+    expect(a.wire.filter((m) => m.op === "prompt")).toHaveLength(1);
+    // An older peer's identical text without a receipt proves nothing either.
+    a.event(record(3, { t: "user", text, id: "legacy" }));
+    a.event(record(4, { t: "turn_end", id: "legacy", stop: "end_turn" }));
+    expect(a.view().items[0]).toMatchObject({ text, pending: true });
+    expect(a.view().busy).toBe(true);
+  });
+}
+
+test("a turn can finish while another submission is still waiting for its own turn", () => {
+  const p = page();
+  p.snapshot([]);
+  p.store.prompt(thread.id, "continue");
+  p.event(record(1, { t: "user", text: "continue", id: "p1", submissionId: p.sentId() }));
+  p.receive({ op: "thread", thread: { ...thread, status: "working" } });
+  p.event(record(2, { t: "status", status: "working" }));
+  p.event(record(3, { t: "turn_end", id: "other", stop: "cancelled" }));
+  p.receive({ op: "thread", thread });
+  expect(p.view().busy).toBe(true);
+  p.event(record(4, { t: "turn_start", id: "p1" }));
+  p.event(record(5, { t: "turn_end", id: "other", stop: "end_turn" }));
+  expect(p.view().busy).toBe(true);
+  p.event(record(6, { t: "turn_end", id: "p1", stop: "end_turn" }));
+  expect(p.view().busy).toBe(false);
+});
+
+for (const steer of [false, true]) {
+  test(`${steer ? "an accepted steer" : "a removed queue entry"} needs no independent end after reconnect`, () => {
+    const p = page();
+    p.snapshot([user, record(2, { t: "status", status: "working" }), record(3, { t: "turn_start", id: "p1" })], 3, "working");
+    p.store.prompt(thread.id, "later", steer);
+    p.event(record(4, { t: "user", text: "later", id: "p2", submissionId: p.sentId(), steer }));
+    if (!steer) {
+      p.event(record(5, { t: "queue", items: [{ text: "later", id: "p2" }] }));
+      p.store.unqueue(thread.id, "p2");
+      expect(p.view().queue).toHaveLength(1);
+      p.event(record(6, { t: "queue", items: [] }));
+    }
+    expect(p.view().busy).toBe(true);
+    p.reconnect();
+    p.snapshot([record(7, { t: "turn_end", id: "p1", stop: "end_turn" }), record(8, { t: "status", status: "idle" })]);
+    expect(p.view().busy).toBe(false);
+    expect(p.view().queue).toHaveLength(0);
+    expect(p.view().items.map((i) => i.k)).toEqual(steer ? ["user", "user"] : ["user"]);
+  });
+}
+
+test("late open and close cannot drain the next socket's queued prompt", () => {
+  const p = page();
+  p.snapshot([]);
+  const { retired, redial } = p.close();
+  p.store.prompt(thread.id, "offline");
+  retired.onopen!(new Event("open"));
+  expect(p.wire.filter((m) => m.op === "prompt")).toHaveLength(0);
+  redial();
+  retired.onclose!(new CloseEvent("close"));
+  expect(p.wire.map((m) => m.op)).toEqual(["sub", "sub", "prompt"]);
+});
+
+test("a live gap requests one compacted replay from the last contiguous event", () => {
+  const p = page();
+  p.snapshot([user]);
+  const tail = [record(2, { t: "text", text: "hello " }), record(3, { t: "text", text: "world" })];
+  p.event(tail[1]!);
+  p.event(tail[0]!);
+  p.event(tail[1]!);
+  expect(p.wire).toEqual([{ op: "sub", threadId: thread.id, since: 0 }, { op: "sub", threadId: thread.id, since: 1 }]);
+  p.snapshot(tail);
+  expect(p.view().items.at(-1)).toMatchObject({ text: "hello world" });
+});
+
+test("live Control stores one turn for duplicate sends and replays its receipt to another socket", async () => {
+  const dataDir = tempDir("web-receipt");
+  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false });
+  const client = new CloudClient({ baseUrl: app.url });
+  const seen: FromControl[] = [];
+  const live = client.live((m) => seen.push(m));
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 400; i++) {
+      if (check()) return;
+      await Bun.sleep(10);
+    }
+    throw new Error("missing echo event");
+  };
+  try {
+    const { id } = await client.createThread({ agent: "echo", prompt: "begin" });
+    await until(() => app.control.getThread(id)?.status === "idle");
+    const since = app.control.getThread(id)!.lastSeq;
+    const prompt = { op: "prompt", threadId: id, text: "continue", submissionId: "web-123" } as const;
+    live.send({ op: "sub", threadId: id, since });
+    live.send(prompt);
+    live.send(prompt);
+    // A later prompt on the same wire is a barrier behind the duplicate.
+    live.send({ ...prompt, submissionId: "web-456" });
+    await until(() => seen.filter((m) => m.op === "event" && m.e.ev.t === "turn_end").length >= 2);
+    const replay: FromControl[] = [];
+    const again = client.live((m) => replay.push(m));
+    try {
+      again.send({ op: "sub", threadId: id, since });
+      await until(() => replay.some((m) => m.op === "snapshot"));
+      const snapshot = replay.find((m) => m.op === "snapshot")!;
+      const events = snapshot.events.map((e) => e.ev);
+      const users = events.filter((e) => e.t === "user");
+      expect(users.map((e) => e.submissionId)).toEqual(["web-123", "web-456"]);
+      expect(new Set(users.map((e) => e.id)).size).toBe(2);
+      expect(events.filter((e) => e.t === "turn_end").map((e) => e.id)).toEqual(users.map((e) => e.id));
+    } finally {
+      again.close();
+    }
+  } finally {
+    live.close();
+    app.stop();
+    removeDir(dataDir);
+  }
+}, 15_000);

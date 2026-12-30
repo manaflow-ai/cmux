@@ -43,7 +43,12 @@ function harness(kv = new Kv()) {
     kv,
     (f) => f(), // publish at once
   );
-  return { store, sent, kv, created, resolveCreate: (t: ThreadInfo) => resolveCreate(t), receive: (m: FromControl) => store.receive(m) };
+  const submission = (text: string) => {
+    const msg = sent.findLast((m) => m.op === "prompt" && m.text === text);
+    if (msg?.op !== "prompt" || !msg.submissionId) throw new Error("missing submission");
+    return msg.submissionId;
+  };
+  return { store, sent, kv, created, submission, resolveCreate: (t: ThreadInfo) => resolveCreate(t), receive: (m: FromControl) => store.receive(m) };
 }
 
 test("transcript: deltas merge, tools update in place, a turn end closes what was open", () => {
@@ -149,7 +154,7 @@ test("store: a new thread is on screen before the server answers, then takes the
   h.receive({ op: "snapshot", threadId: "th_9", thread: thread({ id: "th_9", status: "working" }), events: [ev({ t: "user", text: "hello", id: "p_1" }), ev({ t: "text", text: "echo: hello" })] });
   // The stored message replaced the pending one, and the held one went out by itself: the
   // turn is running, so the server queues it.
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_9", text: "and then this" });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_9", text: "and then this" });
   expect(h.store.view("th_9").queue).toEqual([]);
   expect(h.store.view("th_9").items).toMatchObject([{ k: "user", text: "hello" }, { k: "text" }, { k: "user", text: "and then this", pending: true }]);
   expect(h.store.view("th_9").items[0]).not.toHaveProperty("pending");
@@ -179,13 +184,13 @@ test("store: prompts go straight to the server's queue, steer and unqueue are it
   h.store.open("th_1");
   h.receive({ op: "snapshot", threadId: "th_1", thread: thread({ status: "working" }), events: [ev({ t: "user", text: "q" }), ev({ t: "status", status: "working" }), ev({ t: "text", text: "par" })] });
   expect(h.store.prompt("th_1", "later")).toBe("sent");
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "later" });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "later" });
   h.store.steer("th_1", "no, do this");
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "no, do this", steer: true });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "no, do this", steer: true });
   expect(h.sent.some((m) => m.op === "cancel")).toBe(false);
-  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "later", id: "a" }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "later", submissionId: h.submission("later"), id: "a" }) });
   h.receive({ op: "event", threadId: "th_1", e: ev({ t: "queue", items: [{ id: "a", text: "later" }] }) });
-  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "no, do this", id: "b", steer: true }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "no, do this", submissionId: h.submission("no, do this"), id: "b", steer: true }) });
   expect(h.store.view("th_1").queue).toEqual([{ id: "a", text: "later" }]);
   // The steered prompt is part of the running turn; the queued one is not in the timeline.
   expect(h.store.view("th_1").items).toMatchObject([{ k: "user", text: "q" }, { k: "text" }, { k: "user", text: "no, do this" }]);
@@ -319,11 +324,11 @@ test("attachments travel as content blocks: an image, a text file and a binary f
   h.receive({ op: "snapshot", threadId: "th_1", thread: thread(), events: [] });
   const content = [img, txt] as PromptPart[];
   h.store.prompt("th_1", "look", false, content);
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "look", content });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "look", content });
   const pending = h.store.view("th_1").items[0]!;
   expect(pending).toMatchObject({ k: "user", pending: true, text: "look", attachments: [{ name: "dot.png", mime: "image/png", url: "data:image/png;base64,iVBORwAB" }, { name: "notes.txt", text: "alpha\n" }] });
   // The stored event takes the pending message's place, attachments and all.
-  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "look", id: "p1", content }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "look", submissionId: h.submission("look"), id: "p1", content }) });
   h.store.flush();
   const items = h.store.view("th_1").items;
   expect(items).toHaveLength(1);
@@ -336,7 +341,7 @@ test("attachments travel as content blocks: an image, a text file and a binary f
   expect(h.store.view(id).items[0]).toMatchObject({ k: "user", pending: true, attachments: [{ name: "dot.png" }] });
   // A steer keeps its attachments too.
   h.store.steer("th_1", "and this", [txt as PromptPart]);
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "and this", content: [txt as PromptPart], steer: true });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "and this", content: [txt as PromptPart], steer: true });
 });
 
 test("store: slash commands reach the view and survive a reload from this browser's copy", () => {
