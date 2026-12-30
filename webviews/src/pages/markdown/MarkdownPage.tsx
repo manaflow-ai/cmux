@@ -7,7 +7,6 @@ import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   lazy,
   Suspense,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
