@@ -56,6 +56,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import time
 from pathlib import Path
 
@@ -97,12 +98,7 @@ def read_last(path: str | None) -> dict | None:
 
 def plan_wait(last: dict | None, sha: str, before: str, now: float, hold_s: float,
               attempt: int = 1, off: bool = False) -> tuple[float, str]:
-    """(seconds to wait, the push base to route from; EVERYTHING runs every web check). A re-run never waits and
-    routes from the base its first attempt used (the marker's "covered" map), so it checks the same commits again.
-    When the range this push covers is unknown, it runs at once and runs every web check (#33892): with no marker
-    (the first run, an eviction, an unreadable one) a push replaced before this one may have changed web/ outside
-    this push's own range, and a re-run the marker no longer remembers covered a range nobody kept. The off switch
-    coalesces nothing, so every push runs on its own push base, as before coalescing."""
+    """(seconds to wait, push base to route from; EVERYTHING runs every web check)."""
     own = before if SHA.fullmatch(before or "") and before != "0" * 40 else ""
     if off:
         return 0.0, own
@@ -133,10 +129,7 @@ def yield_run(args, last: dict | None, why: str) -> int:
 
 
 def wait(args, clock=time.time) -> int:
-    """Decide at once, never sleeping: run the web checks (and record this commit as the newest covered one) when
-    the window since the last run has passed, else yield. A push inside the window yields; the first push after it,
-    or the tick (post_merge_batch.py tick dispatches this workflow with tick=true every 30 minutes), runs from the
-    last covered commit. A tick yields when the tip is already covered or the window has not passed."""
+    """Decide at once without sleeping: run web checks when the window since the last run has passed, else yield."""
     tick = bool(getattr(args, "tick", False))
     if tick and args.off:
         return yield_run(args, None, "coalescing is off: every push runs its own web checks, so a tick runs none")
@@ -176,6 +169,9 @@ def wait(args, clock=time.time) -> int:
 
 def git(*args: str, cwd: str | None = None) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+_ORIG_GIT = git
 
 
 def reds_of(results: dict[str, bool]) -> set[str]:
@@ -218,24 +214,36 @@ def routes_webview_tests(paths: list[str], matcher) -> bool:
 
 
 def routed_points(commits: list[str]) -> list[int]:
-    """The positions (1..n) of COMMITS whose change from the commit before routes the webview suite, with this
-    checkout's router (the head's). COMMITS[0] is BASE. Only those commits can change a webview test's verdict."""
+    """The positions (1..n) of COMMITS whose change from the commit before routes the webview suite."""
+    if len(commits) <= 1:
+        return []
     import web_subareas  # noqa: PLC0415
     matcher = web_subareas.web_bundle_input_matcher(str(Path.cwd().resolve()))
-    points = []
-    for i in range(1, len(commits)):
-        changed = git("diff", "--no-renames", "--name-only", commits[i - 1], commits[i], "--").splitlines()
-        if routes_webview_tests(changed, matcher):
-            points.append(i)
-    return points
+    if git is _ORIG_GIT and len(commits) > 2:
+        pair_indices: dict[str, list[int]] = {}
+        for i in range(1, len(commits)):
+            pair_indices.setdefault(commits[i], []).append(i)
+        stdin = "".join(f"{commits[i]} {commits[i - 1]}\n" for i in range(1, len(commits)))
+        out = subprocess.run(["git", "diff-tree", "--stdin", "--no-renames", "--name-only", "-r"],
+                             input=stdin, check=True, capture_output=True, text=True).stdout
+        routed: set[int] = set()
+        current, current_paths = None, []
+        for line in out.splitlines():
+            if len(line) == 40 and line in pair_indices:
+                if current is not None and routes_webview_tests(current_paths, matcher):
+                    routed.update(current)
+                current, current_paths = pair_indices[line], []
+            elif current is not None and line:
+                current_paths.append(line)
+        if current is not None and routes_webview_tests(current_paths, matcher):
+            routed.update(current)
+        return sorted(routed)
+    return [i for i in range(1, len(commits)) if routes_webview_tests(
+        git("diff", "--no-renames", "--name-only", commits[i - 1], commits[i], "--").splitlines(), matcher)]
 
 
 def search(files: list[str], points: list[int], base_known_green: bool, probe, max_probes: int = MAX_PROBES):
-    """{file: (kind, a, b)} over positions into the commit list (0 is BASE). POINTS are the positions whose inputs
-    changed, ascending; the last one's verdict is HEAD's, red. kind "first": the first red is at position a, every
-    commit before it green back to the run before (b = a - 1, its first-parent parent). kind "base": red at BASE
-    already. kind "unresolved": the first red is somewhere in (a, b], not narrowed further (the probes ran out, a
-    probe gave no verdict, or BASE has none). PROBE(position, files) -> {file: True red, False green, None unknown}."""
+    """Binary-search POINTS for each file's first red commit; returns {file: ('first'|'base'|'unresolved', a, b)}."""
     order = [0] + points  # indexes: 0 is BASE, the last is red
     lo = {f: 0 for f in files}
     hi = {f: len(order) - 1 for f in files}
@@ -307,10 +315,7 @@ def report_lines(found: dict, commits: list[str], subjects: dict[str, str], name
 
 
 def culprits(found: dict, commits: list[str], subjects: dict[str, str], skipped: dict[str, str], base: str) -> dict:
-    """The report's machine-readable verdicts, for a reader that acts on a culprit (fix-forward-velocity's
-    auto-revert): `verdicts` has one entry a file, `culprits` one entry a first red commit with every file it broke,
-    oldest first. A file is a culprit only when the bisect pinned it to one commit; base-red, flaky and unresolved
-    files name no commit to act on."""
+    """Machine-readable verdicts (`web-bisect/2`): per-file verdicts and oldest-first culprits."""
     def commit(sha: str) -> dict:
         subject = subjects.get(sha, "")
         match = SQUASH_PR.search(subject)
@@ -368,11 +373,19 @@ def bisect(args, run=subprocess.run) -> int:
         git("merge-base", "--is-ancestor", base, args.head)
     except subprocess.CalledProcessError:
         return finish(f"{base[:12]} is not an ancestor of {args.head[:12]}")
-    commits = [base] + git("rev-list", "--first-parent", "--reverse", f"{base}..{args.head}").split()
+    if git is _ORIG_GIT:
+        entries = [line.split("\0", 1) for line in git("log", "--first-parent", "--reverse", "--format=%H%x00%s",
+                                                       f"{base}..{args.head}").splitlines() if line]
+        commits = [base] + [parts[0] for parts in entries]
+        subjects = {parts[0]: parts[1] for parts in entries if len(parts) == 2}
+    else:
+        commits = [base] + git("rev-list", "--first-parent", "--reverse", f"{base}..{args.head}").split()
+        subjects = {}
     if len(commits) - 1 > MAX_COMMITS:
         return finish(f"{len(commits) - 1} commits in the range, more than {MAX_COMMITS}")
-    subjects = dict(line.split(" ", 1) for line in git("log", "--no-walk=unsorted", "--format=%H %s", *commits[1:])
-                    .splitlines() if " " in line)
+    if git is not _ORIG_GIT:
+        subjects = dict(line.split(" ", 1) for line in git("log", "--no-walk=unsorted", "--format=%H %s", *commits[1:])
+                        .splitlines() if " " in line)
     points = routed_points(commits)
     found: dict = {}
     if names and not points:
@@ -399,7 +412,8 @@ def bisect(args, run=subprocess.run) -> int:
             except (OSError, ValueError):
                 ran = {}
             ran = ran if isinstance(ran, dict) else {}
-            return {f: probe_verdict(f, names[f], got, ran.get(f), lambda f=f: exists(sha, f)) for f in files}
+            present = _existing_files(sha, [f for f in files if not ran.get(f) and not any(n == f or n.startswith(f + " > ") for n in got)])
+            return {f: probe_verdict(f, names[f], got, ran.get(f), lambda f=f: present.get(f, False)) for f in files}
 
         # BASE's verdict is known for a file only when the run before ran it.
         # A file red whole at BASE (a timeout, a load error) gave no verdict for the tests in it.
@@ -416,16 +430,8 @@ def bisect(args, run=subprocess.run) -> int:
 
 
 def probe_verdict(file: str, wanted: set[str], got: dict, state, present) -> bool | None:
-    """FILE's verdict at a probed commit: True red, False green, None unknown. GOT is the probe's results in the
-    shards' shape (webviews_test_results.py: `FILE: true` for a passing file, each named failure as `FILE > TEST:
-    false`, `FILE: false` for one red with no test named), STATE its run state (`{"result", "completed"}`) or None,
-    PRESENT() whether the commit has the file. WANTED are the file's new red names.
-
-    Red only when one of the new red tests is red here: a test already red at BASE, red in the same file, says
-    nothing about where the new one broke. A file-level red (no test named) counts any red in the file. A file that
-    ran to its end (passed, or failed naming only other tests) is green for the new tests: the results name no
-    passing test, so this is where a test red at BASE beside them still gives a verdict. A file that timed out or
-    died before its end is no verdict, and a file the commit does not have yet cannot fail there: green."""
+    """FILE's verdict at a probed commit: True red, False green, None unknown. Red only when one of the new red
+    tests (WANTED) fails; completed with only other reds is green; timeout/load-error is None; absent file is False."""
     mine = {name: ok for name, ok in got.items() if name == file or name.startswith(file + " > ")}
     state = state if isinstance(state, dict) else {}
     completed = state.get("completed") is True or got.get(file) is True
@@ -444,34 +450,27 @@ def probe_verdict(file: str, wanted: set[str], got: dict, state, present) -> boo
     return None if present() else False
 
 
+_ORIG_GIT = git
 def exists(sha: str, file: str) -> bool:
-    try:
-        git("cat-file", "-e", f"{sha}:webviews/{file}")
-        return True
-    except subprocess.CalledProcessError:
-        return False
+    try: git("cat-file", "-e", f"{sha}:webviews/{file}"); return True
+    except subprocess.CalledProcessError: return False
+_ORIG_EXISTS = exists
+def _existing_files(sha: str, files: list[str]) -> dict[str, bool]:
+    unique = [f for f in dict.fromkeys(files) if "\n" not in f and "\r" not in f]
+    if not unique or git is not _ORIG_GIT or exists is not _ORIG_EXISTS or len(unique) == 1: return {f: exists(sha, f) for f in dict.fromkeys(files)}
+    proc = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype)"], input="".join(f"{sha}:webviews/{f}\n" for f in unique), capture_output=True, text=True)
+    return {f: line.strip() == "blob" for f, line in zip(unique, proc.stdout.splitlines())} if proc.returncode == 0 else {f: exists(sha, f) for f in unique}
 
 
 def choose_bisect_base(base: str, last_known_green: str, head: str) -> tuple[str, str]:
-    """Use the published last-known-green as the lower bound when it covers HEAD.
-
-    The coalesce marker normally gives a short range, but a red may have
-    appeared in an earlier run.  A reconciler-published green ref lets this
-    job identify the merged PR that introduced the red.  Invalid, unrelated,
-    or stale refs are ignored and the marker's range remains the safe fallback.
-    The bounded check belongs here, before the history is loaded: otherwise a
-    stale ref can replace a usable coalesced range and make the bisector return
-    no result merely because the old range exceeds ``MAX_COMMITS``.
-    """
-    if not SHA.fullmatch(last_known_green or "") or not SHA.fullmatch(head or ""):
-        return base, "coalesced"
+    """Use the published last-known-green as lower bound when it covers HEAD within MAX_COMMITS; else coalesced."""
+    if not SHA.fullmatch(last_known_green or "") or not SHA.fullmatch(head or ""): return base, "coalesced"
     try:
-        git("merge-base", "--is-ancestor", last_known_green, head)
-        distance = git("rev-list", "--first-parent", "--count", f"{last_known_green}..{head}")
-        if not distance.isdigit() or int(distance) > MAX_COMMITS:
-            return base, "coalesced"
-    except (subprocess.CalledProcessError, OSError, subprocess.SubprocessError):
-        return base, "coalesced"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_anc, f_dist = pool.submit(git, "merge-base", "--is-ancestor", last_known_green, head), pool.submit(git, "rev-list", "--first-parent", "--count", f"{last_known_green}..{head}")
+            f_anc.result(); distance = f_dist.result()
+        if not distance.isdigit() or int(distance) > MAX_COMMITS: return base, "coalesced"
+    except (subprocess.CalledProcessError, OSError, subprocess.SubprocessError): return base, "coalesced"
     return last_known_green, "last-known-green"
 
 

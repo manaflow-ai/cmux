@@ -52,7 +52,10 @@ impl ReadKey {
     }
 
     fn encoded_len(&self) -> usize {
-        12 + self.scope.len() + self.device.len() + self.kind.len()
+        12usize
+            .saturating_add(self.scope.len())
+            .saturating_add(self.device.len())
+            .saturating_add(self.kind.len())
     }
 
     /// Appends the header bytes (each field's u32 LE length and bytes) into `out`.
@@ -74,9 +77,11 @@ impl ReadKey {
         Some(bytes)
     }
 
-    /// The entry's file name: a stable hash of the key (FNV-1a 64), so no account or Mac id
-    /// shows in a file name.
-    fn file_name(&self) -> String {
+    /// The entry's file name in a fixed stack buffer (`<16-hex>.entry`): a stable hash of the
+    /// key (FNV-1a 64), so no account or Mac id shows in a file name and lookups avoid heap
+    /// formatting.
+    fn file_name_buf(&self) -> [u8; 22] {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         let mut feed = |slice: &[u8]| {
             for &byte in slice {
@@ -89,7 +94,14 @@ impl ReadKey {
             feed(&len.to_le_bytes());
             feed(field.as_bytes());
         }
-        format!("{hash:016x}.{ENTRY_EXTENSION}")
+        let mut buf = *b"0000000000000000.entry";
+        for (dst, byte) in buf.chunks_exact_mut(2).zip(hash.to_be_bytes()) {
+            if let [hi, lo] = dst {
+                *hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+                *lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            }
+        }
+        buf
     }
 }
 
@@ -166,11 +178,22 @@ impl ReadStore {
 
     /// The value kept for `key`, if any. A missing, unreadable or foreign file reads as nothing.
     pub fn get(&self, key: &ReadKey) -> Option<Vec<u8>> {
-        let bytes = fs::read(self.directory.join(key.file_name())).ok()?;
-        let rest = bytes.strip_prefix(MAGIC)?;
-        let value = key.strip_header(rest)?;
-        // A file larger than the limit was not written by this store's rules: nothing.
-        (value.len() <= self.limits.max_value_bytes).then(|| value.to_vec())
+        let name_buf = key.file_name_buf();
+        let name = std::str::from_utf8(&name_buf).ok()?;
+        let mut bytes = fs::read(self.directory.join(name)).ok()?;
+        let header_len = {
+            let rest = bytes.strip_prefix(MAGIC)?;
+            let value = key.strip_header(rest)?;
+            // A file larger than the limit was not written by this store's rules: nothing.
+            if value.len() > self.limits.max_value_bytes {
+                return None;
+            }
+            bytes.len().saturating_sub(value.len())
+        };
+        let value_len = bytes.len().saturating_sub(header_len);
+        bytes.copy_within(header_len.., 0);
+        bytes.truncate(value_len);
+        Some(bytes)
     }
 
     /// Keeps `value` for `key`, replacing what was there, atomically. Past the entry limit the
@@ -185,10 +208,16 @@ impl ReadStore {
         let _turn = self.lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Signed out (remove_all) or deleted by the system: start the directory again.
         fs::create_dir_all(&self.directory)?;
-        let name = key.file_name();
-        let target = self.directory.join(&name);
-        let temp = self.directory.join(temp_name(&name));
-        let mut buf = Vec::with_capacity(MAGIC.len() + key.encoded_len() + value.len());
+        let name_buf = key.file_name_buf();
+        let name = std::str::from_utf8(&name_buf).unwrap_or("0000000000000000.entry");
+        let target = self.directory.join(name);
+        let (tmp_buf, tmp_len) = temp_name_buf(&name_buf);
+        let tmp_name = std::str::from_utf8(tmp_buf.get(..tmp_len).unwrap_or_default())
+            .unwrap_or("0000000000000000.entry.tmp");
+        let temp = self.directory.join(tmp_name);
+        let mut buf = Vec::with_capacity(
+            MAGIC.len().saturating_add(key.encoded_len()).saturating_add(value.len()),
+        );
         buf.extend_from_slice(MAGIC);
         key.encode_into(&mut buf);
         buf.extend_from_slice(value);
@@ -202,14 +231,16 @@ impl ReadStore {
             let _ = fs::remove_file(&temp);
             return Err(error.into());
         }
-        self.evict(&name);
+        self.evict(name);
         Ok(())
     }
 
     /// Forgets `key`.
     pub fn remove(&self, key: &ReadKey) -> io::Result<()> {
         let _turn = self.lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match fs::remove_file(self.directory.join(key.file_name())) {
+        let name_buf = key.file_name_buf();
+        let name = std::str::from_utf8(&name_buf).unwrap_or("0000000000000000.entry");
+        match fs::remove_file(self.directory.join(name)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
@@ -279,18 +310,53 @@ impl ReadStore {
                 (modified, path)
             })
             .collect();
-        kept.sort();
-        let excess = kept.len() - limit;
+        kept.sort_unstable();
+        let excess = kept.len().saturating_sub(limit);
         for (_, path) in kept.into_iter().take(excess) {
             let _ = fs::remove_file(path);
         }
     }
 }
 
-fn temp_name(name: &str) -> String {
+fn push_ascii_bytes(buf: &mut [u8], len: &mut usize, bytes: &[u8]) {
+    let end = len.saturating_add(bytes.len());
+    if let Some(dst) = buf.get_mut(*len..end) {
+        dst.copy_from_slice(bytes);
+        *len = end;
+    }
+}
+
+fn push_u64_ascii(buf: &mut [u8], len: &mut usize, mut n: u64) {
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = digits.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(n % 10).unwrap_or(0));
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = digits.get(pos..) {
+        push_ascii_bytes(buf, len, slice);
+    }
+}
+
+fn temp_name_buf(name: &[u8; 22]) -> ([u8; 64], usize) {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{name}.{}.{n}.{TEMP_EXTENSION}", std::process::id())
+    let mut buf = [0u8; 64];
+    let mut len = 0usize;
+    push_ascii_bytes(&mut buf, &mut len, name);
+    push_ascii_bytes(&mut buf, &mut len, b".");
+    push_u64_ascii(&mut buf, &mut len, u64::from(std::process::id()));
+    push_ascii_bytes(&mut buf, &mut len, b".");
+    push_u64_ascii(&mut buf, &mut len, n);
+    push_ascii_bytes(&mut buf, &mut len, b".");
+    push_ascii_bytes(&mut buf, &mut len, TEMP_EXTENSION.as_bytes());
+    (buf, len)
 }
 
 fn has_extension(path: &Path, extension: &str) -> bool {

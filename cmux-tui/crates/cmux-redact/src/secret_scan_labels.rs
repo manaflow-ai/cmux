@@ -76,14 +76,14 @@ fn is_code_value(slice: &[u8]) -> bool {
             if !slice.get(i).is_some_and(|&b| b.is_ascii_alphabetic() || b == b'_') {
                 break;
             }
-            i += 1;
+            i = i.wrapping_add(1);
             while slice.get(i).is_some_and(|&b| is_ascii_word(b)) {
-                i += 1;
+                i = i.wrapping_add(1);
             }
             match slice.get(i).copied() {
-                Some(b'.') => i += 1,
+                Some(b'.') => i = i.wrapping_add(1),
                 Some(b'(' | b'[') => {
-                    if !slice.get(i + 1..).is_some_and(|r| r.contains(&b'\n')) {
+                    if !slice.get(i.wrapping_add(1)..).is_some_and(|r| r.contains(&b'\n')) {
                         return true;
                     }
                     break;
@@ -97,10 +97,10 @@ fn is_code_value(slice: &[u8]) -> bool {
     let mut trimmed_end = slice.len();
     while trimmed_end > 0
         && slice
-            .get(trimmed_end - 1)
+            .get(trimmed_end.wrapping_sub(1))
             .is_some_and(|&b| matches!(b, b')' | b']' | b',' | b';' | b':'))
     {
-        trimmed_end -= 1;
+        trimmed_end = trimmed_end.wrapping_sub(1);
     }
     let trimmed = slice.get(..trimmed_end).unwrap_or_default();
 
@@ -113,7 +113,7 @@ fn is_code_value(slice: &[u8]) -> bool {
                 valid = false;
                 break;
             }
-            parts += 1;
+            parts = parts.wrapping_add(1);
         }
         if valid && parts >= 2 {
             return true;
@@ -129,7 +129,7 @@ fn is_code_value(slice: &[u8]) -> bool {
                 valid = false;
                 break;
             }
-            parts += 1;
+            parts = parts.wrapping_add(1);
         }
         if valid && parts >= 2 {
             return true;
@@ -141,20 +141,20 @@ fn is_code_value(slice: &[u8]) -> bool {
         let mut i = 2usize;
         let mut groups = 0usize;
         while slice.get(i) == Some(&b'{') {
-            i += 1;
+            i = i.wrapping_add(1);
             while slice.get(i).is_some_and(|&b| b != b'{' && b != b'}') {
-                i += 1;
+                i = i.wrapping_add(1);
             }
             if slice.get(i) != Some(&b'}') {
                 return false;
             }
-            i += 1;
-            groups += 1;
+            i = i.wrapping_add(1);
+            groups = groups.wrapping_add(1);
         }
         if groups >= 1
             && (i == slice.len()
                 || (slice.get(i).is_some_and(|&b| matches!(b, b'"' | b'\''))
-                    && !slice.get(i + 1..).is_some_and(|r| r.contains(&b'\n'))))
+                    && !slice.get(i.wrapping_add(1)..).is_some_and(|r| r.contains(&b'\n'))))
         {
             return true;
         }
@@ -304,7 +304,7 @@ fn collect_label_candidates_into(bytes: &[u8], cands: &mut Vec<(usize, u8, usize
             if t_start >= 3 {
                 // Fast last-byte check before looping over all 7 `SECRET_PREFIXES`
                 // (`client`, `app`, `consumer`, `api`, `signing`, `webhook`, `shared`).
-                let before_sep = match bytes.get(t_start - 1).copied() {
+                let before_sep = match bytes.get(t_start.wrapping_sub(1)).copied() {
                     Some(b' ' | b'_' | b'-') => {
                         t_start.checked_sub(2).and_then(|i| bytes.get(i).copied())
                     }
@@ -324,16 +324,19 @@ fn collect_label_candidates_into(bytes: &[u8], cands: &mut Vec<(usize, u8, usize
                 if sep == 1 && !bytes.get(t_end).is_some_and(|&b| matches!(b, b' ' | b'_' | b'-')) {
                     continue;
                 }
-                let k_start = t_end + sep;
-                if bytes.get(k_start..k_start + 3).is_some_and(|s| s.eq_ignore_ascii_case(b"key")) {
-                    cands.push((t_start, 1, k_start + 3));
+                let k_start = t_end.wrapping_add(sep);
+                if bytes
+                    .get(k_start..k_start.wrapping_add(3))
+                    .is_some_and(|s| s.eq_ignore_ascii_case(b"key"))
+                {
+                    cands.push((t_start, 1, k_start.wrapping_add(3)));
                 }
             }
             cands.push((t_start, 2, t_end));
         }
         // 1: "key" (never standalone; only with secret/api/access/private prefix)
         1 if t_start >= 3 => {
-            let before_sep = match bytes.get(t_start - 1).copied() {
+            let before_sep = match bytes.get(t_start.wrapping_sub(1)).copied() {
                 Some(b' ' | b'_' | b'-') => {
                     t_start.checked_sub(2).and_then(|i| bytes.get(i).copied())
                 }
@@ -353,7 +356,7 @@ fn collect_label_candidates_into(bytes: &[u8], cands: &mut Vec<(usize, u8, usize
         // 2: "token"
         2 => {
             if t_start >= 3 {
-                let before_sep = match bytes.get(t_start - 1).copied() {
+                let before_sep = match bytes.get(t_start.wrapping_sub(1)).copied() {
                     Some(b' ' | b'_' | b'-') => {
                         t_start.checked_sub(2).and_then(|i| bytes.get(i).copied())
                     }
@@ -392,27 +395,28 @@ fn try_label_line(
     label_end: usize,
     min_pos: usize,
 ) -> Option<(usize, usize, usize, usize)> {
-    let line_start = bytes.get(..label_start).and_then(|p| memrchr(b'\n', p)).map_or(0, |i| i + 1);
+    let line_start =
+        bytes.get(..label_start).and_then(|p| memrchr(b'\n', p)).map_or(0, |i| i.wrapping_add(1));
     if line_start < min_pos {
         return None;
     }
     // Verify `line_start..label_start` matches `[ \t]*(?:[-*>#]+[ \t]*)?`.
     let mut i = line_start;
     while i < label_start && bytes.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-        i += 1;
+        i = i.wrapping_add(1);
     }
     if i < label_start {
         let mark_start = i;
         while i < label_start
             && bytes.get(i).is_some_and(|&b| matches!(b, b'-' | b'*' | b'>' | b'#'))
         {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == mark_start {
             return None;
         }
         while i < label_start && bytes.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i != label_start {
             return None;
@@ -421,44 +425,44 @@ fn try_label_line(
     // Verify `[ \t]*[:=]?[ \t]*\n` after `label_end`.
     let mut j = label_end;
     while bytes.get(j).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-        j += 1;
+        j = j.wrapping_add(1);
     }
     if bytes.get(j).is_some_and(|&b| matches!(b, b':' | b'=')) {
-        j += 1;
+        j = j.wrapping_add(1);
     }
     while bytes.get(j).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-        j += 1;
+        j = j.wrapping_add(1);
     }
     if bytes.get(j) != Some(&b'\n') {
         return None;
     }
-    j += 1;
+    j = j.wrapping_add(1);
     // Skip up to 2 blank lines `[ \t]*\n`.
     for _ in 0..2 {
         let mut k = j;
         while bytes.get(k).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-            k += 1;
+            k = k.wrapping_add(1);
         }
         if bytes.get(k) == Some(&b'\n') {
-            j = k + 1;
+            j = k.wrapping_add(1);
         } else {
             break;
         }
     }
     while bytes.get(j).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-        j += 1;
+        j = j.wrapping_add(1);
     }
     let val_start = j;
-    while bytes.get(j).is_some_and(|&b| !is_regex_space(b)) && j - val_start < 512 {
-        j += 1;
+    while bytes.get(j).is_some_and(|&b| !is_regex_space(b)) && j.wrapping_sub(val_start) < 512 {
+        j = j.wrapping_add(1);
     }
     let val_end = j;
-    if val_end - val_start < 6 {
+    if val_end.wrapping_sub(val_start) < 6 {
         return None;
     }
     // Ensure remaining non-whitespace didn't exceed 512 chars (must be followed by `[ \t]*` + `\n`/EOF).
     while bytes.get(j).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-        j += 1;
+        j = j.wrapping_add(1);
     }
     if j == bytes.len() || bytes.get(j) == Some(&b'\n') {
         Some((line_start, j, val_start, val_end))
@@ -482,7 +486,7 @@ fn try_label_inline(
             return None;
         }
     } else if label_start <= min_pos
-        || bytes.get(label_start - 1).is_some_and(|&b| is_label_word_byte(b))
+        || bytes.get(label_start.wrapping_sub(1)).is_some_and(|&b| is_label_word_byte(b))
     {
         return None;
     }
@@ -491,29 +495,32 @@ fn try_label_inline(
     }
     let mut i = label_end;
     if bytes.get(i).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-        i += 1;
+        i = i.wrapping_add(1);
     }
     let ws1_start = i;
     while bytes.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-        i += 1;
+        i = i.wrapping_add(1);
     }
     if bytes.get(i).is_some_and(|&b| matches!(b, b':' | b'=')) {
-        i += 1;
+        i = i.wrapping_add(1);
         while bytes.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
     } else if i > ws1_start {
-        let kw_len = if bytes.get(i..i + 2).is_some_and(|s| s.eq_ignore_ascii_case(b"is")) {
+        let kw_len = if bytes
+            .get(i..i.wrapping_add(2))
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"is"))
+        {
             2
-        } else if bytes.get(i..i + 3).is_some_and(|s| s.eq_ignore_ascii_case(b"was")) {
+        } else if bytes.get(i..i.wrapping_add(3)).is_some_and(|s| s.eq_ignore_ascii_case(b"was")) {
             3
         } else {
             return None;
         };
-        i += kw_len;
+        i = i.wrapping_add(kw_len);
         let ws2_start = i;
         while bytes.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
-            i += 1;
+            i = i.wrapping_add(1);
         }
         if i == ws2_start {
             return None;
@@ -522,16 +529,16 @@ fn try_label_inline(
         return None;
     }
     if bytes.get(i).is_some_and(|&b| matches!(b, b'(' | b'[' | b'<' | b'"' | b'\'' | b'`')) {
-        i += 1;
+        i = i.wrapping_add(1);
     }
     let val_start = i;
     while bytes.get(i).is_some_and(|&b| {
         !is_regex_space(b) && !matches!(b, b')' | b']' | b'>' | b'"' | b'\'' | b'`')
-    }) && i - val_start < 512
+    }) && i.wrapping_sub(val_start) < 512
     {
-        i += 1;
+        i = i.wrapping_add(1);
     }
-    if i - val_start >= 8 { Some((i, val_start, i)) } else { None }
+    if i.wrapping_sub(val_start) >= 8 { Some((i, val_start, i)) } else { None }
 }
 
 /// A value after a credential label in words, and a high-entropy run near one on its line.
@@ -568,7 +575,7 @@ fn labelled_values_with_scratch(
         let code = !quoted && !has_token_prefix(slice) && is_code_value(slice);
         if labelled(value, alone) && !code {
             let core = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-            out.push(start..start + core.len());
+            out.push(start..start.wrapping_add(core.len()));
         }
     };
 
@@ -578,7 +585,7 @@ fn labelled_values_with_scratch(
         for &(start, _, end) in cands.iter() {
             if let Some((_ws, we, vs, ve)) = try_label_line(bytes, start, end, line_min) {
                 check_value(vs, ve, true, &mut out);
-                line_min = if we > line_min { we } else { line_min + 1 };
+                line_min = if we > line_min { we } else { line_min.wrapping_add(1) };
             }
         }
     }
@@ -587,7 +594,7 @@ fn labelled_values_with_scratch(
     for &(start, _, end) in cands.iter() {
         if let Some((we, vs, ve)) = try_label_inline(bytes, start, end, inline_min) {
             check_value(vs, ve, false, &mut out);
-            inline_min = if we > inline_min { we } else { inline_min + 1 };
+            inline_min = if we > inline_min { we } else { inline_min.wrapping_add(1) };
         }
     }
 
@@ -598,7 +605,8 @@ fn labelled_values_with_scratch(
         let left_ok = if start == 0 {
             word_min == 0
         } else {
-            start > word_min && !bytes.get(start - 1).is_some_and(|&b| is_label_word_byte(b))
+            start > word_min
+                && !bytes.get(start.wrapping_sub(1)).is_some_and(|&b| is_label_word_byte(b))
         };
         let right_ok =
             end == bytes.len() || !bytes.get(end).is_some_and(|&b| is_label_word_byte(b));
@@ -609,11 +617,12 @@ fn labelled_values_with_scratch(
         if !has_bracket || !in_mask(bytes, &r) {
             let line = if has_newline { line_of(bytes, &r) } else { 0..bytes.len() };
             spans.push(
-                start.saturating_sub(NEAR_LABEL).max(line.start)..(end + NEAR_LABEL).min(line.end),
+                start.saturating_sub(NEAR_LABEL).max(line.start)
+                    ..(end.wrapping_add(NEAR_LABEL)).min(line.end),
             );
         }
-        let whole_end = if end < bytes.len() { end + 1 } else { end };
-        word_min = if whole_end > word_min { whole_end } else { word_min + 1 };
+        let whole_end = if end < bytes.len() { end.wrapping_add(1) } else { end };
+        word_min = if whole_end > word_min { whole_end } else { word_min.wrapping_add(1) };
     }
 
     if spans.is_empty() {
@@ -627,10 +636,10 @@ fn labelled_values_with_scratch(
             continue;
         }
         let mut pos = span.start.max(scanned_end);
-        if pos == span.start && pos > 0 && LABEL_RUN_CHAR[bytes[pos - 1] as usize] {
+        if pos == span.start && pos > 0 && LABEL_RUN_CHAR[bytes[pos.wrapping_sub(1)] as usize] {
             let mut back = pos;
-            while back > 0 && LABEL_RUN_CHAR[bytes[back - 1] as usize] {
-                back -= 1;
+            while back > 0 && LABEL_RUN_CHAR[bytes[back.wrapping_sub(1)] as usize] {
+                back = back.wrapping_sub(1);
             }
             if back < scanned_end {
                 pos = scanned_end;
@@ -640,21 +649,21 @@ fn labelled_values_with_scratch(
         }
         // Stride-24 scan for maximal `LABEL_RUN_CHAR` runs of length >= 24.
         let len = bytes.len();
-        while pos <= span.end && pos + 24 <= len {
-            if !LABEL_RUN_CHAR[bytes[pos + 23] as usize] {
-                pos += 24;
+        while pos <= span.end && pos.wrapping_add(24) <= len {
+            if !LABEL_RUN_CHAR[bytes[pos.wrapping_add(23)] as usize] {
+                pos = pos.wrapping_add(24);
                 continue;
             }
-            let mut run_start = pos + 23;
-            while run_start > pos && LABEL_RUN_CHAR[bytes[run_start - 1] as usize] {
-                run_start -= 1;
+            let mut run_start = pos.wrapping_add(23);
+            while run_start > pos && LABEL_RUN_CHAR[bytes[run_start.wrapping_sub(1)] as usize] {
+                run_start = run_start.wrapping_sub(1);
             }
-            let mut run_end = pos + 24;
+            let mut run_end = pos.wrapping_add(24);
             while run_end < len && LABEL_RUN_CHAR[bytes[run_end] as usize] {
-                run_end += 1;
+                run_end = run_end.wrapping_add(1);
             }
-            pos = run_end + 1;
-            if run_end - run_start < 24 {
+            pos = run_end.wrapping_add(1);
+            if run_end.wrapping_sub(run_start) < 24 {
                 continue;
             }
             let mut has_digit = false;
@@ -672,7 +681,8 @@ fn labelled_values_with_scratch(
             if !(point_in_merged(spans, run_start) || point_in_merged(spans, run_end)) {
                 continue;
             }
-            let before_edge = run_start > 0 && LABEL_EDGE_CHAR[bytes[run_start - 1] as usize];
+            let before_edge =
+                run_start > 0 && LABEL_EDGE_CHAR[bytes[run_start.wrapping_sub(1)] as usize];
             let after_edge = run_end < len && LABEL_EDGE_CHAR[bytes[run_end] as usize];
             if before_edge || after_edge {
                 continue;

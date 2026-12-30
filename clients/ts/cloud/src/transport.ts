@@ -1,10 +1,19 @@
 import { cloudOpMeta, type CloudMutationName, type CloudOps, type CloudReadName, type MutationResult } from "./generated.ts"
 import {
+  CaptivePortalError,
   CloudV3FeatureDisabledError,
+  createCloudV3ConnectionController,
   createCloudV3HomeTransport,
+  createCloudV3WebviewAdapter,
   isCloudV3ResilientTransportEnabled,
+  readJsonResponseOrThrowCaptivePortal,
+  type CaptivePortalInfo,
+  type CloudV3ConnectionController,
+  type CloudV3ConnectionControllerOptions,
   type CloudV3HomeTransport,
-  type CloudV3HomeTransportOptions
+  type CloudV3HomeTransportOptions,
+  type CloudV3WebviewAdapter,
+  type CloudV3WebviewAdapterOptions
 } from "./v3/index.ts"
 
 /** Error shape of the cmux Cloud API (wire conventions, backend.md "APIs"). */
@@ -56,10 +65,39 @@ export interface CloudClientOptions {
   readonly resilientTransportEnabled?: boolean
   /** Optional environment map for evaluating `CLOUD_V3_RESILIENT_TRANSPORT` in tests or workers. */
   readonly env?: Readonly<Record<string, string | undefined>>
+  /**
+   * Optional captive-portal notification hook invoked on captive-portal interception across both
+   * Cloud API requests (`mutate`/`read`/`openWire`) and any v3 Home transports created via this client.
+   */
+  readonly onCaptivePortal?: (info: CaptivePortalInfo) => void
+  /** Optional callback fired when a v3 Home transport created via this client recovers from a captive portal. */
+  readonly onCaptivePortalCleared?: () => void
 }
 
 export type CloudClientHomeV3Options = Omit<
   CloudV3HomeTransportOptions,
+  "baseUrl" | "token" | "fetch" | "resilientTransportEnabled" | "env"
+> & {
+  readonly baseUrl?: string
+  readonly token?: () => string | Promise<string>
+  readonly fetch?: typeof fetch
+  readonly resilientTransportEnabled?: boolean
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+export type CloudClientHomeV3ControllerOptions = Omit<
+  CloudV3ConnectionControllerOptions,
+  "baseUrl" | "token" | "fetch" | "resilientTransportEnabled" | "env"
+> & {
+  readonly baseUrl?: string
+  readonly token?: () => string | Promise<string>
+  readonly fetch?: typeof fetch
+  readonly resilientTransportEnabled?: boolean
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+export type CloudClientHomeV3WebviewAdapterOptions = Omit<
+  CloudV3WebviewAdapterOptions,
   "baseUrl" | "token" | "fetch" | "resilientTransportEnabled" | "env"
 > & {
   readonly baseUrl?: string
@@ -83,12 +121,22 @@ export const createCloudClient = (options: CloudClientOptions) => {
   })
   const post = async (path: string, body: unknown) => {
     const team = await options.team?.()
-    const res = await doFetch(`${base}${path}`, {
+    const url = `${base}${path}`
+    const res = await doFetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${await options.token()}`, ...(team ? { "x-cmux-team": team } : {}) },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      redirect: "manual"
     })
-    const json: unknown = await res.json().catch(() => undefined)
+    let json: unknown
+    try {
+      json = await readJsonResponseOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "cloud_api" })
+    } catch (error) {
+      if (error instanceof CaptivePortalError) {
+        options.onCaptivePortal?.(error.info)
+      }
+      throw error
+    }
     if (!res.ok) throw new CloudHttpError(res.status, json)
     return json
   }
@@ -121,8 +169,22 @@ export const createCloudClient = (options: CloudClientOptions) => {
     async openWire(scope: "user" | "team"): Promise<WebSocket> {
       const team = await options.team?.()
       const token = await options.token()
-      const res = await doFetch(`${base}/v1/wire/ticket`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ scope }) })
-      const body: unknown = await res.json().catch(() => undefined)
+      const url = `${base}/v1/wire/ticket`
+      const res = await doFetch(url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ scope }),
+        redirect: "manual"
+      })
+      let body: unknown
+      try {
+        body = await readJsonResponseOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "cloud_api" })
+      } catch (error) {
+        if (error instanceof CaptivePortalError) {
+          options.onCaptivePortal?.(error.info)
+        }
+        throw error
+      }
       const ticket = res.ok ? (body as { ticket?: unknown } | undefined)?.ticket : undefined
       if (typeof ticket !== "string") throw new CloudHttpError(res.status, body)
       return new WebSocket(`${base.replace(/^http/, "ws")}/v1/wire/${scope}`, ["cmux.wire.v1", `ticket.${ticket}`, ...(team ? [`team.${team}`] : [])])
@@ -146,7 +208,89 @@ export const createCloudClient = (options: CloudClientOptions) => {
         baseUrl: homeOptions.baseUrl ?? base,
         token: homeOptions.token ?? options.token,
         fetch: homeOptions.fetch ?? doFetch,
-        resilientTransportEnabled: true
+        resilientTransportEnabled: true,
+        onCaptivePortal:
+          options.onCaptivePortal || homeOptions.onCaptivePortal
+            ? (info) => {
+                options.onCaptivePortal?.(info)
+                homeOptions.onCaptivePortal?.(info)
+              }
+            : undefined,
+        onCaptivePortalCleared:
+          options.onCaptivePortalCleared || homeOptions.onCaptivePortalCleared
+            ? () => {
+                options.onCaptivePortalCleared?.()
+                homeOptions.onCaptivePortalCleared?.()
+              }
+            : undefined
+      })
+    },
+    /**
+     * Creates a UI-ready Cloud v3 Connection & Recovery Controller bound to this client's auth
+     * context and feature gate (`CLOUD_V3_RESILIENT_TRANSPORT` / `resilientTransportEnabled`).
+     */
+    createHomeV3ConnectionController(homeOptions: CloudClientHomeV3ControllerOptions): CloudV3ConnectionController {
+      const enabled = isCloudV3ResilientTransportEnabled({
+        resilientTransportEnabled: homeOptions.resilientTransportEnabled ?? options.resilientTransportEnabled,
+        env: homeOptions.env ?? options.env
+      })
+      if (!enabled) {
+        throw new CloudV3FeatureDisabledError()
+      }
+      return createCloudV3ConnectionController({
+        ...homeOptions,
+        baseUrl: homeOptions.baseUrl ?? base,
+        token: homeOptions.token ?? options.token,
+        fetch: homeOptions.fetch ?? doFetch,
+        resilientTransportEnabled: true,
+        onCaptivePortal:
+          options.onCaptivePortal || homeOptions.onCaptivePortal
+            ? (info) => {
+                options.onCaptivePortal?.(info)
+                homeOptions.onCaptivePortal?.(info)
+              }
+            : undefined,
+        onCaptivePortalCleared:
+          options.onCaptivePortalCleared || homeOptions.onCaptivePortalCleared
+            ? () => {
+                options.onCaptivePortalCleared?.()
+                homeOptions.onCaptivePortalCleared?.()
+              }
+            : undefined
+      })
+    },
+    /**
+     * Creates a `cmux-next` webview / mobile Cloud v3 transport adapter with prioritized status
+     * banners and `useSyncExternalStore`-ready snapshots.
+     */
+    createHomeV3WebviewAdapter(homeOptions: CloudClientHomeV3WebviewAdapterOptions): CloudV3WebviewAdapter {
+      const enabled = isCloudV3ResilientTransportEnabled({
+        resilientTransportEnabled: homeOptions.resilientTransportEnabled ?? options.resilientTransportEnabled,
+        env: homeOptions.env ?? options.env
+      })
+      if (!enabled) {
+        throw new CloudV3FeatureDisabledError()
+      }
+      return createCloudV3WebviewAdapter({
+        ...homeOptions,
+        baseUrl: homeOptions.baseUrl ?? base,
+        token: homeOptions.token ?? options.token,
+        fetch: homeOptions.fetch ?? doFetch,
+        resilientTransportEnabled: true,
+        onCaptivePortal:
+          options.onCaptivePortal || homeOptions.onCaptivePortal
+            ? (info) => {
+                options.onCaptivePortal?.(info)
+                homeOptions.onCaptivePortal?.(info)
+              }
+            : undefined,
+        onCaptivePortalCleared:
+          options.onCaptivePortalCleared || homeOptions.onCaptivePortalCleared
+            ? () => {
+                options.onCaptivePortalCleared?.()
+                homeOptions.onCaptivePortalCleared?.()
+              }
+            : undefined
       })
     },
     meta: cloudOpMeta

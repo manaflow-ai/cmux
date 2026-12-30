@@ -762,10 +762,12 @@ export function CloudStartView({
   const [signingIn, setSigningIn] = useState(false);
   const signInTitleId = useId();
   const now = usePageNow(!start.initialized && start.state !== "failed");
-  useEffect(() => {
+  const [prevExpandedSync, setPrevExpandedSync] = useState({ autoOpen, initialized: start.initialized });
+  if (prevExpandedSync.autoOpen !== autoOpen || prevExpandedSync.initialized !== start.initialized) {
+    setPrevExpandedSync({ autoOpen, initialized: start.initialized });
     if (autoOpen) setExpanded(true);
     else if (start.initialized) setExpanded(false);
-  }, [autoOpen, start.initialized]);
+  }
   const language = usePaneLanguage();
   const planLabels = cloudPlanRecoveryLabels(language);
   const rows = startupChecklist(start, t, now, language);

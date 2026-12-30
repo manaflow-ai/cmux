@@ -10,6 +10,9 @@ description = "Sans-I/O core of the Chief brain host: inbox, turns, supervisor, 
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-conversation.workspace = true
 serde.workspace = true

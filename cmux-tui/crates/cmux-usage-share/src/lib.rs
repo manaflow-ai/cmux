@@ -78,10 +78,21 @@ pub fn setting_enabled(config: &Path) -> bool {
 
 fn env_override() -> Option<bool> {
     let value = std::env::var(ENV_OVERRIDE).ok()?;
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "on" | "true" | "yes" => Some(true),
-        "0" | "off" | "false" | "no" => Some(false),
-        _ => None,
+    let trimmed = value.trim();
+    if trimmed == "1"
+        || trimmed.eq_ignore_ascii_case("on")
+        || trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("yes")
+    {
+        Some(true)
+    } else if trimmed == "0"
+        || trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+    {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -123,6 +134,7 @@ pub struct Sharer {
     repos: Mutex<HashMap<PathBuf, Option<String>>>,
     status: Mutex<Status>,
     host: Option<String>,
+    machine_hash: OnceLock<String>,
 }
 
 impl Sharer {
@@ -138,6 +150,7 @@ impl Sharer {
             repos: Mutex::new(HashMap::new()),
             status: Mutex::new(Status::default()),
             host: host.map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()),
+            machine_hash: OnceLock::new(),
         }
     }
 
@@ -170,10 +183,12 @@ impl Sharer {
     }
 
     /// The machine as records name it: the host name hashed, else `local`.
-    fn machine(&self, identity: &Identity) -> String {
-        self.host
-            .as_ref()
-            .map_or_else(|| "local".to_owned(), |h| identity.hash(&format!("host:{h}")))
+    fn machine(&self, identity: &Identity) -> &str {
+        self.machine_hash.get_or_init(|| {
+            self.host
+                .as_deref()
+                .map_or_else(|| "local".to_owned(), |h| identity.hash_prefixed("host:", h))
+        })
     }
 
     fn repo(&self, identity: &Identity, cwd: &Path) -> Option<String> {
@@ -183,7 +198,7 @@ impl Sharer {
         }
         let hashed = ids::origin_url(cwd)
             .and_then(|url| ids::normalize_remote(&url))
-            .map(|remote| identity.hash(&format!("repo:{remote}")));
+            .map(|remote| identity.hash_prefixed("repo:", &remote));
         if repos.len() >= MAX_REMEMBERED {
             repos.clear();
         }
@@ -203,7 +218,7 @@ impl Sharer {
     /// [`Self::record_turn`] at `at` with the gate already passed (tests).
     pub fn record_turn_at(&self, facts: &TurnFacts<'_>, at: u64) -> bool {
         let Some(identity) = self.identity() else { return false };
-        let session = identity.hash(&format!("session:{}", facts.session_id));
+        let session = identity.hash_prefixed("session:", facts.session_id);
         let harness = record::harness_token(facts.harness);
         let machine = self.machine(identity);
         let first = {
@@ -217,7 +232,7 @@ impl Sharer {
             let ev = Event::Session(SessionEvent {
                 session: session.clone(),
                 harness: harness.clone(),
-                machine: machine.clone(),
+                machine: machine.to_owned(),
             });
             if spool::append(&self.dir, &Record { at, src: SRC.into(), ev }).is_err() {
                 return false;
@@ -235,7 +250,7 @@ impl Sharer {
             tool_calls: facts.tool_calls,
             subagents: 0,
             repo: facts.cwd.and_then(|cwd| self.repo(identity, cwd)),
-            machine: Some(machine),
+            machine: Some(machine.to_owned()),
             cost_usd: facts.cost_usd,
             outcome: facts.outcome,
         }

@@ -200,6 +200,53 @@ class DigestCacheTest(unittest.TestCase):
 
 
 
+    def test_non_bundle_test_bench_gallery_edits_do_not_invalidate_source_key(self):
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import patch
+
+        root = Path(self.root)
+        m = self.fresh()
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                           cwd=root, check=True, capture_output=True)
+
+        def write(rel, body):
+            fp = root / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(body)
+
+        write("webviews/src/app.tsx", "export const x = 1;\n")
+        write("webviews/dev-server/viteCacheDir.mjs", "export const d = 1;\n")
+        write("webviews/test/foo.test.ts", "expect(1).toBe(1);\n")
+        write("webviews/bench/scroll.bench.ts", "export const b = 1;\n")
+        write("webviews/src/agent-session/acpmux-preview/main.tsx", "export const p = 1;\n")
+        write("webviews/src/app.test.tsx", "test(1);\n")
+        write("webviews/src/Card.gallery.tsx", "export const g = 1;\n")
+        git("init")
+        git("add", "-A")
+        git("commit", "-m", "init")
+
+        with patch.object(m, "routed_inputs", return_value=["webviews"]), \
+                patch.object(m, "toolchain_identity", return_value="test"):
+            base = m.source_key(root)
+            write("webviews/test/foo.test.ts", "expect(2).toBe(2);\n")
+            write("webviews/bench/scroll.bench.ts", "export const b = 2;\n")
+            write("webviews/src/agent-session/acpmux-preview/main.tsx", "export const p = 2;\n")
+            write("webviews/src/app.test.tsx", "test(2);\n")
+            write("webviews/src/Card.gallery.tsx", "export const g = 2;\n")
+            write("webviews/src/extra.spec.ts", "spec(1);\n")
+            self.assertEqual(base, m.source_key(root))
+            write("webviews/dev-server/viteCacheDir.mjs", "export const d = 2;\n")
+            self.assertNotEqual(base, m.source_key(root))
+            write("webviews/dev-server/viteCacheDir.mjs", "export const d = 1;\n")
+            self.assertEqual(base, m.source_key(root))
+            write("webviews/src/app.tsx", "export const x = 2;\n")
+            self.assertNotEqual(base, m.source_key(root))
+
+
 class SpecifierCacheTests(unittest.TestCase):
     def setUp(self):
         import subprocess

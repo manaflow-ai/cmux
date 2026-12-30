@@ -90,7 +90,7 @@ extension SidebarListViewComponents {
         guard covered != veiledRows else { return }
         for key in veiledRows.subtracting(covered) { rowViews[key]?.isVeiled = false }
         veiledRows = covered
-        NSAccessibility.post(element: self, notification: .layoutChanged)
+        if NSWorkspace.shared.isVoiceOverEnabled { NSAccessibility.post(element: self, notification: .layoutChanged) }
     }
 
     /// The stuck header's row when `point` (list coordinates) is on it.
@@ -102,27 +102,38 @@ extension SidebarListViewComponents {
     /// A scroll frame (`realizeVisibleRows`): the header that sticks now draws at its place, made when the scroll jumped
     /// into a group whose header had no view; the one that let go goes back to its own place. One lookup and at most
     /// two frame sets.
-    func followStuckHeader() {
+    func followStuckHeader(precomputed: SidebarStuckHeader?? = nil, keepRect: NSRect? = nil) {
         SidebarPerfCounters.add(.stuckHeaderUpdates)
+        if !sticksHeaders && stuckHeader == nil && veiledRows.isEmpty && stuckVeil.isHidden { return }
         let previous = stuckHeader
-        stuckHeader = findStuckHeader(in: displayed)
-        if let stuck = stuckHeader, let row = displayed.row(for: stuck.key) {
-            if let view = rowViews[stuck.key] {
-                if view.frame != stuck.frame { Motion.withoutAnimation { view.frame = stuck.frame } }
-            } else {
-                let view = dequeue(stuck.key, rebinding: true)
-                view.targetSize = stuck.frame.size
-                configure(view, row: row, animated: false)
-                if view.superview !== self { addSubview(view, positioned: .above, relativeTo: decorations) }
-                RowMotion.place(view, at: stuck.frame, opening: nil, hidden: suppressed.contains(stuck.key), in: self)
-                rowViews[stuck.key] = view
+        stuckHeader = precomputed ?? findStuckHeader(in: displayed)
+        Motion.withoutAnimation {
+            if let stuck = stuckHeader, let row = displayed.row(for: stuck.key) {
+                if let view = rowViews[stuck.key] {
+                    Self.placeWithoutResize(view, at: stuck.frame)
+                } else {
+                    let view = dequeue(stuck.key, rebinding: true)
+                    view.targetSize = stuck.frame.size
+                    configure(view, row: row, animated: false)
+                    if view.superview !== self { addSubview(view, positioned: .above, relativeTo: decorations) }
+                    RowMotion.place(view, at: stuck.frame, opening: nil, hidden: suppressed.contains(stuck.key), in: self)
+                    rowViews[stuck.key] = view
+                }
             }
+            if let previous, previous.key != stuckHeader?.key, let view = rowViews[previous.key], let row = displayed.row(for: previous.key) {
+                let rest = frame(for: row)
+                if keepRect.map({ rest.intersects($0) }) ?? true { Self.placeWithoutResize(view, at: rest) }
+            }
+            showStuckHeader(previous: previous)
         }
-        if let previous, previous.key != stuckHeader?.key, let view = rowViews[previous.key], let row = displayed.row(for: previous.key) {
-            let rest = frame(for: row)
-            if view.frame != rest { Motion.withoutAnimation { view.frame = rest } }
+    }
+
+    private static func placeWithoutResize(_ view: NSView, at target: NSRect) {
+        if view.frame.size == target.size {
+            if view.frame.origin != target.origin { view.setFrameOrigin(target.origin) }
+        } else {
+            view.frame = target
         }
-        showStuckHeader(previous: previous)
     }
 
     /// The end of a pass that laid rows out with `stuckHeader` set for its layout (an apply, a fold, a drag's look): the

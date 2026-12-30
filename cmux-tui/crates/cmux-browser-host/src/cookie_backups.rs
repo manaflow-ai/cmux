@@ -276,9 +276,9 @@ impl CookieBackups {
                 let record = self.load(&id).ok()?;
                 Some(json!({
                     "restoreId": id,
-                    "site": record["site"],
-                    "cookies": record["cookies"].as_array().map_or(0, Vec::len),
-                    "createdAt": record["createdAt"],
+                    "site": record.get("site").unwrap_or(&Value::Null),
+                    "cookies": record.get("cookies").and_then(Value::as_array).map_or(0, Vec::len),
+                    "createdAt": record.get("createdAt").unwrap_or(&Value::Null),
                 }))
             })
             .collect()
@@ -290,8 +290,11 @@ impl CookieBackups {
         let mut removed = 0;
         for id in self.ids() {
             let Ok(record) = self.load(&id) else { continue };
-            let cookies = record["cookies"].as_array().cloned().unwrap_or_default();
-            if cookies.iter().all(|cookie| expired(cookie, now_secs)) && self.remove(&id).is_ok() {
+            let all_expired = record
+                .get("cookies")
+                .and_then(Value::as_array)
+                .is_none_or(|cookies| cookies.iter().all(|cookie| expired(cookie, now_secs)));
+            if all_expired && self.remove(&id).is_ok() {
                 removed += 1;
             }
         }

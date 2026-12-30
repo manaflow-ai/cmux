@@ -84,6 +84,7 @@ pub fn objects(value: Option<&Value>) -> Option<Vec<&Object>> {
 }
 
 /// `as? [String]`: every element a string, else nil.
+#[cfg(feature = "full")]
 pub fn strings(value: Option<&Value>) -> Option<Vec<&str>> {
     value?.as_array()?.iter().map(Value::as_str).collect()
 }

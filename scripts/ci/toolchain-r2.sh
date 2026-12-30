@@ -36,6 +36,7 @@ kind="${2:-}"
 version="${3:-}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 r2_cache="$root/scripts/ci/r2-cache.sh"
+toolchain_prism="$root/scripts/ci/toolchain_prism_cache.py"
 pins="${TOOLCHAIN_PINS_FILE:-$root/scripts/ci/toolchain-archives.sha256}"
 if [[ "$mode" == key && "$kind" != rust ]]; then
   echo "usage: toolchain-r2.sh key rust [TOOLCHAIN_FILE]" >&2
@@ -152,6 +153,30 @@ pin_of() { awk -v f="$1" '$1 !~ /^#/ && $2 == f { print $1 }' "$pins"; }
 r2() { # NAMESPACE restore|save DIR KEY
   local ns="$1"; shift
   CI_CACHE_R2_PUBLIC_URL="$url" CI_CACHE_R2_NAMESPACE="$ns" GITHUB_OUTPUT='' bash "$r2_cache" "$@"
+}
+toolchain_prism_restore_archive() { # NAMESPACE KEY NAME SHA256 DEST
+  [[ -f "$toolchain_prism" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 -I "$toolchain_prism" restore-archive \
+    --namespace "$1" --key "$2" --name "$3" --sha256 "$4" --dest "$5" --url "$url" >/dev/null 2>&1
+}
+toolchain_prism_store_archive() { # NAMESPACE KEY NAME SHA256 SRC
+  [[ -f "$toolchain_prism" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 -I "$toolchain_prism" store-archive \
+    --namespace "$1" --key "$2" --name "$3" --sha256 "$4" --src "$5" --url "$url" >/dev/null 2>&1 || true
+}
+toolchain_prism_restore_tree() { # NAMESPACE KEY RUST_NAME DEST
+  [[ -f "$toolchain_prism" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 -I "$toolchain_prism" restore-tree \
+    --namespace "$1" --key "$2" --rust-name "$3" --dest "$4" --url "$url" >/dev/null 2>&1
+}
+toolchain_prism_store_tree() { # NAMESPACE KEY RUST_NAME SRC
+  [[ -f "$toolchain_prism" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 -I "$toolchain_prism" store-tree \
+    --namespace "$1" --key "$2" --rust-name "$3" --src "$4" --url "$url" >/dev/null 2>&1 || true
 }
 key_held() { # NAMESPACE KEY
   local extension
@@ -406,13 +431,26 @@ restore_go() {
 }
 
 restore_archive() { # NAME WORKDIR: fills WORKDIR/NAME with the bucket's copy when it matches its pin
-  local name="$1" work="$2" t0 got
+  local name="$1" work="$2" t0 got ns key expected
   t0="$(date +%s)"
+  ns="$(archive_namespace "$name")"
+  key="$(archive_key "$name")"
+  expected="$(pin_of "$name")"
   mkdir -p "$work/get"
-  r2 "$(archive_namespace "$name")" restore "$work/get" "$(archive_key "$name")" >/dev/null 2>&1 || true
+  if toolchain_prism_restore_archive "$ns" "$key" "$name" "$expected" "$work/get"; then
+    if [[ -f "$work/get/$name" ]] && [[ "$(sha256_of "$work/get/$name")" == "$expected" ]]; then
+      mv "$work/get/$name" "$work/$name"
+      say "fetched $name from prism-cas in $(( $(date +%s) - t0 )) s, sha256 matches the pin"
+      return 0
+    fi
+    rm -rf "$work/get"
+    mkdir -p "$work/get"
+  fi
+  r2 "$ns" restore "$work/get" "$key" >/dev/null 2>&1 || true
   if [[ ! -f "$work/get/$name" ]]; then say "no cached $name; the installer downloads it"; return 1; fi
   got="$(sha256_of "$work/get/$name")"
-  if [[ "$got" != "$(pin_of "$name")" ]]; then say "the cached $name does not match its pin; discarded"; return 1; fi
+  if [[ "$got" != "$expected" ]]; then say "the cached $name does not match its pin; discarded"; return 1; fi
+  toolchain_prism_store_archive "$ns" "$key" "$name" "$expected" "$work/get"
   mv "$work/get/$name" "$work/$name"
   say "fetched $name in $(( $(date +%s) - t0 )) s, sha256 matches the pin"
 }
@@ -460,13 +498,26 @@ restore_rust() {
   fi
   t0="$(date +%s)"
   work="$(mktemp -d)"; scratch+=("$work")
-  r2 "$namespace" restore "$work/get" "$rust_key" >/dev/null 2>&1 || true
-  if [[ ! -x "$work/get/toolchains/$rust_name/bin/rustc" ]]; then say "no cached $rust_key; rustup downloads it"; return 0; fi
-  if [[ "$("$work/get/toolchains/$rust_name/bin/rustc" --version 2>/dev/null)" != "rustc $channel "* ]]; then
-    say "the cached $rust_key does not run as Rust $channel; discarded"; return 0
+  local from_prism=0
+  if toolchain_prism_restore_tree "$namespace" "$rust_key" "$rust_name" "$work/get"; then
+    if [[ -x "$work/get/toolchains/$rust_name/bin/rustc" ]] \
+      && [[ "$("$work/get/toolchains/$rust_name/bin/rustc" --version 2>/dev/null)" == "rustc $channel "* ]] \
+      && rust_has_targets "$work/get/toolchains/$rust_name"; then
+      from_prism=1
+    else
+      rm -rf "$work/get"
+    fi
   fi
-  if ! rust_has_targets "$work/get/toolchains/$rust_name"; then
-    say "the cached $rust_key lacks requested Rust targets; discarded"; return 0
+  if (( ! from_prism )); then
+    r2 "$namespace" restore "$work/get" "$rust_key" >/dev/null 2>&1 || true
+    if [[ ! -x "$work/get/toolchains/$rust_name/bin/rustc" ]]; then say "no cached $rust_key; rustup downloads it"; return 0; fi
+    if [[ "$("$work/get/toolchains/$rust_name/bin/rustc" --version 2>/dev/null)" != "rustc $channel "* ]]; then
+      say "the cached $rust_key does not run as Rust $channel; discarded"; return 0
+    fi
+    if ! rust_has_targets "$work/get/toolchains/$rust_name"; then
+      say "the cached $rust_key lacks requested Rust targets; discarded"; return 0
+    fi
+    toolchain_prism_store_tree "$namespace" "$rust_key" "$rust_name" "$work/get"
   fi
   mkdir -p "$rustup_home/toolchains" "$rustup_home/update-hashes"
   if (( ${#rust_targets[@]} )); then

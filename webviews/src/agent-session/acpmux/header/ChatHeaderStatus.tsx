@@ -40,11 +40,14 @@ export function ChatHeaderInlineStatus({
   return status ? <StatusLabel status={status} detail={detail} inline /> : (children ?? null);
 }
 
+const INLINE_ACCESSORY_ATTR = { [TAB_ROW_ACCESSORY]: "" } as const;
+const EMPTY_ACCESSORY_ATTR = {} as const;
+
 function StatusLabel({ status, detail, inline }: { status: string; detail?: string; inline?: boolean }) {
   return (
     <output
       className={inline ? "acpmux-status acpmux-status--inline" : "acpmux-status"}
-      {...(inline ? { [TAB_ROW_ACCESSORY]: "" } : {})}
+      {...(inline ? INLINE_ACCESSORY_ATTR : EMPTY_ACCESSORY_ATTR)}
       /* tooltip-allow: the warning's detail, shown nowhere else */ title={detail}
       aria-label={detail}
     >

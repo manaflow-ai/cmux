@@ -47,10 +47,14 @@ export interface PasswordsStoreOptions {
 const ACTION_RUN = "cmux.app.action.run";
 
 const NO_SECTIONS: Sections = { passwords: false, passkeys: false, exceptions: false, export: false };
+const EMPTY_OBJ: Record<string, unknown> = {};
+const COPIED_NOTICE: Notice = { kind: "copied" };
+const EXPORTED_NOTICE: Notice = { kind: "exported" };
 
 export class PasswordsStore {
   private snapshot: PasswordsSnapshot;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private generation = 0;
   private stops: Array<() => void> = [];
   private started = false;
@@ -63,7 +67,7 @@ export class PasswordsStore {
 
   constructor(
     private readonly client: PageClient | null,
-    private readonly options: PasswordsStoreOptions = {},
+    private readonly options: PasswordsStoreOptions = EMPTY_OBJ,
   ) {
     this.snapshot = {
       connection: client ? "connecting" : "disconnected",
@@ -83,9 +87,10 @@ export class PasswordsStore {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     if (this.listeners.size === 1) void this.start();
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
       if (this.listeners.size === 0) this.stop();
     };
   };
@@ -282,11 +287,11 @@ export class PasswordsStore {
   }
 
   async copy(row: SavedPassword): Promise<void> {
-    if (await this.native(PasswordOps.copy, { id: row.id })) this.set({ notice: { kind: "copied" } });
+    if (await this.native(PasswordOps.copy, { id: row.id })) this.set({ notice: COPIED_NOTICE });
   }
 
   async exportAll(): Promise<void> {
-    if (await this.write(PasswordOps.export, {}, false)) this.set({ notice: { kind: "exported" } });
+    if (await this.write(PasswordOps.export, EMPTY_OBJ, false)) this.set({ notice: EXPORTED_NOTICE });
   }
 
   // Import. The page runs the app's person-only import actions (`cmux.app.action.run`); the
@@ -379,7 +384,10 @@ export class PasswordsStore {
 
   private set(patch: Partial<PasswordsSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 1) return this.listeners.values().next().value!();
+    if (this.listeners.size < 2) return;
+    const snap = (this.listenersSnapshot ??= Array.from(this.listeners));
+    for (let i = 0; i < snap.length; i += 1) if (this.listeners.has(snap[i]!)) snap[i]!();
   }
 }
 
