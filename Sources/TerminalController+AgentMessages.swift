@@ -9,7 +9,7 @@ struct AgentMessageRecipient: Sendable {
     let surfaceRef: String
     let workspaceRef: String
     let workspaceTitle: String
-    /// True when cmux has seen agent hook activity on the surface.
+    /// True when the surface has agent hook activity eligible for message routing.
     let hasAgent: Bool
 }
 
@@ -400,7 +400,7 @@ extension TerminalController {
             }
             return id
         }
-        let agentIds = terminalIds.filter { workspace.agentLifecycleStatesByPanelId[$0]?.isEmpty == false }
+        let agentIds = terminalIds.filter { agentMessageHasAgent(workspace: workspace, surfaceId: $0) }
         let focused = workspace.focusedPanelId
         let chosen: UUID?
         if let focused, agentIds.contains(focused) {
@@ -424,8 +424,16 @@ extension TerminalController {
             surfaceRef: v2EnsureHandleRef(kind: .surface, uuid: surfaceId),
             workspaceRef: v2EnsureHandleRef(kind: .workspace, uuid: workspace.id),
             workspaceTitle: workspace.title,
-            hasAgent: workspace.agentLifecycleStatesByPanelId[surfaceId]?.isEmpty == false
+            hasAgent: agentMessageHasAgent(workspace: workspace, surfaceId: surfaceId)
         )
+    }
+
+    @MainActor
+    private func agentMessageHasAgent(workspace: Workspace, surfaceId: UUID) -> Bool {
+        // The ssh-tmux Pi extension reports activity but has no message inbox hook.
+        workspace.agentLifecycleStatesByPanelId[surfaceId]?.keys.contains {
+            !workspace.isRemoteTmuxMirror || $0 != "cmux.remote.agent:pi"
+        } == true
     }
 
     /// Title of the sender's workspace, used when the sender gives no name.
