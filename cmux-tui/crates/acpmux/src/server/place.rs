@@ -678,6 +678,7 @@ fn healthy_peer_rooms(
     registry: Option<&Value>,
 ) -> Vec<Room> {
     let default_canon = default_machine.map(crate::placement::canonical);
+    let now_ms = crate::store::now_ms();
     let mut ranked: Vec<(bool, u64, String)> = peers
         .iter()
         .filter_map(|row| {
@@ -692,6 +693,9 @@ fn healthy_peer_rooms(
                 return None;
             }
             if crate::placement::registry_held(registry, name).is_some() {
+                return None;
+            }
+            if crate::placement::reach::row_unreachable(row, now_ms).is_some() {
                 return None;
             }
             if row.pointer("/health/pressure/ok").and_then(Value::as_bool) != Some(true) {
