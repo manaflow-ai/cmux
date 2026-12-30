@@ -56,8 +56,12 @@ import Testing
         }
         #expect(chipMeasures == total)
 
-        // Most recent entries remain cached after FIFO eviction past the cap.
-        overlay.hints = [.init(text: "K\(total - 1)", rect: CGRect(x: 40, y: 200, width: 120, height: 24), row: .target)]
+        // Entries inserted before the cap (K4..K63) stay warm across FIFO eviction, which a full removeAll() wipe would drop.
+        overlay.hints = [
+            .init(text: "K4", rect: CGRect(x: 40, y: 200, width: 120, height: 24), row: .target),
+            .init(text: "K\(ShortcutHintOverlayView.chipSizeCacheLimit - 1)", rect: CGRect(x: 40, y: 240, width: 120, height: 24), row: .target),
+            .init(text: "K\(total - 1)", rect: CGRect(x: 40, y: 280, width: 120, height: 24), row: .target),
+        ]
         #expect(chipMeasures == total)
 
         // Oldest entry was evicted FIFO.
