@@ -334,12 +334,15 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       if (ev.id && t.activeTurn && ev.id !== t.activeTurn) return false;
       // A named end can stand alone. A bare end cannot take a later receipt.
       const ended = str(ev.id) ?? t.anonymousStart;
+      const owner = t.activeTurn ?? t.anonymousStart;
       t.activeTurn = t.anonymousStart = t.candidate = undefined;
       for (const [key, id] of t.awaiting) if (id && id === ended) t.awaiting.delete(key);
-      // Nothing can still be answered or be running once the turn is over.
+      // A queued follow-up or steer can appear after the turn's unanswered cards.
+      // Walk back to the prompt that started the turn. With older, unnamed turns
+      // skip queued, removed and still-pending rows as well.
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i]!;
-        if (it.k === "user") break;
+        if (it.k === "user" && !it.q && !it.pending && (!owner || !it.id || it.id === owner)) break;
         if ((it.k === "permission" || it.k === "question") && !it.stale) items[i] = { ...it, stale: true };
         if (it.k === "tool" && (it.status === "pending" || it.status === "running")) items[i] = { ...it, status: ev.stop === "end_turn" ? "done" : "failed" };
       }
