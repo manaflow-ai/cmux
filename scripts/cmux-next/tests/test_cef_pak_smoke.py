@@ -8,6 +8,7 @@ import os
 import plistlib
 import re
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -341,6 +342,343 @@ class CIRoutingAndStepScriptTest(unittest.TestCase):
                 self.assertNotIn("cef-pak-drop-ratchet", pr_routed)
                 self.assertFalse(ci_steps.routed(named_smoke, [unrelated]))
 
+
+
+def _make_pak_bytes(resources: list[tuple[int, bytes]], aliases: list[tuple[int, int]] = ()) -> bytes:
+    """Build a minimal valid Chromium DataPack v5 binary."""
+    offset = 12 + 6 * (len(resources) + 1) + 4 * len(aliases)
+    out = bytearray(struct.pack("<IB3xHH", 5, 1, len(resources), len(aliases)))
+    for rid, data in resources:
+        out += struct.pack("<HI", rid, offset)
+        offset += len(data)
+    out += struct.pack("<HI", 0, offset)
+    for rid, idx in aliases:
+        out += struct.pack("<HH", rid, idx)
+    for _, data in resources:
+        out += data
+    return bytes(out)
+
+
+def _make_macho_with_grit_names(named_rows: list[tuple[int, str]]) -> bytes:
+    """Build a minimal thin 64-bit Mach-O binary containing __TEXT.__cstring and __DATA.__const GRIT table."""
+    cstring_addr = 0x10000
+    cstring_blob = bytearray()
+    label_addrs: dict[str, int] = {}
+    for _, label in named_rows:
+        if label not in label_addrs:
+            label_addrs[label] = cstring_addr + len(cstring_blob)
+            cstring_blob.extend(label.encode("ascii") + b"\x00")
+    while len(cstring_blob) % 8:
+        cstring_blob.append(0)
+
+    data_blob = bytearray()
+    for rid, label in named_rows:
+        # Simulate chained-fixup high bits (bit 63 == 0, low 36 bits == vmaddr).
+        ptr = (1 << 50) | label_addrs[label]
+        data_blob.extend(struct.pack("<IIQ", rid, 0, ptr))
+
+    # Header (32) + 2 LC_SEGMENT_64 commands (each 72 + 80 = 152 bytes) = 336 bytes.
+    seg_cmd_size = 72 + 80
+    header_and_cmds = 32 + 2 * seg_cmd_size
+    cstring_off = header_and_cmds
+    data_off = cstring_off + len(cstring_blob)
+
+    def _seg_cmd(segname: bytes, sectname: bytes, addr: int, size: int, offset: int) -> bytes:
+        seg = struct.pack(
+            "<II16sQQQQIIII",
+            0x19,  # LC_SEGMENT_64
+            seg_cmd_size,
+            segname.ljust(16, b"\x00"),
+            addr,
+            size,
+            offset,
+            size,
+            0,
+            0,
+            1,
+            0,
+        )
+        sect = struct.pack(
+            "<16s16sQQIIIIIIII",
+            sectname.ljust(16, b"\x00"),
+            segname.ljust(16, b"\x00"),
+            addr,
+            size,
+            offset,
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        return seg + sect
+
+    header = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 2, 2 * seg_cmd_size, 0, 0)
+    text_cmd = _seg_cmd(b"__TEXT", b"__cstring", cstring_addr, len(cstring_blob), cstring_off)
+    data_cmd = _seg_cmd(b"__DATA", b"__const", 0x20000, len(data_blob), data_off)
+    return header + text_cmd + data_cmd + bytes(cstring_blob) + bytes(data_blob)
+
+
+def _make_fake_cef_app(
+    tmp: Path,
+    *,
+    resources: list[tuple[int, bytes]],
+    extra_pak_resources: list[tuple[int, bytes]] | None = None,
+    macho_rows: list[tuple[int, str]],
+    aliases: list[tuple[int, int]] = (),
+    include_resources_pak: bool = True,
+    corrupt_pak: bool = False,
+) -> Path:
+    app = _make_fake_app(tmp, bundle_id="com.cmuxterm.app.nightly")
+    fw_a = app / "Contents" / "Frameworks" / "Chromium Embedded Framework.framework" / "Versions" / "A"
+    res_dir = fw_a / "Resources"
+    res_dir.mkdir(parents=True)
+    if include_resources_pak:
+        pak_bytes = b"not-a-valid-pak" if corrupt_pak else _make_pak_bytes(resources, aliases=aliases)
+        (res_dir / "resources.pak").write_bytes(pak_bytes)
+    if extra_pak_resources is not None:
+        (res_dir / "chrome_100_percent.pak").write_bytes(_make_pak_bytes(extra_pak_resources))
+    (fw_a / "Chromium Embedded Framework").write_bytes(_make_macho_with_grit_names(macho_rows))
+    (app / "Contents" / "Frameworks" / "cmux Helper.app" / "Contents").mkdir(parents=True)
+    return app
+
+
+class AppBundleCanaryTest(unittest.TestCase):
+    PROTECTED_ROWS = [
+        (39075, "IDR_QUERY_SHOPPING_META_JS"),
+        (39132, "IDR_EXTRACT_PAGE_FEATURES_JS"),
+        (39134, "IDR_LONG_PAGE_SERIALIZED_MODEL"),
+        (39136, "IDR_WEB_DISTILLER_TRIGGERING_JS"),
+        (23172, "IDR_PDF_PLUGIN_HTML"),
+        (50001, "IDR_TRACING_ABOUT_TRACING_HTML"),  # not protected; may be absent
+    ]
+
+    def test_verify_app_bundle_paks_passes_when_all_keep_native_resources_present(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app = _make_fake_cef_app(
+                Path(td),
+                resources=[
+                    (39075, b"function queryShoppingMeta(){}"),
+                    (39132, b"function extractFeatures(){}"),
+                    (39134, b"serialized-model-payload"),
+                    (39136, b"function triggerDistiller(){}"),
+                ],
+                extra_pak_resources=[(23172, b"<html>pdf</html>")],
+                macho_rows=self.PROTECTED_ROWS,
+            )
+            result = smoke.verify_app_bundle_paks(app)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["protected_expected_count"], 5)
+            self.assertEqual(result["protected_present_count"], 5)
+            self.assertEqual(result["missing_protected"], [])
+            self.assertEqual(result["empty_protected"], [])
+            self.assertIn("resources.pak", result["paks_checked"])
+            self.assertIn("chrome_100_percent.pak", result["paks_checked"])
+            self.assertIn("cmux Helper.app", result["helpers"])
+
+    def test_verify_app_bundle_paks_fast_fails_when_distiller_js_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app = _make_fake_cef_app(
+                Path(td),
+                resources=[
+                    (39075, b"function queryShoppingMeta(){}"),
+                    (39132, b"function extractFeatures(){}"),
+                    (39134, b"serialized-model-payload"),
+                    # 39136 IDR_WEB_DISTILLER_TRIGGERING_JS intentionally dropped!
+                ],
+                extra_pak_resources=[(23172, b"<html>pdf</html>")],
+                macho_rows=self.PROTECTED_ROWS,
+            )
+            result = smoke.verify_app_bundle_paks(app)
+            self.assertFalse(result["ok"])
+            self.assertEqual(
+                result["missing_protected"],
+                [{"id": 39136, "name": "IDR_WEB_DISTILLER_TRIGGERING_JS"}],
+            )
+            # Full canary must fast-fail WITHOUT invoking popen_fn!
+            launched = []
+            code, report = smoke.run_app_bundle_canary(
+                str(app),
+                popen_fn=lambda *a, **kw: launched.append((a, kw)),
+                platform_name="darwin",
+            )
+            self.assertEqual(code, smoke.EXIT_FAIL)
+            self.assertFalse(report["ok"])
+            self.assertFalse(report["checks"]["keep_native_resources_present"])
+            self.assertEqual(launched, [], "canary must fail fast before launching the app")
+
+    def test_verify_app_bundle_paks_fails_on_empty_protected_payload_or_missing_or_corrupt_pak(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            # 1. Empty payload for protected ID
+            app_empty = _make_fake_cef_app(
+                tmp / "empty",
+                resources=[
+                    (39075, b"ok"),
+                    (39132, b"ok"),
+                    (39134, b"ok"),
+                    (39136, b""),
+                ],
+                extra_pak_resources=[(23172, b"ok")],
+                macho_rows=self.PROTECTED_ROWS,
+            )
+            res_empty = smoke.verify_app_bundle_paks(app_empty)
+            self.assertFalse(res_empty["ok"])
+            self.assertEqual(res_empty["empty_protected"], [{"id": 39136, "name": "IDR_WEB_DISTILLER_TRIGGERING_JS"}])
+
+            # 2. Missing resources.pak
+            app_missing = _make_fake_cef_app(
+                tmp / "missing",
+                resources=[],
+                macho_rows=self.PROTECTED_ROWS,
+                include_resources_pak=False,
+            )
+            res_missing = smoke.verify_app_bundle_paks(app_missing)
+            self.assertFalse(res_missing["ok"])
+            self.assertIn("missing CEF resources.pak", res_missing["error"])
+
+            # 3. Corrupt resources.pak
+            app_corrupt = _make_fake_cef_app(
+                tmp / "corrupt",
+                resources=[],
+                macho_rows=self.PROTECTED_ROWS,
+                corrupt_pak=True,
+            )
+            res_corrupt = smoke.verify_app_bundle_paks(app_corrupt)
+            self.assertFalse(res_corrupt["ok"])
+            self.assertIn("failed to parse resources.pak", res_corrupt["error"])
+
+    def test_verify_app_bundle_paks_supplements_with_cef_header(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app = _make_fake_cef_app(
+                tmp / "app",
+                resources=[(39136, b"triggerDistiller()")],
+                macho_rows=[(39136, "IDR_WEB_DISTILLER_TRIGGERING_JS")],
+            )
+            hdr = tmp / "cef_pack_resources.h"
+            hdr.write_text("#define IDR_QUERY_SHOPPING_META_JS 39075\n", encoding="utf-8")
+            result = smoke.verify_app_bundle_paks(app, cef_header=hdr)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["missing_protected"], [{"id": 39075, "name": "IDR_QUERY_SHOPPING_META_JS"}])
+
+    def test_cli_app_bundle_pak_only_passes_and_fails_and_writes_json(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            good_app = _make_fake_cef_app(
+                tmp / "good",
+                resources=[
+                    (39075, b"shop"),
+                    (39132, b"feat"),
+                    (39134, b"model"),
+                    (39136, b"distill"),
+                ],
+                extra_pak_resources=[(23172, b"pdf")],
+                macho_rows=self.PROTECTED_ROWS,
+            )
+            json_out = tmp / "canary.json"
+            done = subprocess.run(
+                [sys.executable, "-I", str(SMOKE_SCRIPT), "--app-bundle", str(good_app), "--pak-only", "--json", str(json_out)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+            payload = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["mode"], "app-bundle-pak-only")
+            self.assertTrue(payload["checks"]["keep_native_resources_present"])
+
+            bad_app = _make_fake_cef_app(
+                tmp / "bad",
+                resources=[(39075, b"shop")],
+                macho_rows=self.PROTECTED_ROWS,
+            )
+            done_bad = subprocess.run(
+                [sys.executable, "-I", str(SMOKE_SCRIPT), "--app-bundle", str(bad_app), "--pak-only"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done_bad.returncode, 1, done_bad.stderr + done_bad.stdout)
+            bad_payload = json.loads(done_bad.stdout)
+            self.assertFalse(bad_payload["ok"])
+            self.assertFalse(bad_payload["checks"]["keep_native_resources_present"])
+
+    def test_run_app_bundle_canary_runs_pak_check_then_full_live_smoke_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app = _make_fake_cef_app(
+                tmp / "bundle",
+                resources=[
+                    (39075, b"shop"),
+                    (39132, b"feat"),
+                    (39134, b"model"),
+                    (39136, b"distill"),
+                ],
+                extra_pak_resources=[(23172, b"pdf")],
+                macho_rows=self.PROTECTED_ROWS,
+            )
+            diag_dir = tmp / "diag"
+            diag_dir.mkdir()
+            clock = [100.0]
+
+            def fake_sleep(dt: float) -> None:
+                clock[0] += dt
+
+            def fake_rpc(_sock: str, method: str, params: dict | None = None) -> dict:
+                if method == "debug.windows":
+                    return {"windows": [{"id": "w1"}]}
+                if method == "browser.page.eval":
+                    return {"value": "complete"}
+                return {"ok": True}
+
+            def fake_cli(args: list[str], _env: dict, _timeout: float) -> tuple[int, str]:
+                if args[:2] == ["browser", "wait"]:
+                    return 0, "ok"
+                return 0, "complete"
+
+            code, report = smoke.run_app_bundle_canary(
+                str(app),
+                tag="nightlycanary",
+                out_dir=str(tmp / "out"),
+                dwell_seconds=5.0,
+                diagnostic_reports_dir=str(diag_dir),
+                popen_fn=lambda *a, **kw: FakeProcess(term_rc=0),
+                rpc_fn=fake_rpc,
+                cli_fn=fake_cli,
+                sleep_fn=fake_sleep,
+                monotonic_fn=lambda: clock[0],
+                platform_name="darwin",
+            )
+            self.assertEqual(code, smoke.EXIT_OK, report)
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["mode"], "app-bundle")
+            self.assertTrue(report["checks"]["keep_native_resources_present"])
+            self.assertTrue(report["checks"]["pages_loaded_and_survived_dwell"])
+            self.assertEqual(len(report["pages"]), len(smoke.SMOKE_PAGES))
+
+            # Mid-dwell SIGTRAP must still fail the canary even when pak_check passed.
+            clock[0] = 100.0
+            code_crash, report_crash = smoke.run_app_bundle_canary(
+                str(app),
+                tag="nightlycrash",
+                out_dir=str(tmp / "out-crash"),
+                dwell_seconds=5.0,
+                diagnostic_reports_dir=str(diag_dir),
+                popen_fn=lambda *a, **kw: FakeProcess(exit_on_poll=-int(signal.SIGTRAP), poll_trigger_after=4),
+                rpc_fn=fake_rpc,
+                cli_fn=fake_cli,
+                sleep_fn=fake_sleep,
+                monotonic_fn=lambda: clock[0],
+                platform_name="darwin",
+            )
+            self.assertEqual(code_crash, smoke.EXIT_FAIL, report_crash)
+            self.assertFalse(report_crash["ok"])
+            self.assertTrue(report_crash["checks"]["keep_native_resources_present"])
+            self.assertFalse(report_crash["checks"]["zero_crash_signals"])
 
 if __name__ == "__main__":
     unittest.main()
