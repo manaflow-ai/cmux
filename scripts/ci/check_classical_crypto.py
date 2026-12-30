@@ -318,6 +318,17 @@ def overdue(allow: dict[str, dict], today: dt.date) -> list[str]:
             for rel, entry in sorted(allow.items()) if dt.date.fromisoformat(entry["deadline"]) < today]
 
 
+def _load_prism_cache():
+    try:
+        ci_dir = os.path.dirname(os.path.abspath(__file__))
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+        import classical_crypto_prism_cache as _pc
+        return _pc
+    except Exception:
+        return None
+
+
 def main(argv: list[str]) -> int:
     doc = json.loads(ALLOWLIST.read_text()) if ALLOWLIST.exists() else {"files": {}}
     allow = doc["files"]
@@ -326,6 +337,25 @@ def main(argv: list[str]) -> int:
         for line in invalid:
             print(f"::error::{line}")
         return 1
+
+    today = dt.date.today()
+    prism_cache = None
+    probe = None
+    if "--update" not in argv:
+        prism_cache = _load_prism_cache()
+        if prism_cache is not None:
+            probe = prism_cache.probe_verdict(
+                repo_root=ROOT,
+                script_path=Path(os.path.abspath(__file__)),
+                allowlist_path=ALLOWLIST,
+                deadlines=("--deadlines" in argv),
+                today_iso=today.isoformat(),
+            )
+            if probe.get("hit"):
+                for line in probe["lines"]:
+                    print(line)
+                return 0
+
     found = counts()
     if "--update" in argv:
         doc["files"] = {rel: {**entry, "count": min(entry["count"], found[rel])}
@@ -333,18 +363,29 @@ def main(argv: list[str]) -> int:
         ALLOWLIST.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
         return 0
     bad = problems(found, allow)
-    late = overdue(allow, dt.date.today())
+    late = overdue(allow, today)
+    out_lines: list[str] = []
     for line in bad:
         print(f"::error::{line}")
     for line in late:
-        print(("::error::" if "--deadlines" in argv else "::warning::") + line)
+        rendered = ("::error::" if "--deadlines" in argv else "::warning::") + line
+        print(rendered)
+        out_lines.append(rendered)
     stale = sorted(rel for rel in allow if rel not in found)
     if stale:
-        print(f"::notice::{len(stale)} allowlisted file(s) no longer match; run with --update: {', '.join(stale[:5])}")
+        rendered = f"::notice::{len(stale)} allowlisted file(s) no longer match; run with --update: {', '.join(stale[:5])}"
+        print(rendered)
+        out_lines.append(rendered)
     if bad or ("--deadlines" in argv and late):
         return 1
-    print(f"classical crypto: {len(found)} files, {sum(found.values())} uses, all on the allowlist"
-          + (f"; {len(late)} past deadline" if late else ""))
+    summary = (
+        f"classical crypto: {len(found)} files, {sum(found.values())} uses, all on the allowlist"
+        + (f"; {len(late)} past deadline" if late else "")
+    )
+    print(summary)
+    out_lines.append(summary)
+    if prism_cache is not None and probe and probe.get("digest"):
+        prism_cache.publish_pass(digest=probe["digest"], lines=out_lines)
     return 0
 
 
