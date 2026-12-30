@@ -120,7 +120,56 @@ fn history_follow_error_is_terminal(error: &RpcError) -> bool {
         || m.contains("transfer.unsupported")
 }
 
+/// Removes a target stage directory (`in-<stage_id>`) on drop unless explicitly disarmed after
+/// the stage succeeds, so errors, panics, and dropped/timed-out futures never leave stranded
+/// stage directories on disk.
+struct StageDirGuard(Option<PathBuf>);
+
+impl StageDirGuard {
+    fn new(dir: PathBuf) -> Self {
+        Self(Some(dir))
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for StageDirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = crate::home_fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+type HistoryInstallLocks =
+    StdMutex<HashMap<(usize, String), std::sync::Weak<tokio::sync::Mutex<()>>>>;
+
+fn history_install_locks() -> &'static HistoryInstallLocks {
+    static LOCKS: std::sync::OnceLock<HistoryInstallLocks> = std::sync::OnceLock::new();
+    LOCKS.get_or_init(Default::default)
+}
+
+/// Per-`(hub, session_id)` async lock serializing concurrent `historyInstall` calls so duplicate
+/// deliveries cannot race on staging, pack-store unpack, or `000000.ndjson` installation.
+fn history_install_lock(hub: &Hub, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let key = (std::ptr::from_ref(hub) as usize, session_id.to_owned());
+    let mut map = history_install_locks().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.retain(|_, v| v.strong_count() > 0);
+    if let Some(existing) = map.get(&key).and_then(std::sync::Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    map.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
 impl Hub {
+    /// Minimum relay delivery bound for `MOVE_OP` / `MOVE_OUT_OP` so active multi-GB hub stages
+    /// and history installs are not aborted by the target relay at the generic 90 s delivery bound.
+    pub(crate) const MOVE_DELIVERY_BOUND: std::time::Duration = STAGE_MAX_WAIT;
+
     /// `_acpmux/transfer_hub` with `stage` or `prepare` ([module docs](self)).
     pub(super) async fn transfer_hub_stage(
         self: &Arc<Self>,
@@ -485,7 +534,8 @@ impl Hub {
 
     /// Target side of `historyInstall`: pulls a packed history export from `source`, unpacks and
     /// rewrites it under this daemon's move guard, and installs it into the live chat via
-    /// `transfer_history`. Cleans up `in-<stage_id>` on any failure.
+    /// `transfer_history`. Serialized per session and cleans up `in-<stage_id>` on any error or
+    /// cancellation via [`StageDirGuard`].
     async fn transfer_pull_history_install(
         self: &Arc<Self>,
         source: &str,
@@ -505,6 +555,8 @@ impl Hub {
             let chat_id = field(manifest, "sessionId").as_str().unwrap_or("");
             *field(manifest, "schema") == PREFIX_SCHEMA
                 && super::transfer_out::transfer_history::is_packed(manifest)
+                && *field(manifest, "historyLater") != true
+                && manifest.get("base").is_none_or(|b| b.is_null())
                 && export_id.starts_with("pre-")
                 && super::transfer::is_plain_id(export_id)
                 && super::transfer::is_plain_id(chat_id)
@@ -522,17 +574,40 @@ impl Hub {
             return Err(pull_error("source", "the message names no source daemon"));
         }
         let session = self.resolve(session_id)?;
-        // Idempotent retry: if this chat no longer awaits history and already recorded
-        // `history_arrived` for this sequence, answer cleanly without pulling again.
+        let install_lock = history_install_lock(self, &session.id);
+        let _install_guard = install_lock.lock().await;
+        if session.read_meta(|m| m.moved_to.is_some()) {
+            return Err(pull_error("history", "the chat moved away from here"));
+        }
+        // Check awaited history before dialing or staging: idempotent retries after a lost ack
+        // return cleanly, while unsolicited or mismatched installs fail without touching the pack
+        // store or dialing the source.
         let inline_after = pull
             .is_none()
             .then(|| field(field(install, "manifest"), "afterSeq").as_u64())
             .flatten();
-        if self.history_following(&session.id).is_none()
-            && let Some(arrived) = self.history_already_arrived(&session.id, inline_after)
-        {
-            return Ok(arrived);
-        }
+        let awaited_through = match self.history_following(&session.id) {
+            None => {
+                if let Some(arrived) = self.history_already_arrived(&session.id, inline_after) {
+                    return Ok(arrived);
+                }
+                return Err(pull_error("history", "this chat awaits no history"));
+            }
+            Some(pending) => {
+                let through = field(&pending, "throughSeq")
+                    .as_u64()
+                    .ok_or_else(|| pull_error("history", "this chat awaits no history"))?;
+                if inline_after.is_some_and(|after| after != through) {
+                    return Err(pull_error(
+                        "diverged",
+                        format!(
+                            "the history manifest ends at {inline_after:?}, not awaited seq {through}"
+                        ),
+                    ));
+                }
+                through
+            }
+        };
         let dial = self.transfer_dial().ok_or_else(|| {
             pull_error("no_route", "this daemon has no hub carrier to the source")
         })?;
@@ -548,28 +623,36 @@ impl Hub {
             return Err(invalid());
         }
         let after_seq = field(&manifest, "afterSeq").as_u64();
-        if self.history_following(&session.id).is_none()
-            && let Some(arrived) = self.history_already_arrived(&session.id, after_seq)
-        {
-            return Ok(arrived);
+        if session.read_meta(|m| m.moved_to.is_some()) {
+            return Err(pull_error("history", "the chat moved away from here"));
+        }
+        if self.history_following(&session.id).is_none() {
+            if let Some(arrived) = self.history_already_arrived(&session.id, after_seq) {
+                return Ok(arrived);
+            }
+            return Err(pull_error("history", "this chat awaits no history"));
+        }
+        if after_seq != Some(awaited_through) {
+            return Err(pull_error(
+                "diverged",
+                format!(
+                    "the history manifest ends at {after_seq:?}, not awaited seq {awaited_through}"
+                ),
+            ));
         }
         let staged = self.transfer_stage(&json!({"manifest": manifest}))?;
         let stage_id = field(&staged, "stageId").as_str().unwrap_or_default().to_owned();
         let dir = inside(&transfers_dir(), &format!("in-{stage_id}"))?;
-        let installed = async {
-            crate::home_fs::write(dir.join(CONTROL_FILE), guard.control.as_str())
-                .map_err(|e| RpcError::internal(format!("transfer: history stage: {e}")))?;
-            self.pull_files(&mut *pages, &manifest, export_id, &json!(stage_id), None).await?;
-            let finish_ask = json!({"stageId": stage_id});
-            crate::qos::off_worker(|| self.transfer_stage_finish(&finish_ask))?;
-            let install_ask = json!({"sessionId": session.id, "stageId": stage_id});
-            crate::qos::off_worker(|| self.transfer_history(&session, &install_ask))
-        }
-        .await;
-        if installed.is_err() {
-            let _ = crate::home_fs::remove_dir_all(&dir);
-        }
-        installed
+        let mut dir_guard = StageDirGuard::new(dir.clone());
+        crate::home_fs::write(dir.join(CONTROL_FILE), guard.control.as_str())
+            .map_err(|e| RpcError::internal(format!("transfer: history stage: {e}")))?;
+        self.pull_files(&mut *pages, &manifest, export_id, &json!(stage_id), None).await?;
+        let finish_ask = json!({"stageId": stage_id});
+        crate::qos::off_worker(|| self.transfer_stage_finish(&finish_ask))?;
+        let install_ask = json!({"sessionId": session.id, "stageId": stage_id});
+        let installed = crate::qos::off_worker(|| self.transfer_history(&session, &install_ask))?;
+        dir_guard.disarm();
+        Ok(installed)
     }
 
     /// Checks whether `session_id` already recorded a daemon-authored `history_arrived` event
@@ -667,32 +750,27 @@ impl Hub {
         steps.step("stage");
         let stage_id = field(&staged, "stageId").as_str().unwrap_or_default().to_owned();
         let dir = inside(&transfers_dir(), &format!("in-{stage_id}"))?;
-        let filled = async {
-            crate::home_fs::write(dir.join(CONTROL_FILE), guard.control.as_str())
-                .map_err(|e| RpcError::internal(format!("transfer: stage: {e}")))?;
-            self.pull_files(&mut *pages, &manifest, prepare_id, &json!(stage_id), None).await?;
-            steps.step("pages");
-            let finish_ask = json!({"stageId": stage_id});
-            let mut finished = crate::qos::off_worker(|| self.transfer_stage_finish(&finish_ask))?;
-            steps.step("finish");
-            // The target's own split, carried back in the answer to the source's `steps`, so a
-            // move's `precopySteps` names where a slow pre-copy went on either machine.
-            if let Some(out) = finished.as_object_mut() {
-                out.insert("pullSteps".to_owned(), steps.split());
-                if supports_history_later() {
-                    out.insert("hubHistoryFollow".to_owned(), json!(true));
-                }
-                if history_later {
-                    out.insert("historyLater".to_owned(), json!(true));
-                }
+        let mut dir_guard = StageDirGuard::new(dir.clone());
+        crate::home_fs::write(dir.join(CONTROL_FILE), guard.control.as_str())
+            .map_err(|e| RpcError::internal(format!("transfer: stage: {e}")))?;
+        self.pull_files(&mut *pages, &manifest, prepare_id, &json!(stage_id), None).await?;
+        steps.step("pages");
+        let finish_ask = json!({"stageId": stage_id});
+        let mut finished = crate::qos::off_worker(|| self.transfer_stage_finish(&finish_ask))?;
+        steps.step("finish");
+        // The target's own split, carried back in the answer to the source's `steps`, so a
+        // move's `precopySteps` names where a slow pre-copy went on either machine.
+        if let Some(out) = finished.as_object_mut() {
+            out.insert("pullSteps".to_owned(), steps.split());
+            if supports_history_later() {
+                out.insert("hubHistoryFollow".to_owned(), json!(true));
             }
-            Ok(finished)
+            if history_later {
+                out.insert("historyLater".to_owned(), json!(true));
+            }
         }
-        .await;
-        if filled.is_err() {
-            let _ = crate::home_fs::remove_dir_all(&dir);
-            return filled;
-        }
+        // Only disarm once the stage is complete and ready to park for the move.
+        dir_guard.disarm();
         // The circuit stays open, parked for the move's control (`transfer_park.rs`).
         let session_id = field(body, "sessionId").as_str().unwrap_or_default().to_owned();
         let park = Arc::clone(self).park_for_move(
@@ -704,7 +782,7 @@ impl Hub {
             session_id,
         );
         self.scope.spawn_until_cancelled("transfer-park", park);
-        filled
+        Ok(finished)
     }
 }
 

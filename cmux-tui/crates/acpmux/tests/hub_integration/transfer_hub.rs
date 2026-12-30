@@ -1150,3 +1150,317 @@ async fn hub_stage_failure_cleans_up_target_stage_dir() {
     let leaked: Vec<_> = after.difference(&before).collect();
     assert!(leaked.is_empty(), "failed stage left stranded target stage dirs: {leaked:?}");
 }
+
+/// Helper: moves a 4-turn chat tail-first (`historyLater: { keepTurns: 1 }`) from A to B and
+/// commits on A, leaving B live with `historyFollowing` pending through `after_seq`.
+async fn move_tail_first_for_test(
+    a: &Arc<Hub>,
+    src: &mut TestClient,
+    b: &Arc<Hub>,
+    root: &Scratch,
+    ledger: &Path,
+) -> (String, u64) {
+    let _mesh = join(a, b, ledger, false);
+    let s =
+        src.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    for n in 0..3 {
+        src.request(method::SESSION_PROMPT, prompt(&id, &format!("p-{n}"), &format!("turn-{n}")))
+            .await
+            .unwrap();
+    }
+    src.request(method::SESSION_PROMPT, prompt(&id, "p-last", "last-turn")).await.unwrap();
+    let staged = request_whole(
+        src,
+        "_acpmux/transfer_hub",
+        json!({"sessionId": id, "stage": {"daemon": B_KEY}, "historyLater": {"keepTurns": 1}}),
+    )
+    .await
+    .unwrap();
+    let after_seq = staged["afterSeq"].as_u64().unwrap();
+    let begin = src
+        .request(
+            "_acpmux/transfer_begin",
+            json!({
+                "sessionId": id,
+                "prepareId": staged["prepareId"],
+                "afterSeq": after_seq,
+                "to": {"hub": B_KEY, "host": "machine-b"},
+            }),
+        )
+        .await
+        .unwrap();
+    let mut move_req = hub_move(&id, &begin, json!({"cwd": root.text()}));
+    move_req["stageId"] = staged["stageId"].clone();
+    request_whole(src, "_acpmux/transfer_hub", move_req).await.unwrap();
+    let to = json!({"host": "machine-b", "via": "hub", "sessionId": id, "cwd": root.text()});
+    src.request(
+        "_acpmux/transfer_commit",
+        json!({"sessionId": id, "transferId": begin["transferId"], "to": to, "epoch": begin["epoch"]}),
+    )
+    .await
+    .unwrap();
+    (id, after_seq)
+}
+
+/// A forged `historyInstall` manifest carrying both `packed` and `historyLater: true` (or a
+/// non-null `base`) must be rejected before staging so it can never overwrite `000000.ndjson`
+/// with an empty segment or clear `transfer-history-pending.json`.
+#[tokio::test]
+async fn hub_history_install_rejects_forged_history_later_or_base_manifest() {
+    let root = Scratch::home("hub-hl-forged");
+    let ledger = tempfile::tempdir().unwrap();
+    let (_da, a, mut src, db, b, mut dst) = machines_local(&root, B_KEY).await;
+    let (id, after_seq) = move_tail_first_for_test(&a, &mut src, &b, &root, ledger.path()).await;
+
+    let pending_path = db.path().join("sessions").join(&id).join("transfer-history-pending.json");
+    let seg_zero = db.path().join("sessions").join(&id).join("events").join("000000.ndjson");
+    assert!(pending_path.is_file(), "pending note must exist before forged install");
+    assert!(!seg_zero.exists(), "segment 000000 must not exist before forged install");
+
+    let mut export = src
+        .request(
+            "_acpmux/transfer_history_export",
+            json!({"sessionId": id, "throughSeq": after_seq}),
+        )
+        .await
+        .unwrap();
+    let export_id = export["prepareId"].as_str().unwrap().to_owned();
+    let export_dir = acpmux::config::home().join("transfers").join(&export_id);
+    std::fs::write(export_dir.join("to-hub"), B_KEY).unwrap();
+
+    // 1. Forged `historyLater: true` on a packed history manifest.
+    let mut forged_hl = export.clone();
+    forged_hl["historyLater"] = json!(true);
+    let err = b
+        .transfer_pull_op(
+            A_KEY,
+            Some("machine-a"),
+            &json!({"version": 1, "sessionId": id, "historyInstall": {"manifest": forged_hl}}),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("historyInstall names no packed history"), "{}", err.message);
+
+    // 2. Forged non-null `base` on a packed history manifest.
+    export["base"] = json!({"afterSeq": 1, "digest": "deadbeef"});
+    let err = b
+        .transfer_pull_op(
+            A_KEY,
+            Some("machine-a"),
+            &json!({"version": 1, "sessionId": id, "historyInstall": {"manifest": export}}),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("historyInstall names no packed history"), "{}", err.message);
+
+    // Defensive check in transfer_stage_finish directly too (empty files list ensures we reach
+    // the `history_later && is_packed` guard rather than failing earlier on missing bundle files).
+    let mut forged_empty_files = forged_hl.clone();
+    forged_empty_files["files"] = json!([]);
+    let staged = dst
+        .request("_acpmux/transfer_stage", json!({"manifest": forged_empty_files}))
+        .await
+        .unwrap();
+    let sid = staged["stageId"].as_str().unwrap().to_owned();
+    let fin_err =
+        dst.request("_acpmux/transfer_stage_finish", json!({"stageId": sid})).await.unwrap_err();
+    assert!(fin_err.contains("both historyLater and packed history"), "{fin_err}");
+    let _ =
+        std::fs::remove_dir_all(acpmux::config::home().join("transfers").join(format!("in-{sid}")));
+    let _ = std::fs::remove_dir_all(&export_dir);
+
+    assert!(pending_path.is_file(), "pending note must remain intact after forged installs");
+    assert!(!seg_zero.exists(), "segment 000000 must remain absent after forged installs");
+    let info = dst.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["historyFollowing"]["throughSeq"], json!(after_seq), "{info}");
+}
+
+/// Dialer that counts open calls (for proving unsolicited `historyInstall` rejects before dialing).
+struct CountingDial {
+    opens: std::sync::atomic::AtomicUsize,
+}
+
+impl TransferDial for CountingDial {
+    fn open<'a>(&'a self, _daemon: &'a str) -> BoxFuture<'a, Result<Box<dyn PageSource>, String>> {
+        self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Err("should never dial".to_owned()) })
+    }
+}
+
+/// Concurrent duplicate `historyInstall` calls serialize per session without corrupting
+/// `000000.ndjson`, and an unsolicited `historyInstall` on a chat awaiting no history rejects
+/// before dialing or touching the pack store.
+#[tokio::test]
+async fn hub_history_install_serializes_concurrent_calls_and_rejects_unsolicited_before_dial() {
+    let root = Scratch::home("hub-hl-conc");
+    let ledger = tempfile::tempdir().unwrap();
+    let (_da, a, mut src, _db, b, mut dst) = machines_local(&root, B_KEY).await;
+    let (id, after_seq) = move_tail_first_for_test(&a, &mut src, &b, &root, ledger.path()).await;
+
+    let export = src
+        .request(
+            "_acpmux/transfer_history_export",
+            json!({"sessionId": id, "throughSeq": after_seq}),
+        )
+        .await
+        .unwrap();
+    let export_id = export["prepareId"].as_str().unwrap().to_owned();
+    let export_dir = acpmux::config::home().join("transfers").join(&export_id);
+    std::fs::write(export_dir.join("to-hub"), B_KEY).unwrap();
+
+    let body = json!({"version": 1, "sessionId": id, "historyInstall": {"manifest": export}});
+    let (r1, r2) = tokio::join!(
+        b.transfer_pull_op(A_KEY, Some("machine-a"), &body),
+        b.transfer_pull_op(A_KEY, Some("machine-a"), &body),
+    );
+    let r1 = r1.expect("first concurrent historyInstall must succeed");
+    let r2 = r2.expect("second concurrent historyInstall must succeed idempotently");
+    assert_eq!(r1["throughSeq"], json!(after_seq));
+    assert_eq!(r2["throughSeq"], json!(after_seq));
+    assert!(
+        r1["alreadyArrived"] == true || r2["alreadyArrived"] == true,
+        "one concurrent caller must observe alreadyArrived: r1={r1}, r2={r2}"
+    );
+    assert_eq!(
+        texts(&mut dst, &id, "user_message").await,
+        ["turn-0", "turn-1", "turn-2", "last-turn"]
+    );
+    let _ = std::fs::remove_dir_all(&export_dir);
+
+    // Unsolicited historyInstall on a fresh chat awaiting no history must reject before dialing.
+    let s2 =
+        dst.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id2 = s2["sessionId"].as_str().unwrap().to_owned();
+    let counter = Arc::new(CountingDial { opens: std::sync::atomic::AtomicUsize::new(0) });
+    b.set_transfer_dial(counter.clone());
+    let mut unsolicited_manifest = export.clone();
+    unsolicited_manifest["sessionId"] = json!(id2);
+    let unsolicited = json!({
+        "version": 1,
+        "sessionId": id2,
+        "historyInstall": {"manifest": unsolicited_manifest},
+    });
+    let err = b.transfer_pull_op(A_KEY, Some("machine-a"), &unsolicited).await.unwrap_err();
+    assert!(err.message.contains("awaits no history"), "{}", err.message);
+    assert_eq!(
+        counter.opens.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "unsolicited historyInstall must reject before dialing source"
+    );
+}
+
+/// Dialer that signals once the first page read starts and then pends forever, so a test can drop
+/// the in-flight stage/historyInstall future and assert `StageDirGuard` cleans up `in-<stage_id>`.
+struct BlockingReadDial {
+    entered: Arc<tokio::sync::Notify>,
+}
+
+struct BlockingReadPages {
+    entered: Arc<tokio::sync::Notify>,
+}
+
+impl PageSource for BlockingReadPages {
+    fn call<'a>(
+        &'a mut self,
+        _method: &'a str,
+        _params: Value,
+    ) -> BoxFuture<'a, Result<Value, RpcError>> {
+        let entered = Arc::clone(&self.entered);
+        Box::pin(async move {
+            entered.notify_one();
+            std::future::pending().await
+        })
+    }
+}
+
+impl TransferDial for BlockingReadDial {
+    fn open<'a>(&'a self, _daemon: &'a str) -> BoxFuture<'a, Result<Box<dyn PageSource>, String>> {
+        let entered = Arc::clone(&self.entered);
+        Box::pin(async move { Ok(Box::new(BlockingReadPages { entered }) as Box<dyn PageSource>) })
+    }
+}
+
+/// Dropping a pending `transfer_pull_stage` or `transfer_pull_history_install` future (such as on
+/// relay timeout/cancellation) must remove `in-<stage_id>` immediately via its RAII `Drop` guard.
+#[tokio::test]
+async fn hub_stage_and_history_install_drop_guards_clean_up_stage_dirs_on_cancel() {
+    let root = Scratch::home("hub-drop-guard");
+    let ledger = tempfile::tempdir().unwrap();
+    let (_da, a, mut src, _db, b, _dst) = machines_local(&root, B_KEY).await;
+    let transfers_dir = acpmux::config::home().join("transfers");
+    let list_in_dirs = || -> std::collections::HashSet<String> {
+        std::fs::read_dir(&transfers_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("in-"))
+            .collect()
+    };
+
+    // 1. Cancelled `transfer_pull_stage`.
+    let (id, after_seq) = move_tail_first_for_test(&a, &mut src, &b, &root, ledger.path()).await;
+    let export = src
+        .request(
+            "_acpmux/transfer_history_export",
+            json!({"sessionId": id, "throughSeq": after_seq}),
+        )
+        .await
+        .unwrap();
+    let export_id = export["prepareId"].as_str().unwrap().to_owned();
+    let export_dir = transfers_dir.join(&export_id);
+
+    let s2 =
+        src.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id2 = s2["sessionId"].as_str().unwrap().to_owned();
+    src.request(method::SESSION_PROMPT, prompt(&id2, "p-0", "hi")).await.unwrap();
+    let prepared = request_whole(
+        &mut src,
+        "_acpmux/transfer_hub",
+        json!({"sessionId": id2, "prepare": {"daemon": B_KEY}}),
+    )
+    .await
+    .unwrap();
+
+    let entered_stage = Arc::new(tokio::sync::Notify::new());
+    b.set_transfer_dial(Arc::new(BlockingReadDial { entered: Arc::clone(&entered_stage) }));
+    let before = list_in_dirs();
+    let stage_body = json!({"version": 1, "sessionId": id2, "stage": {"manifest": prepared}});
+    {
+        let fut = b.transfer_pull_op(A_KEY, Some("machine-a"), &stage_body);
+        tokio::pin!(fut);
+        tokio::select! {
+            _ = &mut fut => panic!("blocking stage unexpectedly completed"),
+            _ = entered_stage.notified() => {}
+        }
+        assert!(
+            list_in_dirs().len() > before.len(),
+            "stage dir should exist while pull is in flight"
+        );
+    }
+    let leaked_stage: Vec<_> = list_in_dirs().difference(&before).cloned().collect();
+    assert!(leaked_stage.is_empty(), "cancelled stage leaked dirs: {leaked_stage:?}");
+
+    // 2. Cancelled `transfer_pull_history_install`.
+    let entered_hist = Arc::new(tokio::sync::Notify::new());
+    b.set_transfer_dial(Arc::new(BlockingReadDial { entered: Arc::clone(&entered_hist) }));
+    let before = list_in_dirs();
+    let hist_body = json!({"version": 1, "sessionId": id, "historyInstall": {"manifest": export}});
+    {
+        let fut = b.transfer_pull_op(A_KEY, Some("machine-a"), &hist_body);
+        tokio::pin!(fut);
+        tokio::select! {
+            _ = &mut fut => panic!("blocking historyInstall unexpectedly completed"),
+            _ = entered_hist.notified() => {}
+        }
+        assert!(
+            list_in_dirs().len() > before.len(),
+            "history stage dir should exist while pull runs"
+        );
+    }
+    let leaked_hist: Vec<_> = list_in_dirs().difference(&before).cloned().collect();
+    assert!(leaked_hist.is_empty(), "cancelled historyInstall leaked dirs: {leaked_hist:?}");
+    let _ = std::fs::remove_dir_all(&export_dir);
+}

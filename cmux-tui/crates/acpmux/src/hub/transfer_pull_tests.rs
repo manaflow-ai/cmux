@@ -225,7 +225,11 @@ impl crate::mesh::MeshHub for PendingUntil {
         let n = self.polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let done = n >= self.deliver_after;
         Box::pin(async move {
-            tokio::time::sleep(wait.min(std::time::Duration::from_millis(25))).await;
+            tokio::time::sleep(
+                wait.saturating_sub(std::time::Duration::from_millis(10))
+                    .min(std::time::Duration::from_millis(25)),
+            )
+            .await;
             let state = if done { "delivered" } else { "pending" };
             let result = done.then(|| json!({"stageId": "st-live"}).to_string());
             Ok(serde_json::from_value(json!({
