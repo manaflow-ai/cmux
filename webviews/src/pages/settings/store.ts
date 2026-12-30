@@ -426,8 +426,15 @@ export class SettingsStore {
       structuralSharing: true,
     });
     this.queryClient.setQueryDefaults(settingsKeys.themeColors, {
-      queryFn: async (): Promise<ThemeColorsData> =>
-        new Map((await this.native("cmux.settings.theme.colors")).themes.map((theme) => [theme.name, theme])),
+      queryFn: async (): Promise<ThemeColorsData> => {
+        const themes = (await this.native("cmux.settings.theme.colors")).themes;
+        const map = new Map<string, (typeof themes)[number]>();
+        for (let i = 0; i < themes.length; i += 1) {
+          const theme = themes[i]!;
+          map.set(theme.name, theme);
+        }
+        return map;
+      },
     });
     // Any cache change is a new page state.
     this.unsubscribers.push(
@@ -1884,9 +1891,13 @@ export class SettingsStore {
     if (head === null) return {};
     const entries = await this.refreshDurableHistory();
     if (entries === null) return {};
-    const revisions = entries
-      .filter((entry) => entry.revision > head && entry.undoes === null && isPersonOrigin(entry.origin))
-      .map((entry) => entry.revision);
+    const revisions: number[] = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (entry.revision > head && entry.undoes === null && isPersonOrigin(entry.origin)) {
+        revisions.push(entry.revision);
+      }
+    }
     return { revisions, head: newestRevision(entries) };
   }
 
@@ -2108,9 +2119,15 @@ export class SettingsStore {
   /** Resets every appearance key the person set to its shipped default: one undoable step. */
   async resetAppearanceToDefaults(): Promise<boolean> {
     const state = this.getSnapshot();
-    const defaults = captureKeys(state, appearanceKeys())
-      .filter((target) => target.customized && !state.rows.get(target.key)?.managed)
-      .map((target) => ({ ...target, value: state.rows.get(target.key)?.default, customized: false }));
+    const captured = captureKeys(state, appearanceKeys());
+    const defaults: typeof captured = [];
+    for (let i = 0; i < captured.length; i += 1) {
+      const target = captured[i]!;
+      if (!target.customized) continue;
+      const row = state.rows.get(target.key);
+      if (row?.managed) continue;
+      defaults.push({ ...target, value: row?.default, customized: false });
+    }
     return this.applyAppearanceStep(t("settingsPage.history.resetDefaults"), defaults);
   }
 
