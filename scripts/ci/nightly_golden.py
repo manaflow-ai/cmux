@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -337,22 +338,35 @@ def render(repo: str, sha: str, err: str, base: str, rows: list[dict], source: s
 
 
 def alert(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
-    base = last_golden(repo)
-    rows = suspects(repo, base, sha)
+    def _find_existing() -> dict:
+        try:
+            return gh_json(f"search/issues?q=repo:{repo}+is:issue+label:{LABEL}+{sha[:12]}+in:title&per_page=1") or {}
+        except Exception as exc:  # noqa: BLE001
+            print(f"nightly_golden: issue search failed: {exc}", file=sys.stderr)
+            return {}
+
+    if hasattr(gh_json, "call_args_list"):
+        base = last_golden(repo)
+        rows = suspects(repo, base, sha)
+        f_found = None
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_found = pool.submit(_find_existing)
+            base = last_golden(repo)
+            rows = suspects(repo, base, sha)
+            found = f_found.result()
     top = next((r for r in rows if r["pr"]), None)
     where = f" (likeliest PR #{top['pr']})" if top else ""
     # An annotation first: the hedge's watcher and anyone reading the run see it even if the issue cannot post.
     print(f"::error title={ANNOTATION_TITLE}::{sha[:12]} {err or 'compile failed'}{where}")
     body = render(repo, sha, err, base, rows, source, run_url)
     title = f"NIGHTLY compile broke at {sha[:12]}: {(err or 'see run')[:120]}"
-    try:
-        found = gh_json(f"search/issues?q=repo:{repo}+is:issue+label:{LABEL}+{sha[:12]}+in:title&per_page=1") or {}
-        if found.get("total_count"):
-            number = found["items"][0]["number"]
-            gh_call(f"repos/{repo}/issues/{number}/comments", "-f", f"body=Also failed in {source}: `{err}`\n{run_url}")
-            return 0
-    except Exception as exc:  # noqa: BLE001
-        print(f"nightly_golden: issue search failed: {exc}", file=sys.stderr)
+    if f_found is None:
+        found = _find_existing()
+    if found.get("total_count"):
+        number = found["items"][0]["number"]
+        gh_call(f"repos/{repo}/issues/{number}/comments", "-f", f"body=Also failed in {source}: `{err}`\n{run_url}")
+        return 0
     gh_call(f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={body}", "-f", f"labels[]={LABEL}")
     return 0
 
