@@ -1,12 +1,27 @@
 import AppKit
+import CmuxNextFiles
 @testable import CmuxNextFilesUI
+import Foundation
 import Testing
 
 @MainActor
 @Suite struct FileListViewFIFOCacheTests {
+    private func makeActions() -> FilesPaneActions {
+        FilesPaneActions(
+            activate: { _ in },
+            select: { _, _ in },
+            sort: { _ in },
+            rename: { _, _ in },
+            drop: { _, _, _, _ in },
+            menu: { _ in NSMenu() },
+            key: { _ in false },
+            browse: { _ in }
+        )
+    }
+
     @Test func formattedSizeRetainsRecentEntriesAcrossCapOverflow() {
         _ = NSApplication.shared
-        let view = FileListView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let view = FileListView(actions: makeActions(), icons: FileIconProvider())
 
         // Fill cache past its 512-entry cap: bounded FIFO should evict only the oldest entries.
         for byteCount: Int64 in 1...520 {
