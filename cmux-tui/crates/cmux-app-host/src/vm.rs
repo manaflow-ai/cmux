@@ -24,7 +24,14 @@ use serde_json::{Value, json};
 
 use crate::protocol::{AppInfo, FatalReason, FromHost};
 
+mod json_helpers;
+mod native;
 mod streams;
+
+use json_helpers::gesture_context_json;
+#[cfg(test)]
+use json_helpers::zone_json;
+use native::{install_native, parse, text};
 
 /// The engine-neutral runtime, built from `js/src` by `js/build.ts`.
 pub static RUNTIME_JS: cmux_embed::PackedStr =
@@ -172,7 +179,15 @@ impl Shared {
     }
 
     fn log(&mut self, level: &str, message: &str) {
-        let message: String = message.chars().take(MAX_LOG_CHARS).collect();
+        let truncated = if message.len() <= MAX_LOG_CHARS {
+            message
+        } else {
+            match message.char_indices().nth(MAX_LOG_CHARS) {
+                Some((idx, _)) => message.get(..idx).unwrap_or(message),
+                None => message,
+            }
+        };
+        let message = truncated.to_owned();
         let bytes = message.len();
         self.push(FromHost::Log { level: level.to_string(), message }, bytes);
     }
@@ -193,27 +208,32 @@ struct CpuWindow {
 
 impl CpuWindow {
     fn new(cpu: CpuBudget) -> Self {
-        let window = (cpu.window.as_nanos().min(u128::from(u64::MAX)) as u64).max(CPU_SLOTS);
+        let window = u64::try_from(cpu.window.as_nanos()).unwrap_or(u64::MAX).max(CPU_SLOTS);
+        let ring_len = usize::try_from(CPU_SLOTS).unwrap_or(0).saturating_add(1);
         Self {
-            budget: cpu.budget.as_nanos().min(u128::from(u64::MAX)) as u64,
+            budget: u64::try_from(cpu.budget.as_nanos()).unwrap_or(u64::MAX),
             // Rounded up, so the ring never covers less than the window.
             slot: window.div_ceil(CPU_SLOTS),
-            ring: vec![(u64::MAX, 0); CPU_SLOTS as usize + 1],
+            ring: vec![(u64::MAX, 0); ring_len],
         }
     }
 
     /// Charges VM time from `start` to `end` (nanoseconds on the VM clock) to the slots it covers.
     /// Only the last ring's span of a longer entry is kept: the rest is older than the window.
     fn charge(&mut self, start: u64, end: u64) {
-        let mut at = start.max(end.saturating_sub(self.slot.saturating_mul(CPU_SLOTS + 1)));
+        let ring_slots = CPU_SLOTS.saturating_add(1);
+        let mut at = start.max(end.saturating_sub(self.slot.saturating_mul(ring_slots)));
         while at < end {
-            let slot = at / self.slot;
+            let Some(slot) = at.checked_div(self.slot) else { break };
             let until = end.min(slot.saturating_add(1).saturating_mul(self.slot));
-            if let Some(entry) = self.ring.get_mut((slot % (CPU_SLOTS + 1)) as usize) {
+            if let Some(rem) = slot.checked_rem(ring_slots)
+                && let Ok(idx) = usize::try_from(rem)
+                && let Some(entry) = self.ring.get_mut(idx)
+            {
                 if entry.0 != slot {
                     *entry = (slot, 0);
                 }
-                entry.1 = entry.1.saturating_add(until - at);
+                entry.1 = entry.1.saturating_add(until.saturating_sub(at));
             }
             at = until;
         }
@@ -221,7 +241,7 @@ impl CpuWindow {
 
     /// VM time the window has left at `now`.
     fn remaining(&self, now: u64) -> u64 {
-        let current = now / self.slot;
+        let current = now.checked_div(self.slot).unwrap_or(0);
         let oldest = current.saturating_sub(CPU_SLOTS);
         let used = self
             .ring
@@ -461,7 +481,7 @@ impl AppVm {
         state: Option<Value>,
     ) -> Result<(), VmError> {
         let state = state.filter(|values| {
-            let bytes = values.to_string().len();
+            let bytes = crate::particles::compact_json_len(values);
             match crate::protocol::kept_state_refusal(values, bytes) {
                 Some(why) => {
                     self.shared.borrow_mut().log("warn", &why);
@@ -506,9 +526,10 @@ impl AppVm {
         export: &str,
         ctx_json: &Value,
     ) -> Result<Option<String>, VmError> {
-        let args = (mount.to_string(), export.to_string(), ctx_json.to_string());
-        let result =
-            self.enter("mount", move |ctx| call_global::<_, String>(ctx, "__cmuxAppMount", args))?;
+        let ctx_str = ctx_json.to_string();
+        let result = self.enter("mount", move |ctx| {
+            call_global::<_, String>(ctx, "__cmuxAppMount", (mount, export, ctx_str))
+        })?;
         Ok(match result {
             Ok(message) if message.is_empty() => None,
             Ok(message) => Some(message),
@@ -517,8 +538,9 @@ impl AppVm {
     }
 
     pub fn unmount(&mut self, mount: &str) -> Result<(), VmError> {
-        let args = (mount.to_string(),);
-        self.entry_unit("unmount", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppUnmount", args))
+        self.entry_unit("unmount", move |ctx| {
+            call_global::<_, ()>(ctx, "__cmuxAppUnmount", (mount,))
+        })
     }
 
     pub fn dispatch(
@@ -528,14 +550,17 @@ impl AppVm {
         event: &str,
         payload: &Value,
     ) -> Result<(), VmError> {
-        let args = (mount.to_string(), node.to_string(), event.to_string(), payload.to_string());
-        self.entry_unit("dispatch", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppDispatch", args))
+        let payload_str = payload.to_string();
+        self.entry_unit("dispatch", move |ctx| {
+            call_global::<_, ()>(ctx, "__cmuxAppDispatch", (mount, node, event, payload_str))
+        })
     }
 
     /// A widget mount's host-owned tick: sets its `now()` clock to `now_ms`.
     pub fn tick(&mut self, mount: &str, now_ms: u64) -> Result<(), VmError> {
-        let args = (mount.to_string(), now_ms as f64);
-        self.entry_unit("tick", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppTick", args))
+        self.entry_unit("tick", move |ctx| {
+            call_global::<_, ()>(ctx, "__cmuxAppTick", (mount, now_ms as f64))
+        })
     }
 
     /// Answers one `call`. Unknown callback ids are ignored.
@@ -584,11 +609,21 @@ impl AppVm {
         gesture: Option<&str>,
     ) -> Result<(), VmError> {
         // The runtime takes the invocation context as JSON (`{gesture?}`).
-        let ctx = serde_json::json!({ "gesture": gesture }).to_string();
-        let call = (export.to_string(), args.to_string(), cb as f64, ctx);
+        let ctx_json = gesture_context_json(gesture);
+        let args_json = args.to_string();
         self.entry_unit("command", move |ctx| {
-            call_global::<_, ()>(ctx, "__cmuxAppRunCommand", call)
+            call_global::<_, ()>(
+                ctx,
+                "__cmuxAppRunCommand",
+                (export, args_json, cb as f64, ctx_json),
+            )
         })
+    }
+
+    /// True when at least one timer is currently armed.
+    #[inline]
+    pub fn has_timers(&self) -> bool {
+        !self.shared.borrow().timers.is_empty()
     }
 
     /// The earliest timer due time, if any timer is armed.
@@ -598,21 +633,26 @@ impl AppVm {
 
     /// Fires every timer due at `now` (repeating ones are re-armed first).
     pub fn fire_due_timers(&mut self, now: Instant) -> Result<(), VmError> {
-        let due: Vec<u64> = {
+        let mut due: Vec<u64> = Vec::new();
+        {
             let mut shared = self.shared.borrow_mut();
-            let ids: Vec<u64> =
-                shared.timers.iter().filter(|(_, t)| t.due <= now).map(|(id, _)| *id).collect();
-            for id in &ids {
-                let repeat = shared.timers[id].repeat;
-                match repeat {
-                    Some(every) => shared.timers.get_mut(id).expect("timer").due = now + every,
-                    None => {
-                        shared.timers.remove(id);
-                    }
-                }
+            if shared.timers.is_empty() {
+                return Ok(());
             }
-            ids
-        };
+            shared.timers.retain(|&id, timer| {
+                if timer.due <= now {
+                    due.push(id);
+                    if let Some(every) = timer.repeat {
+                        timer.due = now.checked_add(every).unwrap_or(now);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            });
+        }
         for id in due {
             self.shared.borrow_mut().in_timer = true;
             let fired = self.entry_unit("timer", move |ctx| {
@@ -647,7 +687,7 @@ impl AppVm {
     /// Moves the VM clock forward by `by`, as if the VM had idled that long (tests drive the CPU
     /// window with it instead of sleeping). Never rewinds; entry deadlines move with the clock.
     pub fn advance_clock(&mut self, by: Duration) {
-        let by = by.as_nanos().min(u128::from(u64::MAX)) as u64;
+        let by = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
         let _ = self
             .gate
             .skipped
@@ -709,7 +749,7 @@ impl AppVm {
             return Err(VmError::Fatal { reason, entry: name.to_string() });
         }
         let start = self.now();
-        let mut allowed = self.limits.entry_deadline.as_nanos().min(u128::from(u64::MAX)) as u64;
+        let mut allowed = u64::try_from(self.limits.entry_deadline.as_nanos()).unwrap_or(u64::MAX);
         self.window_bound = false;
         if let Some(left) = self.cpu.as_ref().map(|cpu| cpu.remaining(start)) {
             if left == 0 {
@@ -749,11 +789,16 @@ impl AppVm {
                 if self.limit_hit() {
                     return;
                 }
-                let body = json!({"code": "app.limit", "message": "too many pending calls", "retryable": true}).to_string();
+                const APP_LIMIT_BODY: &str =
+                    r#"{"code":"app.limit","message":"too many pending calls","retryable":true}"#;
                 let outcome = self.context.with(|ctx| {
-                    call_global::<_, ()>(&ctx, "__cmuxAppResolve", (cb as f64, false, body))
-                        .catch(&ctx)
-                        .map_err(|e| e.to_string())
+                    call_global::<_, ()>(
+                        &ctx,
+                        "__cmuxAppResolve",
+                        (cb as f64, false, APP_LIMIT_BODY),
+                    )
+                    .catch(&ctx)
+                    .map_err(|e| e.to_string())
                 });
                 if let Err(error) = outcome {
                     self.shared.borrow_mut().log("error", &format!("resolve: {error}"));
@@ -830,7 +875,8 @@ impl Drop for AppVm {
 
 /// The VM clock: nanoseconds since `base`, plus any time skipped by [`AppVm::advance_clock`].
 fn clock(base: Instant, skipped: &AtomicU64) -> u64 {
-    (base.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64)
+    u64::try_from(base.elapsed().as_nanos())
+        .unwrap_or(u64::MAX)
         .saturating_add(skipped.load(Ordering::Relaxed))
 }
 
@@ -843,293 +889,6 @@ where
     f.call(args)
 }
 
-fn parse(json: &str) -> Value {
-    serde_json::from_str(json).unwrap_or(Value::Null)
-}
-
-/// A string argument of a native function, read only after the [`Gate`] check: a stopping VM's
-/// call returns before it pays for copying a large string.
-fn text(value: &rquickjs::Value<'_>) -> rquickjs::Result<String> {
-    value.get::<String>()
-}
-
-fn install_native<'js>(
-    ctx: &Ctx<'js>,
-    shared: &Rc<RefCell<Shared>>,
-    gate: &Gate,
-) -> rquickjs::Result<()> {
-    use rquickjs::Value as V;
-    let native = Object::new(ctx.clone())?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "call",
-        Function::new(
-            ctx.clone(),
-            move |name: V<'js>, params: V<'js>, options: V<'js>, cb: f64| -> rquickjs::Result<()> {
-                if g.stopped() {
-                    return Ok(());
-                }
-                let (name, params, options) = (text(&name)?, text(&params)?, text(&options)?);
-                let cb = cb as u64;
-                let mut shared = s.borrow_mut();
-                // A repeated id (app code calling the native function itself)
-                // never counts twice toward the cap or reaches the supervisor.
-                if shared.pending_calls.contains(&cb) {
-                    return Ok(());
-                }
-                if shared.pending_calls.len() >= shared.max_pending_calls {
-                    // Refused ids live outside the engine heap until the entry ends; they count
-                    // toward the outbox budget so a flood of them floods the VM.
-                    shared.outbox_bytes = shared.outbox_bytes.saturating_add(REFUSED_CALL_BYTES);
-                    if shared.outbox_bytes > MAX_OUTBOX_BYTES {
-                        shared.flood();
-                        return Ok(());
-                    }
-                    shared.overflow.push(cb);
-                    return Ok(());
-                }
-                shared.pending_calls.insert(cb);
-                let bytes = name.len() + params.len() + options.len();
-                shared.push(
-                    FromHost::Call { cb, name, params: parse(&params), options: parse(&options) },
-                    bytes,
-                );
-                Ok(())
-            },
-        )?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "subscribe",
-        Function::new(
-            ctx.clone(),
-            move |stream: V<'js>, filter: V<'js>| -> rquickjs::Result<f64> {
-                if g.stopped() {
-                    return Ok(0.0);
-                }
-                let (stream, filter) = (text(&stream)?, text(&filter)?);
-                let mut shared = s.borrow_mut();
-                let sub = shared.next_sub;
-                shared.next_sub += 1;
-                if shared.subscriptions.len() >= MAX_SUBSCRIPTIONS {
-                    shared.flood();
-                    return Ok(sub as f64);
-                }
-                shared.subscriptions.insert(sub);
-                let bytes = stream.len() + filter.len();
-                shared.push(FromHost::Subscribe { sub, stream, filter: parse(&filter) }, bytes);
-                Ok(sub as f64)
-            },
-        )?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "unsubscribe",
-        Function::new(ctx.clone(), move |sub: f64| {
-            if g.stopped() {
-                return;
-            }
-            let mut shared = s.borrow_mut();
-            let sub = sub as u64;
-            if shared.subscriptions.remove(&sub) || shared.streams.remove(&sub) {
-                shared.push(FromHost::Unsubscribe { sub }, 16);
-            }
-        })?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "watch",
-        Function::new(
-            ctx.clone(),
-            move |name: V<'js>,
-                  params: V<'js>,
-                  mount: V<'js>,
-                  every: f64|
-                  -> rquickjs::Result<f64> {
-                if g.stopped() {
-                    return Ok(0.0);
-                }
-                let (name, params, mount) = (text(&name)?, text(&params)?, text(&mount)?);
-                let mut shared = s.borrow_mut();
-                let watch = shared.next_sub;
-                shared.next_sub += 1;
-                if shared.subscriptions.len() + shared.watches.len() >= MAX_SUBSCRIPTIONS {
-                    shared.flood();
-                    return Ok(watch as f64);
-                }
-                shared.watches.insert(watch);
-                let bytes = name.len() + params.len() + mount.len();
-                let message = FromHost::Watch {
-                    watch,
-                    name,
-                    params: parse(&params),
-                    mount: (!mount.is_empty()).then_some(mount),
-                    every_seconds: (every.is_finite() && every > 0.0).then_some(every),
-                };
-                shared.push(message, bytes);
-                Ok(watch as f64)
-            },
-        )?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "unwatch",
-        Function::new(ctx.clone(), move |watch: f64, refresh: bool| {
-            if g.stopped() {
-                return;
-            }
-            let mut shared = s.borrow_mut();
-            let watch = watch as u64;
-            if !shared.watches.contains(&watch) {
-                return;
-            }
-            if !refresh {
-                shared.watches.remove(&watch);
-            }
-            shared.push(FromHost::Unwatch { watch, refresh }, 16);
-        })?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "scene",
-        Function::new(ctx.clone(), move |mount: V<'js>, ops: V<'js>| -> rquickjs::Result<()> {
-            if g.stopped() {
-                return Ok(());
-            }
-            let (mount, ops) = (text(&mount)?, text(&ops)?);
-            let bytes = mount.len() + ops.len();
-            let mut ops = parse(&ops);
-            // `Particles {choreography}` (particles.rs): a refused document goes out as null,
-            // with a log line naming the first bad path.
-            let mut refused = crate::particles::sanitize_scene_ops(&mut ops);
-            // Motion props (motion.rs, `cmux.motion/1`): canonical values, an invalid one as null.
-            refused.extend(crate::motion::sanitize_scene_ops(&mut ops));
-            let mut shared = s.borrow_mut();
-            for message in refused {
-                shared.log("warn", &message);
-            }
-            shared.push(FromHost::Scene { mount, ops }, bytes);
-            Ok(())
-        })?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "timer",
-        Function::new(ctx.clone(), move |ms: f64, repeat: bool| -> f64 {
-            if g.stopped() {
-                return 0.0;
-            }
-            let mut shared = s.borrow_mut();
-            let id = shared.next_timer;
-            shared.next_timer += 1;
-            if shared.timers.len() >= MAX_TIMERS {
-                shared.flood();
-                return id as f64;
-            }
-            let every =
-                Duration::from_millis(if ms.is_finite() && ms > 0.0 { ms as u64 } else { 0 });
-            let floor = if repeat || shared.in_timer { SLOW_TIMER } else { MIN_TIMER };
-            let every = every.max(floor);
-            shared
-                .timers
-                .insert(id, Timer { due: Instant::now() + every, repeat: repeat.then_some(every) });
-            id as f64
-        })?,
-    )?;
-    let s = shared.clone();
-    native.set(
-        "clearTimer",
-        Function::new(ctx.clone(), move |id: f64| {
-            s.borrow_mut().timers.remove(&(id as u64));
-        })?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "log",
-        Function::new(
-            ctx.clone(),
-            move |level: V<'js>, message: V<'js>| -> rquickjs::Result<()> {
-                if g.stopped() {
-                    return Ok(());
-                }
-                let (level, message) = (text(&level)?, text(&message)?);
-                let level = match level.as_str() {
-                    "debug" | "info" | "warn" | "error" => level,
-                    _ => "info".to_string(),
-                };
-                s.borrow_mut().log(&level, &message);
-                Ok(())
-            },
-        )?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "keepState",
-        Function::new(ctx.clone(), move |json: V<'js>| -> rquickjs::Result<()> {
-            if g.stopped() {
-                return Ok(());
-            }
-            let json = text(&json)?;
-            let bytes = json.len();
-            let values = parse(&json);
-            let mut shared = s.borrow_mut();
-            // Over a cap: a log line, and the supervisor keeps the last state it got.
-            match crate::protocol::kept_state_refusal(&values, bytes) {
-                Some(why) => shared.log("warn", &why),
-                None => shared.push(FromHost::State { values }, bytes),
-            }
-            Ok(())
-        })?,
-    )?;
-    let (s, g) = (shared.clone(), gate.clone());
-    native.set(
-        "commandDone",
-        Function::new(
-            ctx.clone(),
-            move |cb: f64, ok: bool, json: V<'js>| -> rquickjs::Result<()> {
-                if g.stopped() {
-                    return Ok(());
-                }
-                let json = text(&json)?;
-                let bytes = json.len();
-                s.borrow_mut()
-                    .push(FromHost::Done { cb: cb as u64, ok, body: parse(&json) }, bytes);
-                Ok(())
-            },
-        )?,
-    )?;
-    // Pure and local: no message to the supervisor, no state.
-    let g = gate.clone();
-    native.set(
-        "zone",
-        Function::new(ctx.clone(), move |name: V<'js>, at: f64| -> rquickjs::Result<String> {
-            if g.stopped() {
-                return Ok(json!({ "error": "stopped" }).to_string());
-            }
-            Ok(zone_json(&text(&name)?, at))
-        })?,
-    )?;
-    streams::install(ctx, &native, shared, gate)?;
-    ctx.globals().set("__cmuxAppNative", native)?;
-    Ok(())
-}
-
-/// `__cmuxAppNative.zone(name, atMs)`: an IANA zone's UTC offset and abbreviation at
-/// an instant, as JSON (`{"offsetMinutes","abbreviation"}`, or `{"error"}` for a name
-/// the database does not know). QuickJS has no Intl, so this is how an extension shows
-/// the time in another zone (`cmux.time.zone`).
-pub(crate) fn zone_json(name: &str, at_ms: f64) -> String {
-    use chrono::{Offset as _, TimeZone as _};
-    use chrono_tz::OffsetName as _;
-    let Ok(tz) = name.parse::<chrono_tz::Tz>() else {
-        return json!({ "error": format!("{name} is not an IANA time zone") }).to_string();
-    };
-    let ms = if at_ms.is_finite() { at_ms as i64 } else { 0 };
-    let Some(instant) = chrono::DateTime::from_timestamp_millis(ms) else {
-        return json!({ "error": format!("{at_ms} is not a time") }).to_string();
-    };
-    let offset = tz.offset_from_utc_datetime(&instant.naive_utc());
-    let minutes = offset.fix().local_minus_utc() / 60;
-    let abbreviation = offset.abbreviation().unwrap_or_default();
-    json!({ "offsetMinutes": minutes, "abbreviation": abbreviation }).to_string()
-}
+#[cfg(test)]
+#[path = "vm_tests.rs"]
+mod vm_helper_tests;

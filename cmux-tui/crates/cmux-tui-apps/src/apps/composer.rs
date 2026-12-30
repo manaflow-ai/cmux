@@ -127,6 +127,9 @@ fn starts_with_ignore_ascii_case(haystack: &str, lower_needle: &str) -> bool {
 }
 
 fn contains_ignore_ascii_case(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.len() > 64 {
+        return haystack.to_ascii_lowercase().contains(lower_needle);
+    }
     let h = haystack.as_bytes();
     let n = lower_needle.as_bytes();
     let Some((&first, _)) = n.split_first() else {

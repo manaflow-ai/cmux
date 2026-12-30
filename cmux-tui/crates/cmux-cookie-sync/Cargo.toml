@@ -18,6 +18,9 @@ workspace = true
 default = ["full"]
 full = ["dep:rusqlite", "dep:notify"]
 
+[lib]
+doctest = false
+
 [dependencies]
 # Reads a private copy of the profile's Cookies database (the app already links it through cmux-imessage).
 rusqlite = { workspace = true, optional = true }

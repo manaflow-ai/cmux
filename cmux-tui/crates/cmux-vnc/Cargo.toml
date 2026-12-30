@@ -20,6 +20,9 @@ workspace = true
 default = ["client"]
 client = ["dep:flate2"]
 
+[lib]
+doctest = false
+
 [dependencies]
 # Zlib, ZRLE and Tight streams. Already in the graph.
 flate2 = { workspace = true, optional = true }

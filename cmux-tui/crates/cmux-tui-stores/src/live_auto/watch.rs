@@ -155,10 +155,10 @@ impl Watch {
         let trigger_ms = round_ms(trigger);
         {
             let mut stats = lock(&self.stats);
-            stats.bursts += 1;
-            stats.saves += rels.len() as u64;
+            stats.bursts = stats.bursts.saturating_add(1);
+            stats.saves = stats.saves.saturating_add(u64::try_from(rels.len()).unwrap_or(u64::MAX));
             if dispatches.is_empty() {
-                stats.no_app += 1;
+                stats.no_app = stats.no_app.saturating_add(1);
             } else {
                 if stats.trigger_ms.len() >= SAMPLES {
                     stats.trigger_ms.pop_front();

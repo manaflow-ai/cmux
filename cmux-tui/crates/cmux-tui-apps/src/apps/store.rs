@@ -504,7 +504,10 @@ fn switch(switches: &HashMap<String, bool>, app: &str, state: Option<&mut Instal
 fn installed_app(app: &str, record: &Record, package: Option<&Package>) -> InstalledApp {
     InstalledApp {
         app: app.to_string(),
-        name: package.map_or_else(|| app.to_string(), |p| text(&p.manifest["name"])),
+        name: package.map_or_else(
+            || app.to_string(),
+            |p| p.manifest.get("name").map(text).unwrap_or_default(),
+        ),
         tier: package.map_or(Tier::Unverified, |p| p.tier),
         hide_only: package.is_some_and(|p| p.tier == Tier::FirstParty),
         new_tab: package.is_some_and(|p| draws_new_tab(&p.manifest)),
@@ -628,8 +631,10 @@ impl Supervisor {
             .filter(|package| p.shelf.is_none_or(|shelf| Shelf::of(package) == shelf))
             .filter(|package| {
                 p.category.as_deref().is_none_or(|category| {
-                    package.manifest["categories"]
-                        .as_array()
+                    package
+                        .manifest
+                        .get("categories")
+                        .and_then(Value::as_array)
                         .is_some_and(|list| list.iter().any(|c| c == category))
                 })
             })
@@ -669,7 +674,9 @@ impl Supervisor {
         let mut scopes = Vec::new();
         let facts = package.facts();
         for (field, optional) in [("scopes", false), ("optionalScopes", true)] {
-            for (scope, reason) in package.manifest[field].as_object().into_iter().flatten() {
+            for (scope, reason) in
+                package.manifest.get(field).and_then(Value::as_object).into_iter().flatten()
+            {
                 scopes.push(ScopeRow {
                     scope: scope.clone(),
                     reason: text(reason),

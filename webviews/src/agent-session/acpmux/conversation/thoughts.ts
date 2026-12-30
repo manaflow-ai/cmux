@@ -35,11 +35,22 @@ export function isQuietThought(item: AcpmuxActivity): boolean {
 /// Consecutive thoughts as one: their texts a blank line apart, dated from the first's start for
 /// the sum of their durations (the time between them, such as a call a permission ask holds out of
 /// the transcript, is not thinking). `items` itself when no two thoughts touch.
+const EMPTY_THOUGHT_ROWS: readonly AcpmuxRow[] = [];
+
 export function mergeThoughts(items: readonly AcpmuxActivity[]): readonly AcpmuxActivity[] {
-  if (!items.some((item, index) => index > 0 && isThought(item) && isThought(items[index - 1]!))) return items;
+  const len = items.length;
+  let hasAdjacent = false;
+  for (let i = 1; i < len; i += 1) {
+    if (isThought(items[i]!) && isThought(items[i - 1]!)) {
+      hasAdjacent = true;
+      break;
+    }
+  }
+  if (!hasAdjacent) return items;
   const out: AcpmuxActivity[] = [];
-  for (const item of items) {
-    const last = out.at(-1);
+  for (let i = 0; i < len; i += 1) {
+    const item = items[i]!;
+    const last = out.length > 0 ? out[out.length - 1] : undefined;
     if (!last || !isThought(item) || !isThought(last)) {
       out.push(item);
       continue;
@@ -51,11 +62,12 @@ export function mergeThoughts(items: readonly AcpmuxActivity[]): readonly Acpmux
     const after = thoughtDuration(item);
     const ms = before === undefined && after === undefined ? undefined : (before ?? 0) + (after ?? 0);
     const startedAt = last.startedAt ?? item.startedAt;
-    out[out.length - 1] = {
-      ...last,
-      text,
-      ...(ms !== undefined && startedAt !== undefined && { startedAt, endedAt: startedAt + ms }),
-    };
+    const nextItem: AcpmuxActivity = { ...last, text };
+    if (ms !== undefined && startedAt !== undefined) {
+      nextItem.startedAt = startedAt;
+      nextItem.endedAt = startedAt + ms;
+    }
+    out[out.length - 1] = nextItem;
   }
   return out;
 }
@@ -66,14 +78,31 @@ export function mergeThoughts(items: readonly AcpmuxActivity[]): readonly Acpmux
 /// save the last of a live row: the live line reads it ("Thinking" and the turn's heard clock).
 function shapeRow(row: AcpmuxRow, keepLast: boolean, hide: boolean): AcpmuxRow | null {
   const items = row.items;
-  if (!items?.some(isThought)) return row;
+  if (!items) return row;
+  let anyThought = false;
+  for (let i = 0; i < items.length; i += 1) {
+    if (isThought(items[i]!)) {
+      anyThought = true;
+      break;
+    }
+  }
+  if (!anyThought) return row;
   const merged = mergeThoughts(items);
-  const kept = merged.filter(
-    (item, index) => !isThought(item) || (!hide && !isQuietThought(item)) || (keepLast && index === merged.length - 1),
-  );
-  if (kept.length === items.length && merged === items) return row;
-  if (!kept.length) return null;
-  return { ...row, items: kept, version: row.version + (keepLast ? 0.25 : 0.125) };
+  const lastIdx = merged.length - 1;
+  let kept: AcpmuxActivity[] | undefined;
+  for (let i = 0; i < merged.length; i += 1) {
+    const item = merged[i]!;
+    const keep = !isThought(item) || (!hide && !isQuietThought(item)) || (keepLast && i === lastIdx);
+    if (!keep) {
+      if (!kept) kept = merged.slice(0, i);
+    } else if (kept) {
+      kept.push(item);
+    }
+  }
+  if (!kept && merged === items) return row;
+  const finalItems = kept ?? (merged as AcpmuxActivity[]);
+  if (finalItems.length === 0) return null;
+  return { ...row, items: finalItems, version: row.version + (keepLast ? 0.25 : 0.125) };
 }
 
 /// One way of shaping the transcript's thoughts (`withoutQuietThoughts`, `withoutThoughts`), with
@@ -112,7 +141,7 @@ function thoughtShaper(hide: boolean): (rows: AcpmuxRow[], live?: boolean) => Ac
     const keepLast = row.live === true || row.turnEndKept === true;
     if (!pieces) {
       const next = quietPiece(row, keepLast);
-      return next ? [next] : [];
+      return next ? [next] : EMPTY_THOUGHT_ROWS;
     }
     return shapePieces(pieces, keepLast);
   }
@@ -122,7 +151,7 @@ function thoughtShaper(hide: boolean): (rows: AcpmuxRow[], live?: boolean) => Ac
     const pieces = inlineThoughtRows(row);
     if (!pieces) {
       const next = quietPiece(row, true);
-      return next ? [next] : [];
+      return next ? [next] : EMPTY_THOUGHT_ROWS;
     }
     return shapePieces(pieces, true);
   }
@@ -233,8 +262,14 @@ function sameUntil(read: PrefixFlat<AcpmuxRow, AcpmuxRow>, previous?: PrefixFlat
   return from;
 }
 
-const sameRows = (a: readonly AcpmuxRow[] | undefined, b: readonly AcpmuxRow[] | undefined) =>
-  a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((row, at) => row === b[at]));
+function sameRows(a: readonly AcpmuxRow[] | undefined, b: readonly AcpmuxRow[] | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 /// One part of a thought's text: a heading line as its own title, or the text between headings.
 export type ThoughtPart = { title: string } | { text: string };

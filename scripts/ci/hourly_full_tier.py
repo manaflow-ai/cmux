@@ -24,6 +24,7 @@ Stdlib only; gh for the API.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -168,13 +169,19 @@ def report_reds(repo: str, branch: str, found: list[tuple[str, dict, dict | None
         # The oldest of the red workflows' last greens covers every one's window; one with none gives no window.
         good = (str(min(greens, key=lambda g: g.get("created_at") or "").get("head_sha") or "")
                 if greens and len(greens) == len(reds) else "")
+        q = f'repo:{repo} is:issue in:title "{title}"'
+        search_path = "search/issues?q=" + _quote(q)
         prs = None
         if good:
-            compare = api(f"repos/{repo}/compare/{good}...{sha}?per_page=250") or {}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                compare_fut = pool.submit(api, f"repos/{repo}/compare/{good}...{sha}?per_page=250")
+                existing_fut = pool.submit(api, search_path)
+                compare = compare_fut.result() or {}
+                existing = existing_fut.result() or {}
             prs = merged_prs(first_parent_chain(list(compare.get("commits") or []), good, sha))
+        else:
+            existing = api(search_path) or {}
         body = red_body(branch, reds, prs, good)
-        q = f'repo:{repo} is:issue in:title "{title}"'
-        existing = api("search/issues?q=" + _quote(q)) or {}
         if any(item.get("title") == title for item in existing.get("items") or []):
             print(f"{title}: already reported")
             continue
@@ -219,8 +226,12 @@ def changed_since(repo: str, base: str, tip: str, api=gh_api) -> list[str] | Non
 
 def run(args: argparse.Namespace, api=gh_api) -> int:
     manifest = load_manifest(Path(args.manifest))
-    tip = api(f"repos/{args.repo}/commits/{args.branch}")["sha"]
-    runs = {wf: dispatch_runs(args.repo, wf, args.branch, api) for wf in manifest}
+    workflows = list(manifest)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(workflows) + 1)) as pool:
+        tip_fut = pool.submit(api, f"repos/{args.repo}/commits/{args.branch}")
+        run_futs = {wf: pool.submit(dispatch_runs, args.repo, wf, args.branch, api) for wf in workflows}
+        tip = tip_fut.result()["sha"]
+        runs = {wf: run_futs[wf].result() for wf in workflows}
     found = []
     for wf, wf_runs in runs.items():
         judged = verdict(wf_runs)
@@ -233,27 +244,61 @@ def run(args: argparse.Namespace, api=gh_api) -> int:
             # The red stays the newest verdict, so the next hour reports it; the dispatches below still go.
             print(f"::warning::hourly full tier red not reported this hour: {err}")
     cache: dict[str, list[str] | None] = {}
+    bases: list[str] = []
+    for wf, paths in manifest.items():
+        wf_runs = runs[wf]
+        if not wf_runs or not paths:
+            continue
+        newest = wf_runs[0]
+        if newest.get("head_sha") == tip or any(r.get("status") != "completed" for r in wf_runs[:5]):
+            continue
+        base = str(newest.get("head_sha") or "")
+        if base and base not in bases:
+            bases.append(base)
+    if len(bases) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(bases))) as pool:
+            base_futs = {base: pool.submit(changed_since, args.repo, base, tip, api) for base in bases}
+            for base in bases:
+                cache[base] = base_futs[base].result()
+    elif bases:
+        cache[bases[0]] = changed_since(args.repo, bases[0], tip, api)
 
     def files_since(base: str) -> list[str] | None:
         if base not in cache:
             cache[base] = changed_since(args.repo, base, tip, api)
         return cache[base]
 
-    refused = []
+    to_dispatch: list[str] = []
     for wf, paths in manifest.items():
         go, why = due(tip, runs[wf], files_since, paths)
         print(f"{wf}: {'dispatch' if go else 'skip'}: {why}")
         if go and not args.dry_run:
-            # One refused dispatch never stops the rest: a 422 on ci.yml once skipped relay-tls and every
-            # workflow after it, under a green run.
-            try:
-                api(f"repos/{args.repo}/actions/workflows/{wf}/dispatches", method="POST", fields={"ref": args.branch})
-            except RuntimeError as err:
-                if transient(str(err)):
-                    print(f"::warning::{wf}: dispatch not answered this hour: {err}")
-                else:
-                    print(f"::error::{wf}: dispatch refused: {err}")
-                    refused.append(wf)
+            to_dispatch.append(wf)
+
+    def _dispatch_one(wf: str) -> tuple[str, RuntimeError | None]:
+        # One refused dispatch never stops the rest: a 422 on ci.yml once skipped relay-tls and every
+        # workflow after it, under a green run.
+        try:
+            api(f"repos/{args.repo}/actions/workflows/{wf}/dispatches", method="POST", fields={"ref": args.branch})
+            return wf, None
+        except RuntimeError as err:
+            return wf, err
+
+    if len(to_dispatch) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_dispatch))) as pool:
+            outcomes = list(pool.map(_dispatch_one, to_dispatch))
+    else:
+        outcomes = [_dispatch_one(wf) for wf in to_dispatch]
+
+    refused = []
+    for wf, err in outcomes:
+        if err is None:
+            continue
+        if transient(str(err)):
+            print(f"::warning::{wf}: dispatch not answered this hour: {err}")
+        else:
+            print(f"::error::{wf}: dispatch refused: {err}")
+            refused.append(wf)
     if refused:
         # A refusal (a workflow GitHub cannot parse, a missing file) repeats every hour until fixed: red, not a warning.
         print(f"::error::hourly full tier could not dispatch {', '.join(refused)}")

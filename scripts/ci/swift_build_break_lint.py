@@ -1138,6 +1138,17 @@ def run(root: str, changed: list[str] | None, index_root: str | None = None) -> 
         _POOL_TYPE_PROVIDERS = {}
 
 
+def _load_prism_cache():
+    try:
+        ci_dir = os.path.dirname(os.path.abspath(__file__))
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+        import swift_build_break_lint_prism_cache as _pc
+        return _pc
+    except Exception:
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default="Packages/macOS/CmuxNext", help="files to lint when --changed is absent")
@@ -1145,7 +1156,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--changed", nargs="*")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+
+    prism_cache = _load_prism_cache()
+    probe = None
+    if prism_cache is not None:
+        from pathlib import Path
+        probe = prism_cache.probe_verdict(
+            script_path=Path(os.path.abspath(__file__)),
+            root=a.root,
+            index_root=a.index_root,
+            changed=a.changed,
+        )
+        if probe.get("hit"):
+            if a.json:
+                print("[]")
+            else:
+                print("swift_build_break_lint: 0 finding(s)", file=sys.stderr)
+            return 0
+
     fs = run(a.root, a.changed, a.index_root)
+    if not fs and prism_cache is not None and probe and probe.get("digest"):
+        prism_cache.publish_pass(digest=probe["digest"], mode=probe.get("mode", ""))
     if a.json:
         print(json.dumps([f.__dict__ for f in fs], indent=1))
     else:

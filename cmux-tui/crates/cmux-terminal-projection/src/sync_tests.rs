@@ -645,3 +645,88 @@ fn history_rows_replay_exactly() {
         texts(&host, &host_rows)
     );
 }
+
+#[test]
+fn capture_and_codec_handle_many_styles_scroll_moves_and_cell_reuse() {
+    let mut term = Terminal::new(40, 12, 500);
+    // Populate >200 historical styles in term.styles before drawing the live screen.
+    for i in 0..220usize {
+        let seq = format!("\x1b[38;2;{};{};{}mx\x1b[0m\r\n", i % 255, (i * 3) % 255, (i * 7) % 255);
+        feed(&mut term, seq.as_bytes());
+    }
+    // Draw a live screen with 20 distinct visible styles (>8 capture cache and >16 codec table).
+    feed(&mut term, b"\x1b[2J\x1b[H");
+    for r in 0..10usize {
+        let c1 = 10 + r * 2;
+        let c2 = 11 + r * 2;
+        let line = format!(
+            "\x1b[{};1H\x1b[38;5;{c1}mL{r:02}\x1b[38;5;{c2}m:aaaa\u{4e2d}\x1b[0m\x1b[K",
+            r + 1
+        );
+        feed(&mut term, line.as_bytes());
+    }
+    let s0 = ScreenState::capture(&term);
+
+    // Scroll by 2 rows (triggers moves > 0 deferred base clone + untouched header/footer rows + spans).
+    let mut term2 = Terminal::new(40, 12, 500);
+    feed(&mut term2, b"\x1b[2J\x1b[H");
+    for r in 0..10usize {
+        let src = if r < 8 { r + 2 } else { r + 10 };
+        let c1 = 10 + (src % 10) * 2;
+        let c2 = 11 + (src % 10) * 2;
+        let line = format!(
+            "\x1b[{};1H\x1b[38;5;{c1}mL{src:02}\x1b[38;5;{c2}m:bbbb\u{65e5}\x1b[0m\x1b[K",
+            r + 1
+        );
+        feed(&mut term2, line.as_bytes());
+    }
+    let s1 = ScreenState::capture(&term2);
+
+    let mut payload = Vec::new();
+    diff_into(Some(&s0), &s1, &mut payload);
+    let applied = apply(Some(&s0), &payload).expect("diff applies cleanly");
+    assert_eq!(applied, s1);
+    assert_eq!(applied.digest(), s1.digest());
+
+    // Verify manual PartialEq + Hash consistency on Color, SyncStyle, SyncCell.
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let hash_of = |v: &SyncCell| {
+        let mut h = DefaultHasher::new();
+        v.hash(&mut h);
+        h.finish()
+    };
+    for (a, b) in s1.cells.iter().zip(&applied.cells) {
+        assert_eq!(a, b);
+        assert_eq!(hash_of(a), hash_of(b));
+    }
+}
+
+#[test]
+fn sync_cell_and_style_clone_from_reuse_string_buffers() {
+    let mut dst = SyncCell {
+        text: String::with_capacity(32),
+        width: NARROW,
+        style: SyncStyle { link: String::with_capacity(64), ..SyncStyle::default() },
+    };
+    dst.text.push_str("old");
+    dst.style.link.push_str("https://example.com/old");
+    let text_ptr = dst.text.as_ptr();
+    let link_ptr = dst.style.link.as_ptr();
+
+    let src = SyncCell {
+        text: String::from("new"),
+        width: WIDE,
+        style: SyncStyle {
+            fg: Color::Rgb(1, 2, 3),
+            flags: 7,
+            underline: 2,
+            link: String::from("https://example.com/new"),
+            ..SyncStyle::default()
+        },
+    };
+    dst.clone_from(&src);
+    assert_eq!(dst, src);
+    assert_eq!(dst.text.as_ptr(), text_ptr, "text buffer reused in place");
+    assert_eq!(dst.style.link.as_ptr(), link_ptr, "link buffer reused in place");
+}

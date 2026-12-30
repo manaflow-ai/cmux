@@ -13,6 +13,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import visual_baseline as vb  # noqa: E402
+import runpy  # noqa: E402
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 SHA = "a" * 40
 
@@ -68,6 +70,33 @@ class VisualBaselineTest(unittest.TestCase):
         self.assertLessEqual(len(got["description"]), 140)
         self.assertIn("9 unexplained", got["description"])
 
+    def test_measure_runs_shotdiff_concurrently_and_preserves_order(self):
+        import json
+        import tempfile
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            imgs = [image(f"kit.s{i}/v") for i in range(3)]
+            for idx, item in enumerate(imgs):
+                for key in ("base_image", "head_image"):
+                    p = root / item[key]
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(f"png-{idx}".encode())
+            barrier = threading.Barrier(3, timeout=5.0)
+
+            def fake_run(cmd, **kw):
+                barrier.wait()
+                state_idx = int(Path(cmd[2]).parent.name.removeprefix("kit.s"))
+                payload = {"pass": True, "reasons": [], "changed_ratio": 0.001 * state_idx,
+                           "ssim": 0.999, "worst_tile": {"ssim": 0.95}}
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+            with mock.patch.object(vb, "run_bounded", side_effect=fake_run):
+                result = vb.measure({"head_sha": SHA, "images": imgs}, root, "cmux-shotdiff")
+        self.assertEqual([r["state"] for r in result["images"]], [f"kit.s{i}/v" for i in range(3)])
+        self.assertEqual([r["changed_ratio"] for r in result["images"]], [0.0, 0.001, 0.002])
+
 
 class PostThroughRateLimitTest(unittest.TestCase):
     """A rate-limited status post is asked again: a refused one left the status pending for good (cmux#65276)."""
@@ -80,7 +109,7 @@ class PostThroughRateLimitTest(unittest.TestCase):
             code, err = replies[min(len(calls), len(replies)) - 1]
             return subprocess.CompletedProcess(args, code, "", err)
 
-        with mock.patch.object(vb.subprocess, "run", fake_run), mock.patch.object(vb.time, "sleep") as sleep:
+        with mock.patch.object(vb.subprocess, "run", fake_run), own_sleep(vb) as sleep:
             code = vb.post("o/r", SHA, "success", "ok", hold=hold)
         return code, len(calls), sleep.call_count
 

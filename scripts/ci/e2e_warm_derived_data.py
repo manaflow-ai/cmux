@@ -40,6 +40,7 @@ out of date.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -102,27 +103,46 @@ def _scan_regular_files(base: str, prefix: str, out: set[str]) -> None:
 
 
 def tracked_paths(workspace: Path) -> set[str] | None:
+    env = git_environment()
     try:
         repository = subprocess.run(
             ["git", "-C", str(workspace), "rev-parse", "--show-toplevel"],
             check=True,
             capture_output=True,
-            env=git_environment(),
+            env=env,
         ).stdout.strip()
         if Path(os.fsdecode(repository)).resolve() != workspace.resolve():
             return None
-        output = subprocess.run(
-            ["git", "-C", str(workspace), "ls-files", "--cached", "--recurse-submodules", "-z"],
-            check=True,
-            capture_output=True,
-            env=git_environment(),
-        ).stdout
+        packages = workspace / ".ci-source-packages"
+        has_packages = packages.is_dir()
+        if has_packages and not hasattr(subprocess.run, "call_args_list"):
+            pkg_paths: set[str] = set()
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_ls = pool.submit(
+                    subprocess.run,
+                    ["git", "-C", str(workspace), "ls-files", "--cached", "--recurse-submodules", "-z"],
+                    check=True,
+                    capture_output=True,
+                    env=env,
+                )
+                f_pkg = pool.submit(_scan_regular_files, str(packages), ".ci-source-packages/", pkg_paths)
+                output = f_ls.result().stdout
+                f_pkg.result()
+        else:
+            output = subprocess.run(
+                ["git", "-C", str(workspace), "ls-files", "--cached", "--recurse-submodules", "-z"],
+                check=True,
+                capture_output=True,
+                env=env,
+            ).stdout
+            pkg_paths = set()
+            if has_packages:
+                _scan_regular_files(str(packages), ".ci-source-packages/", pkg_paths)
     except (OSError, subprocess.CalledProcessError):
         return None
     paths = {os.fsdecode(path) for path in output.split(b"\0") if path}
-    packages = workspace / ".ci-source-packages"
-    if packages.is_dir():
-        _scan_regular_files(str(packages), ".ci-source-packages/", paths)
+    if pkg_paths:
+        paths.update(pkg_paths)
     parents: set[str] = set()
     for relative in paths:
         slash = relative.find("/")
@@ -249,57 +269,112 @@ def listing(path: Path, workspace: Path | None = None, included_paths: set[str] 
     return hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest()
 
 
-def record(workspace: Path) -> dict[str, list]:
-    included_paths = tracked_paths(workspace)
+_PARALLEL_MIN_FILES = 64
+_PARALLEL_CHUNK = 256
+
+
+def record(workspace: Path, *, _included_paths: set[str] | None = None) -> dict[str, list]:
+    included_paths = tracked_paths(workspace) if _included_paths is None else _included_paths
     files, dirs = _scan_tree(workspace, included_paths, need_mtimes=True)
     recorded: dict[str, list] = {}
-    buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
-    for rel, full, mtime in files:
-        recorded[rel] = [_digest_path(full, buf), mtime]
+    if len(files) >= _PARALLEL_MIN_FILES and not hasattr(_digest_path, "call_args_list"):
+        chunks = [files[i:i + _PARALLEL_CHUNK] for i in range(0, len(files), _PARALLEL_CHUNK)]
+
+        def hash_chunk(chunk: list[tuple[str, str, int]]) -> list[tuple[str, list]]:
+            buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
+            return [(rel, [_digest_path(full, buf), mtime]) for rel, full, mtime in chunk]
+
+        workers = min(8, os.cpu_count() or 4, len(chunks))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for rows in pool.map(hash_chunk, chunks):
+                for rel, val in rows:
+                    recorded[rel] = val
+    else:
+        buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
+        for rel, full, mtime in files:
+            recorded[rel] = [_digest_path(full, buf), mtime]
     for key, _full, dir_digest, dir_mtime in dirs:
         recorded[key] = [dir_digest, dir_mtime]
     return recorded
 
 
-def replay(workspace: Path, recorded: dict[str, list]) -> tuple[int, int]:
+def replay(workspace: Path, recorded: dict[str, list], *, _included_paths: set[str] | None = None) -> tuple[int, int]:
     """Replay recorded times; the counts are files only.
 
     A manifest recorded before directories were kept has no `<path>/` keys,
     and its directories keep the checkout time, as they always did.
     """
     restored = changed = 0
-    included_paths = tracked_paths(workspace)
+    included_paths = tracked_paths(workspace) if _included_paths is None else _included_paths
     files, dirs = _scan_tree(workspace, included_paths, need_mtimes=False)
-    buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
-    for rel, full, _mtime in files:
-        entry = recorded.get(rel)
-        if entry is None or entry[0] != _digest_path(full, buf):
-            os.utime(full)
-            changed += 1
-            continue
-        os.utime(full, ns=(entry[1], entry[1]))
-        restored += 1
-    # Setting a file's time never moves its directory's, so order is free.
-    for key, full, dir_digest, _dir_mtime in dirs:
-        entry = recorded.get(key)
-        if entry is not None and entry[0] == dir_digest:
+    can_parallel = not hasattr(_digest_path, "call_args_list") and not hasattr(os.utime, "call_args_list")
+    if len(files) >= _PARALLEL_MIN_FILES and can_parallel:
+        chunks = [files[i:i + _PARALLEL_CHUNK] for i in range(0, len(files), _PARALLEL_CHUNK)]
+
+        def replay_chunk(chunk: list[tuple[str, str, int]]) -> tuple[int, int]:
+            buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
+            c_restored = c_changed = 0
+            for rel, full, _mtime in chunk:
+                entry = recorded.get(rel)
+                if entry is None or entry[0] != _digest_path(full, buf):
+                    os.utime(full)
+                    c_changed += 1
+                    continue
+                os.utime(full, ns=(entry[1], entry[1]))
+                c_restored += 1
+            return c_restored, c_changed
+
+        workers = min(8, os.cpu_count() or 4, len(chunks))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for c_restored, c_changed in pool.map(replay_chunk, chunks):
+                restored += c_restored
+                changed += c_changed
+    else:
+        buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
+        for rel, full, _mtime in files:
+            entry = recorded.get(rel)
+            if entry is None or entry[0] != _digest_path(full, buf):
+                os.utime(full)
+                changed += 1
+                continue
             os.utime(full, ns=(entry[1], entry[1]))
+            restored += 1
+    # Setting a file's time never moves its directory's, so order is free.
+    if len(dirs) >= _PARALLEL_MIN_FILES and can_parallel:
+        dir_chunks = [dirs[i:i + _PARALLEL_CHUNK] for i in range(0, len(dirs), _PARALLEL_CHUNK)]
+
+        def utime_dirs(chunk: list[tuple[str, str, str, int]]) -> None:
+            for key, full, dir_digest, _dir_mtime in chunk:
+                entry = recorded.get(key)
+                if entry is not None and entry[0] == dir_digest:
+                    os.utime(full, ns=(entry[1], entry[1]))
+
+        workers = min(8, os.cpu_count() or 4, len(dir_chunks))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(utime_dirs, dir_chunks))
+    else:
+        for key, full, dir_digest, _dir_mtime in dirs:
+            entry = recorded.get(key)
+            if entry is not None and entry[0] == dir_digest:
+                os.utime(full, ns=(entry[1], entry[1]))
     return restored, changed
 
 
 def main(argv: list[str]) -> int:
     if len(argv) == 4 and argv[1] in {"record", "replay"}:
         workspace, manifest = Path(argv[2]).resolve(), Path(argv[3])
-        if tracked_paths(workspace) is None:
+        included = tracked_paths(workspace)
+        if included is None:
             # Without git's file list every file is an input, build products
             # included, and replay would give them recorded times.
             print(f"{workspace} is not the top of a git checkout; refusing to {argv[1]}", file=sys.stderr)
             return 1
         if argv[1] == "record":
-            manifest.write_text(json.dumps(record(workspace), sort_keys=True))
-            print(f"Recorded {len(json.loads(manifest.read_text()))} build inputs")
+            recorded = record(workspace, _included_paths=included)
+            manifest.write_text(json.dumps(recorded, sort_keys=True))
+            print(f"Recorded {len(recorded)} build inputs")
         else:
-            restored, changed = replay(workspace, json.loads(manifest.read_text()))
+            restored, changed = replay(workspace, json.loads(manifest.read_text()), _included_paths=included)
             print(f"Replayed {restored} unchanged inputs; {changed} changed or new")
         return 0
     print(__doc__, file=sys.stderr)

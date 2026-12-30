@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,7 +62,94 @@ OTHER_PUBLISHED_LOCKS = (
 )
 
 
-def unpublished_crates(root: Path, manifests: set[str]) -> set[str]:
+def _tracked_cmux_tui_index(root: Path) -> tuple[set[str], set[str], set[str]]:
+    """Return (manifests, regular_rs, special_rs) from a single `git ls-files -s -z` call."""
+    out = subprocess.run(
+        ["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-s", "-z", "--",
+         "cmux-tui/*.rs", "cmux-tui/*Cargo.toml"],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    manifests: set[str] = set()
+    regular_rs: set[str] = set()
+    special_rs: set[str] = set()
+    for entry in out:
+        if not entry:
+            continue
+        meta, sep, rel = entry.partition("\t")
+        if not sep or not rel:
+            continue
+        if rel.endswith("Cargo.toml"):
+            manifests.add(os.path.dirname(rel))
+        elif rel.endswith(".rs"):
+            mode = meta.split(" ", 1)[0]
+            if mode == "120000":
+                special_rs.add(rel)
+            elif mode in ("100644", "100755"):
+                regular_rs.add(rel)
+    return manifests, regular_rs, special_rs
+
+
+def _tracked_rs_matching(
+    root: Path,
+    needle: str,
+    *,
+    _rs_index: tuple[set[str], set[str]] | None = None,
+) -> list[str]:
+    """Sorted tracked `cmux-tui/*.rs` files containing fixed string `needle`."""
+    tui_dir = root / "cmux-tui"
+    if _rs_index is not None and shutil.which("rg") is not None and tui_dir.is_dir():
+        regular_rs, special_rs = _rs_index
+        if not regular_rs and not special_rs:
+            return []
+        cmd = [
+            "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
+            "-a", "-l", "-F", "-0", "-g", "*.rs", "-e", needle, "--", "cmux-tui",
+        ]
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=str(root),
+                capture_output=True,
+                timeout=30,
+                env=dict(os.environ, LC_ALL="C"),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            res = None
+        if res is not None and res.returncode in (0, 1):
+            hits: set[str] = set()
+            for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+                if not raw_rel:
+                    continue
+                rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+                if rel in regular_rs:
+                    hits.add(rel)
+            needle_b = needle.encode("utf-8")
+            for rel in special_rs:
+                try:
+                    if needle_b in (root / rel).read_bytes():
+                        hits.add(rel)
+                except OSError:
+                    continue
+            return sorted(hits)
+    res = subprocess.run(
+        ["git", "-C", str(root), "-c", "core.quotePath=false", "grep", "-l", "-F", "-z", needle, "--", "cmux-tui/*.rs"],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if res.returncode not in (0, 1):
+        return []
+    return sorted(p for p in res.stdout.decode("utf-8", errors="surrogateescape").split("\0") if p)
+
+
+def unpublished_crates(
+    root: Path,
+    manifests: set[str],
+    *,
+    _rs_index: tuple[set[str], set[str]] | None = None,
+) -> set[str]:
     """Crate directories in the cmux-tui lock that no tree binary links."""
     lock_path = root / "cmux-tui/Cargo.lock"
     try:
@@ -81,8 +169,7 @@ def unpublished_crates(root: Path, manifests: set[str]) -> set[str]:
             continue
         if isinstance(name, str):
             names[crate] = name
-    tested = subprocess.run(["git", "-C", str(root), "grep", "-l", "cmux_next_", "--", "cmux-tui/*.rs"],
-                            capture_output=True, text=True).stdout.splitlines()
+    tested = _tracked_rs_matching(root, "cmux_next_", _rs_index=_rs_index)
     roots = set(PUBLISHED_ROOTS)
     for other in OTHER_PUBLISHED_LOCKS:
         try:
@@ -119,11 +206,8 @@ def inputs(root: Path) -> tuple[list[str], set[str]]:
 
 
 def embeds(root: Path) -> tuple[set[str], list[str]]:
-    files = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "cmux-tui/*.rs"],
-                           capture_output=True, check=True).stdout.decode().split("\0")
-    manifests = {os.path.dirname(p) for p in subprocess.run(
-        ["git", "-C", str(root), "ls-files", "--", "cmux-tui/*Cargo.toml"],
-        capture_output=True, text=True, check=True).stdout.splitlines()}
+    manifests, regular_rs, special_rs = _tracked_cmux_tui_index(root)
+    rs_index = (regular_rs, special_rs)
 
     def crate_dir(path: str) -> str:
         d = os.path.dirname(path)
@@ -131,7 +215,8 @@ def embeds(root: Path) -> tuple[set[str], list[str]]:
             d = os.path.dirname(d)
         return d
 
-    skipped = unpublished_crates(root, manifests)
+    skipped = unpublished_crates(root, manifests, _rs_index=rs_index)
+    files = _tracked_rs_matching(root, "include_", _rs_index=rs_index)
     targets, problems = set(), []
     for path in files:
         if not path or os.path.basename(path) == "build.rs":
@@ -166,6 +251,29 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     root = Path(ap.parse_args().root)
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    try:
+        import cmux_tui_tree_inputs_prism_cache as prism_cache  # noqa: PLC0415
+
+        prism_sock = prism_cache.resolve_prism_socket()
+        if prism_sock:
+            prism_digest, prism_meta = prism_cache.compute_ac_key(
+                root=root,
+                script_paths=[Path(__file__).resolve()],
+            )
+            if prism_digest and prism_meta is not None:
+                cached = prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta)
+                if cached is not None:
+                    print(f"cmux-tui tree key covers all {cached['target_count']} embedded files")
+                    return 0
+    except Exception:
+        prism_sock = ""
+        prism_digest = None
+        prism_meta = None
+
     dirs, blobs = inputs(root)
     targets, problems = embeds(root)
     missing = sorted(t for t in targets
@@ -180,6 +288,11 @@ def main() -> int:
             print(f"{kind} {t}", file=sys.stderr)
     if problems or missing:
         return 1
+    if prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(prism_sock, prism_digest, prism_meta, target_count=len(targets))
+        except Exception:
+            pass
     print(f"cmux-tui tree key covers all {len(targets)} embedded files")
     return 0
 

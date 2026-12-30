@@ -118,8 +118,13 @@ function isEscaped(source: string, index: number): boolean {
   return slashes % 2 === 1;
 }
 
+const EMPTY_CODE_SPANS: ReturnType<typeof codeSpans> = [];
+const EMPTY_INLINE_OPTIONS: InlineOptions = {};
+const RESTORE_CODE_RE = /\uE000(\d+)\uE001/g;
+const BACKTICK_EXACT_RE = /^`([^`]+)`$/;
+
 function unescapedCodeSpans(source: string): ReturnType<typeof codeSpans> {
-  if (!source.includes("`")) return [];
+  if (!source.includes("`")) return EMPTY_CODE_SPANS;
   if (!source.includes("\\")) return codeSpans(source);
   const out: ReturnType<typeof codeSpans> = [];
   let at = 0;
@@ -191,8 +196,9 @@ function keptCode(raw: string, opts: InlineOptions): string {
 /// Restore any code-span stand-ins (`keepCodeSpans`) inside plain text that bypasses `renderInline`
 /// (image `alt` attributes, session chip labels, math source).
 export function restoreCodes(source: string, opts: InlineOptions): string {
-  if (!opts.codes || !source.includes("\uE000")) return source;
-  return source.replace(/\uE000(\d+)\uE001/g, (raw, index) => opts.codes![Number(index)] ?? raw);
+  const codes = opts.codes;
+  if (!codes || !source.includes("\uE000")) return source;
+  return source.replace(RESTORE_CODE_RE, (raw, index) => codes[Number(index)] ?? raw);
 }
 
 const NO_FOLDERS: readonly string[] = [];
@@ -204,7 +210,7 @@ const SESSION_FOLDER: readonly string[] = [""];
 /// A label with another line (`[a.ts:8](a.ts:9)`) keeps its own words.
 function repeatsPath(label: string, href: string, path: string, opts: InlineOptions): boolean {
   const trimmed = label.trim();
-  const code = /^`([^`]+)`$/.exec(trimmed);
+  const code = BACKTICK_EXACT_RE.exec(trimmed);
   const text = code ? keptCode(code[1]!, opts) : trimmed;
   return linkPath(text) === path && lineOf(text) === lineOf(href);
 }
@@ -253,7 +259,7 @@ function renderInlineNested(inner: string, opts: InlineOptions, proseClean: bool
 }
 
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
-export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
+export function renderInline(source: string, outer: InlineOptions = EMPTY_INLINE_OPTIONS): ReactNode[] {
   if (!source) return [];
   const flags = scanProseFlags(source);
   const plainProse = isPlainProse(flags, outer);
@@ -294,7 +300,17 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
     }
     if (m[1]) {
       const inner = opts.codes ? keptCode(t.slice(1, -1), opts) : t.slice(1, -1);
-      const named = opts.started?.mentions.find((mention) => mention.text === inner);
+      const mentions = opts.started?.mentions;
+      let named: NonNullable<InlineOptions["started"]>["mentions"][number] | undefined;
+      if (mentions) {
+        for (let mIdx = 0; mIdx < mentions.length; mIdx += 1) {
+          const candidate = mentions[mIdx]!;
+          if (candidate.text === inner) {
+            named = candidate;
+            break;
+          }
+        }
+      }
       // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
       const directive =
         !opts.insideLink && inner.charCodeAt(0) === 58 && inner.startsWith(":cmux-annotation{")

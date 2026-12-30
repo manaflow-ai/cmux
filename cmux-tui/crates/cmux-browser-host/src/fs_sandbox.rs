@@ -190,7 +190,7 @@ impl FsSandbox {
     pub fn call(&self, op: &str, args: &Value) -> Value {
         match self.run(op, args) {
             Ok(value) => json!({"ok": value}),
-            Err(error) => node_message(op, &error["error"]),
+            Err(error) => node_message(op, error.get("error").unwrap_or(&Value::Null)),
         }
     }
 

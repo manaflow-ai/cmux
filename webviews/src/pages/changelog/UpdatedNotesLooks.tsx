@@ -220,7 +220,12 @@ export function LedgerNotes({
   actions: UpdateSurfaceActions;
 }) {
   // In What's New's area order, so each area's label shows once, over its first change.
-  const rows = previewSections(entries).flatMap((section) => section.items);
+  const sections = previewSections(entries);
+  const rows: PreviewEntry[] = [];
+  for (let i = 0; i < sections.length; i += 1) {
+    const items = sections[i]!.items;
+    for (let j = 0; j < items.length; j += 1) rows.push(items[j]!);
+  }
   return (
     <ul className="wn-notes-list" data-look="ledger" aria-label={strings.t("changelog.page.title")}>
       {rows.map((entry, index) => {

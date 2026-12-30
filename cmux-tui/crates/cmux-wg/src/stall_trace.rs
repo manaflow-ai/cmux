@@ -72,10 +72,10 @@ fn describe_tcp(packet: &[u8]) -> Option<String> {
     }
     let tcp = packet.get(offset..)?;
     let word = |at: usize| -> Option<u32> {
-        Some(u32::from_be_bytes(tcp.get(at..at + 4)?.try_into().ok()?))
+        Some(u32::from_be_bytes(tcp.get(at..at.checked_add(4)?)?.try_into().ok()?))
     };
     let port = |at: usize| -> Option<u16> {
-        Some(u16::from_be_bytes(tcp.get(at..at + 2)?.try_into().ok()?))
+        Some(u16::from_be_bytes(tcp.get(at..at.checked_add(2)?)?.try_into().ok()?))
     };
     let header = usize::from(tcp.get(12)? >> 4) * 4;
     let flags = *tcp.get(13)?;
@@ -159,7 +159,7 @@ impl Trace {
         Some(Self {
             label,
             beat,
-            next_dump: Instant::now() + EVERY,
+            next_dump: Instant::now().checked_add(EVERY).unwrap_or_else(Instant::now),
             rx_datagrams: 0,
             rx_bytes: 0,
             tx_packets: 0,
@@ -180,18 +180,19 @@ impl Trace {
     }
 
     pub(crate) fn received(&mut self, bytes: usize) {
-        self.rx_datagrams += 1;
-        self.rx_bytes += bytes as u64;
+        self.rx_datagrams = self.rx_datagrams.saturating_add(1);
+        self.rx_bytes = self.rx_bytes.saturating_add(bytes as u64);
         self.last_rx = Some(Instant::now());
     }
 
     pub(crate) fn count(&mut self, what: &'static str) {
-        *self.counts.entry(what).or_default() += 1;
+        let c = self.counts.entry(what).or_default();
+        *c = c.saturating_add(1);
     }
 
     pub(crate) fn sent(&mut self, bytes: usize) {
-        self.tx_packets += 1;
-        self.tx_bytes += bytes as u64;
+        self.tx_packets = self.tx_packets.saturating_add(1);
+        self.tx_bytes = self.tx_bytes.saturating_add(bytes as u64);
         self.last_tx = Some(Instant::now());
     }
 
@@ -205,7 +206,7 @@ impl Trace {
         if now < self.next_dump {
             return;
         }
-        self.next_dump = now + EVERY;
+        self.next_dump = now.checked_add(EVERY).unwrap_or(now);
         let ago = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at).as_millis());
         line(
             &self.label,

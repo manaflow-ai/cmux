@@ -45,9 +45,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// The longest prompt, in UTF-8 bytes.
-pub const MAX_PROMPT_BYTES: usize = 4096;
+pub const MAX_PROMPT_BYTES: usize = acpmux_placement::surge_triage::MAX_PROMPT_BYTES;
 pub const DEFAULT_MAX_TOKENS: u32 = 16;
-pub const MAX_MAX_TOKENS: u32 = 256;
+pub const MAX_MAX_TOKENS: u32 = acpmux_placement::surge_triage::MAX_TOKENS;
 pub const DEFAULT_TIMEOUT_MS: u32 = 20_000;
 pub const MAX_TIMEOUT_MS: u32 = 60_000;
 /// The most of the CLI's stdout (or Codex's last-message file) read.

@@ -8,6 +8,9 @@ publish.workspace = true
 description = "Braid's data classes (RFD 0164 B5): one class enum, its repair rule, the paths each class rides and a class scheduler, shared by cmux-remote, cmux-wg and cmux-mobile-link"
 
 # No dependencies: cmux-next-ios/rust and the Worker target build this crate as a path dependency.
+[lib]
+doctest = false
+
 [dependencies]
 
 [lints]

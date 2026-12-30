@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 from pathlib import Path
@@ -103,6 +104,48 @@ class UncroppedTests(Fixture):
         name, path = self.file("tour.mp4", b"\0")
         with mock.patch.object(lint_mod, "_ffprobe", return_value=(1920, 1080)):
             self.assertEqual(self.rules([(name, path)]), ["uncropped-full-display"])
+
+    def test_clip_meta_folds_dimensions_and_duration_into_single_ffprobe(self) -> None:
+        name, path = self.file("long-screen.mp4", b"\0")
+        ffprobe_calls = []
+
+        def fake_run_bounded(cmd, **kw):
+            ffprobe_calls.append(cmd)
+            if "ffprobe" in cmd[0]:
+                payload = json.dumps({
+                    "streams": [{"width": 1920, "height": 1080}],
+                    "format": {"duration": "25.0"},
+                })
+                return subprocess.CompletedProcess(cmd, 0, payload, "")
+            return subprocess.CompletedProcess(cmd, 1, b"", b"")
+
+        with mock.patch.object(lint_mod.shutil, "which", side_effect=lambda exe: f"/usr/bin/{exe}"), \
+                mock.patch.object(lint_mod, "run_bounded", side_effect=fake_run_bounded):
+            rules = self.rules([(name, path)])
+
+        probe_invocations = [c for c in ffprobe_calls if "ffprobe" in c[0]]
+        self.assertEqual(len(probe_invocations), 1)
+        self.assertEqual(rules, ["uncropped-full-display", "clip-too-long"])
+
+    def test_lint_inspects_multiple_media_files_concurrently(self) -> None:
+        c1 = self.file("first.mp4", b"\0")
+        c2 = self.file("second.mp4", b"\0")
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_meta(path: Path):
+            barrier.wait()
+            if path.name == "first.mp4":
+                return (1920, 1080), 5.0
+            return (640, 480), 25.0
+
+        with mock.patch.object(lint_mod, "_ffprobe_clip_meta", side_effect=fake_meta), \
+                mock.patch.object(lint_mod, "early_change", return_value=5.0):
+            warnings = lint_mod.lint([c1, c2])
+
+        self.assertEqual([(w[0], w[1]) for w in warnings], [
+            ("first.mp4", "uncropped-full-display"),
+            ("second.mp4", "clip-too-long"),
+        ])
 
 
 class PairTests(Fixture):
@@ -291,5 +334,67 @@ class CliTests(Fixture):
         self.assertNotIn("::", out.getvalue())
 
 
+
+def _run_pool_case(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _maybe_run_parallel():
+    import multiprocessing as mp  # noqa: PLC0415
+    import os as _os  # noqa: PLC0415
+    import sys as _sys  # noqa: PLC0415
+    import time as _time  # noqa: PLC0415
+    if (
+        len(_sys.argv) > 1
+        or _os.environ.get("TEST_CI_PR_MEDIA_LINT_SERIAL") == "1"
+        or _sys.platform == "win32"
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    items = []
+    for name, obj in sorted(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            if (
+                obj.setUpClass.__func__ is not unittest.TestCase.setUpClass.__func__
+                or obj.tearDownClass.__func__ is not unittest.TestCase.tearDownClass.__func__
+            ):
+                return
+            for m in loader.getTestCaseNames(obj):
+                items.append((name, m))
+    workers = min(8, _os.cpu_count() or 1, len(items))
+    if workers <= 1:
+        return
+    t0 = _time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = _time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        _sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    _sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        _sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        _sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    _sys.stderr.write(f"OK{suffix}\n")
+    _sys.exit(0)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

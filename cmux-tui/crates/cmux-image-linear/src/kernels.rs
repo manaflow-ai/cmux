@@ -1,5 +1,7 @@
 //! Horizontal streaming accumulation and output-row emission kernels for [`crate::Downscaler`].
 
+use std::mem::MaybeUninit;
+
 use crate::{FastDiv, XPlan, div_with_inv, lin, srgb_at};
 
 pub(crate) trait OpaqueRgbPx: Copy {
@@ -42,37 +44,50 @@ impl OpaqueGrayPx for [u8; 2] {
 }
 
 // ---------------------------------------------------------------------------
-// SIMD-friendly chunked opacity detection (auto-vectorizes without inner branches)
+// SIMD-friendly chunked opacity detection (auto-vectorizes to vpand / vand)
 // ---------------------------------------------------------------------------
 
 #[inline]
 pub(crate) fn all_rgba_opaque(pixels: &[[u8; 4]]) -> bool {
+    const ALPHA_MASK: u32 = u32::from_ne_bytes([0, 0, 0, 0xff]);
     let (chunks, tail) = pixels.as_chunks::<16>();
     for chunk in chunks {
-        let mut mask = 0xffu8;
-        for &[_, _, _, a] in chunk {
-            mask &= a;
+        let (mut a0, mut a1, mut a2, mut a3) = (ALPHA_MASK, ALPHA_MASK, ALPHA_MASK, ALPHA_MASK);
+        for &[p0, p1, p2, p3] in chunk.as_chunks::<4>().0 {
+            a0 &= u32::from_ne_bytes(p0);
+            a1 &= u32::from_ne_bytes(p1);
+            a2 &= u32::from_ne_bytes(p2);
+            a3 &= u32::from_ne_bytes(p3);
         }
-        if mask != 0xff {
+        if (a0 & a1 & a2 & a3) != ALPHA_MASK {
             return false;
         }
     }
-    tail.iter().all(|&[_, _, _, a]| a == 255)
+    let mut acc = ALPHA_MASK;
+    for &px in tail {
+        acc &= u32::from_ne_bytes(px);
+    }
+    acc == ALPHA_MASK
 }
 
 #[inline]
 pub(crate) fn all_ga_opaque(pixels: &[[u8; 2]]) -> bool {
+    const ALPHA_MASK: u16 = u16::from_ne_bytes([0, 0xff]);
     let (chunks, tail) = pixels.as_chunks::<16>();
     for chunk in chunks {
-        let mut mask = 0xffu8;
-        for &[_, a] in chunk {
-            mask &= a;
+        let mut acc = ALPHA_MASK;
+        for &px in chunk {
+            acc &= u16::from_ne_bytes(px);
         }
-        if mask != 0xff {
+        if acc != ALPHA_MASK {
             return false;
         }
     }
-    tail.iter().all(|&[_, a]| a == 255)
+    let mut acc = ALPHA_MASK;
+    for &px in tail {
+        acc &= u16::from_ne_bytes(px);
+    }
+    acc == ALPHA_MASK
 }
 
 // ---------------------------------------------------------------------------
@@ -95,11 +110,37 @@ pub(crate) fn fold_opaque_rgb<P: OpaqueRgbPx, Out>(
             }
         }
         XPlan::Integer(2) => {
-            for (pair, dst) in pixels.as_chunks::<2>().0.iter().zip(out) {
-                let [p0, p1] = *pair;
+            for (&[p0, p1], dst) in pixels.as_chunks::<2>().0.iter().zip(out) {
                 let (r0, g0, b0) = p0.rgb_lin();
                 let (r1, g1, b1) = p1.rgb_lin();
-                sink(dst, r0 + r1, g0 + g1, b0 + b1);
+                sink(dst, r0.wrapping_add(r1), g0.wrapping_add(g1), b0.wrapping_add(b1));
+            }
+        }
+        XPlan::Integer(3) => {
+            for (&[p0, p1, p2], dst) in pixels.as_chunks::<3>().0.iter().zip(out) {
+                let (r0, g0, b0) = p0.rgb_lin();
+                let (r1, g1, b1) = p1.rgb_lin();
+                let (r2, g2, b2) = p2.rgb_lin();
+                sink(
+                    dst,
+                    r0.wrapping_add(r1).wrapping_add(r2),
+                    g0.wrapping_add(g1).wrapping_add(g2),
+                    b0.wrapping_add(b1).wrapping_add(b2),
+                );
+            }
+        }
+        XPlan::Integer(4) => {
+            for (&[p0, p1, p2, p3], dst) in pixels.as_chunks::<4>().0.iter().zip(out) {
+                let (r0, g0, b0) = p0.rgb_lin();
+                let (r1, g1, b1) = p1.rgb_lin();
+                let (r2, g2, b2) = p2.rgb_lin();
+                let (r3, g3, b3) = p3.rgb_lin();
+                sink(
+                    dst,
+                    r0.wrapping_add(r1).wrapping_add(r2).wrapping_add(r3),
+                    g0.wrapping_add(g1).wrapping_add(g2).wrapping_add(g3),
+                    b0.wrapping_add(b1).wrapping_add(b2).wrapping_add(b3),
+                );
             }
         }
         XPlan::Integer(factor) => {
@@ -107,9 +148,9 @@ pub(crate) fn fold_opaque_rgb<P: OpaqueRgbPx, Out>(
                 let (mut r, mut g, mut b) = (0u64, 0u64, 0u64);
                 for &px in chunk {
                     let (lr, lg, lb) = px.rgb_lin();
-                    r += lr;
-                    g += lg;
-                    b += lb;
+                    r = r.wrapping_add(lr);
+                    g = g.wrapping_add(lg);
+                    b = b.wrapping_add(lb);
                 }
                 sink(dst, r, g, b);
             }
@@ -121,33 +162,33 @@ pub(crate) fn fold_opaque_rgb<P: OpaqueRgbPx, Out>(
                 let Some((full, rest)) = rem.split_at_checked(step.full_count as usize) else {
                     break;
                 };
+                rem = rest;
                 let (mut ir, mut ig, mut ib) = (0u64, 0u64, 0u64);
                 for &px in full {
                     let (lr, lg, lb) = px.rgb_lin();
-                    ir += lr;
-                    ig += lg;
-                    ib += lb;
+                    ir = ir.wrapping_add(lr);
+                    ig = ig.wrapping_add(lg);
+                    ib = ib.wrapping_add(lb);
                 }
-                let mut r = cr + ir * out_wr;
-                let mut g = cg + ig * out_wr;
-                let mut b = cb + ib * out_wr;
+                let mut r = cr.wrapping_add(ir.wrapping_mul(out_wr));
+                let mut g = cg.wrapping_add(ig.wrapping_mul(out_wr));
+                let mut b = cb.wrapping_add(ib.wrapping_mul(out_wr));
                 if step.split_w0 != 0 {
-                    let Some((&px, after)) = rest.split_first() else { break };
+                    let Some((&px, after)) = rem.split_first() else { break };
                     let (lr, lg, lb) = px.rgb_lin();
                     let sw0 = u64::from(step.split_w0);
                     let sw1 = u64::from(step.split_w1);
-                    r += lr * sw0;
-                    g += lg * sw0;
-                    b += lb * sw0;
-                    cr = lr * sw1;
-                    cg = lg * sw1;
-                    cb = lb * sw1;
+                    r = r.wrapping_add(lr.wrapping_mul(sw0));
+                    g = g.wrapping_add(lg.wrapping_mul(sw0));
+                    b = b.wrapping_add(lb.wrapping_mul(sw0));
+                    cr = lr.wrapping_mul(sw1);
+                    cg = lg.wrapping_mul(sw1);
+                    cb = lb.wrapping_mul(sw1);
                     rem = after;
                 } else {
                     cr = 0;
                     cg = 0;
                     cb = 0;
-                    rem = rest;
                 }
                 sink(dst, r, g, b);
             }
@@ -169,11 +210,26 @@ pub(crate) fn fold_opaque_gray<P: OpaqueGrayPx, Out>(
                 sink(dst, px.gray_lin());
             }
         }
+        XPlan::Integer(2) => {
+            for (&[p0, p1], dst) in pixels.as_chunks::<2>().0.iter().zip(out) {
+                sink(dst, p0.gray_lin().wrapping_add(p1.gray_lin()));
+            }
+        }
+        XPlan::Integer(4) => {
+            for (&[p0, p1, p2, p3], dst) in pixels.as_chunks::<4>().0.iter().zip(out) {
+                let s = p0
+                    .gray_lin()
+                    .wrapping_add(p1.gray_lin())
+                    .wrapping_add(p2.gray_lin())
+                    .wrapping_add(p3.gray_lin());
+                sink(dst, s);
+            }
+        }
         XPlan::Integer(factor) => {
             for (chunk, dst) in pixels.chunks_exact(*factor).zip(out) {
                 let mut l = 0u64;
                 for &px in chunk {
-                    l += px.gray_lin();
+                    l = l.wrapping_add(px.gray_lin());
                 }
                 sink(dst, l);
             }
@@ -182,23 +238,40 @@ pub(crate) fn fold_opaque_gray<P: OpaqueGrayPx, Out>(
             let mut rem = pixels;
             let mut carry = 0u64;
             for (step, dst) in steps.iter().zip(out) {
-                let Some((full, rest)) = rem.split_at_checked(step.full_count as usize) else {
-                    break;
+                let mut l = match step.full_count {
+                    0 => carry,
+                    1 => {
+                        let Some((&p0, rest)) = rem.split_first() else { break };
+                        rem = rest;
+                        carry.wrapping_add(p0.gray_lin().wrapping_mul(out_wr))
+                    }
+                    2 => {
+                        let Some((&[p0, p1], rest)) = rem.split_first_chunk::<2>() else { break };
+                        rem = rest;
+                        carry.wrapping_add(
+                            p0.gray_lin().wrapping_add(p1.gray_lin()).wrapping_mul(out_wr),
+                        )
+                    }
+                    n => {
+                        let Some((full, rest)) = rem.split_at_checked(n as usize) else {
+                            break;
+                        };
+                        rem = rest;
+                        let mut il = 0u64;
+                        for &px in full {
+                            il = il.wrapping_add(px.gray_lin());
+                        }
+                        carry.wrapping_add(il.wrapping_mul(out_wr))
+                    }
                 };
-                let mut il = 0u64;
-                for &px in full {
-                    il += px.gray_lin();
-                }
-                let mut l = carry + il * out_wr;
                 if step.split_w0 != 0 {
-                    let Some((&px, after)) = rest.split_first() else { break };
+                    let Some((&px, after)) = rem.split_first() else { break };
                     let lg = px.gray_lin();
-                    l += lg * u64::from(step.split_w0);
-                    carry = lg * u64::from(step.split_w1);
+                    l = l.wrapping_add(lg.wrapping_mul(u64::from(step.split_w0)));
+                    carry = lg.wrapping_mul(u64::from(step.split_w1));
                     rem = after;
                 } else {
                     carry = 0;
-                    rem = rest;
                 }
                 sink(dst, l);
             }
@@ -206,9 +279,9 @@ pub(crate) fn fold_opaque_gray<P: OpaqueGrayPx, Out>(
     }
 }
 
-/// Premultiplied alpha horizontal streaming fold. Always visits every slot in `out` even when
-/// `pixels` is shorter than `in_w` (missing tail pixels contribute 0), so boundary rows overwrite
-/// every slot of `next_*`.
+/// Premultiplied alpha horizontal streaming fold (branchless on `pa == 0`). Always visits every
+/// slot in `out` even when `pixels` is shorter than `in_w` (missing tail pixels contribute 0), so
+/// boundary rows overwrite every slot of `next_*`.
 #[inline(always)]
 pub(crate) fn fold_alpha_rgba<Out>(
     x_plan: &XPlan,
@@ -223,13 +296,17 @@ pub(crate) fn fold_alpha_rgba<Out>(
             for dst in out {
                 if let Some((&[pr, pg, pb, pa], after)) = rem.split_first() {
                     rem = after;
-                    if pa != 0 {
-                        let a = u64::from(pa);
-                        sink(dst, lin(pr) * a, lin(pg) * a, lin(pb) * a, a);
-                        continue;
-                    }
+                    let a = u64::from(pa);
+                    sink(
+                        dst,
+                        lin(pr).wrapping_mul(a),
+                        lin(pg).wrapping_mul(a),
+                        lin(pb).wrapping_mul(a),
+                        a,
+                    );
+                } else {
+                    sink(dst, 0, 0, 0, 0);
                 }
-                sink(dst, 0, 0, 0, 0);
             }
         }
         XPlan::Integer(factor) => {
@@ -240,14 +317,11 @@ pub(crate) fn fold_alpha_rgba<Out>(
                 rem = rest;
                 let (mut r, mut g, mut b, mut a_sum) = (0u64, 0u64, 0u64, 0u64);
                 for &[pr, pg, pb, pa] in chunk {
-                    if pa == 0 {
-                        continue;
-                    }
                     let a = u64::from(pa);
-                    r += lin(pr) * a;
-                    g += lin(pg) * a;
-                    b += lin(pb) * a;
-                    a_sum += a;
+                    r = r.wrapping_add(lin(pr).wrapping_mul(a));
+                    g = g.wrapping_add(lin(pg).wrapping_mul(a));
+                    b = b.wrapping_add(lin(pb).wrapping_mul(a));
+                    a_sum = a_sum.wrapping_add(a);
                 }
                 sink(dst, r, g, b, a_sum);
             }
@@ -256,54 +330,85 @@ pub(crate) fn fold_alpha_rgba<Out>(
             let mut rem = pixels;
             let (mut cr, mut cg, mut cb, mut ca) = (0u64, 0u64, 0u64, 0u64);
             for (step, dst) in steps.iter().zip(out) {
-                let take = (step.full_count as usize).min(rem.len());
-                let (full, rest) = rem.split_at_checked(take).unwrap_or((rem, &[]));
-                let (mut ir, mut ig, mut ib, mut ia) = (0u64, 0u64, 0u64, 0u64);
-                for &[pr, pg, pb, pa] in full {
-                    if pa == 0 {
-                        continue;
-                    }
-                    let a = u64::from(pa);
-                    ir += lin(pr) * a;
-                    ig += lin(pg) * a;
-                    ib += lin(pb) * a;
-                    ia += a;
-                }
-                let mut r = cr + ir * out_wr;
-                let mut g = cg + ig * out_wr;
-                let mut b = cb + ib * out_wr;
-                let mut a_sum = ca + ia * out_wr;
-                if step.split_w0 != 0
-                    && let Some((&[pr, pg, pb, pa], after)) = rest.split_first()
-                {
-                    if pa != 0 {
+                let (mut r, mut g, mut b, mut a_sum) = match step.full_count {
+                    0 => (cr, cg, cb, ca),
+                    1 if !rem.is_empty() => {
+                        let Some((&[pr, pg, pb, pa], rest)) = rem.split_first() else {
+                            break;
+                        };
+                        rem = rest;
                         let a = u64::from(pa);
-                        let pr = lin(pr) * a;
-                        let pg = lin(pg) * a;
-                        let pb = lin(pb) * a;
-                        let sw0 = u64::from(step.split_w0);
-                        let sw1 = u64::from(step.split_w1);
-                        r += pr * sw0;
-                        g += pg * sw0;
-                        b += pb * sw0;
-                        a_sum += a * sw0;
-                        cr = pr * sw1;
-                        cg = pg * sw1;
-                        cb = pb * sw1;
-                        ca = a * sw1;
-                    } else {
-                        cr = 0;
-                        cg = 0;
-                        cb = 0;
-                        ca = 0;
+                        let aw = a.wrapping_mul(out_wr);
+                        (
+                            cr.wrapping_add(lin(pr).wrapping_mul(aw)),
+                            cg.wrapping_add(lin(pg).wrapping_mul(aw)),
+                            cb.wrapping_add(lin(pb).wrapping_mul(aw)),
+                            ca.wrapping_add(aw),
+                        )
                     }
+                    2 if rem.len() >= 2 => {
+                        let Some((&[[r0, g0, b0, a0], [r1, g1, b1, a1]], rest)) =
+                            rem.split_first_chunk::<2>()
+                        else {
+                            break;
+                        };
+                        rem = rest;
+                        let w0 = u64::from(a0);
+                        let w1 = u64::from(a1);
+                        let ir = lin(r0).wrapping_mul(w0).wrapping_add(lin(r1).wrapping_mul(w1));
+                        let ig = lin(g0).wrapping_mul(w0).wrapping_add(lin(g1).wrapping_mul(w1));
+                        let ib = lin(b0).wrapping_mul(w0).wrapping_add(lin(b1).wrapping_mul(w1));
+                        let ia = w0.wrapping_add(w1);
+                        (
+                            cr.wrapping_add(ir.wrapping_mul(out_wr)),
+                            cg.wrapping_add(ig.wrapping_mul(out_wr)),
+                            cb.wrapping_add(ib.wrapping_mul(out_wr)),
+                            ca.wrapping_add(ia.wrapping_mul(out_wr)),
+                        )
+                    }
+                    n => {
+                        let take = (n as usize).min(rem.len());
+                        let (full, rest) = rem.split_at_checked(take).unwrap_or((rem, &[]));
+                        rem = rest;
+                        let (mut ir, mut ig, mut ib, mut ia) = (0u64, 0u64, 0u64, 0u64);
+                        for &[pr, pg, pb, pa] in full {
+                            let a = u64::from(pa);
+                            ir = ir.wrapping_add(lin(pr).wrapping_mul(a));
+                            ig = ig.wrapping_add(lin(pg).wrapping_mul(a));
+                            ib = ib.wrapping_add(lin(pb).wrapping_mul(a));
+                            ia = ia.wrapping_add(a);
+                        }
+                        (
+                            cr.wrapping_add(ir.wrapping_mul(out_wr)),
+                            cg.wrapping_add(ig.wrapping_mul(out_wr)),
+                            cb.wrapping_add(ib.wrapping_mul(out_wr)),
+                            ca.wrapping_add(ia.wrapping_mul(out_wr)),
+                        )
+                    }
+                };
+                if step.split_w0 != 0
+                    && let Some((&[pr, pg, pb, pa], after)) = rem.split_first()
+                {
+                    let a = u64::from(pa);
+                    let lr = lin(pr).wrapping_mul(a);
+                    let lg = lin(pg).wrapping_mul(a);
+                    let lb = lin(pb).wrapping_mul(a);
+                    let sw0 = u64::from(step.split_w0);
+                    let sw1 = u64::from(step.split_w1);
+                    r = r.wrapping_add(lr.wrapping_mul(sw0));
+                    g = g.wrapping_add(lg.wrapping_mul(sw0));
+                    b = b.wrapping_add(lb.wrapping_mul(sw0));
+                    a_sum = a_sum.wrapping_add(a.wrapping_mul(sw0));
+                    cr = lr.wrapping_mul(sw1);
+                    cg = lg.wrapping_mul(sw1);
+                    cb = lb.wrapping_mul(sw1);
+                    ca = a.wrapping_mul(sw1);
                     rem = after;
                 } else {
                     cr = 0;
                     cg = 0;
                     cb = 0;
                     ca = 0;
-                    rem = rest;
                 }
                 sink(dst, r, g, b, a_sum);
             }
@@ -312,12 +417,12 @@ pub(crate) fn fold_alpha_rgba<Out>(
 }
 
 // ---------------------------------------------------------------------------
-// Output row emission helpers (also zero consumed accumulators in place)
+// Output row emission helpers (write directly to MaybeUninit, zero accumulators in place)
 // ---------------------------------------------------------------------------
 
 pub(crate) fn emit_opaque_single(
     src: &mut [[u64; 3]],
-    row_out: &mut [u8],
+    row_out: &mut [MaybeUninit<u8>],
     alpha: bool,
     out_alpha: u8,
     div: FastDiv,
@@ -329,10 +434,10 @@ pub(crate) fn emit_opaque_single(
             let [r, g, b] = *px;
             *px = [0; 3];
             *out = [
-                srgb_at(srgb, div.div(r + half)),
-                srgb_at(srgb, div.div(g + half)),
-                srgb_at(srgb, div.div(b + half)),
-                out_alpha,
+                MaybeUninit::new(srgb_at(srgb, div.div(r.wrapping_add(half)))),
+                MaybeUninit::new(srgb_at(srgb, div.div(g.wrapping_add(half)))),
+                MaybeUninit::new(srgb_at(srgb, div.div(b.wrapping_add(half)))),
+                MaybeUninit::new(out_alpha),
             ];
         }
     } else {
@@ -340,9 +445,9 @@ pub(crate) fn emit_opaque_single(
             let [r, g, b] = *px;
             *px = [0; 3];
             *out = [
-                srgb_at(srgb, div.div(r + half)),
-                srgb_at(srgb, div.div(g + half)),
-                srgb_at(srgb, div.div(b + half)),
+                MaybeUninit::new(srgb_at(srgb, div.div(r.wrapping_add(half)))),
+                MaybeUninit::new(srgb_at(srgb, div.div(g.wrapping_add(half)))),
+                MaybeUninit::new(srgb_at(srgb, div.div(b.wrapping_add(half)))),
             ];
         }
     }
@@ -353,7 +458,7 @@ pub(crate) fn emit_opaque_combined(
     cur: &mut [[u64; 3]],
     int: &mut [[u64; 3]],
     out_hr: u64,
-    row_out: &mut [u8],
+    row_out: &mut [MaybeUninit<u8>],
     alpha: bool,
     out_alpha: u8,
     div: FastDiv,
@@ -369,10 +474,19 @@ pub(crate) fn emit_opaque_combined(
             *cpx = [0; 3];
             *ipx = [0; 3];
             *out = [
-                srgb_at(srgb, div.div(cr + ir * out_hr + half)),
-                srgb_at(srgb, div.div(cg + ig * out_hr + half)),
-                srgb_at(srgb, div.div(cb + ib * out_hr + half)),
-                out_alpha,
+                MaybeUninit::new(srgb_at(
+                    srgb,
+                    div.div(cr.wrapping_add(ir.wrapping_mul(out_hr)).wrapping_add(half)),
+                )),
+                MaybeUninit::new(srgb_at(
+                    srgb,
+                    div.div(cg.wrapping_add(ig.wrapping_mul(out_hr)).wrapping_add(half)),
+                )),
+                MaybeUninit::new(srgb_at(
+                    srgb,
+                    div.div(cb.wrapping_add(ib.wrapping_mul(out_hr)).wrapping_add(half)),
+                )),
+                MaybeUninit::new(out_alpha),
             ];
         }
     } else {
@@ -384,9 +498,18 @@ pub(crate) fn emit_opaque_combined(
             *cpx = [0; 3];
             *ipx = [0; 3];
             *out = [
-                srgb_at(srgb, div.div(cr + ir * out_hr + half)),
-                srgb_at(srgb, div.div(cg + ig * out_hr + half)),
-                srgb_at(srgb, div.div(cb + ib * out_hr + half)),
+                MaybeUninit::new(srgb_at(
+                    srgb,
+                    div.div(cr.wrapping_add(ir.wrapping_mul(out_hr)).wrapping_add(half)),
+                )),
+                MaybeUninit::new(srgb_at(
+                    srgb,
+                    div.div(cg.wrapping_add(ig.wrapping_mul(out_hr)).wrapping_add(half)),
+                )),
+                MaybeUninit::new(srgb_at(
+                    srgb,
+                    div.div(cb.wrapping_add(ib.wrapping_mul(out_hr)).wrapping_add(half)),
+                )),
             ];
         }
     }
@@ -403,35 +526,39 @@ pub(crate) fn emit_alpha(
     full_alpha_weight: u64,
     full_alpha_div: FastDiv,
     total_div: FastDiv,
-    row_out: &mut [u8],
+    row_out: &mut [MaybeUninit<u8>],
     alpha: bool,
     srgb: &[u8; 65536],
 ) {
-    let full_half = full_alpha_weight / 2;
+    let full_half = full_alpha_weight >> 1;
     let convert = |r: u64, g: u64, b: u64, weight: u64| -> [u8; 4] {
         if weight == 0 {
             return [0, 0, 0, 0];
         }
         if weight == full_alpha_weight {
             return [
-                srgb_at(srgb, full_alpha_div.div(r + full_half)),
-                srgb_at(srgb, full_alpha_div.div(g + full_half)),
-                srgb_at(srgb, full_alpha_div.div(b + full_half)),
+                srgb_at(srgb, full_alpha_div.div(r.wrapping_add(full_half))),
+                srgb_at(srgb, full_alpha_div.div(g.wrapping_add(full_half))),
+                srgb_at(srgb, full_alpha_div.div(b.wrapping_add(full_half))),
                 255,
             ];
         }
-        let half = weight / 2;
+        let half = weight >> 1;
         let (lr, lg, lb) = if weight < FastDiv::MAX_FAST_DENOM {
             let inv = 1.0 / (weight as f64);
             (
-                div_with_inv(r + half, weight, inv),
-                div_with_inv(g + half, weight, inv),
-                div_with_inv(b + half, weight, inv),
+                div_with_inv(r.wrapping_add(half), weight, inv),
+                div_with_inv(g.wrapping_add(half), weight, inv),
+                div_with_inv(b.wrapping_add(half), weight, inv),
             )
         } else {
-            ((r + half) / weight, (g + half) / weight, (b + half) / weight)
+            (
+                r.wrapping_add(half).checked_div(weight).unwrap_or(0),
+                g.wrapping_add(half).checked_div(weight).unwrap_or(0),
+                b.wrapping_add(half).checked_div(weight).unwrap_or(0),
+            )
         };
-        let a = total_div.div(weight).min(255) as u8;
+        let a = u8::try_from(total_div.div(weight).min(255)).unwrap_or(255);
         [srgb_at(srgb, lr), srgb_at(srgb, lg), srgb_at(srgb, lb), a]
     };
 
@@ -446,12 +573,23 @@ pub(crate) fn emit_alpha(
             {
                 let [cr, cg, cb] = *cpx;
                 let [ir, ig, ib] = *ipx;
-                let weight = *ca + *ia * out_hr;
+                let weight = (*ca).wrapping_add((*ia).wrapping_mul(out_hr));
                 *cpx = [0; 3];
                 *ca = 0;
                 *ipx = [0; 3];
                 *ia = 0;
-                *out = convert(cr + ir * out_hr, cg + ig * out_hr, cb + ib * out_hr, weight);
+                let [r, g, b, a] = convert(
+                    cr.wrapping_add(ir.wrapping_mul(out_hr)),
+                    cg.wrapping_add(ig.wrapping_mul(out_hr)),
+                    cb.wrapping_add(ib.wrapping_mul(out_hr)),
+                    weight,
+                );
+                *out = [
+                    MaybeUninit::new(r),
+                    MaybeUninit::new(g),
+                    MaybeUninit::new(b),
+                    MaybeUninit::new(a),
+                ];
             }
         } else {
             for ((((cpx, ca), ipx), ia), out) in cur_rgb
@@ -463,14 +601,18 @@ pub(crate) fn emit_alpha(
             {
                 let [cr, cg, cb] = *cpx;
                 let [ir, ig, ib] = *ipx;
-                let weight = *ca + *ia * out_hr;
+                let weight = (*ca).wrapping_add((*ia).wrapping_mul(out_hr));
                 *cpx = [0; 3];
                 *ca = 0;
                 *ipx = [0; 3];
                 *ia = 0;
-                let [r, g, b, _] =
-                    convert(cr + ir * out_hr, cg + ig * out_hr, cb + ib * out_hr, weight);
-                *out = [r, g, b];
+                let [r, g, b, _] = convert(
+                    cr.wrapping_add(ir.wrapping_mul(out_hr)),
+                    cg.wrapping_add(ig.wrapping_mul(out_hr)),
+                    cb.wrapping_add(ib.wrapping_mul(out_hr)),
+                    weight,
+                );
+                *out = [MaybeUninit::new(r), MaybeUninit::new(g), MaybeUninit::new(b)];
             }
         }
     } else if alpha {
@@ -483,7 +625,13 @@ pub(crate) fn emit_alpha(
             let weight = *ca;
             *cpx = [0; 3];
             *ca = 0;
-            *out = convert(cr, cg, cb, weight);
+            let [r, g, b, a] = convert(cr, cg, cb, weight);
+            *out = [
+                MaybeUninit::new(r),
+                MaybeUninit::new(g),
+                MaybeUninit::new(b),
+                MaybeUninit::new(a),
+            ];
         }
     } else {
         for ((cpx, ca), out) in cur_rgb
@@ -496,7 +644,7 @@ pub(crate) fn emit_alpha(
             *cpx = [0; 3];
             *ca = 0;
             let [r, g, b, _] = convert(cr, cg, cb, weight);
-            *out = [r, g, b];
+            *out = [MaybeUninit::new(r), MaybeUninit::new(g), MaybeUninit::new(b)];
         }
     }
 }

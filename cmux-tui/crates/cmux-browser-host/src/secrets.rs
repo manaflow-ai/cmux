@@ -248,32 +248,44 @@ impl Masker {
         let mut pairs: Vec<(String, String)> = Vec::new();
         for (name, value) in secrets {
             let mask = format!("<secret:{name}>");
-            let mut variants = vec![
-                value.to_owned(),
-                uri_component(value),
-                uri_component(value).replace("%20", "+"),
-                json_escaped(value),
-                html_escaped(value),
-            ];
-            variants.sort();
+            let uri = uri_component(value);
+            let mut variants = Vec::with_capacity(5);
+            variants.push(value.to_owned());
+            if uri.contains("%20") {
+                variants.push(uri.replace("%20", "+"));
+            }
+            variants.push(uri);
+            variants.push(json_escaped(value));
+            variants.push(html_escaped(value));
+            variants.sort_unstable();
             variants.dedup();
             for variant in variants.into_iter().filter(|v| !v.is_empty()) {
                 pairs.push((variant, mask.clone()));
             }
         }
         pairs.sort_by_key(|(variant, _)| std::cmp::Reverse(variant.len()));
-        Masker { pairs, numbers: Vec::new() }
+        let min_len = pairs.last().map_or(usize::MAX, |(v, _)| v.len());
+        Masker { pairs, numbers: Vec::new(), min_len }
     }
 }
 
 /// Replaces secret value variants with `<secret:name>`, longest first, and
 /// TOTP codes as whole numbers.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Masker {
     pairs: Vec<(String, String)>,
     /// TOTP codes a server still accepts: masked only where no digit is
     /// next to them (inside a longer number they are another number).
     numbers: Vec<(String, String)>,
+    /// Byte length of the shortest needle in `pairs` or `numbers` (`usize::MAX`
+    /// when empty), used to short-circuit strings too short to match.
+    min_len: usize,
+}
+
+impl Default for Masker {
+    fn default() -> Self {
+        Self { pairs: Vec::new(), numbers: Vec::new(), min_len: usize::MAX }
+    }
 }
 
 fn now_ms() -> u64 {
@@ -284,28 +296,118 @@ fn now_ms() -> u64 {
 
 /// `text` with every whole-number occurrence of `code` replaced by `mask`.
 fn replace_number(text: &str, code: &str, mask: &str) -> Option<String> {
+    if code.is_empty() || text.len() < code.len() {
+        return None;
+    }
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    let mut changed = false;
-    let mut from = 0;
-    while let Some(found) = text[from..].find(code) {
-        let at = from + found;
-        let end = at + code.len();
-        let digit_before = at > 0 && bytes[at - 1].is_ascii_digit();
-        let digit_after = end < bytes.len() && bytes[end].is_ascii_digit();
+    let mut out = String::new();
+    let mut last = 0usize;
+    let mut from = 0usize;
+    while let Some(found) = text.get(from..).and_then(|s| find_str(s, code)) {
+        let at = from.saturating_add(found);
+        let end = at.saturating_add(code.len());
+        let digit_before =
+            at > 0 && bytes.get(at.saturating_sub(1)).is_some_and(u8::is_ascii_digit);
+        let digit_after = bytes.get(end).is_some_and(u8::is_ascii_digit);
         if !digit_before && !digit_after {
-            out.push_str(&text[last..at]);
+            if out.is_empty() {
+                out.reserve(text.len());
+            }
+            if let Some(chunk) = text.get(last..at) {
+                out.push_str(chunk);
+            }
             out.push_str(mask);
             last = end;
-            changed = true;
         }
-        from = at + 1;
+        from = at.saturating_add(1);
     }
-    changed.then(|| {
-        out.push_str(&text[last..]);
+    (!out.is_empty()).then(|| {
+        if let Some(tail) = text.get(last..) {
+            out.push_str(tail);
+        }
         out
     })
+}
+
+/// Substring search avoiding std `str::find`'s Two-Way preprocessing overhead
+/// when scanning short strings (such as individual JSON fields).
+#[inline]
+fn find_str(text: &str, needle: &str) -> Option<usize> {
+    let hay = text.as_bytes();
+    let pat = needle.as_bytes();
+    if pat.is_empty() {
+        return Some(0);
+    }
+    if hay.len() < pat.len() {
+        return None;
+    }
+    if hay.len() < 256 {
+        return find_bytes_short(hay, pat);
+    }
+    text.find(needle)
+}
+
+#[inline]
+fn find_bytes_short(hay: &[u8], pat: &[u8]) -> Option<usize> {
+    let (&first, rest) = pat.split_first()?;
+    let Some(&last) = rest.last() else {
+        return hay.iter().position(|&b| b == first);
+    };
+    let end = hay.len().checked_sub(pat.len())?;
+    let scan = hay.get(..=end)?;
+    let mut offset = 0usize;
+    while let Some(slice) = scan.get(offset..) {
+        let rel = slice.iter().position(|&b| b == first)?;
+        let at = offset.saturating_add(rel);
+        if hay.get(at.saturating_add(rest.len())).copied() == Some(last)
+            && hay.get(at..at.saturating_add(pat.len())) == Some(pat)
+        {
+            return Some(at);
+        }
+        offset = at.saturating_add(1);
+    }
+    None
+}
+
+fn replace_from_first(text: &str, needle: &str, replacement: &str) -> Option<String> {
+    let first = find_str(text, needle)?;
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    let mut at = first;
+    loop {
+        if let Some(chunk) = text.get(last..at) {
+            out.push_str(chunk);
+        }
+        out.push_str(replacement);
+        last = at.saturating_add(needle.len());
+        match text.get(last..).and_then(|rest| find_str(rest, needle)) {
+            Some(rel) => at = last.saturating_add(rel),
+            None => break,
+        }
+    }
+    if let Some(tail) = text.get(last..) {
+        out.push_str(tail);
+    }
+    Some(out)
+}
+
+#[inline]
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    let first = *needle.first()?;
+    if needle.len() == 1 {
+        return hay.iter().position(|&b| b == first);
+    }
+    let mut offset = 0usize;
+    while let Some(rest) = hay.get(offset..) {
+        let rel = rest.iter().position(|&b| b == first)?;
+        let at = offset.saturating_add(rel);
+        let end = at.saturating_add(needle.len());
+        if hay.get(at..end) == Some(needle) {
+            return Some(at);
+        }
+        offset = at.saturating_add(1);
+    }
+    None
 }
 
 impl Masker {
@@ -320,6 +422,7 @@ impl Masker {
         for at in [now_ms.saturating_sub(30_000), now_ms, now_ms.saturating_add(30_000)] {
             let code = totp(key, at, 6, 30);
             if !self.numbers.iter().any(|(c, _)| c == &code) {
+                self.min_len = self.min_len.min(code.len());
                 self.numbers.push((code, mask.clone()));
             }
         }
@@ -343,6 +446,15 @@ impl Masker {
         self.pairs.extend(other.pairs.iter().cloned());
         self.pairs.sort_by_key(|(variant, _)| std::cmp::Reverse(variant.len()));
         self.numbers.extend(other.numbers.iter().cloned());
+        self.min_len = self.min_len.min(other.min_len);
+    }
+
+    fn contains_any(&self, text: &str) -> bool {
+        if text.len() < self.min_len {
+            return false;
+        }
+        self.pairs.iter().any(|(variant, _)| find_str(text, variant).is_some())
+            || self.numbers.iter().any(|(code, _)| find_str(text, code).is_some())
     }
 
     fn longest(&self) -> usize {
@@ -353,10 +465,13 @@ impl Masker {
     }
 
     pub fn mask<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if self.is_empty() || text.len() < self.min_len {
+            return Cow::Borrowed(text);
+        }
         let mut out = Cow::Borrowed(text);
         for (variant, mask) in &self.pairs {
-            if out.contains(variant.as_str()) {
-                out = Cow::Owned(out.replace(variant.as_str(), mask));
+            if let Some(replaced) = replace_from_first(&out, variant.as_str(), mask) {
+                out = Cow::Owned(replaced);
             }
         }
         for (code, mask) in &self.numbers {
@@ -379,19 +494,26 @@ impl Masker {
         let mut out = bytes.to_vec();
         for (variant, mask) in self.pairs.iter().chain(self.numbers.iter()) {
             let needle = variant.as_bytes();
-            if needle.is_empty() || !out.windows(needle.len()).any(|w| w == needle) {
+            let Some(first) = find_bytes(&out, needle) else {
                 continue;
-            }
+            };
+            let mask_bytes = mask.as_bytes();
             let mut next = Vec::with_capacity(out.len());
-            let mut i = 0;
-            while i < out.len() {
-                if out[i..].starts_with(needle) {
-                    next.extend_from_slice(mask.as_bytes());
-                    i += needle.len();
-                } else {
-                    next.push(out[i]);
-                    i += 1;
+            let mut copied = 0usize;
+            let mut at = first;
+            loop {
+                if let Some(chunk) = out.get(copied..at) {
+                    next.extend_from_slice(chunk);
                 }
+                next.extend_from_slice(mask_bytes);
+                copied = at.saturating_add(needle.len());
+                match out.get(copied..).and_then(|rest| find_bytes(rest, needle)) {
+                    Some(rel) => at = copied.saturating_add(rel),
+                    None => break,
+                }
+            }
+            if let Some(tail) = out.get(copied..) {
+                next.extend_from_slice(tail);
             }
             out = next;
         }
@@ -403,35 +525,77 @@ impl Masker {
     /// stay as the engine wrote them (a9 raw_value). Each string literal is
     /// decoded first, so a value behind a JSON escape is masked too.
     pub fn mask_json_text(&self, json: &str) -> String {
-        if self.is_empty() {
+        if self.is_empty() || json.len() < self.min_len {
             return json.to_owned();
         }
         let bytes = json.as_bytes();
-        let mut out = String::with_capacity(json.len());
-        let (mut copied, mut at) = (0, 0);
-        while at < bytes.len() {
-            if bytes[at] != b'"' {
-                at += 1;
-                continue;
-            }
+        // When the JSON contains no backslash escapes, every valid string
+        // literal's decoded value is a verbatim substring of `json`; if no
+        // needle appears anywhere in `json`, nothing can match.
+        if !bytes.contains(&b'\\') && !self.contains_any(json) {
+            return json.to_owned();
+        }
+        let mut out = String::new();
+        let mut copied = 0usize;
+        let mut at = 0usize;
+        while let Some(rest) = bytes.get(at..) {
+            let Some(rel_quote) = rest.iter().position(|&b| b == b'"') else {
+                break;
+            };
             // A string literal: up to the next unescaped quote. Quotes and
             // backslashes are ASCII, so the slice bounds are char bounds.
-            let start = at;
-            at += 1;
-            while at < bytes.len() && bytes[at] != b'"' {
-                at += if bytes[at] == b'\\' { 2 } else { 1 };
+            let start = at.saturating_add(rel_quote);
+            let mut cursor = start.saturating_add(1);
+            let mut has_escape = false;
+            let mut has_ctrl = false;
+            while let Some(&b) = bytes.get(cursor) {
+                if b == b'"' {
+                    break;
+                }
+                if b == b'\\' {
+                    has_escape = true;
+                    cursor = cursor.saturating_add(2);
+                } else {
+                    if b < 0x20 {
+                        has_ctrl = true;
+                    }
+                    cursor = cursor.saturating_add(1);
+                }
             }
-            let end = (at + 1).min(bytes.len());
+            let closed = bytes.get(cursor) == Some(&b'"');
+            let end = cursor.saturating_add(1).min(bytes.len());
             at = end;
-            let literal = &json[start..end];
-            let Ok(text) = serde_json::from_str::<String>(literal) else { continue };
-            if let Cow::Owned(masked) = self.mask(&text) {
-                out.push_str(&json[copied..start]);
-                out.push_str(&Value::String(masked).to_string());
+            let masked_opt = if !has_escape && !has_ctrl && closed {
+                // Fast zero-alloc path: valid unescaped JSON string literal.
+                json.get(start.saturating_add(1)..cursor).and_then(|inner| match self.mask(inner) {
+                    Cow::Owned(masked) => Some(masked),
+                    Cow::Borrowed(_) => None,
+                })
+            } else {
+                json.get(start..end)
+                    .and_then(|literal| serde_json::from_str::<String>(literal).ok())
+                    .and_then(|text| match self.mask(&text) {
+                        Cow::Owned(masked) => Some(masked),
+                        Cow::Borrowed(_) => None,
+                    })
+            };
+            if let Some(masked) = masked_opt {
+                if out.is_empty() {
+                    out.reserve(json.len());
+                }
+                if let Some(prefix) = json.get(copied..start) {
+                    out.push_str(prefix);
+                }
+                push_json_string(&mut out, &masked);
                 copied = end;
             }
         }
-        out.push_str(&json[copied..]);
+        if out.is_empty() {
+            return json.to_owned();
+        }
+        if let Some(tail) = json.get(copied..) {
+            out.push_str(tail);
+        }
         out
     }
 
@@ -469,33 +633,55 @@ impl StreamMasker {
     pub fn write(&mut self, chunk: &str) -> String {
         self.pending.push_str(chunk);
         let keep = self.masker.longest().saturating_sub(1);
-        let masked = self.masker.mask(&self.pending).into_owned();
-        if keep == 0 || masked.len() <= keep {
-            if keep == 0 {
-                self.pending.clear();
-                return masked;
+        match self.masker.mask(&self.pending) {
+            Cow::Borrowed(_) => {
+                if keep == 0 {
+                    return std::mem::take(&mut self.pending);
+                }
+                if self.pending.len() <= keep {
+                    return String::new();
+                }
+                let mut cut = self.pending.len().saturating_sub(keep);
+                while !self.pending.is_char_boundary(cut) {
+                    cut = cut.saturating_sub(1);
+                }
+                if let Some(prefix) = self.pending.get(..cut)
+                    && let Some(open) = prefix.rfind("<secret:")
+                    && self.pending.get(open..cut).is_some_and(|span| !span.contains('>'))
+                {
+                    cut = open;
+                }
+                let emitted = self.pending.get(..cut).unwrap_or("").to_owned();
+                self.pending.drain(..cut);
+                emitted
             }
-            // Everything could still be a secret prefix; emit nothing yet,
-            // unless masking already changed it.
-            if masked != self.pending {
+            Cow::Owned(mut masked) => {
+                if keep == 0 || masked.len() <= keep {
+                    if keep == 0 || masked != self.pending {
+                        self.pending.clear();
+                        return masked;
+                    }
+                    return String::new();
+                }
+                let mut cut = masked.len().saturating_sub(keep);
+                while !masked.is_char_boundary(cut) {
+                    cut = cut.saturating_sub(1);
+                }
+                // Never split inside a mask that was just inserted.
+                if let Some(prefix) = masked.get(..cut)
+                    && let Some(open) = prefix.rfind("<secret:")
+                    && masked.get(open..cut).is_some_and(|span| !span.contains('>'))
+                {
+                    cut = open;
+                }
                 self.pending.clear();
-                return masked;
+                if let Some(tail) = masked.get(cut..) {
+                    self.pending.push_str(tail);
+                }
+                masked.truncate(cut);
+                masked
             }
-            return String::new();
         }
-        let mut cut = masked.len() - keep;
-        while !masked.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        // Never split inside a mask that was just inserted.
-        if let Some(open) = masked[..cut].rfind("<secret:")
-            && !masked[open..cut].contains('>')
-        {
-            cut = open;
-        }
-        let emit = masked[..cut].to_owned();
-        self.pending = masked[cut..].to_owned();
-        emit
     }
 
     /// The rest, at the end of the stream.
@@ -534,9 +720,51 @@ pub(crate) fn uri_component(text: &str) -> String {
     out
 }
 
+fn push_json_escaped(out: &mut String, text: &str) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut start = 0usize;
+    for (i, &b) in text.as_bytes().iter().enumerate() {
+        let esc = match b {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            0x08 => "\\b",
+            0x0c => "\\f",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            0x00..=0x1f => {
+                if let Some(chunk) = text.get(start..i) {
+                    out.push_str(chunk);
+                }
+                out.push_str("\\u00");
+                out.push(char::from(HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
+                out.push(char::from(HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0')));
+                start = i.saturating_add(1);
+                continue;
+            }
+            _ => continue,
+        };
+        if let Some(chunk) = text.get(start..i) {
+            out.push_str(chunk);
+        }
+        out.push_str(esc);
+        start = i.saturating_add(1);
+    }
+    if let Some(tail) = text.get(start..) {
+        out.push_str(tail);
+    }
+}
+
+fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    push_json_escaped(out, text);
+    out.push('"');
+}
+
 fn json_escaped(text: &str) -> String {
-    let quoted = serde_json::to_string(text).unwrap_or_default();
-    quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or("").to_owned()
+    let mut out = String::with_capacity(text.len());
+    push_json_escaped(&mut out, text);
+    out
 }
 
 pub(crate) fn html_escaped(text: &str) -> String {
@@ -595,17 +823,19 @@ pub fn base32_decode(text: &str) -> Option<Vec<u8>> {
 pub fn totp(key: &[u8], unix_ms: u64, digits: u32, period_s: u64) -> String {
     use hmac::{Hmac, Mac};
     let counter = (unix_ms / 1000) / period_s;
-    let mut mac =
-        <Hmac<sha1::Sha1> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
+    let Ok(mut mac) = <Hmac<sha1::Sha1> as Mac>::new_from_slice(key) else {
+        return "0".repeat(usize::try_from(digits).unwrap_or(0));
+    };
     mac.update(&counter.to_be_bytes());
     let hash = mac.finalize().into_bytes();
-    let offset = (hash[hash.len() - 1] & 0x0f) as usize;
-    let code = (u32::from(hash[offset] & 0x7f) << 24)
-        | (u32::from(hash[offset + 1]) << 16)
-        | (u32::from(hash[offset + 2]) << 8)
-        | u32::from(hash[offset + 3]);
+    let offset = usize::from(hash.last().copied().unwrap_or(0) & 0x0f);
+    let b0 = hash.get(offset).copied().unwrap_or(0) & 0x7f;
+    let b1 = hash.get(offset.saturating_add(1)).copied().unwrap_or(0);
+    let b2 = hash.get(offset.saturating_add(2)).copied().unwrap_or(0);
+    let b3 = hash.get(offset.saturating_add(3)).copied().unwrap_or(0);
+    let code = (u32::from(b0) << 24) | (u32::from(b1) << 16) | (u32::from(b2) << 8) | u32::from(b3);
     let modulus = 10u32.pow(digits);
-    format!("{:0width$}", code % modulus, width = digits as usize)
+    format!("{:0width$}", code % modulus, width = usize::try_from(digits).unwrap_or(0))
 }
 
 #[cfg(test)]

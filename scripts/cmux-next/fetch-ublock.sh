@@ -30,7 +30,15 @@ UBLOCK_SOURCE_SHA256="554815c21f0d0733de98c3a314f8cf827365184d004ae49b85697bdd25
 # The Web Store listing's public key (same value cmux-browser pins).
 UBLOCK_PUBLIC_KEY_BASE64="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmJNzUNVjS6Q1qe0NRqpmfX/oSJdgauSZNdfeb5RV1Hji21vX0TivpP5gq0fadwmvmVCtUpOaNUopgejiUFm/iKHPs0o3x7hyKk/eX0t2QT3OZGdXkPiYpTEC0f0p86SQaLoA2eHaOG4uCGi7sxLJmAXc6IsxGKVklh7cCoLUgWEMnj8ZNG2Y8UKG3gBdrpES5hk7QyFDMraO79NmSlWRNgoJHX6XRoY66oYThFQad8KL8q3pf3Oe8uBLKywohU0ZrDPViWHIszXoE9HEvPTFAbHZ1umINni4W/YVs+fhqHtzRJcaKJtsTaYy+cholu5mAYeTZqtHf6bcwJ8t9i2afwIDAQAB"
 
-cache_root="${CMUX_UBLOCK_CACHE:-$HOME/Library/Caches/cmux-next/ublock}"
+if [[ -n "${CMUX_UBLOCK_CACHE:-}" ]]; then
+  cache_root="$CMUX_UBLOCK_CACHE"
+elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  cache_root="${CI_SHARED_CACHE_DIR%/}/cmux-next/ublock"
+elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+  cache_root="${CMUX_CI_CACHE_DIR%/}/cmux-next/ublock"
+else
+  cache_root="$HOME/Library/Caches/cmux-next/ublock"
+fi
 target="$cache_root/$UBLOCK_VERSION"
 
 stage() {

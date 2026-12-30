@@ -55,14 +55,26 @@ export function chatWaitsOn(chat: {
   secret: boolean;
   cards: readonly { state: string }[];
 }): WaitingOn | undefined {
+  if (!chat.isWorking) {
+    const trust = chat.trust?.state;
+    if (trust === "ask" || trust === "failed") return "trust";
+    if (trust === "remote") return "trustRemote";
+  }
   const ask = chat.individualPermission;
   const asksQuestion = ask?.question !== undefined;
-  return waitingOn({
-    trust: chat.isWorking ? undefined : chat.trust,
-    permission:
-      (ask !== undefined && !asksQuestion) ||
-      (chat.permissionGroups ?? []).some((group) => group.state === "pending" || group.state === "collecting"),
-    secret: chat.secret,
-    question: asksQuestion || chat.cards.some((card) => card.state === "ask"),
-  });
+  if (ask !== undefined && !asksQuestion) return "permission";
+  const groups = chat.permissionGroups;
+  if (groups) {
+    for (let i = 0; i < groups.length; i += 1) {
+      const state = groups[i]!.state;
+      if (state === "pending" || state === "collecting") return "permission";
+    }
+  }
+  if (chat.secret) return "secret";
+  if (asksQuestion) return "question";
+  const cards = chat.cards;
+  for (let i = 0; i < cards.length; i += 1) {
+    if (cards[i]!.state === "ask") return "question";
+  }
+  return undefined;
 }

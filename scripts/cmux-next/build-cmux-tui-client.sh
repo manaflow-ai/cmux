@@ -121,6 +121,15 @@ if [[ -z "$dirty" ]] && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1 && ve
   [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
   exit 0
 fi
+prism_hydrate="$repo_root/scripts/dev/prism-hydrate-artifacts.py"
+prism_client_key="client-${key}-${profile_key}"
+if [[ -z "$dirty" && "${CMUX_TUI_CLIENT_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  if python3 -I "$prism_hydrate" hydrate --artifact cmux-tui --repo "$repo_root" --key "$prism_client_key" --dest "$out" --strict --json >/dev/null 2>&1       && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1 && verify_arch_slices "$out/cmux-tui"; then
+    say "hydrated the cmux-tui client set for tree $key from Prism CAS: $out"
+    [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
+    exit 0
+  fi
+fi
 build_allowed || {
   echo "error: cmux-tui tree $key is not built here, and this machine never runs Cargo; build through nx-remote or the fleet" >&2
   exit 1
@@ -154,7 +163,8 @@ ghostty_commit="$(git -C "$repo_root/$vt_source" rev-parse HEAD 2>/dev/null || t
 # A fleet step's checkout is fresh: Cargo's target goes in the host's shared cache, so the
 # next step on this host compiles incrementally.
 default_target="$repo_root/cmux-tui/target/client-app"
-[[ -z "${CI_SHARED_CACHE_DIR:-}" ]] || default_target="$CI_SHARED_CACHE_DIR/cmux-tui-client-target"
+_shared_cache="${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}"
+[[ -z "$_shared_cache" ]] || default_target="${_shared_cache%/}/cmux-tui-client-target"
 target_dir="${CMUX_TUI_CLIENT_TARGET_DIR:-$default_target}"
 # A fresh checkout (a fleet step) has no cmux-tui/target yet when Cargo builds elsewhere.
 mkdir -p "$target_dir" "$repo_root/cmux-tui/target"
@@ -367,5 +377,8 @@ rm -rf "$out"
 mkdir -p "$(dirname "$out")"
 mv "$stage" "$out"
 trap - EXIT
+if [[ -z "$dirty" && "${CMUX_TUI_CLIENT_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$prism_hydrate" publish --artifact cmux-tui --repo "$repo_root" --key "$prism_client_key" --src "$out" --json >/dev/null 2>&1 || true
+fi
 say "built the cmux-tui client set for tree $key: $out"
 [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"

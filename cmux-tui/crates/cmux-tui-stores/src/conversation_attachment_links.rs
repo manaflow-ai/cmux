@@ -117,7 +117,7 @@ impl ConversationStore {
                 name,
                 cloud,
                 lease,
-                expires: now + LINK_TTL,
+                expires: now.checked_add(LINK_TTL).unwrap_or(now),
             },
         );
         Ok(token)
