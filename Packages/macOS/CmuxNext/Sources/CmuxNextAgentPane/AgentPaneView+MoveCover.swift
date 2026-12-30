@@ -13,6 +13,9 @@ extension AgentPaneView {
         AgentPaneNewTabOwedFrame.hideMovedPage(on: self, limit: limit, overPicture: overPicture, requiringFrame: requiringFrame, until: drawn)
     }
 
+    /// Whether the live page is currently held off-screen (`holdsPageAway`) waiting to reveal.
+    public var isPageHeldAway: Bool { holdsPageAway }
+
     /// Holds any unpainted Chromium page outside the window over `launchImageView` until painted so see-through text never overlaps the saved picture.
     public func holdChromiumPageUntilPainted(rebuilt: Bool = false, beforeReveal: (@MainActor () -> Void)? = nil) {
         guard pageDrawsOverCovers, !model.hasPainted, !(model.newTab != nil && !rebuilt && model.hasBootPainted) else { return }

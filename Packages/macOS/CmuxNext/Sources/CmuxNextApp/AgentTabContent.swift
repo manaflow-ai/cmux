@@ -110,7 +110,7 @@ struct AgentTabContent {
         paneView.onLaunchImageCleared = { [weak view] in view?.pictureBelowWent() }
         view.whenPageShowsOverPicture { [weak paneView, weak imageView, weak view] in
             guard let imageView else { return }
-            if seeThrough { if view?.holdsPageAway != true { paneView?.clearLaunchImage(ifShowing: imageView) } } else { paneView?.raiseLaunchImage(ifShowing: imageView) }
+            if seeThrough { if view?.isPageHeldAway != true { paneView?.clearLaunchImage(ifShowing: imageView) } } else { paneView?.raiseLaunchImage(ifShowing: imageView) }
         }
         paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: view.clearPictureWhenShown(limit: paneLaunchImageLimit, clearImage))
     }
