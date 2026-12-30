@@ -8332,58 +8332,95 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           attachments: entry.attachments,
         })),
       ];
-      const text = shownHere.map((entry) => entry.text).filter((part) => part.trim());
-      newChatDraft.typed = [...text, newChatDraft.typed].filter((part) => part.trim()).join("\n\n");
-      newChatDraft.held = newChatDraft.held.filter((part) => !shownHere.some((entry) => entry.text === part));
+      const text: string[] = [];
+      const shownTexts = new Set<string>();
+      for (let i = 0; i < shownHere.length; i += 1) {
+        const entryText = shownHere[i]!.text;
+        shownTexts.add(entryText);
+        if (entryText.trim()) text.push(entryText);
+      }
+      if (newChatDraft.typed.trim()) text.push(newChatDraft.typed);
+      newChatDraft.typed = text.join("\n\n");
+      newChatDraft.held = newChatDraft.held.filter((part) => !shownTexts.has(part));
     }
-    const elsewhere = where.later.filter((entry) => !shownHere.includes(entry));
-    newChatDraft.kept = [...newChatDraft.kept, ...elsewhere.map((entry) => entry.text).filter((part) => part.trim())];
+    const shownSet = shownHere.length > 0 ? new Set(shownHere) : undefined;
+    const elsewhere: typeof where.later = [];
+    const keptTexts: string[] = [...newChatDraft.kept];
+    const elsewhereAttachments: ComposerAttachment[] = [];
+    for (let i = 0; i < where.later.length; i += 1) {
+      const entry = where.later[i]!;
+      if (shownSet?.has(entry)) continue;
+      elsewhere.push(entry);
+      if (entry.text.trim()) keptTexts.push(entry.text);
+      for (let j = 0; j < entry.attachments.length; j += 1) elsewhereAttachments.push(entry.attachments[j]!);
+    }
+    newChatDraft.kept = keptTexts;
     // Their images stay with the tab beside those words, which the host keeps as text alone.
     const tab = stashTab();
-    if (tab && elsewhere.length)
-      writes.push(
-        keepLeftoverChips(
-          keptAttachments,
-          tab,
-          elsewhere.flatMap((entry) => entry.attachments),
-        ),
-      );
+    if (tab && elsewhere.length) writes.push(keepLeftoverChips(keptAttachments, tab, elsewhereAttachments));
     if (shownHere.length || elsewhere.length) writes.push(postNewChatDraft());
-    await Promise.all(
-      [...where.drafts].map(async ([chat, list]) => {
-        const text = list.map((entry) => entry.text).filter((part) => part.trim());
-        // The chat's draft as acpmux keeps it, so one saved from another client or the CLI is kept beside
-        // the held prompts; this page's remount cache only while its own write is newer (hasPendingDraftWrite)
-        // or acpmux does not answer. The read gets half the deadline so writes still land.
-        const local = readPersistedDraft(chat);
-        const read = hasPendingDraftWrite(chat)
-          ? undefined
-          : await settledBy(
-              readDurableDraftState(chat).catch(() => undefined),
-              Math.min(until, Date.now() + DRAFT_SETTLE_MS / 2),
-            );
-        const draft = (read ? read.draft : local) ?? "";
-        const chips = keptChips(list.flatMap((entry) => entry.attachments));
-        // The images first, then the words that name them: a prompt's text and its attachments are
-        // two stores here, and the text must never be in the draft while its images are not kept
-        // (the chat would send the words alone, and its images later on their own; Leo, 2026-11-25:
-        // "wait that message got split up and queued").
-        if (chips.length) {
-          // A closing page writes the shown chat's at once: it may be gone before a read answers.
-          const kept = shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat);
-          await keptAttachments
-            .write(chat, [...chips, ...kept.filter((chip) => !chips.some((back) => back.id === chip.id))])
-            .catch(() => undefined);
-        }
-        writePersistedDraft(chat, (behind ? [draft, ...text] : [...text, draft]).filter(Boolean).join("\n\n"));
-      }),
-    );
+    const draftPromises: Promise<void>[] = [];
+    where.drafts.forEach((list, chat) => {
+      draftPromises.push(
+        (async () => {
+          const text: string[] = [];
+          const listAttachments: ComposerAttachment[] = [];
+          for (let i = 0; i < list.length; i += 1) {
+            const entry = list[i]!;
+            if (entry.text.trim()) text.push(entry.text);
+            for (let j = 0; j < entry.attachments.length; j += 1) listAttachments.push(entry.attachments[j]!);
+          }
+          // The chat's draft as acpmux keeps it, so one saved from another client or the CLI is kept beside
+          // the held prompts; this page's remount cache only while its own write is newer (hasPendingDraftWrite)
+          // or acpmux does not answer. The read gets half the deadline so writes still land.
+          const local = readPersistedDraft(chat);
+          const read = hasPendingDraftWrite(chat)
+            ? undefined
+            : await settledBy(
+                readDurableDraftState(chat).catch(() => undefined),
+                Math.min(until, Date.now() + DRAFT_SETTLE_MS / 2),
+              );
+          const draft = (read ? read.draft : local) ?? "";
+          const chips = keptChips(listAttachments);
+          // The images first, then the words that name them: a prompt's text and its attachments are
+          // two stores here, and the text must never be in the draft while its images are not kept
+          // (the chat would send the words alone, and its images later on their own; Leo, 2026-11-25:
+          // "wait that message got split up and queued").
+          if (chips.length) {
+            // A closing page writes the shown chat's at once: it may be gone before a read answers.
+            const kept = shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat);
+            const chipIds = new Set<string>();
+            for (let i = 0; i < chips.length; i += 1) chipIds.add(chips[i]!.id);
+            const merged = [...chips];
+            for (let i = 0; i < kept.length; i += 1) {
+              const chip = kept[i]!;
+              if (!chipIds.has(chip.id)) merged.push(chip);
+            }
+            await keptAttachments.write(chat, merged).catch(() => undefined);
+          }
+          const combined = behind ? [draft, ...text] : [...text, draft];
+          let joined = "";
+          for (let i = 0; i < combined.length; i += 1) {
+            const part = combined[i]!;
+            if (!part) continue;
+            joined = joined ? `${joined}\n\n${part}` : part;
+          }
+          writePersistedDraft(chat, joined);
+        })(),
+      );
+    });
+    await Promise.all(draftPromises);
     // The text must reach acpmux and the host before this answers: a closing page's bridge goes once it
     // does (AgentPageRetirer), losing a queued write. Bounded like a quit's draft settle (`until`, DRAFT_SETTLE_MS).
     await settledBy(Promise.all([settlePendingDraftWrites(), ...writes]), until);
     // Only the shown new chat's: the wake state is the shown chat's, and another chat's composer
     // never takes a new chat's chips.
-    return keptChips(shownHere.flatMap((entry) => entry.attachments));
+    const shownAttachments: ComposerAttachment[] = [];
+    for (let i = 0; i < shownHere.length; i += 1) {
+      const attachments = shownHere[i]!.attachments;
+      for (let j = 0; j < attachments.length; j += 1) shownAttachments.push(attachments[j]!);
+    }
+    return keptChips(shownAttachments);
   };
   // A page that goes (tab closed, chat archived) puts its held prompts into their chats' drafts
   // first, as quitting does: they live only here. Its composer goes too, so the shown chat's go into

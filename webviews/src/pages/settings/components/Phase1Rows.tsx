@@ -154,9 +154,11 @@ function LocalStorageRow() {
       ? `${parts.join(" · ")} · Worktree cleanup and build caches.`
       : "Manage archived workspaces, worktree cleanup and build caches.";
 
-  const worktreeRows = WORKTREE_STORAGE_KEYS.map((key) => rowsByKey.get(key)).filter(
-    (row): row is NonNullable<typeof row> => Boolean(row),
-  );
+  const worktreeRows: NonNullable<ReturnType<typeof rowsByKey.get>>[] = [];
+  for (let i = 0; i < WORKTREE_STORAGE_KEYS.length; i += 1) {
+    const row = rowsByKey.get(WORKTREE_STORAGE_KEYS[i]!);
+    if (row) worktreeRows.push(row);
+  }
 
   return (
     <>
