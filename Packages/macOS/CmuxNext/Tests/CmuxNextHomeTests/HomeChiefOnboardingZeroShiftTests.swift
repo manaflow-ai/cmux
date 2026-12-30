@@ -22,7 +22,7 @@ struct HomeChiefOnboardingZeroShiftTests {
             #expect(mask.action(forKey: key) is NSNull, "bubble gradientMask should disable implicit action for \(key)")
         }
 
-        bubble.applyColors(fill: NSColor(srgbRed: 0.2, g: 0.2, b: 0.25, a: 1), text: .white)
+        bubble.applyColors(fill: NSColor(srgbRed: 0.2, green: 0.2, blue: 0.25, alpha: 1), text: .white)
         #expect(shape.animationKeys() ?? [] == [])
     }
 
