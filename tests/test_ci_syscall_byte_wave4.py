@@ -1527,6 +1527,170 @@ class SeedDerivedDataAndResidentHelpersWave154Tests(unittest.TestCase):
             self.assertEqual(len(src_reads), 2)
 
 
+class WebSubareasReceiptAndFleetIosWave156Tests(unittest.TestCase):
+    """Wave 156: web_subareas.py shared parallel green_keys, react_shard_receipt.py parallel input_tree+handoff, fleet_ios_build.py streaming extract."""
+
+    @staticmethod
+    def _load(mod_name: str, filename: str):
+        spec = importlib.util.spec_from_file_location(mod_name, CI / filename)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_web_subareas_green_keys_shares_single_two_way_ls_tree_pass(self) -> None:
+        ws = self._load("web_subareas_w156", "web_subareas.py")
+        oid_h = b"1" * 40
+        oid_p = b"2" * 40
+        raw_head = b"100644 blob " + oid_h + b"\twebviews/src/app.tsx\x00100644 blob " + oid_h + b"\tREADME.md\x00"
+        raw_parent = b"100644 blob " + oid_p + b"\twebviews/src/app.tsx\x00100644 blob " + oid_p + b"\tREADME.md\x00"
+        barrier = threading.Barrier(2, timeout=5.0)
+        calls: list[str] = []
+        calls_lock = threading.Lock()
+
+        def fake_run(cmd, **kw):
+            rev = cmd[-1]
+            with calls_lock:
+                calls.append(rev)
+            barrier.wait()
+            return subprocess.CompletedProcess(cmd, 0, stdout=raw_head if rev == "HEAD" else raw_parent, stderr=b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(ws, "web_bundle_input_matcher", return_value=lambda p: p.startswith("webviews/")), \
+                    mock.patch.object(ws, "acpmux_build_input", return_value=False), \
+                    mock.patch.object(ws.subprocess, "run", new=fake_run):
+                both = ws.green_keys(("react", "agent"), root)
+            self.assertEqual(sorted(calls), ["HEAD", "HEAD^1"])  # 2 ls-tree calls total for BOTH keys (not 4)
+            self.assertEqual(len(both["react"]), 40)
+            self.assertEqual(len(both["agent"]), 40)
+            self.assertNotEqual(both["react"], both["agent"])
+
+    def test_react_shard_receipt_overlaps_trees_and_handoff_and_caches_matcher(self) -> None:
+        rsr = self._load("react_shard_receipt_w156", "react_shard_receipt.py")
+        ws = self._load("web_subareas_for_rsr_w156", "web_subareas.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            handoff = Path(tmp) / "handoff"
+            (handoff / "sub").mkdir(parents=True)
+            for idx in range(8):
+                (handoff / "sub" / f"f{idx}.json").write_text(f'{{"i": {idx}}}\n', encoding="utf-8")
+
+            ls_barrier = threading.Barrier(2, timeout=5.0)
+            outer_barrier = threading.Barrier(2, timeout=5.0)
+            matcher_calls = 0
+
+            def spy_matcher(_root_str):
+                nonlocal matcher_calls
+                matcher_calls += 1
+                return lambda p: p.startswith("webviews/")
+
+            def fake_run(cmd, **kw):
+                if "rev-parse" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=("a" * 40) + "\n", stderr="")
+                if "ls-tree" in cmd:
+                    ls_barrier.wait()
+                    rev = cmd[-1]
+                    oid = "1" * 40 if rev == "HEAD" else "2" * 40
+                    out = f"100644 blob {oid}\twebviews/src/a.tsx\x00100644 blob {oid}\tdocs/b.md\x00"
+                    return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+                raise AssertionError(cmd)
+
+            real_trees = rsr.trees
+            real_hash_handoff = rsr._hash_handoff_files
+
+            def barrier_trees(rev, scoped):
+                outer_barrier.wait()
+                return real_trees(rev, scoped)
+
+            def barrier_handoff(hdir):
+                outer_barrier.wait()
+                return real_hash_handoff(hdir)
+
+            with mock.patch.object(rsr, "_load_web_subareas", return_value=ws), \
+                    mock.patch.object(ws, "web_bundle_input_matcher", new=spy_matcher), \
+                    mock.patch.object(rsr.subprocess, "run", new=fake_run), \
+                    mock.patch.object(rsr, "trees", new=barrier_trees), \
+                    mock.patch.object(rsr, "_hash_handoff_files", new=barrier_handoff):
+                got = rsr.key("1", handoff, "cfg", "HEAD", scoped=True)
+            self.assertTrue(got.startswith(f"{rsr.PREFIX}-shard1-"))
+            self.assertEqual(matcher_calls, 2)  # once per input_tree(rev), never per entry
+
+    def test_fleet_ios_build_streaming_extract_valid_and_rejects_traversal_atomically(self) -> None:
+        import io
+        import tarfile
+
+        fib = self._load("fleet_ios_build_w156", "fleet_ios_build.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good_tgz = root / "good.tgz"
+            src = root / "src"
+            (src / "CmuxMobileLinkFFI.xcframework").mkdir(parents=True)
+            (src / "CmuxMobileLinkFFI.xcframework/Info.plist").write_text("<plist/>", encoding="utf-8")
+            (src / "CmuxMobileLinkFFI.swift").write_text("public func f() {}\n", encoding="utf-8")
+            with tarfile.open(good_tgz, "w:gz") as tar:
+                tar.add(src / "CmuxMobileLinkFFI.xcframework", arcname="CmuxMobileLinkFFI.xcframework")
+                tar.add(src / "CmuxMobileLinkFFI.swift", arcname="CmuxMobileLinkFFI.swift")
+
+            for disable_pigz in ("0", "1"):
+                out_dir = root / f"out-{disable_pigz}"
+                with mock.patch.dict(os.environ, {"CMUX_DISABLE_PIGZ": disable_pigz}, clear=False):
+                    self.assertTrue(fib.extract(good_tgz, out_dir, "ffi"))
+                self.assertEqual((out_dir / "CmuxMobileLinkFFI.swift").read_text(encoding="utf-8"), "public func f() {}\n")
+                self.assertFalse(any(p.name.startswith(".fleet-ios-stage-") for p in out_dir.iterdir()))
+
+            # Traversal archive must fail and leave out_dir completely untouched (no partial good file moved).
+            bad_tgz = root / "bad.tgz"
+            with tarfile.open(bad_tgz, "w:gz") as tar:
+                tar.add(src / "CmuxMobileLinkFFI.swift", arcname="CmuxMobileLinkFFI.swift")
+                info = tarfile.TarInfo(name="../escape.txt")
+                payload = b"nope"
+                info.size = len(payload)
+                tar.addfile(info, io.BytesIO(payload))
+            bad_out = root / "bad-out"
+            with mock.patch.dict(os.environ, {"CMUX_DISABLE_PIGZ": "0"}, clear=False):
+                with self.assertRaises(ValueError):
+                    fib.extract(bad_tgz, bad_out, "ffi")
+            self.assertEqual(list(bad_out.iterdir()), [])
+
+            # Subclassed BytesIO overriding read() must still trigger retry on ConnectionResetError.
+            good_bytes = good_tgz.read_bytes()
+            attempts = [0]
+
+            class _Interrupted(io.BytesIO):
+                def read(self, size=-1):
+                    raise ConnectionResetError("reset")
+
+            def fake_opener(req, timeout=None):
+                if req.full_url == fib.ROUTE:
+                    body = json.loads(req.data.decode("utf-8"))
+                    op = body["op"]
+                    if op == "queue":
+                        return io.BytesIO(json.dumps({"queued": 0, "oldest_queued_s": 0}).encode())
+                    if op == "submit":
+                        return io.BytesIO(json.dumps({"job": "j1", "state": "running"}).encode())
+                    return io.BytesIO(json.dumps({"job": "j1", "state": "done", "verdict": "pass", "get_url": "https://example.invalid/out.tgz"}).encode())
+                attempts[0] += 1
+                if attempts[0] == 1:
+                    return _Interrupted(b"")
+                return io.BytesIO(good_bytes)
+
+            class _Resp(io.BytesIO):
+                status = 200
+
+            def fake_opener_wrap(req, timeout=None):
+                raw = fake_opener(req, timeout=timeout)
+                if isinstance(raw, _Interrupted):
+                    return raw
+                r = _Resp(raw.getvalue())
+                return r
+
+            retry_out = root / "retry-out"
+            rc = fib.run("ffi", retry_out, 60, 60, "tok", opener=fake_opener_wrap, clock=lambda: 0.0, sleep=lambda _: None)
+            self.assertEqual(rc, 0)
+            self.assertEqual(attempts[0], 2)
+
+
 def _run_pool_case(item):
     cls_name, method_name = item
     cls = globals()[cls_name]

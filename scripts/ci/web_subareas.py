@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import hashlib
@@ -309,6 +310,33 @@ def _path_dependencies(manifest: dict, workspace_deps: dict):
                     yield shared["path"], True
 
 
+@lru_cache(maxsize=64)
+def _resolved_root(root_str: str) -> str:
+    return str(Path(root_str).resolve())
+
+
+def _scan_crate_rs_sources(crate: Path) -> list[Path]:
+    src = crate / "src"
+    found: list[Path] = []
+    if src.is_dir():
+        stack = [os.fspath(src)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".rs"):
+                            found.append(Path(entry.path))
+            except OSError:
+                continue
+    build_rs = crate / "build.rs"
+    if build_rs.is_file():
+        found.append(build_rs)
+    return found
+
+
 @lru_cache(maxsize=None)
 def acpmux_build_crates(root: str) -> frozenset[str] | None:
     """The cmux-tui/crates/ directories acpmux's build reads, for the tree at `root`; None when they cannot be read
@@ -334,11 +362,12 @@ def acpmux_build_crates(root: str) -> frozenset[str] | None:
         return None
     read = {crate.name for crate in built if crate.parent == crates}
     for crate in built:
-        sources = list((crate / "src").rglob("*.rs")) + [crate / "build.rs"]
-        for source in sources:
+        for source in _scan_crate_rs_sources(crate):
             try:
                 text = source.read_text(encoding="utf-8", errors="ignore")
             except OSError:
+                continue
+            if "include_str!" not in text and "include_bytes!" not in text and "rerun-if-changed=" not in text:
                 continue
             for match in [*_INCLUDED_FILE.finditer(text), *_RERUN_IF_CHANGED.finditer(text)]:
                 # include_str! is relative to the file, concat!(env!("CARGO_MANIFEST_DIR"), ..) and a build
@@ -359,7 +388,7 @@ def acpmux_build_input(path: str, root: Path) -> bool:
     parts = path.split("/")
     if len(parts) < 4 or parts[1] != "crates":
         return True
-    built = acpmux_build_crates(str(root.resolve()))
+    built = acpmux_build_crates(_resolved_root(os.fspath(root)))
     return built is None or parts[2] in built or not (root / "cmux-tui" / "crates" / parts[2]).is_dir()
 
 # Every other input of the web bundles (the settings schema, the What's New
@@ -416,13 +445,14 @@ def _is_agent_pane_input(path: str, matcher, root: Path) -> bool:
     )
 
 
-def tree_input_key(rev: str, root: Path, predicate) -> str | None:
-    """sha256 of the (path, blob) pairs of `rev`'s tree that `predicate` selects, or None when the tree is unreadable."""
+def _ls_tree_raw(rev: str, root: Path) -> bytes | None:
     listing = subprocess.run(["git", "ls-tree", "-r", "-z", rev], capture_output=True, cwd=root)
-    if listing.returncode != 0:
-        return None
+    return listing.stdout if listing.returncode == 0 else None
+
+
+def _hash_tree_raw(raw_tree: bytes, predicate) -> str:
     digest = hashlib.sha256()
-    for entry in listing.stdout.split(b"\0"):
+    for entry in raw_tree.split(b"\0"):
         if not entry:
             continue
         meta, _, raw = entry.partition(b"\t")
@@ -432,18 +462,47 @@ def tree_input_key(rev: str, root: Path, predicate) -> str | None:
     return digest.hexdigest()
 
 
+def tree_input_key(rev: str, root: Path, predicate) -> str | None:
+    """sha256 of the (path, blob) pairs of `rev`'s tree that `predicate` selects, or None when the tree is unreadable."""
+    raw_tree = _ls_tree_raw(rev, root)
+    if raw_tree is None:
+        return None
+    return _hash_tree_raw(raw_tree, predicate)
+
+
+def green_keys(kinds: list[str] | tuple[str, ...], root: Path | None = None) -> dict[str, str]:
+    """Compute green-marker keys for one or more kinds sharing a single 2-way parallel git ls-tree pass."""
+    if not kinds:
+        return {}
+    root = Path.cwd() if root is None else root
+    matcher = web_bundle_input_matcher(_resolved_root(os.fspath(root)))
+    predicates = {
+        k: (lambda p, m=matcher: _is_react_input(p, m)) if k == "react" else (lambda p, m=matcher, r=root: _is_agent_pane_input(p, m, r))
+        for k in kinds
+    }
+    if not hasattr(subprocess.run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_head = pool.submit(_ls_tree_raw, "HEAD", root)
+            f_parent = pool.submit(_ls_tree_raw, "HEAD^1", root)
+            raw_head = f_head.result()
+            raw_parent = f_parent.result()
+    else:
+        raw_head = _ls_tree_raw("HEAD", root)
+        raw_parent = _ls_tree_raw("HEAD^1", root)
+    if raw_head is None or raw_parent is None:
+        return {k: "" for k in kinds}
+    out: dict[str, str] = {}
+    for k in kinds:
+        pred = predicates[k]
+        h0 = _hash_tree_raw(raw_head, pred)
+        h1 = _hash_tree_raw(raw_parent, pred)
+        out[k] = hashlib.sha256(f"{KEY_VERSION} {k} {h0} {h1}".encode()).hexdigest()[:40]
+    return out
+
+
 def green_key(kind: str, root: Path | None = None) -> str:
     """`kind` is react or agent. The key of HEAD's inputs and its merge parent's, or "" (no reuse) when unreadable."""
-    root = Path.cwd() if root is None else root
-    matcher = web_bundle_input_matcher(str(root.resolve()))
-    if kind == "react":
-        predicate = lambda p: _is_react_input(p, matcher)  # noqa: E731
-    else:
-        predicate = lambda p: _is_agent_pane_input(p, matcher, root)  # noqa: E731
-    heads = [tree_input_key(rev, root, predicate) for rev in ("HEAD", "HEAD^1")]
-    if None in heads:
-        return ""
-    return hashlib.sha256(f"{KEY_VERSION} {kind} {heads[0]} {heads[1]}".encode()).hexdigest()[:40]
+    return green_keys((kind,), root)[kind]
 
 
 def is_react_input(path: str, repo_root: Path) -> bool:
@@ -452,7 +511,7 @@ def is_react_input(path: str, repo_root: Path) -> bool:
     check for."""
     if path in ALL_SUBAREA_INPUTS or path in REACT_EXACT or path.startswith(REACT_PREFIXES):
         return True
-    matcher = web_bundle_input_matcher(str(repo_root.resolve()))
+    matcher = web_bundle_input_matcher(_resolved_root(os.fspath(repo_root)))
     if matcher is None:
         raise RuntimeError("web bundle inputs unavailable")
     return bool(matcher(path))
@@ -589,9 +648,11 @@ def route() -> int:
         areas = replace(areas, react_apps=True)
     areas.emit(output)
     if os.environ.get("EVENT_NAME") == "pull_request" and not push_base:
+        want = [k for k, on in (("react", areas.react_apps), ("agent", areas.agent_pane)) if on]
+        computed = green_keys(want) if want else {}
         with output.open("a", encoding="utf-8") as handle:
-            handle.write(f"react_key={green_key('react') if areas.react_apps else ''}\n")
-            handle.write(f"agent_key={green_key('agent') if areas.agent_pane else ''}\n")
+            handle.write(f"react_key={computed.get('react', '')}\n")
+            handle.write(f"agent_key={computed.get('agent', '')}\n")
     return 0
 
 
