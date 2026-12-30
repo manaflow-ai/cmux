@@ -150,7 +150,7 @@ impl StageLedger {
             .rev()
             .take(LOOKBACK)
             .position(|r| r.stream == stream && r.frame == frame)
-            .map(|back| len - 1 - back);
+            .map(|back| len.saturating_sub(1).saturating_sub(back));
         match found {
             Some(i) => self.rows.get_mut(i),
             None if create => {
@@ -205,12 +205,13 @@ impl StageLedger {
     /// reported). `reasons`: why a stage this viewer cannot fill is empty
     /// (`("Present", "...")`), used when it has no samples.
     pub fn summary(&self, offset_us: Option<i64>, reasons: &[(&str, &str)]) -> Summary {
-        let to_host =
-            |v: Option<u64>| -> Option<i128> { Some(i128::from(v?) + i128::from(offset_us?)) };
+        let to_host = |v: Option<u64>| -> Option<i128> {
+            Some(i128::from(v?).saturating_add(i128::from(offset_us?)))
+        };
         let host = |t: u64| (t != 0).then_some(i128::from(t));
         let mut samples: Vec<Vec<f64>> = vec![Vec::new(); STAGES.len()];
         let mut to_decoded = Vec::new();
-        let span = |a: Option<i128>, b: Option<i128>| Some((b? - a?) as f64 / 1000.0);
+        let span = |a: Option<i128>, b: Option<i128>| Some(b?.saturating_sub(a?) as f64 / 1000.0);
         for row in &self.rows {
             let v = row.viewer;
             let h = row.host.unwrap_or_default();
@@ -265,7 +266,7 @@ impl StageLedger {
         let last = self.rows.iter().filter_map(|r| r.viewer.last_shard_us).max();
         let bytes: u64 = self.rows.iter().map(|r| r.bytes).sum();
         let received_mbps = match (first, last) {
-            (Some(a), Some(b)) if b > a => Some(bytes as f64 * 8.0 / (b - a) as f64),
+            (Some(a), Some(b)) if b > a => Some(bytes as f64 * 8.0 / b.saturating_sub(a) as f64),
             _ => None,
         };
         Summary {
@@ -286,7 +287,7 @@ pub fn percentiles(xs: &mut [f64]) -> Option<Percentiles> {
     }
     xs.sort_by(f64::total_cmp);
     let rank = |p: f64| {
-        let i = ((p * xs.len() as f64).ceil() as usize).saturating_sub(1);
+        let i = crate::num::f64_to_usize_clamped((p * xs.len() as f64).ceil()).saturating_sub(1);
         xs.get(i).or(xs.last()).copied().unwrap_or(f64::NAN)
     };
     Some(Percentiles { n: xs.len(), p50_ms: rank(0.5), p95_ms: rank(0.95) })
@@ -297,7 +298,7 @@ fn num(x: f64) -> String {
 }
 
 fn string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
+    let mut out = String::with_capacity(s.len().saturating_add(2));
     out.push('"');
     for c in s.chars() {
         match c {

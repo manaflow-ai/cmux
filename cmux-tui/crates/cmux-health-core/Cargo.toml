@@ -10,6 +10,9 @@ description = "The cmux app's health model (the macOS app asks over the app FFI)
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

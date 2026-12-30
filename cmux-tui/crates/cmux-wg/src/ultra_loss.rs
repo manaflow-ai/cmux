@@ -56,11 +56,11 @@ impl LossyLine {
     /// datagrams, not after a fixed few hundred: media sent before then goes
     /// unrepaired.
     fn above_on(self, lost: u64, total: u64) -> bool {
-        lost >= LOSSY_MIN_LOST && lost * 10_000 > self.on_bp * total
+        lost >= LOSSY_MIN_LOST && lost.saturating_mul(10_000) > self.on_bp.saturating_mul(total)
     }
 
     fn above_off(self, lost: u64, total: u64) -> bool {
-        lost * 10_000 > self.off_bp * total
+        lost.saturating_mul(10_000) > self.off_bp.saturating_mul(total)
     }
 }
 
@@ -74,8 +74,8 @@ pub(crate) struct LossWindow {
 
 impl LossWindow {
     pub(crate) fn add(&mut self, sample: LossSample) {
-        self.lost += sample.lost;
-        self.total += sample.received + sample.lost;
+        self.lost = self.lost.saturating_add(sample.lost);
+        self.total = self.total.saturating_add(sample.received).saturating_add(sample.lost);
         if self.total > LOSS_WINDOW {
             self.lost /= 2;
             self.total /= 2;
@@ -84,7 +84,7 @@ impl LossWindow {
 
     /// Measured loss is above 1 %.
     pub(crate) fn above_one_percent(&self) -> bool {
-        self.lost * 100 > self.total
+        self.lost.saturating_mul(100) > self.total
     }
 }
 

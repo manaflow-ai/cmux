@@ -11,6 +11,9 @@ description = "RFD 0170 phase 0: one typed message contract for people and agent
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-forum-hosted = { path = "../cmux-forum-hosted" }
 cmux-sync = { workspace = true }

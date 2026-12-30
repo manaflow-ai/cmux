@@ -48,17 +48,43 @@ def coverage(root: Path) -> dict | None:
         return None
 
 
+def _read_base_blobs(repo: Path, base: str, paths: tuple[str, ...]) -> dict[str, bytes]:
+    """Read all present blob payloads for PATHS at BASE in a single `git cat-file --batch` call."""
+    payload = "".join(f"{base}:{p}\n" for p in paths).encode("utf-8")
+    proc = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], input=payload,
+                          capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        return {}
+    data = proc.stdout
+    out: dict[str, bytes] = {}
+    pos = 0
+    for p in paths:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = data[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        parts = header.rsplit(" ", 2)
+        if len(parts) == 3 and parts[1] in ("blob", "tree", "commit", "tag") and parts[2].isdigit():
+            size = int(parts[2])
+            body = data[pos : pos + size]
+            pos += size + 1
+            if parts[1] == "blob":
+                out[p] = body
+    return out
+
+
 def base_coverage(repo: Path, base: str) -> dict | None:
-    present = [p for p in INPUTS
-               if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{base}:{p}"],
-                                 capture_output=True).returncode == 0]
-    if SCRIPT not in present:
+    blobs = _read_base_blobs(repo, base, INPUTS)
+    if SCRIPT not in blobs:
         return None
     with tempfile.TemporaryDirectory(prefix="palette-coverage-base-") as tmp:
-        archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", base, *present],
-                                 check=True, capture_output=True).stdout
-        subprocess.run(["tar", "-x", "-C", tmp], input=archive, check=True)
-        return coverage(Path(tmp))
+        root = Path(tmp)
+        for rel, body in blobs.items():
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(body)
+        return coverage(root)
 
 
 def keys(got: dict) -> tuple[set[str], set[str]]:

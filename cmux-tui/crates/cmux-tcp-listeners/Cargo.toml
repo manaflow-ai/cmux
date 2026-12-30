@@ -10,6 +10,9 @@ description = "The TCP LISTEN sockets of macOS's net.inet.tcp.pcblist64 table, r
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [target.'cfg(target_os = "macos")'.dependencies]

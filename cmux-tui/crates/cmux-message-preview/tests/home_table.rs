@@ -283,3 +283,22 @@ fn pull_request_percent_encoded_hash_and_wide_column_widths_parity() {
         }
     }
 }
+
+#[test]
+fn unicode_cell_handles_empty_bold_links_and_trimmed_images() {
+    let empty = cell("");
+    assert_eq!(empty.text, "");
+    assert!(empty.bold.is_empty() && empty.links.is_empty() && empty.images.is_empty());
+
+    // Multi-byte UTF-8 + emoji (UTF-16 surrogate pair) + bold + link + angle-bracket image source.
+    let parsed = cell(
+        "**🚀 Café** [日本語](https://example.com/café) ![alt text]( <https://img.test/a.png> )",
+    );
+    assert_eq!(parsed.text, "🚀 Café 日本語");
+    // "🚀 Café" = 2 (🚀) + 1 ( ) + 4 (Café) = 7 UTF-16 code units.
+    assert_eq!(parsed.bold, vec![(0, 7)]);
+    assert_eq!(parsed.links, vec!["https://example.com/caf%C3%A9"]);
+    assert_eq!(parsed.images.len(), 1);
+    assert_eq!(parsed.images[0].alt, "alt text");
+    assert_eq!(parsed.images[0].source, "https://img.test/a.png");
+}

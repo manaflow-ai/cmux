@@ -73,7 +73,7 @@ impl URLRequests {
             let writer = subscriber.writer.clone();
             // An unguessable capability lets a frontend acknowledge on another
             // connection through the same authenticated mux tunnel.
-            let id = crate::workspace_registry::new_uuid_v4();
+            let id = crate::workspace_registry::try_new_uuid_v4().ok()?;
             let (sender, receiver) = mpsc::sync_channel(1);
             state.pending.insert(
                 id.clone(),

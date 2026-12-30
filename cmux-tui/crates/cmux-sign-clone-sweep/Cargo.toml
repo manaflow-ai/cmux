@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "Removes the Chromium code-sign clones that cmux apps left in the per-user temp folder: the app's idle pass (cmux-app-ffi) and `cmux sign-clones sweep` share it"
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true
 

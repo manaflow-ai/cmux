@@ -1613,10 +1613,41 @@ function identitiesOverlap(a: ChildIdentity, b: ChildIdentity): boolean {
   return true;
 }
 
+const NAME_FAMILY_SUFFIX_RE = /(?:-\d+)+$/;
+const SHORT_NAME_WORD_RE = /[\p{Letter}\p{Number}]+/gu;
+
+function codePointCount(value: string): number {
+  let count = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+function sliceCodePoints(value: string, max: number): string {
+  let count = 0;
+  let i = 0;
+  while (i < value.length && count < max) {
+    const code = value.charCodeAt(i);
+    i += 1;
+    if (code >= 0xd800 && code <= 0xdbff && i < value.length) {
+      const next = value.charCodeAt(i);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+  }
+  return value.slice(0, i);
+}
+
 /// `claim_name` reserves the base then appends `-2`, `-3`, ...; without call provenance compare the
 /// whole rename family. alpha and beta stay independent; alpha, alpha-2 and alpha-2-2 cannot pair.
 function nameFamily(name: string): string {
-  return name.replace(/(?:-\d+)+$/, "");
+  return name.replace(NAME_FAMILY_SUFFIX_RE, "");
 }
 
 /// Mirrors acpmux `short_name_of`: Unicode words, lowercased, dash-joined, capped at forty
@@ -1626,14 +1657,23 @@ function daemonShortName(value: unknown): string | undefined {
   const source = text(value);
   if (!source) return undefined;
   let out = "";
-  for (const word of source.split(/[^\p{Letter}\p{Number}]+/u).filter(Boolean)) {
-    const lower = word.toLowerCase();
-    const next = out ? `${out}-${lower}` : lower;
-    if (Array.from(next).length > 40) {
-      if (!out) out = Array.from(next).slice(0, 40).join("");
-      break;
+  let outPoints = 0;
+  SHORT_NAME_WORD_RE.lastIndex = 0;
+  try {
+    let match: RegExpExecArray | null;
+    while ((match = SHORT_NAME_WORD_RE.exec(source)) !== null) {
+      const lower = match[0].toLowerCase();
+      const lowerPoints = codePointCount(lower);
+      const nextPoints = out ? outPoints + 1 + lowerPoints : lowerPoints;
+      if (nextPoints > 40) {
+        if (!out) out = sliceCodePoints(lower, 40);
+        break;
+      }
+      out = out ? `${out}-${lower}` : lower;
+      outPoints = nextPoints;
     }
-    out = next;
+  } finally {
+    SHORT_NAME_WORD_RE.lastIndex = 0;
   }
   return out || "task";
 }

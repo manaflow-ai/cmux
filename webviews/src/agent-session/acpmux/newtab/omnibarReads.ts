@@ -10,6 +10,10 @@ import type { FolderListing } from "./launchRows";
 export const FOLDER_LIST_SETTLE_MS = 60;
 /// Folder answers kept per page (a path typed back and forth reads each folder once).
 const LISTINGS_KEPT = 32;
+const NOOP = () => {};
+const RETURN_UNDEF = () => undefined;
+const EMPTY_LISTINGS: ReadonlyMap<string, readonly string[]> = new Map();
+const EMPTY_FOLDERS: readonly string[] = [];
 
 /// The host's `folder.complete`: the subfolders of an absolute folder, names only.
 export type CompleteFolder = (path: string) => Promise<readonly string[] | undefined>;
@@ -18,7 +22,7 @@ export type CompleteFolder = (path: string) => Promise<readonly string[] | undef
 /// parent and when the host cannot list it. A folder read before shows its last answer at once
 /// and is read again each time the path comes back to it, so a folder made since shows.
 export function useFolderListing(parent: string | undefined, complete: CompleteFolder | undefined) {
-  const [listings, setListings] = useState<ReadonlyMap<string, readonly string[]>>(() => new Map());
+  const [listings, setListings] = useState<ReadonlyMap<string, readonly string[]>>(EMPTY_LISTINGS);
   const known = parent ? listings.get(parent) : undefined;
   // `complete` may be a new function on every parent render: keep the latest in a ref, so a render
   // never restarts the wait or drops an answer on its way. Written after commit, never during render.
@@ -32,7 +36,7 @@ export function useFolderListing(parent: string | undefined, complete: CompleteF
     let live = true;
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const start = Date.now();
     const dueAt = start + FOLDER_LIST_SETTLE_MS;
     const trigger = () => {
@@ -45,7 +49,7 @@ export function useFolderListing(parent: string | undefined, complete: CompleteF
       Promise.resolve(read(parent))
         .then((folders) => {
           if (!live) return;
-          const answer = folders ?? [];
+          const answer = folders ?? EMPTY_FOLDERS;
           setListings((before) => {
             const was = before.get(parent);
             if (was && sameNames(was, answer)) return before;
@@ -56,7 +60,7 @@ export function useFolderListing(parent: string | undefined, complete: CompleteF
             return next;
           });
         })
-        .catch(() => undefined);
+        .catch(RETURN_UNDEF);
     };
     const arm = (now = Date.now()) => {
       if (done || !live || timer !== undefined || isPageHidden()) return;
@@ -95,5 +99,9 @@ export function useFolderListing(parent: string | undefined, complete: CompleteF
 }
 
 function sameNames(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((name, index) => name === b[index]);
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }

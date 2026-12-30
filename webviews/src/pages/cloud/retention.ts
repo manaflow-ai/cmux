@@ -123,7 +123,15 @@ export function writeDismissed(
 ): void {
   if (!storage) return;
   try {
-    const list = [...dismissed].slice(-DISMISSED_MAX);
+    let skip = dismissed.size > DISMISSED_MAX ? dismissed.size - DISMISSED_MAX : 0;
+    const list: string[] = [];
+    for (const item of dismissed) {
+      if (skip > 0) {
+        skip -= 1;
+        continue;
+      }
+      list.push(item);
+    }
     const raw = JSON.stringify(list);
     writeStorageIfChanged(storage, DISMISSED_KEY, raw);
     dismissedCache.set(storage, { raw, list });
@@ -153,6 +161,14 @@ export type CapOffer =
  * read only to know the cap refused; the machine to delete is only ever the id in `free_up`. */
 const HELD_CAP = "machines (paused ones count)";
 
+function findMachineById(machines: readonly CloudMachine[], id: string): CloudMachine | undefined {
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    if (machine.id === id) return machine;
+  }
+  return undefined;
+}
+
 /**
  * The offer of a create refusal at a machines cap: the plan's (`cloud.quota.exceeded` with
  * `details.resource: "machines"` and `details.free_up`) or the provider's ("limit of 20 machines
@@ -173,7 +189,7 @@ export function capOffer(error: unknown, machines: readonly CloudMachine[]): Cap
   if (!planCap && !heldCap) return undefined;
   const free = details.free_up as { machine?: unknown; name?: unknown } | null | undefined;
   if (free && typeof free.machine === "string") {
-    const known = machines.find((machine) => machine.id === free.machine);
+    const known = findMachineById(machines, free.machine);
     const name = typeof free.name === "string" && free.name ? free.name : (known?.name ?? free.machine);
     return { kind: "delete", machine: free.machine, name };
   }
@@ -200,7 +216,7 @@ function pauseOffer(busy: unknown, machines: readonly CloudMachine[]): CapOffer 
     }
   }
   if (!best) return undefined;
-  const known = machines.find((machine) => machine.id === best.machine);
+  const known = findMachineById(machines, best.machine);
   const name = typeof best.name === "string" && best.name ? best.name : known?.name || best.machine;
   return { kind: "pause", machine: best.machine, name };
 }

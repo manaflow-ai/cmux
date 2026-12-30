@@ -45,6 +45,11 @@ const TINT_VARIABLES = {
 } as const;
 const THEME_TINTS = { line: DIFF_LINE_TINT, word: DIFF_WORD_TINT, gutter: DIFF_GUTTER_TINT } as const;
 const MUTED_TINTS = { line: DIFF_MUTED_LINE_TINT, word: DIFF_MUTED_WORD_TINT, gutter: DIFF_MUTED_GUTTER_TINT } as const;
+const TINT_ENTRIES: readonly (readonly [string, string])[] = [
+  [TINT_VARIABLES.line, `${MUTED_TINTS.line}%`],
+  [TINT_VARIABLES.word, `${MUTED_TINTS.word}%`],
+  [TINT_VARIABLES.gutter, `${MUTED_TINTS.gutter}%`],
+];
 
 /** `diffTint` whose percent follows the Diff Colors mode (`applyDiffTints`), Theme's by default. */
 export function diffModeTint(color: string, kind: keyof typeof TINT_VARIABLES): string {
@@ -53,9 +58,11 @@ export function diffModeTint(color: string, kind: keyof typeof TINT_VARIABLES): 
 
 /** Sets the tints for a Diff Colors mode on the page root: Muted's quieter ones, else Theme's. */
 export function applyDiffTints(style: CSSStyleDeclaration, mode: string | undefined) {
-  for (const kind of Object.keys(TINT_VARIABLES) as (keyof typeof TINT_VARIABLES)[]) {
-    if (mode === "muted") style.setProperty(TINT_VARIABLES[kind], `${MUTED_TINTS[kind]}%`);
-    else style.removeProperty(TINT_VARIABLES[kind]);
+  const muted = mode === "muted";
+  for (let i = 0; i < TINT_ENTRIES.length; i += 1) {
+    const [variable, value] = TINT_ENTRIES[i]!;
+    if (muted) style.setProperty(variable, value);
+    else style.removeProperty(variable);
   }
 }
 

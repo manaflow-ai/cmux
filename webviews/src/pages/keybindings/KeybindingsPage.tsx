@@ -155,6 +155,18 @@ const GroupHeader = memo(function GroupHeader({
   );
 });
 
+const compareNumericAsc = (a: number, b: number) => a - b;
+
+function ensureSizeMap(ref: { current: Map<SizeKind, number> | null }): Map<SizeKind, number> {
+  if (!ref.current) ref.current = new Map();
+  return ref.current;
+}
+
+function ensureElementSet(ref: { current: Set<HTMLElement> | null }): Set<HTMLElement> {
+  if (!ref.current) ref.current = new Set();
+  return ref.current;
+}
+
 export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; strings: Strings }) {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { t } = strings;
@@ -256,14 +268,14 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   // One function per list: TanStack measures every row again when it changes.
   const rowKey = useCallback((index: number) => list.ids[index]!, [list]);
   // The first mounted slot of each kind sizes every unmounted one of that kind.
-  const sizes = useRef(new Map<SizeKind, number>());
+  const sizes = useRef<Map<SizeKind, number> | null>(null);
   // react-doctor-disable-next-line react-hooks-js/incompatible-library -- TanStack Virtual returns functions the React Compiler cannot memoize safely, so the keybindings page stays uncompiled on purpose; it windows grouped cards and flat rows between spacers while keeping selected, focused, editing and recording rows mounted.
   const virtualizer = useVirtualizer({
     count: list.ids.length,
     getScrollElement: () => scroller.current,
     estimateSize: (index) => {
       const kind = slotSizeKind(list.rows[index]!, groupMeta?.[index]);
-      return sizes.current.get(kind) ?? estimateForKind(kind);
+      return sizes.current?.get(kind) ?? estimateForKind(kind);
     },
     // Avoid forced synchronous offsetHeight layouts during search keystrokes: use ResizeObserver's
     // borderBoxSize once the browser finishes its own layout pass, and reuse cached per-kind heights
@@ -275,7 +287,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       const box = entry?.borderBoxSize?.[0];
       if (box) {
         const size = Math.round(box.blockSize);
-        if (kind && size > 0) sizes.current.set(kind, size);
+        if (kind && size > 0) ensureSizeMap(sizes).set(kind, size);
         return size;
       }
       const index = instance.indexFromElement(element);
@@ -283,11 +295,11 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       const cached = instance.itemSizeCache.get(key);
       if (cached !== undefined) return cached;
       if (kind) {
-        const known = sizes.current.get(kind);
+        const known = sizes.current?.get(kind);
         if (known !== undefined) return known;
         const measured = el.offsetHeight;
         if (measured > 0) {
-          sizes.current.set(kind, measured);
+          ensureSizeMap(sizes).set(kind, measured);
           return measured;
         }
       }
@@ -299,11 +311,15 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
     scrollMargin,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      for (const index of kept)
+      let added = false;
+      for (let i = 0; i < kept.length; i += 1) {
+        const index = kept[i]!;
         if (index >= 0 && !indexes.includes(index)) {
           indexes.push(index);
-          indexes.sort((a, b) => a - b);
+          added = true;
         }
+      }
+      if (added) indexes.sort(compareNumericAsc);
       return indexes;
     },
   });
@@ -313,12 +329,12 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   // in one batched pass in useLayoutEffect so N newly mounted slots trigger 1 layout, not N.
   const places = useRef(list.index);
   places.current = list.index;
-  const pendingMeasure = useRef(new Set<HTMLElement>());
+  const pendingMeasure = useRef<Set<HTMLElement> | null>(null);
   const unmountedSlots = useRef(false);
   const measure = useCallback((node: HTMLElement | null) => {
     if (node) {
       placeSlot(node, places.current);
-      pendingMeasure.current.add(node);
+      ensureElementSet(pendingMeasure).add(node);
     } else {
       unmountedSlots.current = true;
     }
@@ -354,14 +370,15 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
     // seeded): custom measureElement uses ResizeObserver borderBoxSize after layout and reuses
     // cached per-kind heights synchronously. If a new SizeKind was just learned, refresh unmounted
     // estimates once so virtual offsets stay exact for offscreen rows.
-    const knownKindsBefore = sizes.current.size;
+    const knownKindsBefore = sizes.current?.size ?? 0;
     const seedKindHeight = (slot: HTMLElement) => {
       const kind = slot.dataset.size as SizeKind | undefined;
-      if (kind && !sizes.current.has(kind)) {
+      if (kind && !sizes.current?.has(kind)) {
         const height = slot.offsetHeight;
-        if (height > 0) sizes.current.set(kind, height);
+        if (height > 0) ensureSizeMap(sizes).set(kind, height);
       }
     };
+    const pendingSet = pendingMeasure.current;
     if (flatChanged && bodyEl) {
       const children = bodyEl.children;
       for (let i = 0; i < children.length; i += 1) {
@@ -370,16 +387,16 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
         seedKindHeight(slot);
         virtualizer.measureElement(slot);
       }
-      pendingMeasure.current.clear();
-    } else if (pendingMeasure.current.size > 0) {
-      for (const slot of pendingMeasure.current) {
+      pendingSet?.clear();
+    } else if (pendingSet && pendingSet.size > 0) {
+      for (const slot of pendingSet) {
         if (!slot.isConnected) continue;
         seedKindHeight(slot);
         virtualizer.measureElement(slot);
       }
-      pendingMeasure.current.clear();
+      pendingSet.clear();
     }
-    if (sizes.current.size > knownKindsBefore) virtualizer.measure();
+    if ((sizes.current?.size ?? 0) > knownKindsBefore) virtualizer.measure();
     // Phase 4 (selection reveal): skip scrollIntoView when row 0 is already at the top.
     if (snap.selection !== revealed.current) {
       revealed.current = snap.selection;

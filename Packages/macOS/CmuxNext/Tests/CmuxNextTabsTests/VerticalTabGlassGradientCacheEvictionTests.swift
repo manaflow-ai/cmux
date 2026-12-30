@@ -27,12 +27,15 @@ import Testing
         #expect(cache.tabGlassMissCount == 4)
 
         // Bounded FIFO eviction also holds for rim gradients.
-        _ = try #require(cache.groupRimGradient(isDark: true))
-        let light = try #require(cache.groupRimGradient(isDark: false))
+        let darkRim = cache.groupRimGradient(isDark: true)
+        _ = try #require(darkRim)
+        let lightRim = cache.groupRimGradient(isDark: false)
+        let light = try #require(lightRim)
         #expect(cache.rimGradientEntries.count == 1)
         #expect(cache.rimMissCount == 2)
 
-        let lightHit = try #require(cache.groupRimGradient(isDark: false))
+        let lightHitRim = cache.groupRimGradient(isDark: false)
+        let lightHit = try #require(lightHitRim)
         #expect(lightHit === light)
         #expect(cache.rimMissCount == 2)
     }

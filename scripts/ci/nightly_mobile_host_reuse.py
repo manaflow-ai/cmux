@@ -8,6 +8,7 @@ key. Only a digest-verified binary under that exact key skips the build.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -32,8 +33,27 @@ ENV_EXACT = {"CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CPPFLAGS",
 ENV_PREFIXES = ("CARGO_", "RUST", "CC_", "CXX_", "AR_", "CFLAGS_", "CXXFLAGS_", "TARGET_")
 
 
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+    h = hashlib.sha256()
+    buf = bytearray(256 << 10)
+    view = memoryview(buf)
+    with path.open("rb") as handle:
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+    return h.hexdigest()
 
 
 def run(*args: str, cwd: Path = ROOT) -> str:
@@ -51,7 +71,11 @@ def source_key(revision: str, architectures: str) -> str:
     # ls-tree reads git objects, so the resolver need not change its checkout
     # from the candidate tip to the older resolved build revision.
     tree = run("git", "ls-tree", "-r", revision, "--", *INPUTS)
-    if not tree or not run("git", "ls-tree", revision, "--", "cmux-next-ios/rust"):
+    has_rust = any(
+        line.endswith("\tcmux-next-ios/rust") or "\tcmux-next-ios/rust/" in line
+        for line in tree.splitlines()
+    )
+    if not tree or not has_rust:
         raise ValueError("the build revision has no iPhone host sources")
     return digest(f"{RECIPE}\n{archs(architectures)}\n{tree}\n".encode())
 
@@ -59,22 +83,32 @@ def source_key(revision: str, architectures: str) -> str:
 def identity(source: str, architectures: str) -> dict:
     if not re.fullmatch(r"[0-9a-f]{64}", source):
         raise ValueError("invalid source key")
-    if source_key("HEAD", architectures) != source:
-        raise ValueError("builder sources differ from the resolved source key")
-    # Never give a modified tree a committed-source key.
-    if run("git", "status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
-        raise ValueError("iPhone host inputs are modified")
+    # Overlap the two git integrity checks; verify source_key first to preserve error precedence.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        key_fut = pool.submit(source_key, "HEAD", architectures)
+        dirty_fut = pool.submit(run, "git", "status", "--porcelain", "--untracked-files=all", "--", *INPUTS)
+        if key_fut.result() != source:
+            raise ValueError("builder sources differ from the resolved source key")
+        # Never give a modified tree a committed-source key.
+        if dirty_fut.result():
+            raise ValueError("iPhone host inputs are modified")
     rust_root = ROOT / "cmux-next-ios/rust"
+    probes = (
+        ("rustc", ("rustc", "-Vv"), rust_root),
+        ("cargo", ("cargo", "-V"), rust_root),
+        ("xcode", ("xcodebuild", "-version"), ROOT),
+        ("macos", ("sw_vers", "-productVersion"), ROOT),
+        ("macos_build", ("sw_vers", "-buildVersion"), ROOT),
+        ("developer_dir", ("xcode-select", "-p"), ROOT),
+        ("sdk", ("xcrun", "--sdk", "macosx", "--show-sdk-build-version"), ROOT),
+        ("clang", ("xcrun", "clang", "--version"), ROOT),
+    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(probes)) as pool:
+        probe_futs = {name: pool.submit(run, *argv, cwd=cwd) for name, argv, cwd in probes}
+        tool_values = {name: probe_futs[name].result() for name, _, _ in probes}
     data = {
         "recipe": RECIPE, "source": source, "archs": archs(architectures),
-        "rustc": run("rustc", "-Vv", cwd=rust_root),
-        "cargo": run("cargo", "-V", cwd=rust_root),
-        "xcode": run("xcodebuild", "-version"),
-        "macos": run("sw_vers", "-productVersion"),
-        "macos_build": run("sw_vers", "-buildVersion"),
-        "developer_dir": run("xcode-select", "-p"),
-        "sdk": run("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
-        "clang": run("xcrun", "clang", "--version"),
+        **tool_values,
         "environment": {name: value for name, value in os.environ.items()
                         if name in ENV_EXACT or name.startswith(ENV_PREFIXES)},
         "configs": {},
@@ -85,7 +119,7 @@ def identity(source: str, architectures: str) -> dict:
         config_root = directory if directory == directories[-1] else directory / ".cargo"
         for name in ("config", "config.toml"):
             path = config_root / name
-            data["configs"][str(path)] = digest(path.read_bytes()) if path.is_file() else "absent"
+            data["configs"][str(path)] = _file_digest(path) if path.is_file() else "absent"
     return data
 
 
@@ -103,8 +137,8 @@ def reusable(cache: Path, key: str) -> bool:
         binary, ref = cache / BINARY, cache / f"{BINARY}.ref"
         return (isinstance(record, dict) and record.get("key") == key and binary.is_file() and not binary.is_symlink()
                 and ref.is_file() and not ref.is_symlink()
-                and digest(binary.read_bytes()) == record.get("sha256")
-                and digest(ref.read_bytes()) == record.get("ref_sha256"))
+                and _file_digest(binary) == record.get("sha256")
+                and _file_digest(ref) == record.get("ref_sha256"))
     except (OSError, ValueError):
         return False
 
@@ -126,8 +160,8 @@ def build(cache: Path, output: Path, key: str, compiler_key: str, architectures:
                         "--output", str(cache / BINARY)], check=True, env=env)
         binary, ref = cache / BINARY, cache / f"{BINARY}.ref"
         (cache / "manifest.json").write_text(json.dumps({
-            "key": key, "sha256": digest(binary.read_bytes()),
-            "ref_sha256": digest(ref.read_bytes()),
+            "key": key, "sha256": _file_digest(binary),
+            "ref_sha256": _file_digest(ref),
         }, sort_keys=True) + "\n")
         # Publish only the binary and its provenance, never compiler state.
         shutil.rmtree(cache / "build-cache")

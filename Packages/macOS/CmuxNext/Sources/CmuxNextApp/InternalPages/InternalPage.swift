@@ -47,6 +47,12 @@ protocol InternalPageProvider: AnyObject {
     /// Tab `key`'s own icon, in place of the page's (an any-content pane's helper app). Default: none.
     func tabImage(for key: String) -> TabImage?
     func badgeCount(for key: String) -> Int? // a helper app's badge; default none
+    /// Whether hidden tab `key`'s view may be released while idle to reclaim web renderer memory,
+    /// to be recreated cleanly by ``makeView(for:in:)`` when shown again. Default: `false`.
+    func canHibernateView(for key: String) -> Bool
+    /// Releases hidden tab `key`'s view while keeping its tab identity and route so the next
+    /// ``makeView(for:in:)`` rebuilds it cleanly. Default: `tabClosed(key)`.
+    func releaseViewForHibernation(_ key: String)
 }
 
 extension InternalPageProvider {
@@ -61,4 +67,6 @@ extension InternalPageProvider {
     func makeTopBar(for key: String) -> NSView? { nil }
     func tabImage(for key: String) -> TabImage? { nil }
     func badgeCount(for key: String) -> Int? { nil }
+    func canHibernateView(for key: String) -> Bool { false }
+    func releaseViewForHibernation(_ key: String) { tabClosed(key) }
 }

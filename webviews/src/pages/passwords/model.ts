@@ -8,6 +8,9 @@ const DOTTED_I_RE = /i\u0307/g;
 const WS_SPLIT_RE = /\s+/;
 const WWW_PREFIX_RE = /^www\./;
 const FIRST_ALNUM_RE = /[\p{L}\p{N}]/u;
+const EMPTY_TOKENS: string[] = [];
+const SITE_COLLATOR_OPTS: Intl.CollatorOptions = { sensitivity: "base" };
+const ALWAYS_STOP = () => true;
 
 export interface SiteGroup {
   site: string;
@@ -26,8 +29,9 @@ function fold(text: string): string {
 
 /** Folded tokens of a query; every token must match. */
 export function tokens(text: string): string[] {
+  if (!text) return EMPTY_TOKENS;
   const folded = fold(text).trim();
-  return folded ? folded.split(WS_SPLIT_RE) : [];
+  return folded ? folded.split(WS_SPLIT_RE) : EMPTY_TOKENS;
 }
 
 function haystackMatches(haystack: string, query: readonly string[]): boolean {
@@ -118,7 +122,7 @@ export function filterExceptions(rows: PasswordException[], text: string): Passw
   return out;
 }
 
-const siteCollator = () => intl.Collator(undefined, { sensitivity: "base" });
+const siteCollator = () => intl.Collator(undefined, SITE_COLLATOR_OPTS);
 
 /**
  * Sign-ins grouped by site. `site` orders groups by name and rows by username; `recent` and
@@ -140,7 +144,7 @@ export function groupBySite(rows: SavedPassword[], sort: SortMode): SiteGroup[] 
       if (list.length > 1) list.sort((a, b) => bySite.compare(a.username, b.username) || byId.compare(a.id, b.id));
       out.push({ site, rows: list });
     }
-    out.sort((a, b) => bySite.compare(a.site, b.site));
+    if (out.length > 1) out.sort((a, b) => bySite.compare(a.site, b.site));
     return out;
   }
   const score = (row: SavedPassword) => (sort === "recent" ? (row.last_used ?? -1) : row.times_used);
@@ -148,11 +152,13 @@ export function groupBySite(rows: SavedPassword[], sort: SortMode): SiteGroup[] 
     if (list.length > 1) list.sort((a, b) => score(b) - score(a) || bySite.compare(a.username, b.username));
     out.push({ site, rows: list });
   }
-  out.sort((a, b) => {
-    const bestA = a.rows[0] ? score(a.rows[0]) : -1;
-    const bestB = b.rows[0] ? score(b.rows[0]) : -1;
-    return bestB - bestA || bySite.compare(a.site, b.site);
-  });
+  if (out.length > 1) {
+    out.sort((a, b) => {
+      const bestA = a.rows[0] ? score(a.rows[0]) : -1;
+      const bestB = b.rows[0] ? score(b.rows[0]) : -1;
+      return bestB - bestA || bySite.compare(a.site, b.site);
+    });
+  }
   return out;
 }
 
@@ -231,7 +237,12 @@ export interface Windowed<T> {
   lastStop: number;
 }
 
-function windowed<T>(items: T[], key: (item: T) => string, rows: number, stop = (_item: T) => true): Windowed<T> {
+function windowed<T>(
+  items: T[],
+  key: (item: T) => string,
+  rows: number,
+  stop: (item: T) => boolean = ALWAYS_STOP,
+): Windowed<T> {
   const keys: string[] = [];
   const place = new Map<string, number>();
   for (let i = 0; i < items.length; i += 1) {

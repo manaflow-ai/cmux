@@ -67,11 +67,10 @@ pub(super) fn bookkeeping(dir: &str, kind: &str, msg: &Value) -> bool {
         && (kind == super::usage_view::RECORD_KIND
             || kind == "host_adopted"
             || (kind == "status" && msg.get("read") == Some(&Value::Bool(true)))
-            // A daemon task's row (`bg_registry.rs`): its task never keeps the chat awake, so its
-            // start, its end and a listing's repair of it start no idle period either. One that
-            // brings its end to the chat (`notify`) does so as a turn of its own.
+            // A daemon task's row (`bg_registry.rs`) starts no idle period; its `notify` does.
             || (kind == "process_update"
                 && msg.pointer("/process/daemonTask") == Some(&Value::Bool(true))))
+        || Hub::subagent_expiry_bookkeeping(dir, kind, msg)
 }
 
 /// How many due harnesses one idle pass ends at once (`stop_idle_children`).
@@ -511,6 +510,7 @@ impl Hub {
         // An unstored conversation Claude stored after all no longer holds it awake.
         if !busy {
             self.confirm_claude_stored(&session).await;
+            self.sweep_idle_subagents(&session).await;
         }
         // A recap the person will want is asked before the process goes (`away_recap.rs`), and
         // an armed cache compaction runs now, into this live harness, while its cache is warm:

@@ -14,7 +14,7 @@ import Observation
 final class InternalPageTabStore {
     private(set) var providers: [InternalPageID: any InternalPageProvider] = [:]
     private let tabsByPane = ObservedMap<String, [String]>()
-    @ObservationIgnored private var views: [String: InternalPageView] = [:]
+    @ObservationIgnored var views: [String: InternalPageView] = [:]
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
     @ObservationIgnored let closedPictures = ClosedPagePictures() // closed file tabs' last frames, for Reopen Closed Tab
     /// The main window each tab opened in, for its provider's theme scope.
@@ -43,7 +43,7 @@ final class InternalPageTabStore {
     }
     /// Store page tabs: each store (or provisional) tab id and the provider
     /// key its view and state live under.
-    @ObservationIgnored private var storeKeys: [String: String] = [:] // written by setKey only: observed per tab, so a shown tab is named again
+    @ObservationIgnored var storeKeys: [String: String] = [:]; @ObservationIgnored var hibernation: InternalPageHibernation?
     private let observedKeys = ObservedMap<String, String>(sparse: true)
     let documentTitles = PageTabDocumentTitles() // file and folder tabs' names
     /// The daemon tree a store tab is in and whether it is this Mac's (the app sets it; tests leave nil).
@@ -155,7 +155,7 @@ final class InternalPageTabStore {
         let content = provider.makeView(for: key, in: windows[key])
         let view = InternalPageView(key: key, page: page, content: content, topBar: provider.makeTopBar(for: key))
         view.navigate = navigate
-        views[key] = view
+        views[key] = view; hibernation?.pages.pageBuilt(key)
         return view
     }
 
@@ -213,7 +213,7 @@ final class InternalPageTabStore {
         let content = provider.makeView(for: key, in: windows[key])
         let view = InternalPageView(key: key, page: page, content: content, topBar: provider.makeTopBar(for: key))
         view.navigate = navigate
-        views[key] = view
+        views[key] = view; hibernation?.pages.pageBuilt(key)
         let closed = store.closedTab(shownBy: tab.id)?.rawValue, kept = local ? closedPictures.take(closed ?? tab.id) : nil
         if closed != nil || kept != nil { view.pagePlacement.standIn(over: kept?.image, top: kept?.top ?? 0) } // a closed tab comes back (Reopen Closed Tab): it shows now over the picture kept as it closed, or its pane's ground, never the tab before it
         return view
@@ -269,7 +269,7 @@ final class InternalPageTabStore {
         snapshot.conversation = ConversationTabRef(page: page.rawValue, route: route)
         track(provisional.id, key: key, in: store, window: window)
         let view = InternalPageView(key: key, page: page, content: provider.makeView(for: key, in: window), topBar: provider.makeTopBar(for: key))
-        views[key] = view
+        views[key] = view; hibernation?.pages.pageBuilt(key)
         store.onPageTabCreated = { [weak self] provisional, tab in
             self?.storeTabCreated(provisional, as: tab.id, surface: tab.surface)
         }
@@ -406,7 +406,7 @@ final class InternalPageTabStore {
     private func forget(_ key: String) {
         views.removeValue(forKey: key)?.removeFromSuperviewDetachingSubviews() // never a page leaving its hierarchy in a dealloc
         windows[key] = nil
-        pictures.forget(key)
+        pictures.forget(key); hibernation?.pages.forget(key)
         if let page = LocalPageTab.page(of: key) { providers[page]?.tabClosed(key) }
     }
 

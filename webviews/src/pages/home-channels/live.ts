@@ -36,6 +36,7 @@ const key = (conversation: string, author: string, run: string) => `${conversati
 
 const TALK_SEGMENT_RE = /^talk:(\d+)$/;
 const WHITESPACE_RUN_RE = /\s+/g;
+const NOOP = () => {};
 
 /** `talk:3` -> 3 (the reply segment); other steps after every segment. */
 const segment = (step: string) => {
@@ -105,7 +106,8 @@ export class LiveBook {
   apply(frames: readonly HomeLiveFrame[]): Set<string> {
     const gaps = new Set<string>();
     let changed = false;
-    for (const frame of frames) {
+    for (let f = 0; f < frames.length; f += 1) {
+      const frame = frames[f]!;
       if (frame.type === "run.live") {
         this.snapshot(frame, false);
         gaps.delete(frame.conversation);
@@ -200,14 +202,15 @@ export class LiveBook {
     const held = this.runs.get(id);
     if (!held) return;
     const wanted = steps.length > 4 && held.steps.length > 4 ? new Set(steps) : undefined;
-    const done = new Set<string>();
+    let done: Set<string> | undefined;
     for (let i = 0; i < held.steps.length; i += 1) {
       const step = held.steps[i]!;
       if (step.ended && (wanted ? wanted.has(step.step) : steps.includes(step.step))) {
+        if (!done) done = new Set<string>();
         done.add(step.step);
       }
     }
-    if (done.size === 0) return;
+    if (!done) return;
     for (const step of done) this.remember(`${id}\0${step}`);
     const remaining: LiveStep[] = [];
     for (let i = 0; i < held.steps.length; i += 1) {
@@ -242,6 +245,11 @@ export class LiveBook {
 
   private bump(): void {
     this.version += 1;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }
@@ -253,7 +261,7 @@ export function useLiveRun(
   author: string,
   run: string,
 ): LiveRun | undefined {
-  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : () => {}), [book]);
+  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : NOOP), [book]);
   return useSyncExternalStore(subscribe, () => book?.get(conversation, author, run));
 }
 
@@ -262,7 +270,7 @@ export function useLiveInConversation(
   book: LiveBook | undefined,
   conversation: string | undefined,
 ): readonly LiveRun[] {
-  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : () => {}), [book]);
+  const subscribe = useCallback((listener: () => void) => (book ? book.subscribe(listener) : NOOP), [book]);
   const version = useSyncExternalStore(subscribe, () => book?.getVersion() ?? 0);
   return cached(book, conversation, version);
 }

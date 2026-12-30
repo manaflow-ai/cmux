@@ -215,7 +215,7 @@ pub fn gallery(catalog: &Catalog, receipts: &[Receipt]) -> Gallery {
             id: receipt.id.clone(),
             name: receipt.name.clone(),
             on: receipt.on,
-            position: at + 1,
+            position: at.saturating_add(1),
             source: receipt.source.key(),
             commit: receipt.commit.clone(),
             catalog: catalog.looks.iter().any(|look| is_look(look, receipt)),
