@@ -156,6 +156,23 @@ copy_output() {
   fi
 }
 
+prism_hydrate="$repo_root/scripts/dev/prism-hydrate-artifacts.py"
+prism_sh_key="${source_key}-${arch_key}"
+if [[ ! -x "$cache_bin" && "${CMUX_SCREEN_HELPER_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  prism_stage="$(mktemp -d "${TMPDIR:-/tmp}/screen-helper-prism.XXXXXX")"
+  if python3 -I "$prism_hydrate" hydrate --artifact screen-sharing-helper --repo "$repo_root" --key "$prism_sh_key" --dest "$prism_stage" --strict --json >/dev/null 2>&1 \
+      && [[ -f "$prism_stage/cmux-screen-sharing" && ! -L "$prism_stage/cmux-screen-sharing" ]]; then
+    mkdir -p "$cache_dir"
+    staged_prism="$cache_bin.prism.$$"
+    cp -c "$prism_stage/cmux-screen-sharing" "$staged_prism" 2>/dev/null || cp -f "$prism_stage/cmux-screen-sharing" "$staged_prism"
+    chmod 755 "$staged_prism"
+    mv -f "$staged_prism" "$cache_bin"
+    bin_sha="$(sha256 < "$cache_bin" | awk '{print $1}')"
+    printf '%s\n' "key=$source_key" "commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)" "archs=$archs" "source=prism-cas" "sha256=$bin_sha" > "$cache_bin.ref"
+    echo "Screen Sharing helper from prism-cas (no Cargo build)" >&2
+  fi
+  rm -rf "$prism_stage"
+fi
 if [[ -x "$cache_bin" ]]; then
   if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$cache_bin"; else echo "Screen Sharing helper $source_key $arch_key already cached at $cache_bin"; fi
   copy_output
@@ -233,5 +250,12 @@ bin_sha="$(sha256 < "$cache_bin" | awk '{print $1}')"
 [[ -n "$bin_sha" ]] || { echo "error: failed to compute sha256 for $cache_bin" >&2; exit 1; }
 printf '%s\n' "key=$source_key" "commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)" "archs=$archs" \
   "sha256=$bin_sha" > "$cache_bin.ref"
+if [[ "${CMUX_SCREEN_HELPER_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  prism_pub_dir="$(mktemp -d "${TMPDIR:-/tmp}/screen-helper-prism-pub.XXXXXX")"
+  cp -c "$cache_bin" "$prism_pub_dir/cmux-screen-sharing" 2>/dev/null || cp -f "$cache_bin" "$prism_pub_dir/cmux-screen-sharing" || true
+  chmod 755 "$prism_pub_dir/cmux-screen-sharing" 2>/dev/null || true
+  python3 -I "$prism_hydrate" publish --artifact screen-sharing-helper --repo "$repo_root" --key "$prism_sh_key" --src "$prism_pub_dir" --json >/dev/null 2>&1 || true
+  rm -rf "$prism_pub_dir"
+fi
 copy_output
 if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$cache_bin"; else echo "Screen Sharing helper built at $cache_bin"; fi

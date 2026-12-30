@@ -55,8 +55,10 @@ struct AppliedWaitsTests {
         // connectionReplaced clears sequences so next snapshot covers all remaining entries.
         waits.connectionReplaced()
         #expect(waits.held.first?.sequence == nil)
-        #expect(waits.takeCovered(appliedSequence: 1, snapshot: false).isEmpty)
-        #expect(waits.takeCovered(appliedSequence: 1, snapshot: true) == [a])
+        let withoutSnapshot = waits.takeCovered(appliedSequence: 1, snapshot: false)
+        #expect(withoutSnapshot.isEmpty)
+        let withSnapshot = waits.takeCovered(appliedSequence: 1, snapshot: true)
+        #expect(withSnapshot == [a])
         #expect(waits.held.isEmpty)
     }
 

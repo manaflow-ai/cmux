@@ -270,13 +270,15 @@ fn listening(pid: i32, fd: i32) -> Option<Option<Listener>> {
     {
         return Some(None);
     }
-    let vflag = info[SFI_VFLAG];
-    let Some(addr) = local_addr(vflag, &info[SFI_LADDR..SFI_LADDR + 16]) else {
+    let vflag = *info.get(SFI_VFLAG)?;
+    let Some(addr) = info.get(SFI_LADDR..SFI_LADDR + 16).and_then(|raw| local_addr(vflag, raw))
+    else {
         return Some(None);
     };
+    let port_bytes: [u8; 2] = info.get(SFI_LPORT..SFI_LPORT + 2)?.try_into().ok()?;
     Some(Some(Listener {
         addr,
-        port: u16::from_be_bytes([info[SFI_LPORT], info[SFI_LPORT + 1]]),
+        port: u16::from_be_bytes(port_bytes),
         uid: 0,
         // A dual-stack socket carries both vflags.
         v4_too: addr.is_unspecified() && vflag & INP_IPV6 != 0 && vflag & INP_IPV4 != 0,

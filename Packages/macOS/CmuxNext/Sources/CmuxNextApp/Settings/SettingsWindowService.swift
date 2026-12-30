@@ -143,6 +143,13 @@ final class SettingsWindowService: InternalPageProvider {
         return kept.view(for: key, route: route) ?? NSView()
     }
 
+    func canHibernateView(for key: String) -> Bool { true }
+
+    func releaseViewForHibernation(_ key: String) {
+        kept.hibernate(key)
+        services.settings?.endPreview()
+    }
+
     func tabClosed(_ key: String) {
         kept.closed(key)
         services.settings?.endPreview()
