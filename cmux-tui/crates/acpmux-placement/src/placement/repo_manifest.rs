@@ -337,7 +337,7 @@ pub fn parse_host_capabilities(text: &str, current_host: &str) -> Option<LocalBu
                 while !s.is_char_boundary(end) {
                     end -= 1;
                 }
-                s[..end].to_owned()
+                s.get(..end).unwrap_or_default().to_owned()
             }
         });
     Some(LocalBuildGuard::blocked("host_capabilities", reason))
