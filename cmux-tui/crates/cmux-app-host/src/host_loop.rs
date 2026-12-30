@@ -178,10 +178,13 @@ fn serve<R: Channel, W: Write>(
                     return code;
                 }
                 // Steady supervisor traffic never lets the read time out, so
-                // timers that came due meanwhile fire here.
-                let fired = vm.fire_due_timers(Instant::now());
-                if let Some(code) = flush(vm, &mut write, &mut out_buf, fired) {
-                    return code;
+                // timers that came due meanwhile fire here. Skip the clock read
+                // and flush pass entirely when no timers are armed.
+                if vm.has_timers() {
+                    let fired = vm.fire_due_timers(Instant::now());
+                    if let Some(code) = flush(vm, &mut write, &mut out_buf, fired) {
+                        return code;
+                    }
                 }
             }
         }
