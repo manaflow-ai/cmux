@@ -61,7 +61,6 @@ describe("Wave 164: 120Hz hot-path allocation cuts", () => {
 
       const nonMcp: AcpmuxActivity[] = [
         {
-          id: "a1",
           kind: "tool",
           tool: { id: "t1", kind: "execute", title: "Bash", status: "completed", command: "ls" },
         },
@@ -70,7 +69,6 @@ describe("Wave 164: 120Hz hot-path allocation cuts", () => {
 
       const mcpActivities: AcpmuxActivity[] = [
         {
-          id: "a2",
           kind: "tool",
           tool: {
             id: "t2",
