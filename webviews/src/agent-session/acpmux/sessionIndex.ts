@@ -62,6 +62,7 @@ export class SessionIndex {
   of(mark: SessionMark): AcpmuxSessionEntry[] {
     const list = this.marked[mark];
     const len = list.length;
+    if (len === 0) return [];
     const out: AcpmuxSessionEntry[] = [];
     for (let i = 0; i < len; i++) out.push(this.sessions[list[i]!]!);
     return out;
@@ -211,15 +212,18 @@ export function replacedFrom<T>(
   known: (list: readonly T[]) => boolean,
 ): { from: readonly T[]; at: number[] } | undefined {
   if (known(to)) return { from: to, at: [] };
+  const firstStep = madeFrom.get(to);
+  if (!firstStep) return undefined;
   const at: number[] = [];
+  let step: { from: readonly unknown[]; at: readonly number[] } | undefined = firstStep;
   let list: readonly T[] = to;
   for (let steps = 0; ; steps++) {
-    const step = madeFrom.get(list);
     if (!step || steps >= STEPS) return undefined;
     const stepAt = step.at;
     for (let i = 0; i < stepAt.length; i++) at.push(stepAt[i]!);
     list = step.from as readonly T[];
     if (known(list)) break;
+    step = madeFrom.get(list);
   }
   // A session changed twice since is one position.
   return { from: list, at: once(at) };
@@ -263,5 +267,9 @@ export function findSession<T extends Pick<AcpmuxSessionEntry, "sessionId">>(
 ): T | undefined {
   if (id === undefined) return undefined;
   const index = sessionIndex(sessions as unknown as readonly AcpmuxSessionEntry[]);
-  return index.unique ? (index.get(id) as T | undefined) : sessions.find((entry) => entry.sessionId === id);
+  if (index.unique) return index.get(id) as T | undefined;
+  for (let i = 0; i < sessions.length; i += 1) {
+    if (sessions[i]!.sessionId === id) return sessions[i];
+  }
+  return undefined;
 }
