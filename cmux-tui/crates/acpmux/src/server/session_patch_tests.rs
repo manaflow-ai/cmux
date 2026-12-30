@@ -405,3 +405,156 @@ fn concurrent_watchers_hash_shared_row_once() {
     }
     cell.release();
 }
+
+#[test]
+fn shape_interns_object_key_tuples_shares_kept_chart_and_bounds_pools() {
+    let row_a = json!({
+        "id": "s1",
+        "status": "running",
+        "updatedAt": 100,
+        "queue": [],
+        "usageWarnings": [],
+        "timeBreakdown": {"spans": spans(0..16, 16), "categories": {"read": 10}},
+    });
+    let row_b = json!({
+        "id": "s2",
+        "status": "idle",
+        "updatedAt": 200,
+        "queue": [],
+        "usageWarnings": [],
+        "timeBreakdown": {"spans": spans(0..16, 16), "categories": {"read": 20}},
+    });
+
+    let shape_a = shape_of(&row_a);
+    let shape_b = shape_of(&row_b);
+    assert!(
+        shape_a.shares_keys(&shape_b),
+        "rows with identical key schemas must share one interned key tuple"
+    );
+    assert!(
+        shape_a.get("timeBreakdown").unwrap().shares_keys(shape_b.get("timeBreakdown").unwrap()),
+        "nested sub-objects with identical keys must share one interned key tuple"
+    );
+    assert_eq!(
+        std::mem::size_of::<Shape>(),
+        16,
+        "Shape enum must remain 16 bytes (4 per cache line)"
+    );
+    assert!(
+        shape_a.get("queue").unwrap().shares_array(shape_b.get("queue").unwrap()),
+        "empty JSON arrays must share the static EMPTY_ARRAY sentinel"
+    );
+
+    // Preserving `kept_chart` when a change omits `timeBreakdown` must be an O(1) Arc share,
+    // never a deep clone of `timeBreakdown` or its `spans` array.
+    let mut sent = SentRows::default();
+    let shared_first = Arc::new(shape_a);
+    assert!(matches!(
+        sent.change_with_shape("s1", true, &row_a, Arc::clone(&shared_first)),
+        Change::Whole { row_seq: 1 }
+    ));
+    let omitted = json!({"id": "s1", "status": "running", "updatedAt": 101, "queue": [], "usageWarnings": []});
+    assert!(matches!(sent.change("s1", true, &omitted), Change::Patch { row_seq: 2, .. }));
+    let kept = sent.rows.get("s1").unwrap().kept_chart.as_ref().expect("kept_chart preserved");
+    assert!(
+        kept.shares_object(shared_first.get("timeBreakdown").unwrap()),
+        "kept_chart must share the Arc<ObjectShape> from the previous row without cloning spans"
+    );
+
+    // Flooding distinct dynamic schemas past pool caps must keep both weak pools bounded.
+    let _flood: Vec<Shape> = (0..(keys::MAX_KEY_TUPLES + 128))
+        .map(|i| {
+            let mut m = Map::new();
+            m.insert(format!("dyn_k_{i}"), json!(i));
+            shape_of(&Value::Object(m))
+        })
+        .collect();
+    let (tuples, strings) = keys::pool_counts();
+    assert!(tuples <= keys::MAX_KEY_TUPLES, "KEY_TUPLES grew past cap: {tuples}");
+    assert!(strings <= keys::MAX_KEY_STRINGS, "KEY_STRINGS grew past cap: {strings}");
+}
+
+#[test]
+fn sent_rows_lru_order_stays_in_sync_across_patches_resends_full_flips_and_forgets() {
+    let mut rows = SentRows::bounded(3);
+    let check_invariants = |r: &SentRows| {
+        assert_eq!(r.rows.len(), r.order.len(), "rows and order must stay 1:1");
+        for (k, sent) in &r.rows {
+            assert_eq!(r.order.get(&sent.used), Some(k), "order entry mismatch for {k}");
+        }
+    };
+
+    rows.change("a", false, &json!({"n": 1}));
+    rows.change("b", false, &json!({"n": 1}));
+    rows.change("c", false, &json!({"n": 1}));
+    check_invariants(&rows);
+
+    // Patch refreshes `a` (making `b` oldest).
+    assert!(matches!(rows.change("a", false, &json!({"n": 2})), Change::Patch { row_seq: 2, .. }));
+    check_invariants(&rows);
+
+    // Flipping `full` on `b` sends Whole and updates its LRU stamp (making `c` oldest).
+    assert!(matches!(rows.change("b", true, &json!({"n": 2})), Change::Whole { row_seq: 2 }));
+    check_invariants(&rows);
+
+    // Requesting resend on `c` sends Whole and updates its LRU stamp (making `a` oldest).
+    rows.resend("c");
+    assert!(matches!(rows.change("c", false, &json!({"n": 2})), Change::Whole { row_seq: 2 }));
+    check_invariants(&rows);
+
+    // Inserting `d` evicts `a` (the least recently sent).
+    assert!(matches!(rows.change("d", false, &json!({"n": 1})), Change::Whole { row_seq: 1 }));
+    check_invariants(&rows);
+    assert!(!rows.rows.contains_key("a"), "oldest row `a` must be evicted");
+    assert!(
+        rows.rows.contains_key("b") && rows.rows.contains_key("c") && rows.rows.contains_key("d")
+    );
+
+    // Forgetting `b` removes both its row and its order stamp.
+    rows.forget("b");
+    check_invariants(&rows);
+    assert_eq!(rows.rows.len(), 2);
+}
+
+#[test]
+fn schema_match_fast_path_produces_identical_patches_to_general_merge_join() {
+    let old = json!({
+        "a": 1,
+        "b": {"x": 10, "y": "same", "z": [1, 2, 3]},
+        "c": "unchanged",
+        "d": null,
+        "e": [],
+        "f": "cleared",
+        "g": null,
+    });
+    let new = json!({
+        "a": 2,
+        "b": {"x": 11, "y": "same", "z": [1, 2, 3, 4]},
+        "c": "unchanged",
+        "d": "now-set",
+        "e": [],
+        "f": null,
+        "g": null,
+    });
+    let s_old = shape_of(&old);
+    let s_new = shape_of(&new);
+    assert!(s_old.shares_keys(&s_new), "fast path preconditions must hold");
+    let patch = roundtrip(old.clone(), new.clone());
+    assert_eq!(
+        patch,
+        json!({
+            "a": 2,
+            "b": {"x": 11, "z": {"$splice": [0, 3, [4]]}},
+            "d": "now-set",
+            "f": null,
+        })
+    );
+    // Identical row returns empty patch (no changed fields).
+    let mut rows = SentRows::default();
+    let s = Arc::new(s_old);
+    rows.change_with_shape("same", false, &old, Arc::clone(&s));
+    let Change::Patch { patch, .. } = rows.change_with_shape("same", false, &old, s) else {
+        panic!("expected patch");
+    };
+    assert_eq!(patch, json!({}));
+}

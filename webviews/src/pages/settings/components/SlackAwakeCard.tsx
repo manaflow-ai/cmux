@@ -21,15 +21,26 @@ export interface SlackAwakeCardProps {
  */
 export function SlackAwakeCard({ awake, today, names, busy = false, setAllowance }: SlackAwakeCardProps) {
   const rows = spentToday(awake, today, names);
-  const isDefault = awake.allowance_seconds === awake.default_seconds;
-  const options = ALLOWANCE_PRESETS.filter((s) => s <= awake.max_seconds).map((s) => ({
-    value: String(s),
-    label: s === 0 ? t("settingsPage.slack.awake.never") : awakeDuration(s),
-  }));
-  if (!options.some((o) => o.value === String(awake.allowance_seconds))) {
-    options.push({ value: String(awake.allowance_seconds), label: awakeDuration(awake.allowance_seconds) });
-    options.sort((a, b) => Number(a.value) - Number(b.value));
+  const allowance = awake.allowance_seconds;
+  const allowanceValue = String(allowance);
+  const allowanceText = awakeDuration(allowance);
+  const isDefault = allowance === awake.default_seconds;
+  const options: { value: string; label: string }[] = [];
+  let insertedAllowance = false;
+  for (let i = 0; i < ALLOWANCE_PRESETS.length; i += 1) {
+    const s = ALLOWANCE_PRESETS[i]!;
+    if (s > awake.max_seconds) continue;
+    if (!insertedAllowance && allowance < s) {
+      options.push({ value: allowanceValue, label: allowanceText });
+      insertedAllowance = true;
+    }
+    if (s === allowance) insertedAllowance = true;
+    options.push({
+      value: String(s),
+      label: s === 0 ? t("settingsPage.slack.awake.never") : awakeDuration(s),
+    });
   }
+  if (!insertedAllowance) options.push({ value: allowanceValue, label: allowanceText });
   return (
     <section className="group" data-card="slack-awake" aria-busy={busy}>
       <h3 className="group-title">{t("settingsPage.slack.awake.title")}</h3>
@@ -39,15 +50,15 @@ export function SlackAwakeCard({ awake, today, names, busy = false, setAllowance
             <div className="row-label">
               <div className="row-title">{t("settingsPage.slack.awake.perTeammate")}</div>
               <div className="row-help">
-                {awake.allowance_seconds === 0
+                {allowance === 0
                   ? t("settingsPage.slack.awake.ownerOnly")
-                  : t("settingsPage.slack.awake.others", awakeDuration(awake.allowance_seconds))}
+                  : t("settingsPage.slack.awake.others", allowanceText)}
               </div>
             </div>
             <div className="row-control">
               <Select
                 label={t("settingsPage.slack.awake.selectLabel")}
-                value={String(awake.allowance_seconds)}
+                value={allowanceValue}
                 options={options}
                 disabled={busy}
                 closeOnPick
@@ -98,9 +109,7 @@ export function SlackAwakeCard({ awake, today, names, busy = false, setAllowance
                 </div>
               </div>
               <output className="row-control row-value">
-                {row.used !== null
-                  ? `${awakeDuration(row.seconds)} / ${awakeDuration(awake.allowance_seconds)}`
-                  : awakeDuration(row.seconds)}
+                {row.used !== null ? `${awakeDuration(row.seconds)} / ${allowanceText}` : awakeDuration(row.seconds)}
               </output>
             </div>
           </div>

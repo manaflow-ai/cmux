@@ -155,14 +155,15 @@ public final class RemoteFileChangeWatch: FilePageWatching {
             handle.cancel()
             if activeHandle === handle { activeHandle = nil }
         }
+        let knownRevision = revision ?? files.loadedRevision(for: url.path, matchingHash: knownHash)
         if let initial = handle.initialRevision {
-            if wasUnavailable || (revision != nil && initial != revision) {
-                await check()
-            } else if revision == nil {
+            if !wasUnavailable, let knownRevision, initial == knownRevision {
                 revision = initial
+            } else {
+                await reloadIfChanged(hintRevision: initial)
             }
-        } else if wasUnavailable {
-            await check()
+        } else if wasUnavailable || knownRevision == nil {
+            await reloadIfChanged(hintRevision: nil)
         }
         do {
             for try await event in handle.events {
@@ -271,7 +272,7 @@ public final class RemoteFileChangeWatch: FilePageWatching {
     private static func isWatchUnsupported(_ error: any Error) -> Bool {
         if case DaemonError.missingCapabilities = error { return true }
         switch RemoteFilePageFiles.code(of: error) {
-        case "fs.unsupported"?, "fs.unavailable"?, "fs.permission_denied"?, "remote_denied"?:
+        case "fs.unsupported"?, "fs.unavailable"?, "fs.permission_denied"?, "fs.symlink_in_path"?, "remote_denied"?:
             return true
         default:
             return false

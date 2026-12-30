@@ -10,7 +10,8 @@ export const sceneNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-export const sceneRecord = (value: unknown): Record<string, unknown> => asRecord(value) ?? {};
+const EMPTY_RECORD: Record<string, unknown> = {};
+export const sceneRecord = (value: unknown): Record<string, unknown> => asRecord(value) ?? EMPTY_RECORD;
 
 const COLORS: Record<string, string> = {
   primary: "var(--agent-text)",
@@ -104,16 +105,14 @@ export function scenePosition(props: SceneProps): { x: string; y: string } | und
  * cmux type role (`numeral` ... `footnote`) or an Apple text style name, at one size and weight. AppKit
  * draws the same table (`SceneType`, which scripts/cmux-next/gen-type-scale.py writes from this file). */
 type SceneTypeStyle = { name: string; size: number; weight: "regular" | "medium" | "semibold" | "bold" };
-const SCENE_TYPE: ReadonlyMap<string, SceneTypeStyle> = new Map(
-  [...(sceneType.roles as SceneTypeStyle[]), ...(sceneType.styles as SceneTypeStyle[])].map((style) => [
-    style.name,
-    style,
-  ]),
-);
+const SCENE_TYPE = new Map<string, SceneTypeStyle>();
+for (const style of sceneType.roles as SceneTypeStyle[]) SCENE_TYPE.set(style.name, style);
+for (const style of sceneType.styles as SceneTypeStyle[]) SCENE_TYPE.set(style.name, style);
+const DEFAULT_SCENE_TYPE = SCENE_TYPE.get("body")!;
 
 /** A `font` name's size and weight; an unknown name draws as `body`, as it does in AppKit. */
 export function sceneTypeStyle(name: string): SceneTypeStyle {
-  return SCENE_TYPE.get(name) ?? SCENE_TYPE.get("body")!;
+  return SCENE_TYPE.get(name) ?? DEFAULT_SCENE_TYPE;
 }
 
 const WEIGHTS: Record<string, number> = {
@@ -234,19 +233,20 @@ export function textStyle(props: SceneProps): CSSProperties {
   const lines = sceneNumber(props.lineLimit);
   // A name draws its table size, grown with Interface Size like the chrome's `--text-*` steps.
   const named = typeof props.font === "string" ? sceneTypeStyle(props.font) : undefined;
-  const weightKey = sceneText(props.weight);
-  const designKey = sceneText(props.fontDesign);
+  const weightKey = typeof props.weight === "string" ? props.weight : "";
+  const designKey = typeof props.fontDesign === "string" ? props.fontDesign : "";
   const style: CSSProperties = {
     fontSize:
       size !== undefined
         ? Math.min(64, Math.max(6, size))
         : named && `calc(${named.size}px * var(--cmux-interface-scale, 1))`,
     fontWeight:
-      (Object.hasOwn(WEIGHTS, weightKey) ? WEIGHTS[weightKey] : undefined) ?? (named && WEIGHTS[named.weight]),
+      (weightKey && Object.hasOwn(WEIGHTS, weightKey) ? WEIGHTS[weightKey] : undefined) ??
+      (named && WEIGHTS[named.weight]),
     fontStyle: props.italic === true ? "italic" : undefined,
     textDecorationLine: props.strikethrough === true ? "line-through" : undefined,
     fontFamily:
-      (Object.hasOwn(DESIGNS, designKey) ? DESIGNS[designKey] : undefined) ??
+      (designKey && Object.hasOwn(DESIGNS, designKey) ? DESIGNS[designKey] : undefined) ??
       (props.monospaced === true ? "var(--font-mono)" : undefined),
   };
   if (lines !== undefined) {

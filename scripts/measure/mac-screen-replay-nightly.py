@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import plistlib
 import shutil
@@ -243,6 +244,18 @@ def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner
     return False
 
 
+
+def download_cached_dmg(url: str, dest: Path) -> None:
+    """Download an immutable versioned NIGHTLY DMG via the shared host cache."""
+    cache = module("nightly_dmg_cache", Path(__file__).resolve().parent / "nightly_dmg_cache.py")
+    cache.download_cached_dmg(
+        url,
+        dest,
+        fetch=lambda u, target: run(["curl", "-fsSL", "--max-time", "600", "-o", str(target), u], timeout=620),
+        log_prefix=MARK,
+    )
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="mac-screen-replay-"))
     status, launcher, owned_pid, mounted, selected = 1, None, None, False, {}
@@ -252,7 +265,7 @@ def main() -> int:
         launch = module("accounts_nightly_launch", ROOT / "scripts/measure/accounts-nightly-launch.py")
         run(["curl", "-fsSL", "--max-time", "60", "-o", str(work / "feed.xml"), FEED])
         selected = launch.pick_feed((work / "feed.xml").read_bytes(), args.get("build", ""))
-        run(["curl", "-fsSL", "--max-time", "600", "-o", str(work / "nightly.dmg"), selected["url"]], timeout=620)
+        download_cached_dmg(selected["url"], work / "nightly.dmg")
         artifact = module("nightly_artifact", ROOT / "scripts/ci/nightly_next_artifact_check.py")
         selected["sha256"] = artifact.check_dmg(work / "nightly.dmg", selected["length"], selected["signature"])
         mount = work / "mount"

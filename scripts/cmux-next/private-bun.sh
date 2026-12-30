@@ -34,7 +34,14 @@ fi
 
 # The version-keyed store scripts/ci/toolchain-r2.sh keeps on this machine: a pinned bun seen once is never
 # downloaded from github.com again (cmux7s-mac-mini 11-26: setup-bun got a 403 there).
-store="${TOOLCHAIN_BUN_STORE:-$HOME/.cache/cmux-toolchains/bun}/$want/bun"
+if [[ -n "${TOOLCHAIN_BUN_STORE:-}" ]]; then
+  store_root="$TOOLCHAIN_BUN_STORE"
+elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  store_root="${CI_SHARED_CACHE_DIR%/}/cmux-toolchains/bun"
+else
+  store_root="$HOME/.cache/cmux-toolchains/bun"
+fi
+store="$store_root/$want/bun"
 if [[ ( ! -x "$dir/bun" || "$("$dir/bun" --version 2>/dev/null || true)" != "$want" ) \
     && -x "$store" && "$("$store" --version 2>/dev/null || true)" == "$want" ]]; then
   cp "$store" "$dir/bun.tmp"

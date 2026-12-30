@@ -66,6 +66,7 @@ struct RemoteFileChangeWatchTests {
         var files: [String: (text: String, revision: Int)] = [:]
         var offline = false
         var supportsWatch = true
+        var watchErrorCode: String?
         var statCalls = 0
         var readCalls = 0
         var watchCalls = 0
@@ -106,6 +107,9 @@ struct RemoteFileChangeWatchTests {
             watchCalls += 1
             if offline { throw DaemonError.notConnected }
             if !supportsWatch { throw DaemonError.missingCapabilities(["fs-watch-v1"]) }
+            if let watchErrorCode {
+                throw DaemonError.command(cmd: "fs.watch", message: watchErrorCode, code: watchErrorCode)
+            }
             let (stream, continuation) = AsyncThrowingStream<RemoteFileWatchEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
             activeContinuation = continuation
             return RemoteFileWatchHandle(initialRevision: revision(of: path), events: stream) { [weak self] in
@@ -129,17 +133,22 @@ struct RemoteFileChangeWatchTests {
         let files = RemoteFilePageFiles(client: client, machine: Self.machine)
         var changes: [FileSnapshot?] = []
         var notices: [String?] = []
+        let url = URL(fileURLWithPath: Self.path)
+        let initial = try await files.read(url, inWorkspace: true)
+        let statsBeforeWatch = client.statCalls
+        let readsBeforeWatch = client.readCalls
         let watch = try #require(files.watch(
-            URL(fileURLWithPath: Self.path), inWorkspace: { true }, clock: clock,
+            url, inWorkspace: { true }, clock: clock,
             onChange: { changes.append($0) }, onUnavailable: { notices.append($0) }
         ) as? RemoteFileChangeWatch)
-        watch.knownHash = FileDocument().hash(Data("one\n".utf8))
+        watch.knownHash = initial.hash
         watch.start()
         await Self.waitUntil { watch.mode == .watching }
 
-        // Event-driven mode: zero polling sleeps and zero fs.stat calls!
+        // Event-driven mode: zero polling sleeps and zero extra fs.stat/fs.read calls after attach!
         #expect(clock.sleepCount == 0)
-        #expect(client.statCalls == 0)
+        #expect(client.statCalls == statsBeforeWatch)
+        #expect(client.readCalls == readsBeforeWatch)
         #expect(client.watchCalls == 1)
 
         // Duplicate revision notice skips redundant read.
@@ -147,7 +156,7 @@ struct RemoteFileChangeWatchTests {
         await Self.waitUntil { true }
         await Task.yield()
         await Task.yield()
-        #expect(client.readCalls == 0)
+        #expect(client.readCalls == readsBeforeWatch)
         #expect(changes.isEmpty)
 
         // Real edit on the remote machine arrives immediately via fs.watch event.
@@ -274,5 +283,55 @@ struct RemoteFileChangeWatchTests {
         #expect(received == [.changed(revision: "r5"), .resync])
         #expect(caughtDisconnect)
         #expect(registry.entries.isEmpty)
+    }
+
+    @Test func watchAttachCatchesEditMadeAfterInitialRead() async throws {
+        let client = FakeRemoteClient()
+        client.set(Self.path, "one\n")
+        let clock = ManualClock()
+        let files = RemoteFilePageFiles(client: client, machine: Self.machine)
+        let url = URL(fileURLWithPath: Self.path)
+        let initial = try await files.read(url, inWorkspace: true)
+
+        // An edit lands after the initial read and before fs.watch attaches.
+        client.set(Self.path, "edited-in-gap\n")
+
+        var changes: [FileSnapshot?] = []
+        let watch = try #require(files.watch(
+            url, inWorkspace: { true }, clock: clock,
+            onChange: { changes.append($0) }, onUnavailable: { _ in }
+        ) as? RemoteFileChangeWatch)
+        watch.knownHash = initial.hash
+        watch.start()
+
+        await Self.waitUntil { watch.mode == .watching && changes.count == 1 }
+        #expect(changes[0]?.text == "edited-in-gap\n")
+        #expect(clock.sleepCount == 0)
+        watch.stop()
+    }
+
+    @Test func symlinkWatchRefusalFallsBackToPolling() async throws {
+        let client = FakeRemoteClient()
+        client.watchErrorCode = "fs.symlink_in_path"
+        client.set(Self.path, "one\n")
+        let clock = ManualClock()
+        let files = RemoteFilePageFiles(client: client, machine: Self.machine)
+        var changes: [FileSnapshot?] = []
+        let watch = try #require(files.watch(
+            URL(fileURLWithPath: Self.path), inWorkspace: { true }, clock: clock,
+            onChange: { changes.append($0) }, onUnavailable: { _ in }
+        ) as? RemoteFileChangeWatch)
+        watch.knownHash = FileDocument().hash(Data("one\n".utf8))
+        watch.start()
+
+        await Self.waitUntil { watch.mode == .polling && clock.waitingCount == 1 }
+        #expect(client.watchCalls == 1)
+
+        client.set(Self.path, "target-edited\n")
+        clock.advanceOne()
+        await Self.waitUntil { changes.count == 1 && clock.waitingCount == 1 }
+        #expect(changes[0]?.text == "target-edited\n")
+        #expect(client.watchCalls == 1)
+        watch.stop()
     }
 }

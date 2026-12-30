@@ -39,7 +39,10 @@ export function viewStore<T>(initial: T): ViewStore<T> {
     // A listener that unsubscribes while being woken is safe: Set iteration skips deleted entries.
     if (set) for (const listener of set) listener();
   };
-  const get = (view: string | null = null): T => (values.has(view) ? (values.get(view) as T) : initial);
+  const get = (view: string | null = null): T => {
+    const value = values.get(view);
+    return value !== undefined || values.has(view) ? (value as T) : initial;
+  };
   const subscribe = (listener: () => void, view: string | null = null) => {
     let set = listeners.get(view);
     if (!set) {
@@ -68,9 +71,12 @@ export function viewStore<T>(initial: T): ViewStore<T> {
       if (values.delete(view) && changed) wake(view);
     },
     reset() {
-      const views = [...values.keys()].filter((view) => !Object.is(get(view), initial));
+      const changedViews: (string | null)[] = [];
+      for (const [view, value] of values) {
+        if (!Object.is(value, initial)) changedViews.push(view);
+      }
       values.clear();
-      for (const view of views) wake(view);
+      for (let i = 0; i < changedViews.length; i += 1) wake(changedViews[i]!);
     },
     views: () => [...values.keys()],
     use() {

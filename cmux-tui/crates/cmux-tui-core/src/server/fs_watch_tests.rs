@@ -44,7 +44,7 @@ fn fs_watch_emits_modified_deleted_and_stops_after_unwatch() {
     fs::write(&file, "one\n").unwrap();
     let path = file.to_string_lossy().to_string();
 
-    let service = Arc::new(FsService::new(Roots::new(vec![root.clone()])));
+    let service = Arc::new(FsService::new(Roots::new(vec![root])));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
     let client = 91_536_u64;
@@ -100,4 +100,33 @@ fn fs_watch_emits_modified_deleted_and_stops_after_unwatch() {
     );
     assert_eq!(unwatched["ok"], true, "{unwatched}");
     client_left(client);
+}
+
+#[test]
+fn fs_watch_refuses_symlink_with_symlink_in_path() {
+    let raw_dir =
+        std::env::temp_dir().join(format!("cmux-fs-watch-link-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&raw_dir);
+    let target_dir = raw_dir.join("target");
+    fs::create_dir_all(&target_dir).unwrap();
+    let scratch = Scratch(raw_dir);
+    let root = fs::canonicalize(&scratch.0).unwrap();
+    let target = root.join("target").join("real.md");
+    fs::write(&target, "one\n").unwrap();
+    let link = root.join("link.md");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let service = Arc::new(FsService::new(Roots::new(vec![root])));
+    let outbound = Arc::new(BoundedOutbound::default());
+    let writer = MessageWriter::new(QueuedSink { outbound, control: None });
+
+    let reply = handle_with(
+        91_537,
+        Some(FsServiceRef::Owned(service)),
+        true,
+        &writer,
+        &json!({"id": 1, "cmd": "fs.watch", "path": link.to_string_lossy()}).to_string(),
+    );
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error_code"], "fs.symlink_in_path");
 }

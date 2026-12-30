@@ -1,6 +1,9 @@
 import { startVisibleInterval } from "../../ui/visibleInterval";
 import { useEffect, useState } from "react";
-import type { Breakdown, BreakdownRow } from "./session-info/contextSectionModel";
+import type { Breakdown } from "./session-info/contextSectionModel";
+
+const MESSAGE_RE = /message/i;
+const TOOL_RE = /tool/i;
 
 /// One stretch of the stacked bar, as a share of the whole window (0-100).
 export type ContextSegment = {
@@ -14,22 +17,21 @@ export type ContextSegment = {
 /// never pass the whole track, even when a harness reports more used than its window.
 export function contextSegments(used: number, size: number, setup?: number): ContextSegment[] {
   if (!(size > 0)) return [];
-  const share = (tokens: number) => Math.max(0, (tokens / size) * 100);
-  const parts: Array<Omit<ContextSegment, "percent">> =
-    setup !== undefined && setup > 0 && setup <= used
-      ? [
-          { kind: "setup", tokens: setup },
-          { kind: "conversation", tokens: used - setup },
-        ]
-      : [{ kind: "used", tokens: used }];
+  const out: ContextSegment[] = [];
   let left = 100;
-  return parts
-    .filter((part) => part.tokens > 0)
-    .map((part) => {
-      const percent = Math.min(left, share(part.tokens));
-      left -= percent;
-      return { ...part, percent };
-    });
+  const push = (kind: ContextSegment["kind"], tokens: number) => {
+    if (!(tokens > 0)) return;
+    const percent = Math.min(left, Math.max(0, (tokens / size) * 100));
+    left -= percent;
+    out.push({ kind, tokens, percent });
+  };
+  if (setup !== undefined && setup > 0 && setup <= used) {
+    push("setup", setup);
+    push("conversation", used - setup);
+  } else {
+    push("used", used);
+  }
+  return out;
 }
 
 /// `group`: one of the card's three headline groups, which the card names in the pane's language;
@@ -42,28 +44,48 @@ type CompactBreakdownRow = { name: string; group?: CompactGroup; tokens: number;
  * complete `/context` report; the card only needs enough signal to answer what is using the window.
  */
 export function compactBreakdownRows(breakdown: Breakdown): CompactBreakdownRow[] {
-  const used = breakdown.rows.filter((row) => row.kind === "used");
-  const grouped: Array<{ group: CompactGroup; rows: BreakdownRow[] }> = [
-    { group: "messages", rows: used.filter((row) => /message/i.test(row.name)) },
-    { group: "tools", rows: used.filter((row) => /tool/i.test(row.name)) },
-    { group: "system", rows: used.filter((row) => !/message|tool/i.test(row.name)) },
-  ];
-  const rows = grouped
-    .filter((group) => group.rows.length > 0)
-    .map((group, tone) => ({
-      name: group.group,
-      group: group.group,
-      tokens: group.rows.reduce((sum, row) => sum + row.tokens, 0),
-      share: group.rows.reduce((sum, row) => sum + (row.share ?? 0), 0),
-      tone,
-    }));
-  if (rows.length > 0) return rows;
-  return used.slice(0, 3).map((row, tone) => ({
-    name: row.name,
-    tokens: row.tokens,
-    share: row.share ?? 0,
-    tone,
-  }));
+  let msgCount = 0;
+  let msgTokens = 0;
+  let msgShare = 0;
+  let toolCount = 0;
+  let toolTokens = 0;
+  let toolShare = 0;
+  let sysCount = 0;
+  let sysTokens = 0;
+  let sysShare = 0;
+  for (let i = 0; i < breakdown.rows.length; i += 1) {
+    const row = breakdown.rows[i]!;
+    if (row.kind !== "used") continue;
+    const isMsg = MESSAGE_RE.test(row.name);
+    const isTool = TOOL_RE.test(row.name);
+    const rowShare = row.share ?? 0;
+    if (isMsg) {
+      msgCount += 1;
+      msgTokens += row.tokens;
+      msgShare += rowShare;
+    }
+    if (isTool) {
+      toolCount += 1;
+      toolTokens += row.tokens;
+      toolShare += rowShare;
+    }
+    if (!isMsg && !isTool) {
+      sysCount += 1;
+      sysTokens += row.tokens;
+      sysShare += rowShare;
+    }
+  }
+  const rows: CompactBreakdownRow[] = [];
+  if (msgCount > 0) {
+    rows.push({ name: "messages", group: "messages", tokens: msgTokens, share: msgShare, tone: rows.length });
+  }
+  if (toolCount > 0) {
+    rows.push({ name: "tools", group: "tools", tokens: toolTokens, share: toolShare, tone: rows.length });
+  }
+  if (sysCount > 0) {
+    rows.push({ name: "system", group: "system", tokens: sysTokens, share: sysShare, tone: rows.length });
+  }
+  return rows;
 }
 
 /// Under this much left, the cache line says it is about to lapse.

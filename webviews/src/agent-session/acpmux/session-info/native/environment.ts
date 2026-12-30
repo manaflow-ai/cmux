@@ -22,8 +22,7 @@ import {
 } from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
-import type { NativeInfoRect } from "./model";
-import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
+import type { NativeInfoActions, NativeInfoButton, NativeInfoRect, NativeInfoRow, NativeInfoSection } from "./model";
 import { nativeExternalUrl } from "./links";
 import { SCREEN_SHARING_LABELS, type ScreenSharingKind } from "../screenSharing";
 
@@ -34,6 +33,24 @@ const MACHINE_SYMBOLS = {
   ssh: "server.rack",
   cloud: "cloud",
 } as const;
+
+const EMPTY_GRANTS: readonly { id: string; label: string; onRemove: () => void }[] = [];
+
+function encodeBranchPath(branch: string): string {
+  const firstSlash = branch.indexOf("/");
+  if (firstSlash === -1) return encodeURIComponent(branch);
+  let out = encodeURIComponent(branch.slice(0, firstSlash));
+  let start = firstSlash + 1;
+  while (true) {
+    const nextSlash = branch.indexOf("/", start);
+    if (nextSlash === -1) {
+      out += `/${encodeURIComponent(branch.slice(start))}`;
+      return out;
+    }
+    out += `/${encodeURIComponent(branch.slice(start, nextSlash))}`;
+    start = nextSlash + 1;
+  }
+}
 
 export type EnvironmentInput = {
   summary?: Summary;
@@ -79,20 +96,6 @@ export type EnvironmentInput = {
 
 /// The machine area under the machine row, as the web's (SessionInfoCloud.tsx `MachinePlaceStatus` and the machine
 /// card): the gate's line, the chat's move (`place.move`, the composer's state) and the Cloud machine's card.
-const EMPTY_GRANTS: readonly { id: string; label: string; onRemove: () => void }[] = [];
-
-function encodeBranchPath(branch: string): string {
-  if (!branch.includes("/")) return encodeURIComponent(branch);
-  let out = "";
-  let start = 0;
-  while (true) {
-    const slash = branch.indexOf("/", start);
-    if (slash < 0) return out + encodeURIComponent(branch.slice(start));
-    out += encodeURIComponent(branch.slice(start, slash)) + "/";
-    start = slash + 1;
-  }
-}
-
 function appendMachineAreaRows(
   rows: NativeInfoRow[],
   cloud: SessionInfoCloudControl | undefined,
@@ -103,7 +106,7 @@ function appendMachineAreaRows(
 ): void {
   // The gate's line says what a move to Cloud needs: none while the row offers no move.
   const gate = moves ? machinePlaceGate(cloud?.blocked) : undefined;
-  if (gate)
+  if (gate) {
     rows.push({
       id: "place-gate",
       symbol: "lock",
@@ -116,10 +119,11 @@ function appendMachineAreaRows(
         },
       ],
     });
+  }
   const move = cloud?.move;
   if (move && move.state !== "cancelled") {
     const can = moveActions(move);
-    const buttons: { label: string; action: string }[] = [];
+    const buttons: NativeInfoButton[] = [];
     if (can.cancel) {
       buttons.push({
         label: t("place.move.cancel"),
@@ -132,7 +136,14 @@ function appendMachineAreaRows(
         action: actions.add("environment.moveRetry", () => cloud?.retry?.()),
       });
     }
-    rows.push({
+    let subtitle: string | undefined;
+    if (move.state === "failed") {
+      const stillRunning = t("place.move.stillRunning", { place: runsAtName(move) });
+      subtitle = move.reason ? (stillRunning ? `${move.reason} · ${stillRunning}` : move.reason) : stillRunning;
+    } else if (move.state === "moving") {
+      subtitle = t(stepKey(move.step, move.direction));
+    }
+    const moveRow: NativeInfoRow = {
       id: "place-move",
       symbol: move.direction === "toCloud" ? "icloud.and.arrow.up" : "icloud.and.arrow.down",
       title:
@@ -142,41 +153,33 @@ function appendMachineAreaRows(
             ? t("place.move.live", { to: move.to })
             : t("place.move.title", { to: move.to }),
       indent: 1,
-      ...(move.state === "moving"
-        ? { working: true, progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
-        : {}),
-      subtitle:
-        move.state === "failed"
-          ? (() => {
-              const still = t("place.move.stillRunning", { place: runsAtName(move) });
-              return move.reason ? (still ? `${move.reason} · ${still}` : move.reason) : still;
-            })()
-          : move.state === "moving"
-            ? t(stepKey(move.step, move.direction))
-            : undefined,
+      subtitle,
       tone: move.state === "failed" ? "failed" : move.state === "live" ? "done" : "running",
-      ...(buttons.length ? { buttons } : {}),
-    });
+    };
+    if (move.state === "moving") {
+      moveRow.working = true;
+      moveRow.progress = t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount });
+    }
+    if (buttons.length > 0) moveRow.buttons = buttons;
+    rows.push(moveRow);
   }
   if (card) {
     const { model } = card;
     const specs = machineSpecsText(model.specs, t);
-    rows.push({
+    const cardRow: NativeInfoRow = {
       id: "machine-card",
       symbol: "cpu",
       title: specs ?? model.name,
       indent: 1,
-      ...(model.status ? { trailing: machineStatusWord(model.status, t) } : {}),
-      ...(model.status === "awake"
-        ? { tone: "done" as const }
-        : model.status === "failed"
-          ? { tone: "failed" as const }
-          : {}),
-    });
+    };
+    if (model.status) cardRow.trailing = machineStatusWord(model.status, t);
+    if (model.status === "awake") cardRow.tone = "done";
+    else if (model.status === "failed") cardRow.tone = "failed";
+    rows.push(cardRow);
     const usage = model.usage;
     if (usage.kind === "readings") {
-      if (usage.load)
-        rows.push({
+      if (usage.load) {
+        const loadRow: NativeInfoRow = {
           id: "machine-card-load",
           title: t("machineCard.load"),
           indent: 2,
@@ -184,10 +187,12 @@ function appendMachineAreaRows(
             load: formatNumber(usage.load.load),
             cores: formatNumber(usage.load.cores),
           }),
-          ...(usage.load.fraction !== undefined ? { meter: usage.load.fraction } : {}),
-        });
-      if (usage.memory)
-        rows.push({
+        };
+        if (usage.load.fraction !== undefined) loadRow.meter = usage.load.fraction;
+        rows.push(loadRow);
+      }
+      if (usage.memory) {
+        const memoryRow: NativeInfoRow = {
           id: "machine-card-memory",
           title: t("machineCard.memory"),
           indent: 2,
@@ -198,12 +203,14 @@ function appendMachineAreaRows(
                   total: formatNumber(usage.memory.totalGB),
                 })
               : t("machineCard.memoryFree", { free: formatNumber(usage.memory.freeGB) }),
-          ...(usage.memory.fraction !== undefined ? { meter: usage.memory.fraction } : {}),
-        });
+        };
+        if (usage.memory.fraction !== undefined) memoryRow.meter = usage.memory.fraction;
+        rows.push(memoryRow);
+      }
     } else if (usage.kind === "unread") {
       rows.push({ id: "machine-card-unread", title: t("machineCard.usageUnread"), indent: 2, tone: "muted" });
     }
-    if (card.wake)
+    if (card.wake) {
       rows.push({
         id: "machine-card-wake",
         symbol: "play.fill",
@@ -211,6 +218,7 @@ function appendMachineAreaRows(
         indent: 1,
         action: actions.add("environment.machineWake", card.wake),
       });
+    }
   }
 }
 
@@ -237,87 +245,76 @@ export function environmentSection(
   const branchUrl = repositoryUrl && branch ? `${repositoryUrl}/tree/${encodeBranchPath(branch)}` : undefined;
   const rows: NativeInfoRow[] = [];
   const moves = input.machineMoves ?? SESSION_INFO_MACHINE_MOVES;
-  // Symmetric, OS-neutral machine dropdown: never leak AutoCloud ("auto") into Session Info's machine menu.
-  let machinePlace: { menu: { label: string; action: string; disabled?: boolean }[]; menuLabel: string } | undefined;
-  if (moves && cloud?.modes?.length) {
-    const rawModes = machinePlaceModes(cloud.modes);
-    const targetPin = machine.kind === "local" ? "cloud" : "local";
-    let menu: { label: string; action: string; disabled?: boolean }[] | undefined;
-    for (let i = 0; i < rawModes.length; i += 1) {
-      const pin = rawModes[i]!;
-      if (pin === "auto" || pin !== targetPin) continue;
-      if (!menu) menu = [];
-      menu.push({
-        label: t(pin === "cloud" ? "composer.moveToCloud" : "machineChip.moveToLocal"),
-        action: actions.add(`environment.machinePlace:${pin}`, () => cloud.setPin(pin)),
-        ...(machinePlaceOpen(pin, cloud.blocked) ? {} : { disabled: true }),
-      });
-    }
-    if (menu) machinePlace = { menu, menuLabel: t("place.label") };
-  }
-  // The composer chip's menu on the row, when the page built it; else the symmetric move menu above.
-  let machineMenu:
-    | {
-        menu: { label: string; subtitle?: string; symbol?: string; action: string; disabled?: boolean }[];
-        menuLabel: string;
-      }
-    | undefined;
-  if (moves && input.machineMenu?.length) {
-    const menu: { label: string; subtitle?: string; symbol?: string; action: string; disabled?: boolean }[] = [];
-    for (let i = 0; i < input.machineMenu.length; i += 1) {
-      const entry = input.machineMenu[i]!;
-      menu.push({
+  // The composer chip's menu on the row, when the page built it; else the symmetric move menu below.
+  let menu: NativeInfoButton[] | undefined;
+  if (moves && input.machineMenu && input.machineMenu.length > 0) {
+    menu = [];
+    for (const entry of input.machineMenu) {
+      const btn: NativeInfoButton = {
         label: entry.label,
-        ...(entry.subtitle ? { subtitle: entry.subtitle } : {}),
-        ...(entry.symbol ? { symbol: entry.symbol } : {}),
         action: actions.add(`environment.machine:${entry.id}`, entry.run),
-        ...(entry.disabled ? { disabled: true } : {}),
-      });
+      };
+      if (entry.subtitle) btn.subtitle = entry.subtitle;
+      if (entry.symbol) btn.symbol = entry.symbol;
+      if (entry.disabled) btn.disabled = true;
+      menu.push(btn);
     }
-    machineMenu = { menu, menuLabel: t("place.label") };
+  } else if (moves && cloud?.modes && cloud.modes.length > 0) {
+    // Symmetric, OS-neutral machine dropdown: never leak AutoCloud ("auto") into Session Info's machine menu.
+    const wantPin = machine.kind === "local" ? "cloud" : "local";
+    for (const mode of machinePlaceModes(cloud.modes)) {
+      if (mode !== wantPin) continue;
+      if (!menu) menu = [];
+      const btn: NativeInfoButton = {
+        label: t(mode === "cloud" ? "composer.moveToCloud" : "machineChip.moveToLocal"),
+        action: actions.add(`environment.machinePlace:${mode}`, () => cloud.setPin(mode)),
+      };
+      if (!machinePlaceOpen(mode, cloud.blocked)) btn.disabled = true;
+      menu.push(btn);
+    }
   }
   const title = input.machineTitle ?? machine.name;
-  rows.push({
+  const machineRow: NativeInfoRow = {
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
     title: title ?? "—",
-    ...(input.machineHelp
-      ? { help: input.machineHelp }
-      : title && machine.name && title !== machine.name
-        ? { help: machine.name }
-        : {}),
     trailing:
       input.machineStateWord ?? t(moves ? MACHINE_KIND_LABELS[machine.kind] : SESSION_INFO_MACHINE_WORDS[machine.kind]),
-    ...(input.machineWorking ? { working: true } : {}),
-    ...(machinePlace?.menu.length ? machinePlace : {}),
-    ...machineMenu,
-    ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
-    // What a Cloud machine is and how long its files last, as the web panel's note says it
-    // (EnvironmentSection.tsx, data-note="cloud-lifetime").
-    ...(machine.kind === "cloud" ? { subtitle: t("cloudRepository.lifetime") } : {}),
-  });
+  };
+  if (input.machineHelp) machineRow.help = input.machineHelp;
+  else if (title && machine.name && title !== machine.name) machineRow.help = machine.name;
+  if (input.machineWorking) machineRow.working = true;
+  if (menu && menu.length > 0) {
+    machineRow.menu = menu;
+    machineRow.menuLabel = t("place.label");
+  }
+  if (machine.kind !== "local" && machine.name) machineRow.symbolColor = machineHue(machine.name);
+  // What a Cloud machine is and how long its files last, as the web panel's note says it
+  // (EnvironmentSection.tsx, data-note="cloud-lifetime").
+  if (machine.kind === "cloud") machineRow.subtitle = t("cloudRepository.lifetime");
+  rows.push(machineRow);
   appendMachineAreaRows(rows, cloud, machine.kind === "cloud" ? input.machineCard : undefined, actions, t, moves);
   const cloudSession = machine.kind === "cloud" && summary?.sessionId;
   if (input.onShareScreen && input.screenShareKind) {
-    rows.push({
+    const shareRow: NativeInfoRow = {
       id: "screen-sharing",
       symbol: "display",
       title: t(SCREEN_SHARING_LABELS[input.screenShareKind]),
       action: actions.add("environment.screenSharing", input.onShareScreen),
-      ...(input.screenShareNote ? { subtitle: input.screenShareNote } : {}),
-    });
+    };
+    if (input.screenShareNote) shareRow.subtitle = input.screenShareNote;
+    rows.push(shareRow);
   }
   if (cloudSession && input.cloudRepositoryAvailable) {
-    rows.push({
+    const defaultRow: NativeInfoRow = {
       id: "cloud-default",
       symbol: "cloud",
       title: t("cloudRepository.default"),
-      ...(input.onOpenCloudEnvironment
-        ? {
-            action: actions.add("environment.cloudSettings", input.onOpenCloudEnvironment),
-          }
-        : {}),
-    });
+    };
+    if (input.onOpenCloudEnvironment) {
+      defaultRow.action = actions.add("environment.cloudSettings", input.onOpenCloudEnvironment);
+    }
+    rows.push(defaultRow);
     if (input.onAddCloudRepository) {
       rows.push({
         id: "cloud-add-repository",
@@ -326,69 +323,71 @@ export function environmentSection(
         action: actions.add("environment.cloudAddRepository", input.onAddCloudRepository),
       });
     }
-    for (const repo of input.attachedCloudRepos ?? []) {
-      if (repo.repo === repository) continue;
-      rows.push({
-        id: `cloud-repository:${repo.repo}`,
-        symbol: "chevron.left.forwardslash.chevron.right",
-        title: repo.repo,
-        detail: repo.folder,
-      });
+    if (input.attachedCloudRepos) {
+      for (const repo of input.attachedCloudRepos) {
+        if (repo.repo === repository) continue;
+        rows.push({
+          id: `cloud-repository:${repo.repo}`,
+          symbol: "chevron.left.forwardslash.chevron.right",
+          title: repo.repo,
+          detail: repo.folder,
+        });
+      }
     }
-    for (const repo of input.pendingCloudRepos ?? []) {
-      rows.push({
-        id: `cloud-pending:${repo.repo}`,
-        symbol: "arrow.triangle.branch",
-        title: repo.repo,
-        trailing: repo.phase ?? repo.state ?? t("cloudRepository.pending"),
-        tone: "waiting",
-        ...(repo.progress?.total_objects
-          ? {
-              subtitle: `${repo.progress.objects ?? 0}/${repo.progress.total_objects}`,
-            }
-          : {}),
-      });
+    if (input.pendingCloudRepos) {
+      for (const repo of input.pendingCloudRepos) {
+        const pendingRow: NativeInfoRow = {
+          id: `cloud-pending:${repo.repo}`,
+          symbol: "arrow.triangle.branch",
+          title: repo.repo,
+          trailing: repo.phase ?? repo.state ?? t("cloudRepository.pending"),
+          tone: "waiting",
+        };
+        if (repo.progress?.total_objects) {
+          pendingRow.subtitle = `${repo.progress.objects ?? 0}/${repo.progress.total_objects}`;
+        }
+        rows.push(pendingRow);
+      }
     }
   }
   if (project) {
     const parent = homePath(project.path.slice(0, project.path.lastIndexOf("/")) || "/");
     const detail =
       projectLook === "parent" && parent ? parent : projectLook === "branch" && branch ? branch : undefined;
-    rows.push({
+    const projectRow: NativeInfoRow = {
       id: "project",
       symbol: project.worktree ? "rectangle.stack" : "folder",
       title: project.name,
-      ...(detail ? { detail } : {}),
       help: project.path,
-      ...(onOpenFolder
-        ? {
-            action: actions.add("environment.openFolder", () => onOpenFolder(project.path)),
-          }
-        : {}),
-    });
+    };
+    if (detail) projectRow.detail = detail;
+    if (onOpenFolder) {
+      projectRow.action = actions.add("environment.openFolder", () => onOpenFolder(project.path));
+    }
+    rows.push(projectRow);
   }
-  if (repository)
-    rows.push({
+  if (repository) {
+    const repoRow: NativeInfoRow = {
       id: "repository",
       symbol: "chevron.left.forwardslash.chevron.right",
       title: repository,
-      ...(repositoryUrl
-        ? {
-            action: actions.add("environment.openRepository", () => openUrl(repositoryUrl)),
-          }
-        : {}),
-    });
-  if (branch && !(projectLook === "branch" && project))
-    rows.push({
+    };
+    if (repositoryUrl) {
+      repoRow.action = actions.add("environment.openRepository", () => openUrl(repositoryUrl));
+    }
+    rows.push(repoRow);
+  }
+  if (branch && !(projectLook === "branch" && project)) {
+    const branchRow: NativeInfoRow = {
       id: "branch",
       symbol: "arrow.triangle.branch",
       title: branch,
-      ...(branchUrl
-        ? {
-            action: actions.add("environment.openBranch", () => openUrl(branchUrl)),
-          }
-        : {}),
-    });
+    };
+    if (branchUrl) {
+      branchRow.action = actions.add("environment.openBranch", () => openUrl(branchUrl));
+    }
+    rows.push(branchRow);
+  }
   if (remoteControl) {
     // The machine row owns Cloud/Local moves; Remote Control keeps its switch row.
     const label = t("sessionInfo.environment.remoteControl");

@@ -40,7 +40,7 @@ impl Terminal {
         let normalized = match rest {
             Cow::Borrowed(_) => Cow::Borrowed(data),
             Cow::Owned(rest) => {
-                let mut joined = Vec::with_capacity(head.len() + rest.len());
+                let mut joined = Vec::with_capacity(head.len().saturating_add(rest.len()));
                 joined.extend_from_slice(head);
                 joined.extend_from_slice(&rest);
                 Cow::Owned(joined)
@@ -65,7 +65,9 @@ impl Terminal {
         let mut at = 0;
         let limit = data.len().min(Self::CUT_SEQUENCE_LIMIT);
         while at < limit && !(self.c1_normalizer.utf8_remaining == 0 && self.trackers_idle()) {
-            let byte = data[at];
+            let Some(&byte) = data.get(at) else {
+                break;
+            };
             if byte == 0x1b || !self.c1_normalizer.step_if_unchanged(byte) {
                 break;
             }
@@ -76,7 +78,7 @@ impl Terminal {
             self.palette_override.step(byte);
             self.color_overrides.step(byte);
             mouse_modes_may_have_changed |= self.mouse_mode_change_detector.step(byte);
-            at += 1;
+            at = at.saturating_add(1);
         }
         (at, mouse_modes_may_have_changed)
     }
@@ -127,7 +129,7 @@ impl Terminal {
             self.palette_override.step(byte);
             self.color_overrides.step(byte);
             mouse_modes_may_have_changed |= self.mouse_mode_change_detector.step(byte);
-            at += 1;
+            at = at.saturating_add(1);
         }
         mouse_modes_may_have_changed
     }
