@@ -119,11 +119,7 @@ export function ImmersiveSplashEntry({
     void setAppLanguage(state.language === "system" ? null : state.language);
   }, [state.language]);
 
-  useEffect(() => {
-    if (state.stageIndex !== 0) {
-      setSplashIdle(false);
-    }
-  }, [state.stageIndex]);
+  if (state.stageIndex !== 0 && splashIdle) setSplashIdle(false);
 
   // Preload post-Splash stages quietly after Splash settles or once Tour starts (or immediately
   // when onboarding opens directly onto a later stage).

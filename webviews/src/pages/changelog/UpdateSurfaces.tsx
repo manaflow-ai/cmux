@@ -603,9 +603,9 @@ function useHoverPreview({
   sized.current = onPreviewSize;
   // The card has asked the host for room it has not handed back yet.
   const asked = useRef(false);
+  if (hostPointer && !warm) setWarm(true);
   useEffect(() => {
     if (hostPointer === undefined) return;
-    if (hostPointer) setWarm(true);
     intent.current?.host(hostPointer);
   }, [hostPointer]);
   const want = enabled && entries.length > 0 && (forced ? previewOpen : wanted);

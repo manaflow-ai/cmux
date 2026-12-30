@@ -79,13 +79,24 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
       (error) => failure(error, controller),
     );
   };
+  const [trackedRun, setTrackedRun] = useState(() => ({ api, run, status, failure }));
+  if (
+    trackedRun.api !== api ||
+    trackedRun.run !== run ||
+    trackedRun.status !== status ||
+    trackedRun.failure !== failure
+  ) {
+    setTrackedRun({ api, run, status, failure });
+    if (code !== "") setCode("");
+    if (state.phase !== "checking" || state.login !== undefined || state.error !== undefined) {
+      setState({ phase: "checking" });
+    }
+  }
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
     active.current = controller;
     inFlight.current = "checking";
-    setCode("");
-    setState({ phase: "checking" });
     void api.status(run, controller.signal).then(
       (value) => status(value, controller),
       (error) => failure(error, controller),

@@ -608,11 +608,9 @@ function useSelectionCandidate<C extends OverlayCandidate>(
   useLayoutEffect(() => {
     latest.current = { read, scrollerOf, clipOf };
   });
+  if (!enabled && shown !== undefined) setShown(undefined);
   useEffect(() => {
-    if (!enabled) {
-      setShown(undefined);
-      return;
-    }
+    if (!enabled) return;
     const view = doc.defaultView;
     if (!view) return;
     let down = false;

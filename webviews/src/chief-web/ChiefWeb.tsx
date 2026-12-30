@@ -165,9 +165,13 @@ export function ChiefWeb({
   // (`useAutoRetry`: jittered backoff, paused while the page is hidden), so "offline" stays set across
   // the asks and only a stretch that lasts the deadline says one quiet line, with no Retry (Leo,
   // 2026-11-22: "vacuous decisions like that should be just done").
+  const [trackedMe, setTrackedMe] = useState(() => ({ api, attempt }));
+  if (trackedMe.api !== api || trackedMe.attempt !== attempt) {
+    setTrackedMe({ api, attempt });
+    if (!loading) setLoading(true);
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
     void api
       .me(controller.signal)
       .then((me) => {
