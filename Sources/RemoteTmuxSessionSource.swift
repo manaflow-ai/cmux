@@ -197,6 +197,14 @@ protocol RemoteTmuxSessionSource: AnyObject {
     /// carry one, so every call through the source names it.
     @discardableResult
     func seedPane(paneId: Int, clearScrollback: Bool) -> UUID?
+    /// Repaints a pane with its whole tmux history instead of the attach seed's
+    /// newest rows, and reports how that ended once the paint is delivered.
+    func reseedPaneWithFullHistory(paneId: Int) async -> RemoteTmuxFullHistorySeedOutcome
+    /// Keeps a full-history load waiting on a seed the consumer queued instead of painting,
+    /// while that seed (``RemoteTmuxPaneSeed/deliveryID``) is being handed over.
+    func holdPaneSeedDelivery(_ deliveryID: UUID)
+    /// Reports a full-history seed painted or dropped, which ends its load.
+    func settlePaneSeedDelivery(_ deliveryID: UUID, painted: Bool)
     /// Reports a pane's terminal colors to the remote tmux (kept across reconnects).
     func setPaneColors(_ colors: RemoteTmuxPaneColors, paneId: Int)
     /// Forgets a pane's reported colors when its mirror goes away.
