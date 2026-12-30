@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import fnmatch
 import hashlib
 import http.client
 import importlib.util
@@ -1239,6 +1240,20 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/ci/hung_test_watchdog.py",
         "scripts/ci/cargo_test_verdict.py",
     ),
+    "selected-test": (
+        "cmux-tui/Cargo.toml",
+        "cmux-tui/Cargo.lock",
+        "cmux-tui/rust-toolchain.toml",
+        "cmux-tui/rust-toolchain",
+        "cmux-tui/.cargo",
+        ".cargo/config.toml",
+        "ghostty-next",
+        "scripts/ci/cargo-test-selected.sh",
+        "scripts/ci/cargo-test-wine.sh",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/git_tree.py",
+        "scripts/ci/test_reds.py",
+    ),
 }
 # Per-mode overlay script closures under `_PRISM_OVERLAY_ROOTS` so unrelated `cmux-infra`
 # overlay churn (bumps to `CI_INFRA_SHA` touching unrelated scripts/tests) does not
@@ -1289,6 +1304,10 @@ _PRISM_MODE_OVERLAY_EXTRA: dict[str, tuple[str, ...]] = {
         "scripts/ci/cmux-tui-test-packages.py",
         "scripts/ci/hung_test_watchdog.py",
     ),
+    "selected-test": (
+        "scripts/ci/cargo-test-selected.sh",
+        "scripts/ci/cargo-test-wine.sh",
+    ),
     "notices": ("scripts/ci/r2-cache.sh",),
     "web": ("scripts/ci/ensure-web-bundles.sh", "scripts/ci/r2-cache.sh"),
 }
@@ -1325,6 +1344,8 @@ def _prism_is_disabled(env: Mapping[str, str] | None = None) -> bool:
     if (e.get("CMUX_RUST_PARITY_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
         return True
     if (e.get("CMUX_FEAT_PARITY_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if (e.get("CMUX_SELECTED_TEST_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
         return True
     return False
 
@@ -1699,6 +1720,260 @@ def _prism_workspace_closure(repo: Path, workspace_root: str) -> list[str] | Non
     return sorted(seen_dirs)
 
 
+
+_PRISM_SELECTED_FORBIDDEN_ENV = (
+    "CMUX_TUI_PREVIOUS_BIN",
+    "CMUX_TUI_BIN",
+    "CMUX_GHOSTTY_SRC",
+    "RUSTFLAGS",
+    "CARGO_ENCODED_RUSTFLAGS",
+    "RUSTDOCFLAGS",
+    "CARGO_UNSTABLE_BUILD_STD",
+)
+_PRISM_SELECTED_FORBIDDEN_ENV_PREFIXES = ("CARGO_CFG_", "CMUX_LIVE_", "CMUX_REAL_")
+_PRISM_SELECTED_VALUE_FLAGS = frozenset(
+    {
+        "--test",
+        "--bin",
+        "--example",
+        "--bench",
+        "--profile",
+        "--jobs",
+        "-j",
+        "--color",
+        "--message-format",
+        "--target-dir",
+        "--timings",
+        "--lockfile-path",
+        "--artifact-dir",
+    }
+)
+
+
+def _prism_collapse_paths(paths: Collection[str]) -> list[str]:
+    out: list[str] = []
+    for raw in sorted({p.strip().rstrip("/") for p in paths if p and p.strip().rstrip("/") not in ("", ".")}):
+        if out and (raw == out[-1] or raw.startswith(out[-1] + "/")):
+            continue
+        out.append(raw)
+    return out
+
+
+def _prism_parse_selected_test_extra(repo: Path, extra: str) -> dict[str, object] | None:
+    if not extra:
+        return None
+    try:
+        payload = json.loads(extra)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    cwd_raw = payload.get("cwd")
+    argv_raw = payload.get("argv")
+    if not isinstance(cwd_raw, str) or not cwd_raw or not isinstance(argv_raw, list) or not argv_raw:
+        return None
+    if not all(isinstance(a, str) for a in argv_raw):
+        return None
+    argv = list(argv_raw)
+    if argv[0] == "--":
+        return None
+    try:
+        rel_cwd = Path(cwd_raw).resolve().relative_to(repo.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+    if rel_cwd != WORKSPACE:
+        return None
+    if any(a in ("--ignored", "--include-ignored") for a in argv):
+        return None
+    packages: list[str] = []
+    features: list[str] = []
+    target = ""
+    i = 0
+    n = len(argv)
+    while i < n:
+        arg = argv[i]
+        if arg == "--":
+            break
+        if (
+            arg in ("--no-run", "--workspace", "--all", "--all-features", "--manifest-path", "-Z", "--config")
+            or arg.startswith(("--manifest-path=", "-Z", "--config="))
+        ):
+            return None
+        if arg in ("-p", "--package"):
+            if i + 1 >= n or not argv[i + 1]:
+                return None
+            packages.append(argv[i + 1])
+            i += 2
+            continue
+        if arg.startswith(("-p=", "--package=")):
+            val = arg.split("=", 1)[1]
+            if not val:
+                return None
+            packages.append(val)
+            i += 1
+            continue
+        if arg in ("-F", "--features"):
+            if i + 1 >= n:
+                return None
+            features.extend(tok for tok in re.split(r"[,\s]+", argv[i + 1]) if tok)
+            i += 2
+            continue
+        if arg.startswith("--features="):
+            features.extend(tok for tok in re.split(r"[,\s]+", arg.split("=", 1)[1]) if tok)
+            i += 1
+            continue
+        if arg == "--target":
+            if i + 1 >= n or not argv[i + 1]:
+                return None
+            target = argv[i + 1]
+            i += 2
+            continue
+        if arg.startswith("--target="):
+            target = arg.split("=", 1)[1]
+            if not target:
+                return None
+            i += 1
+            continue
+        if arg in _PRISM_SELECTED_VALUE_FLAGS:
+            if i + 1 >= n:
+                return None
+            i += 2
+            continue
+        i += 1
+    if not packages:
+        return None
+    return {
+        "cwd": rel_cwd,
+        "argv": argv,
+        "packages": packages,
+        "features": sorted(set(features)),
+        "target": target,
+    }
+
+
+def _prism_selected_test_env_fingerprint(e: Mapping[str, str], target: str) -> dict[str, object] | None:
+    for key in _PRISM_SELECTED_FORBIDDEN_ENV:
+        if (e.get(key) or "").strip():
+            return None
+    for key, val in e.items():
+        if key.startswith(_PRISM_SELECTED_FORBIDDEN_ENV_PREFIXES) and (val or "").strip():
+            return None
+    runners: list[list[str]] = []
+    for key in sorted(e):
+        if not (key.startswith("CARGO_TARGET_") and key.endswith("_RUNNER")):
+            continue
+        val = (e.get(key) or "").strip()
+        if not val:
+            continue
+        base = os.path.basename(val)
+        if base not in ("wine", "wine64"):
+            return None
+        try:
+            wproc = run_bounded([val, "--version"], capture_output=True, text=True, timeout=5, check=False)
+            wver = wproc.stdout.splitlines()[0].strip() if (wproc.returncode == 0 and wproc.stdout.strip()) else ""
+        except (OSError, subprocess.SubprocessError):
+            wver = ""
+        if not wver:
+            return None
+        runners.append([key, base, wver])
+    try:
+        cproc = run_bounded(["cargo", "--version"], capture_output=True, text=True, timeout=5, check=False)
+        cver = cproc.stdout.splitlines()[0].strip() if (cproc.returncode == 0 and cproc.stdout.strip()) else ""
+    except (OSError, subprocess.SubprocessError):
+        cver = ""
+    if not re.match(r"^cargo\s+\d+\.\d+\.\d+", cver):
+        return None
+    try:
+        rproc = run_bounded(["rustc", "--version"], capture_output=True, text=True, timeout=5, check=False)
+        rver = rproc.stdout.splitlines()[0].strip() if (rproc.returncode == 0 and rproc.stdout.strip()) else ""
+    except (OSError, subprocess.SubprocessError):
+        rver = ""
+    if not re.match(r"^rustc\s+\d+\.\d+\.\d+", rver):
+        return None
+    mac_ver = platform.mac_ver()[0] if platform.system() == "Darwin" else ""
+    fp: dict[str, object] = {
+        "cargo_version": cver,
+        "rustc_version": rver,
+        "target": target or (e.get("CARGO_BUILD_TARGET") or "").strip(),
+        "mac_ver": mac_ver,
+    }
+    if runners:
+        fp["runners"] = runners
+        fp["winedlloverrides"] = (e.get("WINEDLLOVERRIDES") or "").strip()
+    return fp
+
+
+def _prism_selected_test_closure(repo: Path, packages: list[str], features: list[str]) -> list[str] | None:
+    try:
+        with git_tree.GitTree(repo, "HEAD") as tree:
+            index = _index(tree)
+            ws_manifest = index.manifest(WORKSPACE, wrap_toml_error=True)
+            if not isinstance(ws_manifest, dict):
+                return None
+            ws_table = ws_manifest.get("workspace")
+            if not isinstance(ws_table, dict):
+                return None
+            members = [str(m).rstrip("/") for m in ws_table.get("members", []) if isinstance(m, str)]
+            excludes = [str(x).rstrip("/") for x in ws_table.get("exclude", []) if isinstance(x, str)]
+
+            def _is_member(sub: str) -> bool:
+                return any(fnmatch.fnmatchcase(sub, pat) for pat in members) and not any(
+                    fnmatch.fnmatchcase(sub, pat) for pat in excludes
+                )
+
+            resolved_dirs: dict[str, str] = {}
+            missing: list[str] = []
+            for pkg in packages:
+                if pkg in resolved_dirs:
+                    continue
+                direct_sub = f"crates/{pkg}"
+                direct_dir = f"{WORKSPACE}/{direct_sub}"
+                if _is_member(direct_sub) and index.is_file(f"{direct_dir}/Cargo.toml"):
+                    m = index.manifest(direct_dir, wrap_toml_error=True)
+                    if isinstance(m, dict) and isinstance(m.get("package"), dict) and m["package"].get("name") == pkg:
+                        resolved_dirs[pkg] = direct_dir
+                        continue
+                missing.append(pkg)
+
+            if missing:
+                pkg_map: dict[str, str] = {}
+                root_pkg = ws_manifest.get("package")
+                if isinstance(root_pkg, dict) and isinstance(root_pkg.get("name"), str) and root_pkg["name"]:
+                    pkg_map[root_pkg["name"]] = WORKSPACE
+                prefix = f"{WORKSPACE}/"
+                cand_manifests = []
+                for rel in index.entries:
+                    if not rel.startswith(prefix) or not rel.endswith("/Cargo.toml"):
+                        continue
+                    sub = rel[len(prefix) : -len("/Cargo.toml")]
+                    if _is_member(sub):
+                        cand_manifests.append(rel)
+                index.prefetch_blobs(cand_manifests)
+                for rel in cand_manifests:
+                    cdir = posixpath.dirname(rel)
+                    m = index.manifest(cdir, wrap_toml_error=True)
+                    if isinstance(m, dict) and isinstance(m.get("package"), dict):
+                        name = m["package"].get("name")
+                        if isinstance(name, str) and name:
+                            pkg_map[name] = cdir
+                for pkg in missing:
+                    cdir = pkg_map.get(pkg)
+                    if not cdir:
+                        return None
+                    resolved_dirs[pkg] = cdir
+
+            closure: set[str] = set()
+            for pkg in packages:
+                cdir = resolved_dirs[pkg]
+                closure.update(tested_crate_inputs(tree, cdir, features=features, references=True, binaries=False))
+                for extra_path in READ_AT_TEST_TIME.get(cdir, ()):
+                    closure.add(extra_path.rstrip("/"))
+            collapsed = _prism_collapse_paths(closure)
+            return collapsed or None
+    except Exception:  # noqa: BLE001 - fail-closed on unreadable repo/manifests/promisor blobs
+        return None
+
+
 def _prism_parity_key(
     repo: Path,
     mode: str,
@@ -1723,6 +1998,7 @@ def _prism_parity_key(
         "notices",
         "rust-check",
         "focused-test",
+        "selected-test",
     )
     extra_closure_paths: list[str] = []
     if mode == "host-identity":
@@ -1747,6 +2023,25 @@ def _prism_parity_key(
         if not ws_closure:
             return None
         extra_closure_paths = ws_closure
+    selected_env_fp: dict[str, object] | None = None
+    if mode == "selected-test":
+        parsed_sel = _prism_parse_selected_test_extra(repo, extra)
+        if not parsed_sel:
+            return None
+        selected_env_fp = _prism_selected_test_env_fingerprint(
+            os.environ if env is None else env,
+            str(parsed_sel["target"]),
+        )
+        if not selected_env_fp:
+            return None
+        sel_closure = _prism_selected_test_closure(
+            repo,
+            list(parsed_sel["packages"]),
+            list(parsed_sel["features"]),
+        )
+        if not sel_closure:
+            return None
+        extra_closure_paths = sel_closure
     if needs_base and not re.fullmatch(r"[0-9a-f]{40}", base_sha):
         return None
     specs = ["HEAD^{commit}"]
@@ -1825,6 +2120,10 @@ def _prism_parity_key(
             if not re.match(r"^cargo\s+\d+\.\d+\.\d+", cver):
                 return None
             doc["cargo_version"] = cver
+        elif mode == "selected-test":
+            if not selected_env_fp:
+                return None
+            doc["selected_env"] = selected_env_fp
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
