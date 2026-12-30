@@ -66,7 +66,8 @@ pub fn page_in(files: &[PathBuf], max_bytes: u64, deadline: Instant) -> Paged {
             }
             let room =
                 usize::try_from(max_bytes - paged.bytes).unwrap_or(usize::MAX).min(buf.len());
-            match file.read(&mut buf[..room]) {
+            let Some(slice) = buf.get_mut(..room) else { break };
+            match file.read(slice) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => paged.bytes += n as u64,
             }

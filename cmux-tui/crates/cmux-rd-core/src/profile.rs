@@ -32,7 +32,7 @@ pub fn max_kbps(profile: EncodeProfile, explicit: Option<u32>, standard_default:
 /// How long the screen stays still after the newest frame before ultra sends a refinement frame:
 /// one frame interval at `fps`, so the refinement is at most the second frame after damage stops.
 pub fn refine_after_us(fps: u32) -> u64 {
-    1_000_000 / u64::from(fps.max(1))
+    1_000_000u64.checked_div(u64::from(fps.max(1))).unwrap_or(1_000_000)
 }
 
 impl EncodeProfile {

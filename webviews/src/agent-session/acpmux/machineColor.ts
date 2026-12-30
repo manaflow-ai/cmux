@@ -8,15 +8,64 @@ export const MACHINE_HUES = ["red", "green", "yellow", "purple", "cyan", "orange
 
 export type MachineHue = (typeof MACHINE_HUES)[number];
 
+const HUE_CACHE_MAX = 256;
+const hueCache = new Map<string, MachineHue>();
+
 /// The hue for a machine's name. Case and surrounding space don't change it: "Big-Red" and
 /// "big-red" are one machine.
 export function machineHue(name: string): MachineHue {
-  let hash = 2_166_136_261;
-  for (const char of name.trim().toLowerCase()) {
-    hash ^= char.codePointAt(0) ?? 0;
-    hash = Math.imul(hash, 16_777_619) >>> 0;
+  const cached = hueCache.get(name);
+  if (cached !== undefined) return cached;
+  let start = 0;
+  let end = name.length;
+  let ascii = true;
+  while (start < end) {
+    const cc = name.charCodeAt(start);
+    if (cc >= 128) {
+      ascii = false;
+      break;
+    }
+    if (cc !== 32 && (cc < 9 || cc > 13)) break;
+    start += 1;
   }
-  return MACHINE_HUES[hash % MACHINE_HUES.length] ?? "blue";
+  if (ascii) {
+    while (end > start) {
+      const cc = name.charCodeAt(end - 1);
+      if (cc >= 128) {
+        ascii = false;
+        break;
+      }
+      if (cc !== 32 && (cc < 9 || cc > 13)) break;
+      end -= 1;
+    }
+  }
+  let hash = 2_166_136_261;
+  if (ascii) {
+    for (let index = start; index < end; index += 1) {
+      let cc = name.charCodeAt(index);
+      if (cc >= 128) {
+        ascii = false;
+        break;
+      }
+      if (cc >= 65 && cc <= 90) cc |= 32;
+      hash ^= cc;
+      hash = Math.imul(hash, 16_777_619) >>> 0;
+    }
+  }
+  if (!ascii) {
+    hash = 2_166_136_261;
+    const normalized = name.trim().toLowerCase();
+    for (let index = 0; index < normalized.length;) {
+      const cp = normalized.codePointAt(index)!;
+      hash ^= cp;
+      hash = Math.imul(hash, 16_777_619) >>> 0;
+      index += cp > 0xffff ? 2 : 1;
+    }
+  }
+  const hue = MACHINE_HUES[hash & 7] ?? "blue";
+  if (hueCache.size >= HUE_CACHE_MAX) hueCache.clear();
+  hueCache.set(name, hue);
+  return hue;
 }
 
 const ansi = (slot: number) => `var(--agent-ansi-${slot}, currentColor)`;

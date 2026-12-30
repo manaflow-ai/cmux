@@ -70,7 +70,8 @@ export function turnCallParts(rows: readonly AcpmuxRow[]): TurnCopyPart[] | unde
     for (let j = 0; j < row.items.length; j += 1) {
       const item = row.items[j]!;
       if (item.tool && !isDraftCall(item.tool)) {
-        (tools ??= []).push(item);
+        if (!tools) tools = [];
+        tools.push(item);
       }
     }
   }

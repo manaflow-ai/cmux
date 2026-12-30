@@ -72,7 +72,7 @@ pub fn page_target(
 ) -> usize {
     let mut target = page;
     if velocity_x > 0.3 || moved > view_width * 0.25 {
-        target = (page + 1).min(count.saturating_sub(1));
+        target = page.saturating_add(1).min(count.saturating_sub(1));
     }
     if velocity_x < -0.3 || moved < -view_width * 0.25 {
         target = page.saturating_sub(1);
@@ -143,14 +143,14 @@ impl ScrollQuantizer {
         self.remainder.y += translation.y;
         if pixels {
             let scale = pixels_per_point;
-            let x = (self.remainder.x * scale) as i64;
-            let y = (self.remainder.y * scale) as i64;
+            let x = crate::num::f64_to_i64_clamped(self.remainder.x * scale);
+            let y = crate::num::f64_to_i64_clamped(self.remainder.y * scale);
             self.remainder.x -= x as f64 / scale;
             self.remainder.y -= y as f64 / scale;
             return (x, y);
         }
-        let x = (self.remainder.x / POINTS_PER_SCROLL_CLICK) as i64;
-        let y = (self.remainder.y / POINTS_PER_SCROLL_CLICK) as i64;
+        let x = crate::num::f64_to_i64_clamped(self.remainder.x / POINTS_PER_SCROLL_CLICK);
+        let y = crate::num::f64_to_i64_clamped(self.remainder.y / POINTS_PER_SCROLL_CLICK);
         self.remainder.x -= x as f64 * POINTS_PER_SCROLL_CLICK;
         self.remainder.y -= y as f64 * POINTS_PER_SCROLL_CLICK;
         (x, y)
@@ -220,7 +220,7 @@ pub fn stream_layout_size(video: Size, display: Option<Size>) -> Size {
 /// The viewer's demand: the long edge, in screen pixels, of the whole
 /// streamed display at `zoom` on a `display_scale` screen, rounded up.
 pub fn demand_long_edge(frame: Size, zoom: f64, display_scale: f64) -> i64 {
-    (frame.width.max(frame.height) * zoom * display_scale).ceil() as i64
+    crate::num::f64_to_i64_clamped((frame.width.max(frame.height) * zoom * display_scale).ceil())
 }
 
 /// A framebuffer point as a fraction of the frame.

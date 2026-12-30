@@ -37,7 +37,6 @@ impl<V: Copy + Default> SeqMap<V> {
         Self { slots: Vec::new(), len: 0, shift: 16 }
     }
 
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -63,7 +62,7 @@ impl<V: Copy + Default> SeqMap<V> {
         if self.len == 0 || cap == 0 {
             return None;
         }
-        let mask = cap - 1;
+        let mask = cap.wrapping_sub(1);
         let mut idx = Self::bucket(key, self.shift);
         for _ in 0..cap {
             let slot = self.slots.get(idx)?;
@@ -73,7 +72,7 @@ impl<V: Copy + Default> SeqMap<V> {
             if slot.key == key {
                 return Some(idx);
             }
-            idx = (idx + 1) & mask;
+            idx = idx.wrapping_add(1) & mask;
         }
         None
     }
@@ -94,8 +93,10 @@ impl<V: Copy + Default> SeqMap<V> {
     fn ensure_capacity(&mut self) {
         if self.slots.is_empty() {
             self.slots = vec![Slot::default(); INITIAL_CAP];
-            self.shift = 16 - INITIAL_CAP.trailing_zeros();
-        } else if (self.len + 1) * 2 > self.slots.len() && self.slots.len() < MAX_CAP {
+            self.shift = 16u32.wrapping_sub(INITIAL_CAP.trailing_zeros());
+        } else if self.len.saturating_add(1).saturating_mul(2) > self.slots.len()
+            && self.slots.len() < MAX_CAP
+        {
             self.grow();
         }
     }
@@ -104,13 +105,13 @@ impl<V: Copy + Default> SeqMap<V> {
     pub(crate) fn insert(&mut self, key: u16, val: V) -> Option<V> {
         self.ensure_capacity();
         let cap = self.slots.len();
-        let mask = cap - 1;
+        let mask = cap.wrapping_sub(1);
         let mut idx = Self::bucket(key, self.shift);
         for _ in 0..cap {
             let slot = self.slots.get_mut(idx)?;
             if !slot.occupied {
                 *slot = Slot { val, key, occupied: true };
-                self.len += 1;
+                self.len = self.len.saturating_add(1);
                 return None;
             }
             if slot.key == key {
@@ -118,7 +119,7 @@ impl<V: Copy + Default> SeqMap<V> {
                 slot.val = val;
                 return Some(prev);
             }
-            idx = (idx + 1) & mask;
+            idx = idx.wrapping_add(1) & mask;
         }
         None
     }
@@ -134,7 +135,7 @@ impl<V: Copy + Default> SeqMap<V> {
     ) -> bool {
         self.ensure_capacity();
         let cap = self.slots.len();
-        let mask = cap - 1;
+        let mask = cap.wrapping_sub(1);
         let mut idx = Self::bucket(key, self.shift);
         for _ in 0..cap {
             let Some(slot) = self.slots.get_mut(idx) else {
@@ -142,14 +143,14 @@ impl<V: Copy + Default> SeqMap<V> {
             };
             if !slot.occupied {
                 *slot = Slot { val, key, occupied: true };
-                self.len += 1;
+                self.len = self.len.saturating_add(1);
                 return true;
             }
             if slot.key == key {
                 on_existing(&mut slot.val);
                 return false;
             }
-            idx = (idx + 1) & mask;
+            idx = idx.wrapping_add(1) & mask;
         }
         false
     }
@@ -157,18 +158,19 @@ impl<V: Copy + Default> SeqMap<V> {
     #[inline(always)]
     fn remove_at(&mut self, idx: usize) -> Option<V> {
         let cap = self.slots.len();
-        let mask = cap - 1;
+        let mask = cap.wrapping_sub(1);
         let shift = self.shift;
         let removed = self.slots.get(idx)?.val;
-        if cap == MAX_CAP {
+        let next_idx = idx.wrapping_add(1) & mask;
+        if cap == MAX_CAP || self.slots.get(next_idx).is_none_or(|s| !s.occupied) {
             if let Some(slot) = self.slots.get_mut(idx) {
                 slot.occupied = false;
             }
-            self.len -= 1;
+            self.len = self.len.saturating_sub(1);
             return Some(removed);
         }
         let mut hole = idx;
-        let mut curr = (hole + 1) & mask;
+        let mut curr = next_idx;
         for _ in 0..cap {
             let Some(slot) = self.slots.get(curr).copied() else {
                 break;
@@ -183,12 +185,12 @@ impl<V: Copy + Default> SeqMap<V> {
                 }
                 hole = curr;
             }
-            curr = (curr + 1) & mask;
+            curr = curr.wrapping_add(1) & mask;
         }
         if let Some(dst) = self.slots.get_mut(hole) {
             dst.occupied = false;
         }
-        self.len -= 1;
+        self.len = self.len.saturating_sub(1);
         Some(removed)
     }
 
@@ -215,9 +217,9 @@ impl<V: Copy + Default> SeqMap<V> {
 
     #[cold]
     fn grow(&mut self) {
-        let new_cap = (self.slots.len() * 2).min(MAX_CAP);
-        let new_shift = 16 - new_cap.trailing_zeros();
-        let mask = new_cap - 1;
+        let new_cap = self.slots.len().saturating_mul(2).min(MAX_CAP);
+        let new_shift = 16u32.wrapping_sub(new_cap.trailing_zeros());
+        let mask = new_cap.wrapping_sub(1);
         let mut next = vec![Slot::default(); new_cap];
         for old in &self.slots {
             if !old.occupied {
@@ -232,7 +234,7 @@ impl<V: Copy + Default> SeqMap<V> {
                     *slot = *old;
                     break;
                 }
-                idx = (idx + 1) & mask;
+                idx = idx.wrapping_add(1) & mask;
             }
         }
         self.slots = next;

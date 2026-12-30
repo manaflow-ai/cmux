@@ -84,19 +84,29 @@ fn darwin_user_temp() -> Result<PathBuf, String> {
     if n == 0 || n > buf.len() {
         return Err("the per-user temp dir is not available (confstr)".into());
     }
-    let text = std::str::from_utf8(&buf[..n - 1])
-        .map_err(|_| "the per-user temp dir is not UTF-8".to_string())?;
-    let parts: Vec<&str> = text.split('/').collect();
+    let raw = buf
+        .get(..n.saturating_sub(1))
+        .ok_or_else(|| "the per-user temp dir is not available (confstr)".to_string())?;
+    let text =
+        std::str::from_utf8(raw).map_err(|_| "the per-user temp dir is not UTF-8".to_string())?;
+    let mut parts = text.split('/');
     let id_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '+' || c == '-';
-    let shaped = parts.len() == 7
-        && parts[0].is_empty()
-        && parts[1] == "var"
-        && parts[2] == "folders"
-        && parts[3].len() == 2
-        && DARWIN_ID_LEN.contains(&parts[4].len())
-        && parts[5] == "T"
-        && parts[6].is_empty()
-        && parts[3].chars().chain(parts[4].chars()).all(id_char);
+    let shaped = matches!(
+        (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ),
+        (Some(""), Some("var"), Some("folders"), Some(p3), Some(p4), Some("T"), Some(""), None)
+            if p3.len() == 2
+                && DARWIN_ID_LEN.contains(&p4.len())
+                && p3.chars().chain(p4.chars()).all(id_char)
+    );
     if !shaped {
         return Err(format!(
             "the per-user temp dir {text:?} does not have the system's shape; no app socket folder"

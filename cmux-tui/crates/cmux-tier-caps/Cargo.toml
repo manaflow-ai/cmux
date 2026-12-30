@@ -10,5 +10,8 @@ description = "AutoCloud per-plan caps on a user's concurrent active RAM, machin
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde_json.workspace = true

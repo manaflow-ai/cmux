@@ -209,12 +209,13 @@ function tableCells(line: string): string[] {
     for (let i = 0; i < parts.length; i++) parts[i] = parts[i]!.trim();
     return parts;
   }
-  return line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/(?<!\\)\|$/, "")
-    .split(/(?<!\\)\|/)
-    .map((c) => c.replace(/\\\|/g, "|").trim());
+  const trimmed = line.trim();
+  const startTrim = trimmed.charCodeAt(0) === 124 ? trimmed.slice(1) : trimmed;
+  const cells = startTrim.replace(TABLE_TRAIL_PIPE_RE, "").split(TABLE_SPLIT_PIPE_RE);
+  for (let i = 0; i < cells.length; i += 1) {
+    cells[i] = cells[i]!.replace(TABLE_ESCAPED_PIPE_RE, "|").trim();
+  }
+  return cells;
 }
 
 /// Whether a table starts at `lines[i]`, as GFM reads one: a row holding a `|`, then a delimiter
@@ -243,8 +244,15 @@ const FOOTNOTE_DEF = /^\[\^([\w-]+)\]:\s*(.*)$/;
 /// `commonmark`: fences read as CommonMark reads them (slashCommands.ts fenceOpening and closesFence:
 /// tildes too, at most three spaces of indent, no backtick in a backtick fence's info string), as a
 /// sent prompt's are, so its code is what send reads as code.
+const TABLE_TRAIL_PIPE_RE = /(?<!\\)\|$/;
+const TABLE_SPLIT_PIPE_RE = /(?<!\\)\|/;
+const TABLE_ESCAPED_PIPE_RE = /\\\|/g;
+const MD_CRLF_RE = /\r\n?/g;
+const MD_WS_CHAR_RE = /\s/;
+const MD_TAB_RE = /\t/g;
+
 export function parseMarkdown(src: string, options: { messageAt?: number; commonmark?: boolean } = {}): MdBlock[] {
-  const normalized = src.includes("\r") ? src.replace(/\r\n?/g, "\n") : src;
+  const normalized = src.includes("\r") ? src.replace(MD_CRLF_RE, "\n") : src;
   const rawLines = normalized.split("\n");
   const lines = normalized.includes("\\[") ? normalizeMath(rawLines) : rawLines;
   const blocks = parseLines(lines, 0, options.commonmark === true);
@@ -311,9 +319,11 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
       while (i < lines.length && !closesFence(lines[i]!, opening.mark)) body.push(lines[i++]!);
       const open = i >= lines.length;
       i++;
+      const trimmedInfo = opening.info.trim();
+      const ws = trimmedInfo.search(MD_WS_CHAR_RE);
       out.push({
         type: "code",
-        lang: opening.info.trim().split(/\s/)[0] || "text",
+        lang: (ws < 0 ? trimmedInfo : trimmedInfo.slice(0, ws)) || "text",
         code: body.join("\n"),
         ...(open ? { open: true as const } : {}),
       });
@@ -466,7 +476,7 @@ function indentOf(l: string): number {
     if (code === 32) indent += 1;
     else if (code === 9) indent += 4;
     else if (code === 11 || code === 12 || code === 13 || code === 10) indent += 1;
-    else if (code >= 160) return l.match(LEADING_WS)![0].replace(/\t/g, "    ").length;
+    else if (code >= 160) return l.match(LEADING_WS)![0].replace(MD_TAB_RE, "    ").length;
     else break;
   }
   return indent;
@@ -606,7 +616,10 @@ export function footnotePiece(piece: string): { ids: string[]; sealed: boolean }
   if (!piece.includes("`")) return { ids: footnoteOrder(piece), sealed: true };
   // An even count of fence lines pairs each opener with a closer inside the piece; then only a
   // backtick left over after the code spans could pair with one after it.
-  if ((piece.match(FENCE_LINE)?.length ?? 0) % 2 === 1) return { ids: [], sealed: false };
+  FENCE_LINE.lastIndex = 0;
+  let oddFences = false;
+  while (FENCE_LINE.exec(piece) !== null) oddFences = !oddFences;
+  if (oddFences) return { ids: [], sealed: false };
   const prose = piece.replace(FENCED, "").replace(CODE_SPANS, "");
   if (prose.includes("`")) return { ids: [], sealed: false };
   return { ids: piece.includes("^") && piece.includes("[") ? noteIds(prose, []) : [], sealed: true };

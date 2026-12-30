@@ -13,16 +13,43 @@ const MAX_LINES = 2_000;
 const MAX_DEPTH = 16;
 const MORE = "…";
 
-const PADS: readonly string[] = Array.from({ length: MAX_DEPTH + 4 }, (_, depth) => "  ".repeat(depth));
-const LIST_PADS: readonly string[] = Array.from({ length: MAX_DEPTH + 4 }, (_, depth) => `${"  ".repeat(depth)}- `);
+const PAD_TOKENS: readonly CodeToken[] = Array.from({ length: MAX_DEPTH + 4 }, (_, depth) => ({
+  text: "  ".repeat(depth),
+}));
+const LIST_PAD_TOKENS: readonly CodeToken[] = Array.from({ length: MAX_DEPTH + 4 }, (_, depth) => ({
+  text: `${"  ".repeat(depth)}- `,
+}));
 const JSON_START_RE = /^\s*[[{]/;
+const NULL_TOKEN: CodeToken = { text: "null", role: "constant" };
+const TRUE_TOKEN: CodeToken = { text: "true", role: "constant" };
+const FALSE_TOKEN: CodeToken = { text: "false", role: "constant" };
+const UNDEF_TOKEN: CodeToken = { text: "undefined", role: "constant" };
+const EMPTY_STRING_TOKEN: CodeToken = { text: '""', role: "string" };
+const EMPTY_ARRAY_TOKEN: CodeToken = { text: "[]" };
+const EMPTY_OBJECT_TOKEN: CodeToken = { text: "{}" };
+const MORE_TOKEN: CodeToken = { text: MORE };
+const COLON_TOKEN: CodeToken = { text: ": " };
+const MORE_LINE: TreeLine = [MORE_TOKEN];
 
-function padOf(depth: number): string {
-  return depth < PADS.length ? PADS[depth]! : "  ".repeat(depth);
+function padTokenOf(depth: number): CodeToken {
+  return depth < PAD_TOKENS.length ? PAD_TOKENS[depth]! : { text: "  ".repeat(depth) };
 }
 
-function listPadOf(depth: number): string {
-  return depth < LIST_PADS.length ? LIST_PADS[depth]! : `${"  ".repeat(depth)}- `;
+function listPadTokenOf(depth: number): CodeToken {
+  return depth < LIST_PAD_TOKENS.length ? LIST_PAD_TOKENS[depth]! : { text: `${"  ".repeat(depth)}- ` };
+}
+
+function scalarToken(entry: unknown): CodeToken | undefined {
+  if (entry === null) return NULL_TOKEN;
+  if (entry === true) return TRUE_TOKEN;
+  if (entry === false) return FALSE_TOKEN;
+  if (typeof entry === "number") return { text: String(entry), role: "constant" };
+  if (typeof entry === "string" && !entry.includes("\n"))
+    return entry ? { text: entry, role: "string" } : EMPTY_STRING_TOKEN;
+  if (Array.isArray(entry) && entry.length === 0) return EMPTY_ARRAY_TOKEN;
+  if (isRecord(entry) && isEmptyRecord(entry)) return EMPTY_OBJECT_TOKEN;
+  if (entry === undefined) return UNDEF_TOKEN;
+  return undefined;
 }
 
 function isEmptyRecord(entry: Record<string, unknown>): boolean {
@@ -41,7 +68,7 @@ export function valueTree(value: unknown, clean: (text: string) => string = IDEN
   const add = (line: TreeLine) => {
     if (full) return;
     if (lines.length >= MAX_LINES) {
-      lines.push([{ text: MORE }]);
+      lines.push(MORE_LINE);
       full = true;
       return;
     }
@@ -58,56 +85,43 @@ export function valueTree(value: unknown, clean: (text: string) => string = IDEN
     const cleaned = clean === IDENTITY_CLEAN ? raw : clean(raw);
     return cleaned.length > 0 && cleaned.charCodeAt(cleaned.length - 1) === 10 ? cleaned.slice(0, -1) : cleaned;
   };
-  const scalar = (entry: unknown): CodeToken | undefined => {
-    if (entry === null) return { text: "null", role: "constant" };
-    if (typeof entry === "number" || typeof entry === "boolean") return { text: String(entry), role: "constant" };
-    if (typeof entry === "string" && !entry.includes("\n")) return { text: entry || '""', role: "string" };
-    if (Array.isArray(entry) && entry.length === 0) return { text: "[]" };
-    if (isRecord(entry) && isEmptyRecord(entry)) return { text: "{}" };
-    if (entry === undefined) return { text: "undefined", role: "constant" };
-    return undefined;
-  };
   /// `head` is what leads the value's first line (`key: ` or `- `), at `depth`. A list item that
   /// is an object starts its first key on the item's own line (`- id: ws_1`), as YAML reads.
   const walk = (entry: unknown, depth: number, head: CodeToken[], item = false) => {
     if (full) return;
     const value = typeof entry === "string" ? text(entry) : entry;
-    const one = scalar(value);
+    const one = scalarToken(value);
     if (one) {
       head.push(one);
       add(head);
       return;
     }
     if (depth > MAX_DEPTH) {
-      head.push({ text: MORE });
+      head.push(MORE_TOKEN);
       add(head);
       return;
     }
     if (typeof value === "string") {
       // Text on several lines: each under its key, one level in.
-      const indent = padOf(head.length ? depth + 1 : depth);
+      const indentToken = padTokenOf(head.length ? depth + 1 : depth);
       if (head.length) add(trimEnd(head));
       const len = value.length;
       let start = 0;
       while (!full) {
         const nl = value.indexOf("\n", start);
         const end = nl < 0 ? len : nl;
-        add([{ text: indent }, { text: value.slice(start, end), role: "string" }]);
+        add([indentToken, { text: value.slice(start, end), role: "string" }]);
         if (nl < 0) break;
         start = nl + 1;
       }
       return;
     }
     if (item && isRecord(value)) {
-      const indent = padOf(depth + 1);
+      const indentToken = padTokenOf(depth + 1);
       let first = true;
       for (const key in value) {
         if (!Object.hasOwn(value, key)) continue;
-        walk(value[key], depth + 1, [
-          first ? head[0]! : { text: indent },
-          { text: key, role: "attribute" },
-          { text: ": " },
-        ]);
+        walk(value[key], depth + 1, [first ? head[0]! : indentToken, { text: key, role: "attribute" }, COLON_TOKEN]);
         first = false;
         if (full) return;
       }
@@ -117,18 +131,18 @@ export function valueTree(value: unknown, clean: (text: string) => string = IDEN
     if (full) return;
     const inner = head.length ? depth + 1 : depth;
     if (Array.isArray(value)) {
-      const prefix = listPadOf(inner);
+      const prefixToken = listPadTokenOf(inner);
       for (let i = 0; i < value.length; i += 1) {
-        walk(value[i], inner, [{ text: prefix }], true);
+        walk(value[i], inner, [prefixToken], true);
         if (full) return;
       }
       return;
     }
     const record = value as Record<string, unknown>;
-    const indent = padOf(inner);
+    const indentToken = padTokenOf(inner);
     for (const key in record) {
       if (!Object.hasOwn(record, key)) continue;
-      walk(record[key], inner, [{ text: indent }, { text: key, role: "attribute" }, { text: ": " }]);
+      walk(record[key], inner, [indentToken, { text: key, role: "attribute" }, COLON_TOKEN]);
       if (full) return;
     }
   };
@@ -146,7 +160,7 @@ function trimEnd(head: CodeToken[]): CodeToken[] {
     const token = head[i]!;
     if (token.text) out.push(token);
   }
-  if (trimmedText) out.push({ ...last, text: trimmedText });
+  if (trimmedText) out.push(last.role !== undefined ? { text: trimmedText, role: last.role } : { text: trimmedText });
   return out;
 }
 

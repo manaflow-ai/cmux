@@ -47,7 +47,14 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
   if (listenersSnapshot === null) {
     listenersSnapshot = Array.from(listeners);
   }
@@ -81,8 +88,7 @@ export const subscribeUnread = (listener: () => void): (() => void) => {
   listeners.add(listener);
   listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
-    listenersSnapshot = null;
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 };
 export const readUnread = (): UnreadView | undefined => view;
@@ -125,8 +131,9 @@ export function noteUnreadNews(mark: string, news: boolean): void {
 /// of the terminal's "157 new messages" rule: "we needto properly do somthing like this in the gui
 /// somehow"). Only the label's words change: the row takes no height either way. Frozen once read.
 export function noteUnreadCount(mark: string, count: number | undefined): void {
+  if (count === undefined) return;
   const now = of(mark);
-  if (now.read || count === undefined) return;
+  if (now.read) return;
   if (view === now && now.count === count) return;
   publish({ ...now, count });
 }

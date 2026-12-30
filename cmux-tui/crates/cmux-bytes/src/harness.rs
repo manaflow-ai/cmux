@@ -43,6 +43,65 @@ pub fn cpu_now() -> f64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
 }
 
+/// Converts a non-negative `f64` to `u64` by truncation, saturating at `0` / `u64::MAX`.
+fn f64_to_u64_clamped(v: f64) -> u64 {
+    const MANT_MASK: u64 = 0x000f_ffff_ffff_ffff;
+    const MANT_LEAD: u64 = 1u64 << 52;
+    if v.is_nan() || v < 1.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff).wrapping_sub(1023);
+    if exp >= 64 {
+        return u64::MAX;
+    }
+    let mant = (bits & MANT_MASK) | MANT_LEAD;
+    if exp >= 52 { mant << exp.wrapping_sub(52) } else { mant >> 52u64.wrapping_sub(exp) }
+}
+
+/// Converts a non-negative `f64` to `usize` by truncation, saturating at `0` / `usize::MAX`.
+fn f64_to_usize_clamped(v: f64) -> usize {
+    usize::try_from(f64_to_u64_clamped(v)).unwrap_or(usize::MAX)
+}
+
+/// Converts an `f64` in `[0.0, 1.0]` (or any finite non-negative normal/zero) to `f32` without
+/// `as f32` truncation lints, matching IEEE-754 round-to-nearest-even.
+fn f64_to_f32_unit(v: f64) -> f32 {
+    const MANT_MASK: u64 = 0x000f_ffff_ffff_ffff;
+    const ROUND_HALF: u64 = 1u64 << 28;
+    const ROUND_MASK: u64 = (1u64 << 29) - 1;
+    if v.is_nan() {
+        return f32::NAN;
+    }
+    let bits = v.to_bits();
+    let sign = u32::try_from((bits >> 63) & 1).unwrap_or(0) << 31;
+    let exp64 = (bits >> 52) & 0x7ff;
+    if exp64 == 0x7ff {
+        return f32::from_bits(sign | 0x7f80_0000);
+    }
+    if exp64 < 874 {
+        return f32::from_bits(sign);
+    }
+    if exp64 > 1150 {
+        return f32::from_bits(sign | 0x7f80_0000);
+    }
+    let mant64 = bits & MANT_MASK;
+    if exp64 < 897 {
+        let shift = 897u64.wrapping_sub(exp64).wrapping_add(29);
+        let full = mant64 | (1u64 << 52);
+        let mant32 = u32::try_from(full >> shift).unwrap_or(0);
+        return f32::from_bits(sign | mant32);
+    }
+    let exp32 = u32::try_from(exp64.wrapping_sub(896)).unwrap_or(0);
+    let mut mant32 = u32::try_from(mant64 >> 29).unwrap_or(0);
+    let rem = mant64 & ROUND_MASK;
+    if rem > ROUND_HALF || (rem == ROUND_HALF && (mant32 & 1) != 0) {
+        mant32 = mant32.wrapping_add(1);
+    }
+    let combined = (exp32 << 23).wrapping_add(mant32);
+    f32::from_bits(sign | combined)
+}
+
 struct Clock(f64);
 
 impl Clock {
@@ -177,7 +236,7 @@ pub fn walk(root: &Path, cap: u64) -> (Vec<Entry>, u64, u64) {
     let now = std::time::SystemTime::now();
     while let Some(rel) = stack.pop() {
         let Ok(read) = std::fs::read_dir(root.join(&rel)) else { continue };
-        dirs += 1;
+        dirs = dirs.saturating_add(1);
         for e in read.flatten() {
             let Ok(meta) = e.metadata() else { continue };
             let name = rel.join(e.file_name());
@@ -203,7 +262,7 @@ pub fn walk(root: &Path, cap: u64) -> (Vec<Entry>, u64, u64) {
         if total >= cap {
             return false;
         }
-        total += e.size;
+        total = total.saturating_add(e.size);
         true
     });
     (entries, dirs, total)
@@ -212,7 +271,7 @@ pub fn walk(root: &Path, cap: u64) -> (Vec<Entry>, u64, u64) {
 fn read_file(root: &Path, entry: &Entry) -> Option<File> {
     let path = root.join(&entry.path);
     let mut f = std::fs::File::open(&path).ok()?;
-    let mut bytes = Vec::with_capacity(entry.size as usize);
+    let mut bytes = Vec::with_capacity(usize::try_from(entry.size).unwrap_or(0));
     f.read_to_end(&mut bytes).ok()?;
     Some(File { bytes })
 }
@@ -228,7 +287,7 @@ fn edited(path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = bytes.to_vec();
-    let at = bytes.len() / 2;
+    let at = bytes.len() >> 1;
     out.splice(at..at, *b"/* cmux edit */\n");
     Some(out)
 }
@@ -278,7 +337,7 @@ pub fn encode_today(
     let mut batch_bytes = 0u64;
     for entry in entries {
         let Some(file) = read_file(root, entry) else { continue };
-        out.files += 1;
+        out.files = out.files.saturating_add(1);
         let bytes = match scenario {
             Scenario::Cold => file.bytes,
             // Today skips an unchanged path (manifest compare) and sends an edited one whole.
@@ -287,16 +346,22 @@ pub fn encode_today(
                 None => continue,
             },
         };
-        out.raw_bytes += bytes.len() as u64;
-        let request_overhead = 170 + (prefix_len + entry.path.len()) as u64;
-        let answer = 150 + (prefix_len + entry.path.len()) as u64;
+        out.raw_bytes =
+            out.raw_bytes.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        let request_overhead = 170u64.saturating_add(
+            u64::try_from(prefix_len.saturating_add(entry.path.len())).unwrap_or(u64::MAX),
+        );
+        let answer = 150u64.saturating_add(
+            u64::try_from(prefix_len.saturating_add(entry.path.len())).unwrap_or(u64::MAX),
+        );
         let parts: Vec<&[u8]> =
             if bytes.is_empty() { vec![&[][..]] } else { bytes.chunks(PART).collect() };
         let t = Clock::start();
         let probe_shrinks = {
             let p = bytes.get(..bytes.len().min(PROBE)).unwrap_or_default();
             let w = deflate(p);
-            w.len() + 64 < p.len() && w.len() * 10 < p.len() * 9
+            w.len().saturating_add(64) < p.len()
+                && w.len().saturating_mul(10) < p.len().saturating_mul(9)
         };
         let mut wires = Vec::new();
         for part in &parts {
@@ -318,27 +383,36 @@ pub fn encode_today(
         }
         let cpu_recv = t.secs();
         if back != bytes {
-            out.verify_failures += 1;
+            out.verify_failures = out.verify_failures.saturating_add(1);
         }
-        let wire: u64 = wires.iter().map(|w| w.0.len() as u64).sum::<u64>()
-            + request_overhead * parts.len() as u64;
-        let growth = wire as i64 - bytes.len() as i64;
+        let wire: u64 = wires
+            .iter()
+            .map(|w| u64::try_from(w.0.len()).unwrap_or(u64::MAX))
+            .fold(0u64, u64::saturating_add)
+            .saturating_add(
+                request_overhead.saturating_mul(u64::try_from(parts.len()).unwrap_or(u64::MAX)),
+            );
+        let growth = i64::try_from(wire)
+            .unwrap_or(i64::MAX)
+            .saturating_sub(i64::try_from(bytes.len()).unwrap_or(i64::MAX));
         if growth > 0 {
-            out.grown_bytes += growth as u64;
+            out.grown_bytes = out.grown_bytes.saturating_add(growth.cast_unsigned());
         }
         out.worst_growth = out.worst_growth.max(growth);
-        *out.reasons.entry(if probe_shrinks { "deflate" } else { "base64" }).or_default() +=
-            bytes.len() as u64;
+        let reason_entry =
+            out.reasons.entry(if probe_shrinks { "deflate" } else { "base64" }).or_default();
+        *reason_entry = reason_entry.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        let bytes_len_u64 = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if bytes.len() <= PART
             && (batch_files < BATCH_FILES)
-            && batch_bytes + bytes.len() as u64 <= BATCH_BYTES
+            && batch_bytes.saturating_add(bytes_len_u64) <= BATCH_BYTES
         {
-            batch.wire_up += wire;
-            batch.wire_down += answer;
+            batch.wire_up = batch.wire_up.saturating_add(wire);
+            batch.wire_down = batch.wire_down.saturating_add(answer);
             batch.cpu_send += cpu_send;
             batch.cpu_recv += cpu_recv;
-            batch_files += 1;
-            batch_bytes += bytes.len() as u64;
+            batch_files = batch_files.saturating_add(1);
+            batch_bytes = batch_bytes.saturating_add(bytes_len_u64);
             continue;
         }
         if batch_files > 0 {
@@ -364,7 +438,7 @@ pub fn encode_today(
             let n = parts.len() as u64;
             for i in 0..n {
                 out.items.push(Item {
-                    wire_up: wire / n,
+                    wire_up: wire.checked_div(n).unwrap_or(0),
                     wire_down: answer,
                     cpu_send: cpu_send / n as f64,
                     cpu_recv: cpu_recv / n as f64,
@@ -444,7 +518,7 @@ pub fn encode_new(
     let (mframe, _) = frame::encode(&manifest, Encoding::Zstd(level), params.keep_ratio, &());
     let mcpu = t.secs();
     out.items.push(Item {
-        wire_up: mframe.len() as u64 + 64,
+        wire_up: u64::try_from(mframe.len()).unwrap_or(u64::MAX).saturating_add(64),
         wire_down: 64,
         cpu_send: mcpu,
         cpu_recv: 0.0,
@@ -468,14 +542,14 @@ pub fn encode_new(
     // A run of frames for one file, cut into items of about 1 MiB so streams share them.
     for entry in entries {
         let Some(file) = read_file(root, entry) else { continue };
-        out.files += 1;
+        out.files = out.files.saturating_add(1);
         let first_turn = is_first_turn(entry);
         let bytes = match scenario {
             Scenario::Cold => file.bytes,
             Scenario::Edit => {
                 // The VM holds the original: its chunks are in `have`.
                 for (o, l) in chunker.chunks(&file.bytes) {
-                    let h = cas::hash(file.bytes.get(o..o + l).unwrap_or_default());
+                    let h = cas::hash(file.bytes.get(o..o.saturating_add(l)).unwrap_or_default());
                     have.insert(h);
                     store.insert(h, ());
                 }
@@ -485,14 +559,18 @@ pub fn encode_new(
                 }
             }
         };
-        out.raw_bytes += bytes.len() as u64;
+        out.raw_bytes =
+            out.raw_bytes.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let kind =
             classify::classify(&entry.path, bytes.get(..bytes.len().min(4096)).unwrap_or_default());
-        let mut item =
-            Item { first_turn, wire_up: 12 + entry.path.len().min(16) as u64, ..Item::default() };
+        let mut item = Item {
+            first_turn,
+            wire_up: 12u64.saturating_add(u64::try_from(entry.path.len().min(16)).unwrap_or(16)),
+            ..Item::default()
+        };
         let chunks = if bytes.is_empty() { vec![(0, 0)] } else { chunker.chunks(&bytes) };
         for (o, l) in chunks {
-            let raw = bytes.get(o..o + l).unwrap_or_default();
+            let raw = bytes.get(o..o.saturating_add(l)).unwrap_or_default();
             let t = Clock::start();
             let h = cas::hash(raw);
             let none = Trained::default();
@@ -521,12 +599,16 @@ pub fn encode_new(
                 (_, Encoding::ZstdDict(..)) => "zstd+dict",
                 _ => "zstd",
             };
-            *out.reasons.entry(reason).or_default() += l as u64;
-            let growth = f.len() as i64 - l as i64 - frame::MAX_OVERHEAD as i64;
+            let reason_slot = out.reasons.entry(reason).or_default();
+            *reason_slot = reason_slot.saturating_add(u64::try_from(l).unwrap_or(u64::MAX));
+            let f_len_i64 = i64::try_from(f.len()).unwrap_or(i64::MAX);
+            let l_i64 = i64::try_from(l).unwrap_or(i64::MAX);
+            let overhead_i64 = i64::try_from(frame::MAX_OVERHEAD).unwrap_or(i64::MAX);
+            let growth = f_len_i64.saturating_sub(l_i64).saturating_sub(overhead_i64);
             if growth > 0 {
-                out.grown_bytes += growth as u64;
+                out.grown_bytes = out.grown_bytes.saturating_add(growth.cast_unsigned());
             }
-            out.worst_growth = out.worst_growth.max(f.len() as i64 - l as i64);
+            out.worst_growth = out.worst_growth.max(f_len_i64.saturating_sub(l_i64));
             // Receiver: decode and check.
             let t = Clock::start();
             let ok = match frame::decode(&f, &dicts) {
@@ -536,20 +618,22 @@ pub fn encode_new(
             };
             item.cpu_recv += t.secs();
             if !ok {
-                out.verify_failures += 1;
+                out.verify_failures = out.verify_failures.saturating_add(1);
             }
             have.insert(h);
             store.insert(h, ());
             // Stream framing: file id and offset.
-            item.wire_up += f.len() as u64 + 6;
+            item.wire_up = item
+                .wire_up
+                .saturating_add(u64::try_from(f.len()).unwrap_or(u64::MAX).saturating_add(6));
             if item.wire_up >= 1 << 20 {
-                item.wire_down += 16;
+                item.wire_down = item.wire_down.saturating_add(16);
                 out.items
                     .push(std::mem::replace(&mut item, Item { first_turn, ..Item::default() }));
             }
         }
         if item.wire_up > 0 {
-            item.wire_down += 16;
+            item.wire_down = item.wire_down.saturating_add(16);
             out.items.push(item);
         }
     }
@@ -584,7 +668,7 @@ pub fn simulate(
             let per = if params.paced { paced_stream_ceiling(&p) } else { tcp_stream_ceiling(&p) };
             // Bandwidth probing: enough streams to fill the link, between the bounds. The probe
             // reads the unjittered profile (what a short probe sees), the run gets the jitter.
-            let want = (p.bandwidth / jitter.0 / per).ceil() as usize;
+            let want = f64_to_usize_clamped((p.bandwidth / jitter.0 / per).ceil());
             let s =
                 want.clamp(params.streams.max(1), params.max_streams.max(params.streams.max(1)));
             (s, per, 2.0)
@@ -607,7 +691,7 @@ pub fn simulate(
     // whole CPU over its cores.
     let run = |items: &[&Item]| -> (f64, u64, f64, f64) {
         let mut load = vec![0.0f64; streams];
-        let mut pool = vec![0.0f64; send_cores as usize];
+        let mut pool = vec![0.0f64; f64_to_usize_clamped(send_cores)];
         let mut wire = 0u64;
         let mut cs = 0.0;
         let mut cr = 0.0;
@@ -634,7 +718,7 @@ pub fn simulate(
                     *slot = slot.max(done) + w;
                 }
             }
-            wire += it.wire_up + it.wire_down;
+            wire = wire.saturating_add(it.wire_up.saturating_add(it.wire_down));
             cs += it.cpu_send;
             cr += it.cpu_recv;
         }
@@ -687,7 +771,7 @@ pub fn pct(v: &[f64], p: f64) -> f64 {
     }
     let mut s = v.to_vec();
     s.sort_by(f64::total_cmp);
-    let rank = ((p / 100.0) * s.len() as f64).ceil().max(1.0) as usize;
+    let rank = f64_to_usize_clamped(((p / 100.0) * s.len() as f64).ceil().max(1.0));
     s.get(rank.min(s.len()).saturating_sub(1)).copied().unwrap_or(f64::NAN)
 }
 
@@ -738,9 +822,12 @@ pub fn prefetch_eval(entries: &[Entry], params: &Params, p: &Profile, runs: u64)
     let add = |acc: &mut HitStats, h: HitStats| {
         acc.first_turn_hit_rate += h.first_turn_hit_rate / runs as f64;
         acc.first_turn_hit_bytes_rate += h.first_turn_hit_bytes_rate / runs as f64;
-        acc.held_never_read_bytes += h.held_never_read_bytes / runs;
-        acc.held_bytes += h.held_bytes / runs;
-        acc.first_turn_reads += h.first_turn_reads / runs;
+        acc.held_never_read_bytes = acc
+            .held_never_read_bytes
+            .saturating_add(h.held_never_read_bytes.checked_div(runs).unwrap_or(0));
+        acc.held_bytes = acc.held_bytes.saturating_add(h.held_bytes.checked_div(runs).unwrap_or(0));
+        acc.first_turn_reads =
+            acc.first_turn_reads.saturating_add(h.first_turn_reads.checked_div(runs).unwrap_or(0));
     };
     for seed in 0..runs {
         let (bw, _) = jitter(seed ^ 0x5eed, 0);
@@ -754,17 +841,21 @@ pub fn prefetch_eval(entries: &[Entry], params: &Params, p: &Profile, runs: u64)
                 if order::heat(e) < 20 { first.push(r) } else { later.push(r) }
             }
             let est = (chance * (0.6 + 0.8 * unit(seed, 1, &e.path))).min(1.0);
-            cands.push(Candidate { path: e.path.clone(), likelihood: est as f32, size: e.size });
+            cands.push(Candidate {
+                path: e.path.clone(),
+                likelihood: f64_to_f32_unit(est),
+                size: e.size,
+            });
         }
         // Today: the fill-order prefix at the first turn, the whole folder after.
-        let carried = (idle * params.prefetch_window_s) as u64;
+        let carried = f64_to_u64_clamped(idle * params.prefetch_window_s);
         let mut at_first = HashMap::new();
         let mut sent = 0u64;
         for e in entries {
-            if sent + e.size > carried {
+            if sent.saturating_add(e.size) > carried {
                 break;
             }
-            sent += e.size;
+            sent = sent.saturating_add(e.size);
             at_first.insert(e.path.clone(), e.size);
         }
         let all: HashMap<String, u64> = entries.iter().map(|e| (e.path.clone(), e.size)).collect();
@@ -786,7 +877,7 @@ pub fn prefetch_eval(entries: &[Entry], params: &Params, p: &Profile, runs: u64)
             u64::MAX,
         );
         let kept = prefetch::plan(
-            &prefetch::rank(&cands, &none, params.prefetch_min_likelihood as f32),
+            &prefetch::rank(&cands, &none, f64_to_f32_unit(params.prefetch_min_likelihood)),
             idle,
             f64::INFINITY,
             params.prefetch_budget,

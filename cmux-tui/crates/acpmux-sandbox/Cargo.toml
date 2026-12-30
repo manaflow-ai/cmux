@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "acpmux's Linux sandbox for remote chains (bwrap, seccomp, the supervisor and the proxy), out of acpmux so an edit to it does not recompile acpmux"
 
+[lib]
+doctest = false
+
 [dependencies]
 libc = "0.2"
 

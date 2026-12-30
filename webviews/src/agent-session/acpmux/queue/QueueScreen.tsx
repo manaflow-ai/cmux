@@ -67,11 +67,21 @@ type Props = QueueActions & {
 type Notice = { tone: "ok" | "error"; text: string };
 
 const NO_ITEMS: QueueItem[] = [];
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_FAILURES_MAP: ReadonlyMap<string, string> = new Map();
+const ROW_ID_SANITIZE_RE = /[^A-Za-z0-9_-]/g;
+
+function itemIdSet(items: readonly QueueItem[]): ReadonlySet<string> {
+  if (items.length === 0) return EMPTY_STRING_SET;
+  const ids = new Set<string>();
+  for (let i = 0; i < items.length; i += 1) ids.add(items[i]!.id);
+  return ids;
+}
 
 /// The time the rows' ages count to (the read's, or the gallery's): a context, so a new read's time
 /// draws the age labels alone, not every row.
 const QueueNow = createContext<number | undefined>(undefined);
-const rowId = (id: string) => `wq-row-${id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+const rowId = (id: string) => `wq-row-${id.replace(ROW_ID_SANITIZE_RE, "_")}`;
 
 export function QueueScreen({
   load,
@@ -89,8 +99,8 @@ export function QueueScreen({
   const t = useT();
   const { state, refresh } = useQueue(load, refreshKey, cache);
   /// Items the person answered here that acpmux may still list: hidden until a read drops them.
-  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
-  const [failures, setFailures] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(EMPTY_STRING_SET);
+  const [failures, setFailures] = useState<ReadonlyMap<string, string>>(EMPTY_FAILURES_MAP);
   const [selected, setSelected] = useState<string | undefined>();
   // The open Request changes box and any comment neither the chat nor the clipboard took: kept
   // outside the page (comments.ts), so no tab switch, opened chat or late verdict loses them.
@@ -109,25 +119,50 @@ export function QueueScreen({
   const openItem = useCallback((item: QueueItem) => actions.current.open(item), []);
   const reply = "reply" in state ? state.reply : undefined;
   const all = useMemo(() => reply?.items ?? NO_ITEMS, [reply]);
-  const items = useMemo(() => all.filter((item) => !answered.has(item.id)), [all, answered]);
+  const items = useMemo(() => {
+    if (answered.size === 0) return all;
+    const out: QueueItem[] = [];
+    for (let i = 0; i < all.length; i += 1) {
+      const item = all[i]!;
+      if (!answered.has(item.id)) out.push(item);
+    }
+    return out;
+  }, [all, answered]);
   // The rows the first read listed are there at once; a row that arrives later enters.
   const [firstRead, setFirstRead] = useState<ReadonlySet<string> | undefined>(() =>
-    reply ? new Set(reply.items.map((item) => item.id)) : undefined,
+    reply ? itemIdSet(reply.items) : undefined,
   );
-  const settledFirstRead = firstRead ?? (reply ? new Set(reply.items.map((item) => item.id)) : undefined);
+  const settledFirstRead = firstRead ?? (reply ? itemIdSet(reply.items) : undefined);
   if (reply && !firstRead) setFirstRead(settledFirstRead);
   // A read that no longer lists an answered item lets it go from the hidden set.
   useEffect(() => {
     if (!reply) return;
     setAnswered((previous) => {
       if (previous.size === 0) return previous;
-      const listed = new Set(reply.items.map((item) => item.id));
-      const next = new Set([...previous].filter((id) => listed.has(id)));
-      return next.size === previous.size ? previous : next;
+      const listed = itemIdSet(reply.items);
+      let next: Set<string> | undefined;
+      for (const id of previous) {
+        if (!listed.has(id)) {
+          if (!next) {
+            next = new Set<string>(previous);
+          }
+          next.delete(id);
+        }
+      }
+      if (!next) return previous;
+      return next.size === 0 ? EMPTY_STRING_SET : next;
     });
   }, [reply]);
 
-  const found = items.findIndex((item) => item.id === selected);
+  let found = -1;
+  if (selected !== undefined) {
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i]!.id === selected) {
+        found = i;
+        break;
+      }
+    }
+  }
   const index = items.length === 0 ? -1 : found >= 0 ? found : Math.min(lastIndex, items.length - 1);
   const current = index >= 0 ? items[index] : undefined;
   if (index >= 0 && index !== lastIndex) setLastIndex(index);

@@ -9,6 +9,9 @@ publish = false
 workspace = "../cmux-app-ffi"
 description = "Bounded launch record reader and atomic writer for cmux startup"
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [dev-dependencies]

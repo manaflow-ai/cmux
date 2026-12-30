@@ -35,12 +35,17 @@ export interface NativeRowPopupRequest {
 type Listener = () => void;
 let current: NativeRowPopupRequest | null = null;
 let seq = 0;
+const NOOP = () => undefined;
 const listeners = new Set<Listener>();
 let listenersSnapshot: Listener[] | null = null;
 
 function emit() {
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
@@ -119,7 +124,7 @@ export function receiveNativeRowPopup(
 }
 
 function notifyClosed(request: NativeRowPopupRequest, reason: NativeRowPopupCloseReason) {
-  void request.callNative?.("pane.tabRowTools.popupClosed", { id: request.id, reason }).catch(() => undefined);
+  void request.callNative?.("pane.tabRowTools.popupClosed", { id: request.id, reason }).catch(NOOP);
 }
 
 /// Closes the open popup and tells the host why (its button's lit state and, after Escape, the keyboard).

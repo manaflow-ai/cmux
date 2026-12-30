@@ -47,6 +47,8 @@ def default_root() -> str:
         return os.environ["CMUX_BENCH_SEED_CACHE"]
     if os.environ.get("CMUX_CI_CACHE_DIR"):
         return os.path.join(os.environ["CMUX_CI_CACHE_DIR"], "cmux-bench", "chat-open")
+    if os.environ.get("CI_SHARED_CACHE_DIR"):
+        return os.path.join(os.environ["CI_SHARED_CACHE_DIR"], "cmux-bench", "chat-open")
     library = os.path.expanduser("~/Library/Caches")
     base = library if sys.platform == "darwin" else os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     return os.path.join(base, "cmux-bench", "chat-open")

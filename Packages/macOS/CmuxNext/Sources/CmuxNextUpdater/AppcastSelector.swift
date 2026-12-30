@@ -1,3 +1,4 @@
+import CmuxNextWebUpdates
 import Foundation
 
 /// Picks what a feed offers, in Rust (`appcast.select`, cmux-app-ffi src/updater/appcast.rs) with

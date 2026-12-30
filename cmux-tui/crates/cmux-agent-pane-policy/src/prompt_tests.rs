@@ -149,3 +149,97 @@ fn explicit_null_command_is_shown_and_missing_command_is_absent() {
         assert!(!is_tool_permission(request.as_object().unwrap()));
     }
 }
+
+#[test]
+fn canonical_digest_matches_reference_sha256_across_buffer_boundaries() {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    fn ref_sha256_hex(bytes: &[u8]) -> String {
+        let mut s = String::with_capacity(64);
+        for b in Sha256::digest(bytes) {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{b:02x}");
+        }
+        s
+    }
+
+    let cases = [
+        json!({}),
+        json!({"a": ""}),
+        // Exact 512-byte StackSha256 boundary ({"a":"..."} -> 8 + 504 = 512 bytes)
+        json!({"a": "x".repeat(504)}),
+        // Just over 512 bytes and multi-flush > 2048 bytes
+        json!({"a": "y".repeat(505)}),
+        json!({"z": "m".repeat(1400), "a": [1, 2.0, true, null, "line1\nline2\t\"\\\u{0001}\u{0008}\u{000c}\r"]}),
+        // Unicode keys & values
+        json!({"café": "日本語🚀", "α": "β"}),
+    ];
+    for value in &cases {
+        let canonical = crate::canonical::canonical_json(value).expect("canonical json");
+        let digest = crate::canonical::canonical_digest(value).expect("canonical digest");
+        assert_eq!(digest, ref_sha256_hex(canonical.as_bytes()));
+    }
+    // Non-integral float has no canonical form.
+    assert_eq!(crate::canonical::canonical_json(&json!({"n": 1.5})), None);
+    assert_eq!(crate::canonical::canonical_digest(&json!({"n": 1.5})), None);
+}
+
+#[test]
+fn json_keys_verdict_covers_small_large_escaped_and_nfc_objects() {
+    use crate::json_keys::{Verdict, verdict};
+
+    // > 12 keys triggers SmallObject -> LargeObject (HashSet) promotion.
+    let mut big = String::from("{");
+    for i in 0..20 {
+        if i > 0 {
+            big.push(',');
+        }
+        big.push_str(&format!("\"k{i}\":{i}"));
+    }
+    big.push('}');
+    assert_eq!(verdict(&big), Verdict::Clean);
+
+    let big_dup = big.replacen("\"k19\":19", "\"k0\":19", 1);
+    assert_eq!(verdict(&big_dup), Verdict::Duplicate);
+
+    // NFC canonical equivalence duplicate (precomposed é vs e + combining acute).
+    assert_eq!(verdict("{\"caf\u{00e9}\":1,\"cafe\u{0301}\":2}"), Verdict::Duplicate);
+    // Escaped duplicate key.
+    assert_eq!(verdict(r#"{"\u0061":1,"a":2}"#), Verdict::Duplicate);
+    // Surrogate pair in string value and key.
+    assert_eq!(verdict(r#"{"k":"\uD83D\uDE80"}"#), Verdict::Clean);
+    // Unescaped control byte rejected.
+    assert_eq!(verdict("{\"k\":\"a\x01b\"}"), Verdict::Malformed);
+}
+
+#[test]
+fn refusal_frame_raw_id_and_traceparent_parity() {
+    use crate::error::Refusal;
+    use crate::frame::{RefusalNote, raw_id, refusal_frame_noted};
+    use serde_json::json;
+
+    let frame = refusal_frame_noted(
+        "\"a/b\"",
+        Refusal::MethodRefused,
+        Some("session/prompt"),
+        true,
+        RefusalNote { detail: Some("bad\n\"detail\""), reason: Some("rule") },
+    );
+    let parsed: Value = serde_json::from_str(&frame).expect("valid refusal json");
+    assert_eq!(parsed["id"], "a/b");
+    assert_eq!(parsed["error"]["code"], -32601);
+    assert_eq!(parsed["error"]["data"]["origin"], "native");
+    assert_eq!(parsed["error"]["data"]["method"], "session/prompt");
+    assert_eq!(parsed["error"]["data"]["detail"], "bad\n\"detail\"");
+    assert_eq!(parsed["error"]["data"]["reason"], "rule");
+    assert_eq!(parsed["error"]["data"]["rootRequested"], true);
+
+    assert_eq!(raw_id(&json!("a/b\\c")), Some(r#""a\/b\\c""#.into()));
+    assert!(crate::params::is_traceparent(&json!(
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    )));
+    assert!(!crate::params::is_traceparent(&json!(
+        "00-4BF92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    )));
+}

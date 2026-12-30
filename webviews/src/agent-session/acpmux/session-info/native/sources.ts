@@ -3,8 +3,9 @@
 // sourcesSectionModel.ts `openSourceFile`); a link opens as one in the chat does (sessionInfoLinks.ts),
 // and a pull request's menu also opens its diff (View diff).
 import type { Translate } from "../../i18n";
+import { isPlaceholderImageName } from "../../imageLabel";
 import type { SummarySource, SummarySourceKind } from "../../summary/sessionSummary";
-import { SOURCES_SHOWN, sourceLabels, sourcePath } from "../sourcesSectionModel";
+import { SOURCES_SHOWN, sourcePath } from "../sourcesSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 import { nativeExternalUrl, safeExternalUrl } from "./links";
 import { extraFolderName } from "../../extraFolders";
@@ -41,85 +42,110 @@ export function sourcesSection(
   actions: NativeInfoActions,
   t: Translate,
 ): NativeInfoSection | undefined {
-  const { sources, cwd, onOpenFile, onOpenBeside, expanded, onExpandedChange, onRemoveFolder } = input;
-  const openUrl = nativeExternalUrl(onOpenBeside);
-  const folders = input.folders ?? [];
-  if (sources.length + folders.length === 0) return undefined;
-  const folds = sources.length > SOURCES_SHOWN;
-  const shown = folds && !expanded ? sources.slice(0, SOURCES_SHOWN) : sources;
-  const folderRows = folders.map((folder): NativeInfoRow => {
+  const { sources, cwd, onOpenFile, onOpenBeside, expanded, onExpandedChange, onRemoveFolder, failures } = input;
+  const folders = input.folders;
+  const foldersLen = folders ? folders.length : 0;
+  const sourcesLen = sources.length;
+  const totalCount = sourcesLen + foldersLen;
+  if (totalCount === 0) return undefined;
+
+  const folds = sourcesLen > SOURCES_SHOWN;
+  const shownLen = folds && !expanded ? SOURCES_SHOWN : sourcesLen;
+  const rows: NativeInfoRow[] = [];
+
+  for (let i = 0; i < foldersLen; i += 1) {
+    const folder = folders![i]!;
     const name = extraFolderName(folder);
-    return {
+    const row: NativeInfoRow = {
       id: `folder:${folder}`,
       symbol: "folder",
       title: name,
       help: folder,
-      ...(onRemoveFolder
-        ? {
-            buttons: [
-              {
-                label: t("composer.removeFolder", { name }),
-                symbol: "xmark",
-                action: actions.add(`sources.removeFolder:${folder}`, () => onRemoveFolder(folder)),
-              },
-            ],
-          }
-        : {}),
     };
-  });
-  const labels = sourceLabels(t, sources);
-  const sourceRows = shown.map((source, index): NativeInfoRow => {
-    const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
-    const failure = path ? input.failures?.[path] : undefined;
+    if (onRemoveFolder) {
+      row.buttons = [
+        {
+          label: t("composer.removeFolder", { name }),
+          symbol: "xmark",
+          action: actions.add(`sources.removeFolder:${folder}`, () => onRemoveFolder(folder)),
+        },
+      ];
+    }
+    rows.push(row);
+  }
+
+  let openUrl: ((url: string) => void) | undefined;
+  let imageNumber = 0;
+  for (let i = 0; i < shownLen; i += 1) {
+    const source = sources[i]!;
+    let label: string;
+    if (source.kind !== "image") {
+      label = source.label;
+    } else if (!isPlaceholderImageName(source.label)) {
+      label = source.label.trim();
+    } else {
+      imageNumber += 1;
+      const from = source.image?.source?.trim();
+      label = from
+        ? t("image.screenshotFromNumbered", { source: from, number: imageNumber })
+        : t("image.screenshotNumbered", { number: imageNumber });
+    }
+
+    const isFile = source.kind === "file";
+    const path = isFile ? sourcePath(source.label, cwd) : undefined;
+    const failure = path && failures ? failures[path] : undefined;
     const row: NativeInfoRow = {
       id: source.image ? `image:${source.image.id}` : `${source.kind}:${source.url ?? source.label}`,
       symbol: SYMBOLS[source.kind ?? "url"],
-      title: labels[index] || t("image.viewer"),
-      ...(failure ? { subtitle: failure, tone: "failed" as const, help: failure } : {}),
+      title: label || t("image.viewer"),
     };
-    if (path && onOpenFile && !failure)
-      return {
-        ...row,
-        ...(failure ? {} : { help: path }),
-        action: actions.add(`sources.openFile:${path}`, () => onOpenFile(path)),
-      };
-    const url = source.url;
-    const diffUrl = source.kind === "pullRequest" ? pullRequestDiffUrl(url) : undefined;
-    if (source.kind !== "file" && url && safeExternalUrl(url))
-      return {
-        ...row,
-        help: url,
-        action: actions.add(`sources.open:${url}`, () => openUrl(url)),
-        ...(diffUrl
-          ? {
-              menu: [
-                {
-                  label: t("sessionInfo.changes.viewDiff"),
-                  action: actions.add(`sources.viewDiff:${url}`, () => openPullRequestDiff(diffUrl)),
-                },
-              ],
-              menuLabel: t("sessionInfo.changes.more", { reference: source.label }),
-            }
-          : {}),
-      };
-    return row;
-  });
-  return {
+    if (failure) {
+      row.subtitle = failure;
+      row.tone = "failed";
+      row.help = failure;
+    }
+    if (path && onOpenFile && !failure) {
+      row.help = path;
+      row.action = actions.add(`sources.openFile:${path}`, () => onOpenFile(path));
+    } else if (!isFile) {
+      const url = source.url;
+      if (url && safeExternalUrl(url)) {
+        openUrl ??= nativeExternalUrl(onOpenBeside);
+        const openExternal = openUrl;
+        row.help = url;
+        row.action = actions.add(`sources.open:${url}`, () => openExternal(url));
+        if (source.kind === "pullRequest") {
+          const diffUrl = pullRequestDiffUrl(url);
+          if (diffUrl) {
+            row.menu = [
+              {
+                label: t("sessionInfo.changes.viewDiff"),
+                action: actions.add(`sources.viewDiff:${url}`, () => openPullRequestDiff(diffUrl)),
+              },
+            ];
+            row.menuLabel = t("sessionInfo.changes.more", { reference: source.label });
+          }
+        }
+      }
+    }
+    rows.push(row);
+  }
+
+  const section: NativeInfoSection = {
     id: "sources",
     group: "made",
     title: t("summary.sources"),
-    meta: String(sources.length + folders.length),
+    meta: String(totalCount),
     open: input.open,
     foldable: true,
     reorderable: true,
-    rows: [...folderRows, ...sourceRows],
-    ...(folds
-      ? {
-          more: {
-            label: expanded ? t("summary.showFewer") : t("summary.viewAll", { n: sources.length }),
-            action: actions.add("sources.more", () => onExpandedChange(!expanded)),
-          },
-        }
-      : {}),
+    rows,
   };
+  if (folds) {
+    section.more = {
+      label: expanded ? t("summary.showFewer") : t("summary.viewAll", { n: sourcesLen }),
+      action: actions.add("sources.more", () => onExpandedChange(!expanded)),
+    };
+  }
+  return section;
 }

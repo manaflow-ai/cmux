@@ -144,6 +144,36 @@ class MainSafetyTests(unittest.TestCase):
             self.assertEqual(MODULE.main(), 1)
         api.update_issue_body.assert_not_called()
 
+    def test_main_fetches_issues_prs_and_radar_issue_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(3, timeout=5.0)
+        api = mock.Mock()
+
+        def fake_search(query, *, sort, order="desc"):
+            barrier.wait()
+            return []
+
+        def fake_issue(number):
+            barrier.wait()
+            return {
+                "title": "[Triage Radar] Daily",
+                "body": f"Intro\n{MODULE.START_MARKER}\nold\n{MODULE.END_MARKER}\n",
+            }
+
+        api.search.side_effect = fake_search
+        api.issue.side_effect = fake_issue
+        environment = {
+            "GH_TOKEN": "token",
+            "GH_REPO": "manaflow-ai/cmux",
+            "TRIAGE_RADAR_ISSUE": "13512",
+        }
+        with mock.patch.dict(MODULE.os.environ, environment, clear=True), mock.patch.object(
+            MODULE, "GitHub", return_value=api
+        ):
+            self.assertEqual(MODULE.main(), 0)
+        api.update_issue_body.assert_called_once()
+
 
 class WorkflowSafetyTests(unittest.TestCase):
     def test_workflow_has_narrow_permissions_and_serializes_updates(self):

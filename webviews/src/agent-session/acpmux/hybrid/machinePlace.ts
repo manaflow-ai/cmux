@@ -26,7 +26,12 @@ const MACHINE_PLACE_ORDER: readonly HybridPin[] = ["local", "auto", "cloud"];
 /// The offered choices in the row's order (Local, AutoCloud, Cloud), whatever order the app sent.
 export function machinePlaceModes(modes: readonly HybridPin[]): HybridPin[] {
   const offered = gatedPlaceModes(modes);
-  return MACHINE_PLACE_ORDER.filter((mode) => offered.includes(mode));
+  const out: HybridPin[] = [];
+  for (let i = 0; i < MACHINE_PLACE_ORDER.length; i += 1) {
+    const mode = MACHINE_PLACE_ORDER[i]!;
+    if (offered.includes(mode)) out.push(mode);
+  }
+  return out;
 }
 
 /// The choices a blocked control still offers: only Local, which can always bring a chat home.
