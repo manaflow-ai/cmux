@@ -127,12 +127,33 @@ export const OutlineRail = memo(function OutlineRail({ outline, strings }: { out
   useLayoutEffect(() => {
     if (open) centerChild(list.current, current);
   }, [open, current, headings]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focusList || open !== "pinned") return;
-    setFocusList(false);
-    const target =
-      list.current?.querySelector<HTMLElement>("[aria-current]") ?? list.current?.querySelector<HTMLElement>("button");
-    focusRoute(target ?? null, "person", "Return on the outline rail opened the contents");
+    const node = list.current;
+    const doc = node?.ownerDocument ?? document;
+    const focusHeading = () => {
+      if (isPageHidden(doc)) return false;
+      setFocusList(false);
+      const target =
+        list.current?.querySelector<HTMLElement>("[aria-current]") ??
+        list.current?.querySelector<HTMLElement>("button");
+      focusRoute(target ?? null, "person", "Return on the outline rail opened the contents");
+      return true;
+    };
+    if (focusHeading()) return;
+    let alive = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!alive || hidden) return;
+      if (focusHeading()) {
+        stop();
+        stop = () => {};
+      }
+    }, doc);
+    return () => {
+      alive = false;
+      stop();
+    };
   }, [focusList, open]);
   useEffect(() => {
     if (!dragging || open !== "hover") return;

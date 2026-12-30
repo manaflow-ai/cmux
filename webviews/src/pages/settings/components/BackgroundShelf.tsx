@@ -325,16 +325,20 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   // Recent picks replace the presets as the person picks wallpapers (recentWallpapers.ts). The
   // stored list keeps ids with no tile yet (the catalog loads after the first paint).
   const [storedRecents, setStoredRecents] = useState<readonly string[]>(readRecentWallpapers);
+  const lastWrittenRecentsRef = useRef<readonly string[]>(storedRecents);
   const canShow = useCallback((id: string) => choiceFor(id) !== null, [choiceFor]);
   const recents = useMemo(
     () => rememberPick(storedRecents, presetIds, current, canShow),
     [canShow, current, presetIds, storedRecents],
   );
-  useEffect(() => {
-    if (recents === storedRecents) return;
+  if (recents !== storedRecents) {
     setStoredRecents(recents);
+  }
+  useEffect(() => {
+    if (recents === lastWrittenRecentsRef.current) return;
+    lastWrittenRecentsRef.current = recents;
     writeRecentWallpapers(recents);
-  }, [recents, storedRecents]);
+  }, [recents]);
   const shelfIds = useMemo(() => shelfMiddle(recents.filter(canShow), presetIds), [canShow, recents, presetIds]);
 
   // Featured 6-tile shelf: None, Desktop, recent picks or presets, Daily Art Shuffle.

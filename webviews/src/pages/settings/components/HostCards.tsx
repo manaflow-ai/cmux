@@ -214,8 +214,11 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   for (let i = 0; i < backdrops.length; i += 1) {
     if (backdrops[i]!.collection === YOURS) ownCount += 1;
   }
+  if (ownCount === 0 && usage !== null) {
+    setUsage(null);
+  }
   useEffect(() => {
-    if (ownCount === 0) return setUsage(null);
+    if (ownCount === 0) return;
     let live = true;
     void store.backdropUsage().then((bytes) => live && setUsage(bytes));
     return () => {

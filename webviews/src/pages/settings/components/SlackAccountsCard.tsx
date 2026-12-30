@@ -188,9 +188,13 @@ export function SlackConnectionRow({
           : connected
             ? state.teams.map((team) => team.name).join(" · ")
             : t("settingsPage.slack.detail");
-  useEffect(() => {
-    if (waiting) setToken("");
-  }, [waiting]);
+  const [prevWaiting, setPrevWaiting] = useState(waiting);
+  if (prevWaiting !== waiting) {
+    setPrevWaiting(waiting);
+    if (waiting && token !== "") setToken("");
+  } else if (waiting && token !== "") {
+    setToken("");
+  }
   return (
     <section className="group" data-card="slack-connection" aria-busy={busy}>
       <h3 className="group-title">Slack</h3>
