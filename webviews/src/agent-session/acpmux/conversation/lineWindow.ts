@@ -283,19 +283,20 @@ export function useLineWindow(
     if (!on || !scroller) return;
     // The region and its list, named with the count, put back as they were when the window goes.
     const host = topNode.current?.parentElement;
-    const restore = [
-      // A call's output holds its lines itself: the box is then the list, named the same.
-      ...exposeAttributes(scroller, {
-        role: host === scroller ? "list" : "region",
-        tabindex: scroller.getAttribute("tabindex") ?? "0",
-        "aria-label": t("block.linesLabel", {
-          label: name,
-          n: lines,
-          count: intl.NumberFormat(scroller.ownerDocument.documentElement.lang || undefined).format(lines),
-        }),
+    // A call's output holds its lines itself: the box is then the list, named the same.
+    const restore = exposeAttributes(scroller, {
+      role: host === scroller ? "list" : "region",
+      tabindex: scroller.getAttribute("tabindex") ?? "0",
+      "aria-label": t("block.linesLabel", {
+        label: name,
+        n: lines,
+        count: intl.NumberFormat(scroller.ownerDocument.documentElement.lang || undefined).format(lines),
       }),
-      ...(host && host !== scroller ? exposeAttributes(host, { role: "list" }) : []),
-    ];
+    });
+    if (host && host !== scroller) {
+      const hostRestore = exposeAttributes(host, { role: "list" });
+      for (let i = 0; i < hostRestore.length; i += 1) restore.push(hostRestore[i]!);
+    }
     return () => {
       for (const put of restore) put();
     };

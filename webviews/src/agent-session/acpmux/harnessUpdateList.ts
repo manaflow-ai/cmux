@@ -178,17 +178,19 @@ export function useHarnessUpdateList({
     const ownRow = offer
       ? (rows as readonly (HarnessHealth | null)[]).find((row) => row?.id === offer.harness)
       : undefined;
-    if (offer)
-      out.push({
+    if (offer) {
+      const ownItem: HarnessUpdateRow = {
         harness: offer.harness,
         agent: ownRow ? installName(ownRow, () => offer.agent) : offer.agent,
         version: offer.version,
         latest: offer.latest,
         own: true,
         update: offer.update,
-        ...(offer.updateWith ? { updateWith: offer.updateWith } : {}),
         skip: offer.skip,
-      });
+      };
+      if (offer.updateWith) ownItem.updateWith = offer.updateWith;
+      out.push(ownItem);
+    }
     // dismissedTick forces recomputation when another row or pane persists a skip to localStorage.
     void dismissedTick;
     const skippedVersions = Object.keys(memorySkipped).length > 0 ? { ...skipped(), ...memorySkipped } : skipped();
@@ -199,16 +201,17 @@ export function useHarnessUpdateList({
       const state = progress[id]?.latest === latest ? progress[id] : undefined;
       // Updated: hidden until the health read again says it is current (or names a newer one).
       if (state?.phase === "done") continue;
-      out.push({
+      const item: HarnessUpdateRow = {
         harness: id,
         agent: installName(health, nameFor),
         version: health.version ?? "",
         latest,
-        ...(state ? { phase: state.phase } : {}),
         update: () => start(id, latest, health.version ?? ""),
         updateWith: (reply) => start(id, latest, health.version ?? "", reply),
         skip: () => dismiss(id, latest),
-      });
+      };
+      if (state) item.phase = state.phase;
+      out.push(item);
     }
     return distinctNames(out);
   }, [rows, offer, own, progress, dismissedTick, memorySkipped, nameFor, start, dismiss, offered, ownOnly]);

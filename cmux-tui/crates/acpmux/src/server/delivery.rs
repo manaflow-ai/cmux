@@ -13,6 +13,41 @@ fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
         .get_or_build_for(ev.row.fanout.owed(), || Some(event_value(&ev.session_id, &ev.record)))
 }
 
+/// Formats a remote `_acpmux/session_changed` JSON-RPC notification line directly from a
+/// pre-serialized [`crate::hub::PeerRow`] JSON payload without parsing into a `Value` DOM or
+/// cloning/re-serializing it.
+pub(super) fn format_remote_session_changed_line(
+    sid: &str,
+    qualified: &str,
+    session_json: &str,
+    kind: &str,
+    seq: u64,
+    peer: &str,
+    list_seq: u64,
+) -> Option<String> {
+    use std::io::Write as _;
+    if session_json.is_empty() {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(session_json.len().saturating_add(256));
+    buf.extend_from_slice(
+        br#"{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"kind":"#,
+    );
+    serde_json::to_writer(&mut buf, kind).ok()?;
+    write!(buf, r#","listSeq":{list_seq},"peer":"#).ok()?;
+    serde_json::to_writer(&mut buf, peer).ok()?;
+    buf.extend_from_slice(br#","qualifiedSessionId":"#);
+    serde_json::to_writer(&mut buf, qualified).ok()?;
+    buf.extend_from_slice(br#","recordKind":"#);
+    serde_json::to_writer(&mut buf, kind).ok()?;
+    write!(buf, r#","seq":{seq},"session":"#).ok()?;
+    buf.extend_from_slice(session_json.as_bytes());
+    buf.extend_from_slice(br#","sessionId":"#);
+    serde_json::to_writer(&mut buf, sid).ok()?;
+    buf.extend_from_slice(b"}}\n");
+    String::from_utf8(buf).ok()
+}
+
 /// The pre-serialized `_acpmux/event` JSON-RPC notification line for a local record (without
 /// per-connection `prev` or `chunkRef`), built once directly from `EventRecord` and shared by
 /// every local raw-text connection. None when the line exceeds `MAX_MESSAGE_BYTES`.
@@ -417,12 +452,36 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     return;
                 }
                 let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);
+                let row = if attached {
+                    outbound::Row::Attached
+                } else {
+                    outbound::Row::Latest(row_key())
+                };
+                if !conn.session_delta.load(Ordering::SeqCst)
+                    && conn.raw_text
+                    && conn.origin != Origin::Peer
+                {
+                    let session_json = remote.summary.changed_text_with_options(tools, !lean);
+                    if let Some(line) = format_remote_session_changed_line(
+                        sid,
+                        &qualified,
+                        &session_json,
+                        &rec.kind,
+                        rec.seq,
+                        &remote.peer,
+                        ev.list_seq,
+                    ) {
+                        conn.send_row_line(method::MUX_SESSION_CHANGED, line, row);
+                        return;
+                    }
+                }
                 let peer_cell = ev.row.peer_cell(tools, lean);
                 let session = peer_cell
                     .get_or_build_for(ev.row.fanout.owed(), || {
-                        let mut session: Value =
-                            serde_json::from_str(&remote.summary.changed_text(tools))
-                                .unwrap_or(Value::Null);
+                        let mut session: Value = serde_json::from_str(
+                            &remote.summary.changed_text_with_options(tools, !lean),
+                        )
+                        .unwrap_or(Value::Null);
                         if lean {
                             requests::without_time_breakdown(&mut session);
                         }
@@ -443,11 +502,6 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                         return;
                     }
                 }
-                let row = if attached {
-                    outbound::Row::Attached
-                } else {
-                    outbound::Row::Latest(row_key())
-                };
                 conn.send_row(
                     &Message::notification(
                         method::MUX_SESSION_CHANGED,

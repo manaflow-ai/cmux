@@ -1,3 +1,4 @@
+import CmuxNextWebUpdates
 public import CmuxNextSettings
 import Foundation
 

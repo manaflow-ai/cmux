@@ -30,6 +30,13 @@
 # screen-eval-granted picks a Mac whose launcher holds them.
 # Exit 0: both phases measured; 1: fewer; 3: could not run (no GUI session, no download, no grants).
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 if [[ "${1:-}" == --granted ]]; then
   # The driver itself, under the grants (screen-stream-eval.sh granted-step= calls this): its arguments, one a line.
   args=()
@@ -91,7 +98,7 @@ swiftc -O -swift-version 5 -o "$work/bin/keylat" scripts/measure/composer-key-la
 [ -x "$work/bin/keylat" ] || { echo "KEYLAT could not build the helper"; exit 3; }
 
 fetch() { # fetch NAME URL: the DMG at dl/NAME.dmg
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A terminal-key-latency/1 -o "$work/dl/$1.dmg" "$2" \
+  measure_download_nightly_dmg "$2" "$work/dl/$1.dmg" "terminal-key-latency/1" "KEYLAT" \
     && echo "KEYLAT-LOG $1 $(du -h "$work/dl/$1.dmg" | cut -f1) from $2"
 }
 unpack() { # unpack NAME: copies the DMG's one .app to apps/, prints its path

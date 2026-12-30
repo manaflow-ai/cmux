@@ -4,6 +4,7 @@
 import { menuPartAt } from "./menuParts";
 
 const BODY = ".cv-md, .cv-user__text";
+const CODE_LANG_RE = /^[\w+#-]+$/;
 const OMIT = "svg, [aria-hidden='true'], [hidden], .sr-only, .cv-li__num, .cv-li__bullet, script, style";
 /** Transcript chrome a copy leaves out: a message's age, its buttons and footer, hidden helpers. */
 export const TRANSCRIPT_CHROME = `${OMIT}, .cv-iconbtn, .cv-user__actions, .cv-turn-actions, .cv-message-footer-row, .cv-user__more, time`;
@@ -35,7 +36,10 @@ export function transcriptSelectionContents(range: Range): HTMLElement | null {
     if (element.matches(TRANSCRIPT_CHROME)) return true;
     if (element.matches(BODY)) return true;
     if (element.matches("img, video, canvas, pre, button") || element.shadowRoot) return false;
-    return [...element.childNodes].every(supported);
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+      if (!supported(child)) return false;
+    }
+    return true;
   };
   if (!supported(scope)) return null;
   const literal = (value: string): HTMLElement => {
@@ -82,7 +86,7 @@ export function transcriptSelectionContents(range: Range): HTMLElement | null {
       const pre = holder.ownerDocument.createElement("pre");
       const code = holder.ownerDocument.createElement("code");
       code.textContent = source;
-      if (part?.codeLanguage && /^[\w+#-]+$/.test(part.codeLanguage)) code.className = `language-${part.codeLanguage}`;
+      if (part?.codeLanguage && CODE_LANG_RE.test(part.codeLanguage)) code.className = `language-${part.codeLanguage}`;
       pre.append(code);
       return pre;
     }
@@ -98,8 +102,17 @@ export function transcriptSelectionContents(range: Range): HTMLElement | null {
     const copy = element.cloneNode(false) as HTMLElement;
     // A partial ordered list still starts at the first selected item's number.
     if (element.tagName === "OL") {
-      const items = [...element.children].filter((child) => child.tagName === "LI");
-      const firstItem = items.findIndex((item) => range.intersectsNode(item));
+      let liIndex = 0;
+      let firstItem = -1;
+      for (let i = 0; i < element.children.length; i += 1) {
+        const child = element.children[i]!;
+        if (child.tagName !== "LI") continue;
+        if (range.intersectsNode(child)) {
+          firstItem = liIndex;
+          break;
+        }
+        liIndex += 1;
+      }
       const start = (Number(element.getAttribute("start") ?? 1) || 1) + Math.max(firstItem, 0);
       if (start !== 1) copy.setAttribute("start", String(start));
     }

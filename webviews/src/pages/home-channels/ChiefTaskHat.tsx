@@ -15,6 +15,16 @@ export type ChiefTaskHatLook = "rows" | "chips" | "summary";
 
 const STATUS = { running: "running", stalled: "stale", done: "done", stopped: "cancelled" } as const;
 
+function readChiefTasks(
+  book: RunBook,
+  conversation: string,
+  fixedNow: number | undefined,
+  _version: number,
+  _expired: number,
+): readonly ChiefTask[] {
+  return chiefTasks(book.entriesOf(conversation), fixedNow ?? Date.now());
+}
+
 export function ChiefTaskHat({
   book,
   conversation,
@@ -35,9 +45,8 @@ export function ChiefTaskHat({
   // one's removal. None while the hat is empty.
   const [expired, setExpired] = useState(0);
   const tasks = useMemo(
-    () => chiefTasks(book.entriesOf(conversation), fixedNow ?? Date.now()),
     // `version` and `expired` are the store's and the expiry's change marks.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () => readChiefTasks(book, conversation, fixedNow, version, expired),
     [book, conversation, version, expired, fixedNow],
   );
   let running = false;
