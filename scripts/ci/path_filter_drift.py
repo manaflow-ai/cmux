@@ -31,6 +31,7 @@ the report gives run counts only.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json
 import os
@@ -280,42 +281,67 @@ def minutes_per_run(records: Path | None, names: dict[str, str]) -> tuple[dict[s
 
 def replay_areas(root: Path, commits: list[tuple[str, list[str]]], kind: str, patterns: list[str]) -> dict:
     """ci.yml's own router (detect_ci_change_areas.py) on each PR its filter admits: the PRs it picks no area for."""
-    picked_none, admitted, failed = [], 0, 0
-    by_top: dict[str, int] = defaultdict(int)
-    for sha, files in commits:
-        if not any(cover.admits(kind, patterns, f) for f in files):
-            continue
-        admitted += 1
+    admitted_commits = [(sha, files) for sha, files in commits if any(cover.admits(kind, patterns, f) for f in files)]
+
+    def _run_one(item: tuple[str, list[str]]) -> tuple[str, list[str], str]:
+        sha, files = item
         result = run_bounded([sys.executable, "scripts/ci/detect_ci_change_areas.py", "--event-name",
-                                 "pull_request", "--base-sha", f"{sha}^1", "--head-sha", sha], cwd=root,
-                                capture_output=True, text=True, timeout=300)
+                              "pull_request", "--base-sha", f"{sha}^1", "--head-sha", sha], cwd=root,
+                             capture_output=True, text=True, timeout=300)
         areas = re.search(r"Resolved areas: (.*)", result.stdout + result.stderr)
         if result.returncode or not areas:
+            return sha, files, "failed"
+        return sha, files, "none" if "=true" not in areas.group(1) else "hit"
+
+    if len(admitted_commits) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(admitted_commits))) as pool:
+            outcomes = list(pool.map(_run_one, admitted_commits))
+    else:
+        outcomes = [_run_one(item) for item in admitted_commits]
+    picked_none, failed = [], 0
+    by_top: dict[str, int] = defaultdict(int)
+    for sha, files, status in outcomes:
+        if status == "failed":
             failed += 1
-            continue
-        if "=true" not in areas.group(1):
+        elif status == "none":
             picked_none.append(sha)
             for top in {f.split("/", 1)[0] if "/" in f else f for f in files}:
                 by_top[top] += 1
-    return {"admitted": admitted, "no_area": len(picked_none), "failed": failed,
+    return {"admitted": len(admitted_commits), "no_area": len(picked_none), "failed": failed,
             "no_area_top_dirs": dict(sorted(by_top.items(), key=lambda kv: -kv[1])[:8]), "no_area_shas": picked_none}
 
 
 def report(root: Path, base: str, since: str, until: str, records: Path | None, areas: bool = False) -> dict:
     branch = base.split("/", 1)[-1]
-    repo = cover.Repo.load(root)
-    walker = cover.Walker(repo)
-    commits = merged_changes(root, base, since, until)
-    names, rows, unbounded = {}, [], {}
     workflows = sorted((root / ".github/workflows").glob("*.y*ml"))
-    documents = {}
-    for workflow in workflows:
+
+    def _load_wf(workflow: Path) -> tuple[str, dict | None]:
         name = f".github/workflows/{workflow.name}"
         try:
             document = cover.load_yaml(workflow)
         except Exception:  # noqa: BLE001 - an unreadable workflow is skipped (the detector lists it)
-            continue
-        if isinstance(document, dict):
+            return name, None
+        return name, document if isinstance(document, dict) else None
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        repo_fut = pool.submit(cover.Repo.load, root)
+        commits_fut = pool.submit(merged_changes, root, base, since, until)
+        head_fut = pool.submit(
+            lambda: subprocess.run(["git", "-C", str(root), "rev-parse", base], capture_output=True, text=True).stdout.strip(),
+        )
+        if len(workflows) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(workflows))) as wf_pool:
+                loaded_wfs = list(wf_pool.map(_load_wf, workflows))
+        else:
+            loaded_wfs = [_load_wf(workflow) for workflow in workflows]
+        repo = repo_fut.result()
+        commits = commits_fut.result()
+        head_sha = head_fut.result()
+    walker = cover.Walker(repo)
+    names, rows, unbounded = {}, [], {}
+    documents = {}
+    for name, document in loaded_wfs:
+        if document is not None:
             documents[name] = document
             if document.get("name"):
                 names[str(document["name"])] = name
@@ -373,8 +399,7 @@ def report(root: Path, base: str, since: str, until: str, records: Path | None, 
     bounded = [r for r in rows if not r.get("unbounded") and not r["router"] and not r.get("other_base")
                and r["started"]]
     matching = [r for r in bounded if r["unread"] <= 0.05 * r["started"]]
-    return {"base": base, "head": subprocess.run(["git", "-C", str(root), "rev-parse", base], capture_output=True,
-                                                 text=True).stdout.strip(),
+    return {"base": base, "head": head_sha,
             "since": since, "until": until, "prs": len(commits), "records_seen": seen, "records_mapped": mapped,
             "workflows": rows, "unbounded": unbounded,
             "matching_within_5pct": f"{len(matching)}/{len(bounded)}",

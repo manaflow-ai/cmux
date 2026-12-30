@@ -31,6 +31,7 @@ esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 r2_cache="$root/scripts/ci/r2-cache.sh"
+llvm_prism="$root/scripts/ci/llvm_prism_cache.py"
 pin_file="${LLVM_PIN_FILE:-$root/scripts/ci/llvm-toolchain.pin}"
 
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -76,12 +77,27 @@ if [[ "$mode" == fetch ]]; then
   else
     [[ -n "$url" ]] || fail "no cache URL (LLVM_R2_URL) to fetch LLVM $version from"
     t0="$(date +%s)"
-    out="$(CI_CACHE_R2_PUBLIC_URL="$url" CI_CACHE_R2_NAMESPACE="$ns" GITHUB_OUTPUT='' \
-      bash "$r2_cache" restore "$dir" "$key" 2>&1)" || true
-    [[ -x "$dir/bin/clang" ]] || fail "the cache has no $ns/$key ($(printf '%s\n' "$out" | tail -1)); seed it: llvm-r2.sh seed (cmux-next-fast-tier-seed.yml)"
-    got="$(tree_digest "$dir")"
-    [[ "$got" == "$tree_sha" ]] || fail "$ns/$key unpacked to tree $got, not the pinned $tree_sha"
-    echo "llvm-r2: restored $key in $(( $(date +%s) - t0 )) s"
+    from_prism=0
+    if [[ -f "$llvm_prism" ]] && command -v python3 >/dev/null 2>&1 \
+        && python3 -I "$llvm_prism" restore --namespace "$ns" --key "$key" --tree-sha256 "$tree_sha" --dest "$dir" --url "$url" >/dev/null 2>&1; then
+      if [[ -x "$dir/bin/clang" && "$(tree_digest "$dir")" == "$tree_sha" ]]; then
+        from_prism=1
+        echo "llvm-r2: restored $key from prism-cas in $(( $(date +%s) - t0 )) s"
+      else
+        rm -rf "$dir"
+      fi
+    fi
+    if (( ! from_prism )); then
+      out="$(CI_CACHE_R2_PUBLIC_URL="$url" CI_CACHE_R2_NAMESPACE="$ns" GITHUB_OUTPUT='' \
+        bash "$r2_cache" restore "$dir" "$key" 2>&1)" || true
+      [[ -x "$dir/bin/clang" ]] || fail "the cache has no $ns/$key ($(printf '%s\n' "$out" | tail -1)); seed it: llvm-r2.sh seed (cmux-next-fast-tier-seed.yml)"
+      got="$(tree_digest "$dir")"
+      [[ "$got" == "$tree_sha" ]] || fail "$ns/$key unpacked to tree $got, not the pinned $tree_sha"
+      if [[ -f "$llvm_prism" ]] && command -v python3 >/dev/null 2>&1; then
+        python3 -I "$llvm_prism" store --namespace "$ns" --key "$key" --tree-sha256 "$tree_sha" --src "$dir" --url "$url" >/dev/null 2>&1 || true
+      fi
+      echo "llvm-r2: restored $key in $(( $(date +%s) - t0 )) s"
+    fi
   fi
   if command -v ldd >/dev/null 2>&1; then
     # ldd exits 1 on a file that is not a dynamic ELF (a static build, a script): only "not found" lines fail.

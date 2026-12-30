@@ -35,6 +35,7 @@ workflow-twins step runs this file against a scratch checkout of main's workflow
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import subprocess
@@ -124,12 +125,23 @@ def shape(job: dict) -> dict[str, object]:
 
 def twins(here: sources.Tree, other: sources.Tree) -> dict[str, tuple[dict, dict]]:
     """{path: (this copy, the other copy)} for every twin: same path, same job ids, same triggers."""
-    found = {}
-    for path in sorted(set(here.workflows()) & set(other.workflows())):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        here_fut = pool.submit(here.workflows)
+        other_fut = pool.submit(other.workflows)
+        common = sorted(set(here_fut.result()) & set(other_fut.result()))
+
+    def _load_pair(path: str) -> tuple[str, tuple[dict, dict] | None]:
         mine, theirs = _load(here.read(path)), _load(other.read(path))
         if mine and theirs and identity(mine) == identity(theirs):
-            found[path] = (mine, theirs)
-    return found
+            return path, (mine, theirs)
+        return path, None
+
+    if len(common) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(common))) as pool:
+            loaded = list(pool.map(_load_pair, common))
+    else:
+        loaded = [_load_pair(path) for path in common]
+    return {path: pair for path, pair in loaded if pair is not None}
 
 
 def differing(here: sources.Tree, other: sources.Tree) -> dict[tuple[str, str], str]:
@@ -165,11 +177,13 @@ def pull_request_base() -> sources.Tree | None:
 
 
 def drift(here: sources.Tree, other: sources.Tree, known: set[tuple[str, str]] | None = None,
-          *, base: sources.Tree | None = None) -> list[str]:
+          *, base: sources.Tree | None = None,
+          _diff: dict[tuple[str, str], str] | None = None) -> list[str]:
     """Report new twin drift. Only a proven PR merge may attribute an unchanged file to its base."""
     known = known_drift() if known is None else known
+    diff = differing(here, other) if _diff is None else _diff
     lines = []
-    for (path, key), said in differing(here, other).items():
+    for (path, key), said in diff.items():
         if (path, key) in known:
             continue
         line = f"{path} job {key}: {said}"
@@ -182,10 +196,11 @@ def drift(here: sources.Tree, other: sources.Tree, known: set[tuple[str, str]] |
     return lines
 
 
-def agreed(here: sources.Tree, other: sources.Tree, known: set[tuple[str, str]] | None = None) -> list[str]:
+def agreed(here: sources.Tree, other: sources.Tree, known: set[tuple[str, str]] | None = None,
+           *, _diff: dict[tuple[str, str], str] | None = None) -> list[str]:
     """KNOWN_DRIFT entries whose copies agree again (or are no twin): each a row to delete."""
     known = known_drift() if known is None else known
-    now = differing(here, other)
+    now = differing(here, other) if _diff is None else _diff
     return [f"{path}\t{key}" for path, key in sorted(known) if (path, key) not in now]
 
 
@@ -218,10 +233,19 @@ def main(argv: list[str] | None = None) -> int:
         KNOWN_DRIFT.write_text(KNOWN_HEADER + "".join(f"{path}\t{key}\n" for path, key in rows), encoding="utf-8")
         print(f"workflow twins: wrote {len(rows)} known drifted jobs to {KNOWN_DRIFT.relative_to(ROOT)}")
         return 0
-    for row in agreed(ours, theirs):
+    if args.ref is None:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            diff_fut = pool.submit(differing, ours, theirs)
+            base_fut = pool.submit(pull_request_base)
+            diff = diff_fut.result()
+            base_tree = base_fut.result()
+    else:
+        diff = differing(ours, theirs)
+        base_tree = None
+    for row in agreed(ours, theirs, _diff=diff):
         print(f"::notice::workflow twins: {row.replace(chr(9), ' job ')} agrees again; delete its row in "
               f"{KNOWN_DRIFT.relative_to(ROOT)}")
-    lines = drift(ours, theirs, base=pull_request_base() if args.ref is None else None)
+    lines = drift(ours, theirs, base=base_tree, _diff=diff)
     for line in lines:
         print(line)
     if lines:

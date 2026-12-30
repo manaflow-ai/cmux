@@ -8,6 +8,7 @@ The published generation is read-only. A failure is never a deletion receipt.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -65,11 +66,19 @@ def audit(store: Path, sha: str) -> dict:
         # Symlink only in disposable scratch; Git reads the original pack in
         # place. No second full pack copy or worktree expansion is needed.
         target.with_suffix(".pack").symlink_to(pack)
-        if git(repo, "cat-file", "-t", sha).strip() != b"commit":
-            raise Unproven("selected object is not a commit")
-        root = git(repo, "rev-parse", sha + "^{tree}").strip()
+        idx_bytes = target.with_suffix(".idx").read_bytes()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            type_fut = pool.submit(git, repo, "cat-file", "-t", sha)
+            root_fut = pool.submit(git, repo, "rev-parse", sha + "^{tree}")
+            tree_fut = pool.submit(git, repo, "ls-tree", "-r", "-t", "-z", "--full-tree", sha)
+            index_fut = pool.submit(git, repo, "show-index", input_bytes=idx_bytes)
+            if type_fut.result().strip() != b"commit":
+                raise Unproven("selected object is not a commit")
+            root = root_fut.result().strip()
+            tree_raw = tree_fut.result()
+            index = index_fut.result()
         entries = []
-        for entry in git(repo, "ls-tree", "-r", "-t", "-z", "--full-tree", sha).split(b"\0"):
+        for entry in tree_raw.split(b"\0"):
             if entry:
                 meta, name = entry.split(b"\t", 1)
                 _, kind, oid = meta.split()
@@ -90,7 +99,6 @@ def audit(store: Path, sha: str) -> dict:
         required = {sha.encode("ascii"), root}
         required.update(oid for kind, oid, name in entries
                         if kind != b"commit" and not (kind == b"blob" and name.startswith(drops)))
-        index = git(repo, "show-index", input_bytes=target.with_suffix(".idx").read_bytes())
         present = {line.split()[1] for line in index.splitlines() if line}
         missing = required - present
         if missing:
