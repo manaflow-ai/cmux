@@ -75,6 +75,13 @@ function createInlineTracker() {
   };
 }
 
+type InlineTracker = ReturnType<typeof createInlineTracker>;
+
+function ensureTracker(ref: { current: InlineTracker | null }): InlineTracker {
+  if (!ref.current) ref.current = createInlineTracker();
+  return ref.current;
+}
+
 export function useInlineAttachments(options: Options) {
   const live = useRef(options);
   useLayoutEffect(() => {
@@ -82,31 +89,35 @@ export function useInlineAttachments(options: Options) {
   });
   /// The markdown last seen, from an edit or from outside: what the next edit changed.
   const seen = useRef(options.text);
-  const [tracker] = useState(createInlineTracker);
-  const { removed, placed, drawnLoading, cancelled, sentIds, deferred } = tracker;
+  const trackerRef = useRef<InlineTracker | null>(null);
   const markPlaced = (id: string) => {
-    placed.add(id);
-    drawnLoading.delete(id);
+    const tracker = ensureTracker(trackerRef);
+    tracker.placed.add(id);
+    tracker.drawnLoading.delete(id);
   };
   /// From a send until its clear finishes (same task): the clear removes the text's nodes, and a
   /// still-uploading file holds the send (useSendWhenAttached) and is never cancelled by it. Only
   /// the person's own edit cancels one (review of #26667).
   const clearing = useRef(false);
   useLayoutEffect(() => {
-    removed.clear();
-    placed.clear();
-    cancelled.clear();
-    sentIds.clear();
-    deferred.clear();
-  }, [options.scope, removed, placed, cancelled, sentIds, deferred]);
+    const tracker = trackerRef.current;
+    if (!tracker) return;
+    tracker.removed.clear();
+    tracker.placed.clear();
+    tracker.cancelled.clear();
+    tracker.sentIds.clear();
+    tracker.deferred.clear();
+  }, [options.scope]);
   const [views, setViews] = useState<ReadonlyMap<string, HTMLElement>>(EMPTY_VIEWS_MAP);
 
   const keep = (attachment: ComposerAttachment) => {
+    const { removed } = ensureTracker(trackerRef);
     removed.delete(attachment.id);
     removed.set(attachment.id, attachment);
   };
 
   const sourceFor = (id: string): ComposerAttachment | undefined => {
+    const removed = trackerRef.current?.removed;
     let parent: string | undefined = id;
     while (parent !== undefined) {
       const list = live.current.attachmentsRef.current;
@@ -117,14 +128,15 @@ export function useInlineAttachments(options: Options) {
           break;
         }
       }
-      found ??= removed.get(parent);
+      if (!found && removed) found = removed.get(parent);
       if (found) return found;
       parent = inlineCopyParent(parent);
     }
     return undefined;
   };
   const known = (id: string) => {
-    if (placed.has(id) || cancelled.has(id)) return true;
+    const tracker = trackerRef.current;
+    if (tracker && (tracker.placed.has(id) || tracker.cancelled.has(id))) return true;
     const pending = live.current.pending;
     for (let i = 0; i < pending.length; i += 1) {
       if (pending[i]!.id === id) return true;
@@ -146,13 +158,15 @@ export function useInlineAttachments(options: Options) {
   // come with it (keptAttachments.ts).
   useLayoutEffect(() => {
     seen.current = options.text;
-    placedNow.current = placedIn(options.text, true);
+    placedNow.current = live.current.field.current?.inlineIds() ?? inlineTokenIds(options.text);
   }, [options.text]);
 
   // A placeholder that ended with no chip of its id (image sent as a file link) leaves the text;
   // one that became its chip belongs to the chip.
   useEffect(() => {
-    if (placed.size === 0) return;
+    const tracker = trackerRef.current;
+    if (!tracker || tracker.placed.size === 0) return;
+    const { placed, drawnLoading } = tracker;
     const { field } = live.current;
     // This render's own lists: the effect may run after a later paste placed a new placeholder.
     const { pending, attachments } = options;
@@ -176,10 +190,10 @@ export function useInlineAttachments(options: Options) {
       drawnLoading.delete(id);
       if (!chip) field.current?.removeInline(id);
     }
-  }, [options.pending, options.attachments, placed, drawnLoading]);
+  }, [options.pending, options.attachments]);
   /// Whether `id` went with a prompt and was not put back.
   const isSent = (id: string) => {
-    if (!sentIds.has(id)) return false;
+    if (!trackerRef.current?.sentIds.has(id)) return false;
     const list = live.current.attachmentsRef.current;
     for (let i = 0; i < list.length; i += 1) {
       if (list[i]!.id === id) return false;
@@ -197,8 +211,9 @@ export function useInlineAttachments(options: Options) {
       if (chips.length === 0) return;
       const ids: string[] = [];
       for (let i = 0; i < chips.length; i += 1) ids.push(chips[i]!.id);
+      const tracker = ensureTracker(trackerRef);
       if (!placing() || !field.current?.inlineIds()) {
-        for (let i = 0; i < ids.length; i += 1) deferred.add(ids[i]!);
+        for (let i = 0; i < ids.length; i += 1) tracker.deferred.add(ids[i]!);
         return;
       }
       for (let i = 0; i < ids.length; i += 1) markPlaced(ids[i]!);
@@ -206,13 +221,16 @@ export function useInlineAttachments(options: Options) {
       const went =
         (!start && field.current?.insertInline(ids, kind === "paste")) ||
         field.current?.insertInline(ids, false, "start");
-      if (!went) for (let i = 0; i < ids.length; i += 1) placed.delete(ids[i]!);
+      if (!went) for (let i = 0; i < ids.length; i += 1) tracker.placed.delete(ids[i]!);
     },
     ready() {
       const { attachments, pending, field, placing } = live.current;
       if (!placing()) return;
-      const hasDeferred = hasSetEntries(deferred);
+      const tracker = trackerRef.current;
+      const hasDeferred = tracker ? hasSetEntries(tracker.deferred) : false;
       if (attachments.length === 0 && !hasDeferred) return;
+      const { deferred, removed, placed } = ensureTracker(trackerRef);
+      const loading = trackerRef.current!.loading;
       const marks = new Set(placedIn(field.current?.value() ?? seen.current));
       const orphans: string[] = [];
       const ids: string[] = [];
@@ -224,7 +242,7 @@ export function useInlineAttachments(options: Options) {
       for (let i = 0; i < attachments.length; i += 1) {
         const id = attachments[i]!.id;
         if (marks.has(id) || removed.has(id)) continue;
-        if (tracker.loading.has(id) && !deferred.has(id)) orphans.push(id);
+        if (loading.has(id) && !deferred.has(id)) orphans.push(id);
         else ids.push(id);
       }
       // Placeholders that waited for the text now enter it, still loading.
@@ -262,7 +280,8 @@ export function useInlineAttachments(options: Options) {
     edited(markdown: string) {
       seen.current = markdown;
       const nodes = placedIn(markdown, true);
-      if (sentIds.size > 0 && nodes.length > 0) {
+      const currentSent = trackerRef.current?.sentIds;
+      if (currentSent && currentSent.size > 0 && nodes.length > 0) {
         let stale: string[] | undefined;
         for (let i = 0; i < nodes.length; i += 1) {
           const id = nodes[i]!;
@@ -315,18 +334,20 @@ export function useInlineAttachments(options: Options) {
           pendingIds = new Set<string>();
           for (let i = 0; i < pending.length; i += 1) pendingIds.add(pending[i]!.id);
         }
+        const tracker = ensureTracker(trackerRef);
         for (const id of gone) {
-          if (placed.delete(id) || pendingIds?.has(id)) {
-            cancelled.add(id);
+          if (tracker.placed.delete(id) || pendingIds?.has(id)) {
+            tracker.cancelled.add(id);
             cancel(id);
           }
         }
       }
       // Undoing a loading chip's deletion re-reads it under its id; one whose file is not kept leaves
       // the text, never an empty atom.
+      const cancelledSet = trackerRef.current?.cancelled;
       for (let i = 0; i < came.length; i += 1) {
         const id = came[i]!;
-        if (!cancelled.delete(id) || sourceFor(id)) continue;
+        if (!cancelledSet?.delete(id) || sourceFor(id)) continue;
         if (live.current.revive(id)) markPlaced(id);
         else queueMicrotask(() => live.current.field.current?.removeInline(id));
       }
@@ -374,7 +395,7 @@ export function useInlineAttachments(options: Options) {
     },
     /// Cancelling a loading chip in the strip removes its text place too.
     cancel(id: string) {
-      placed.delete(id);
+      trackerRef.current?.placed.delete(id);
       live.current.cancel(id);
       live.current.field.current?.removeInline(id);
     },
@@ -397,6 +418,7 @@ export function useInlineAttachments(options: Options) {
     /// Sent attachments are gone for good, no undo. The send's clear follows in the same task
     /// (Composer.tsx `clear`).
     sent(ids: Iterable<string>) {
+      const { removed, placed, sentIds } = ensureTracker(trackerRef);
       for (const id of ids) {
         removed.delete(id);
         placed.delete(id);
@@ -449,20 +471,23 @@ export function useInlineAttachments(options: Options) {
   }));
 
   useLayoutEffect(() => {
-    for (let i = 0; i < options.attachments.length; i += 1) sentIds.delete(options.attachments[i]!.id);
+    const sent = trackerRef.current?.sentIds;
+    if (sent && sent.size > 0) {
+      for (let i = 0; i < options.attachments.length; i += 1) sent.delete(options.attachments[i]!.id);
+    }
     api.ready();
-  }, [options.attachments, api, sentIds]);
+  }, [options.attachments, api]);
   // After `ready`, which reads the previous commit's placeholders.
   useLayoutEffect(() => {
     const pending = options.pending;
     if (pending.length === 0) {
-      tracker.loading = EMPTY_STRING_SET;
+      if (trackerRef.current) trackerRef.current.loading = EMPTY_STRING_SET;
       return;
     }
     const next = new Set<string>();
     for (let i = 0; i < pending.length; i += 1) next.add(pending[i]!.id);
-    tracker.loading = next;
-  }, [options.pending, tracker]);
+    ensureTracker(trackerRef).loading = next;
+  }, [options.pending]);
   // Also when placing starts (strip switched to inline, shell mode ended): additions meanwhile
   // enter the text. Read after commit, not in render: a consumer's `placing` may use state declared
   // after this hook.
@@ -476,9 +501,11 @@ export function useInlineAttachments(options: Options) {
 
   useLayoutEffect(() => {
     if (views.size === 0) {
-      if (tracker.shapes.size > 0) tracker.shapes.clear();
+      const existing = trackerRef.current?.shapes;
+      if (existing && existing.size > 0) existing.clear();
       return;
     }
+    const { shapes } = ensureTracker(trackerRef);
     let pendingById: Map<string, PendingAttachment> | undefined;
     let attachmentIds: Set<string> | undefined;
     if (views.size > 1) {
@@ -491,7 +518,9 @@ export function useInlineAttachments(options: Options) {
       for (let i = 0; i < options.attachments.length; i += 1) attachmentIds.add(options.attachments[i]!.id);
     }
     let changed: HTMLElement | undefined;
-    const next = new Map<string, string>();
+    for (const key of shapes.keys()) {
+      if (!views.has(key)) shapes.delete(key);
+    }
     for (const [id, dom] of views) {
       const pending = pendingById ? pendingById.get(id) : options.pending.find((chip) => chip.id === id);
       const ready = attachmentIds
@@ -499,13 +528,12 @@ export function useInlineAttachments(options: Options) {
         : options.attachments.some((attachment) => attachment.id === id);
       const size = pending?.size ? `${pending.size.width}x${pending.size.height}` : "";
       const shape = `${ready}|${pending ? `${pending.sizing ?? false}|${pending.failed ?? ""}|${size}` : "none"}`;
-      next.set(id, shape);
-      const before = tracker.shapes.get(id);
+      const before = shapes.get(id);
+      shapes.set(id, shape);
       // New tiles count too: a node swap (placeholder to attachment) has the field follow before the
       // new tile draws.
       if (before !== shape) changed = dom;
     }
-    tracker.shapes = next;
     if (!changed) return;
     // The tile's own window builds the event so tiles in another document (test DOM) work.
     const Custom = changed.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
