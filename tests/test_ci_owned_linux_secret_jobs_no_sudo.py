@@ -38,7 +38,6 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
 }
 
 SCRIPTS: dict[str, tuple[int, str]] = {
-    "scripts/ci/apt-ensure.sh": (4, "safe: installs only missing packages, with `sudo -n` only after `sudo -n true` passes, else fails naming them"),
     "scripts/ci/apt-retry.sh": (3, "safe: `sudo -n`, never prompts; skips the install when `sudo -n true` fails"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux and the tool is missing"),
     "scripts/ci/nightly-steps/put-llvm-lipo-on-path.sh": (2, "debt: `sudo apt-get install llvm` when llvm-lipo is missing"),

@@ -88,7 +88,8 @@ CMUX_LINUX = 'cmux-need-secret-nightly'
 # The webview checks hold no secret and take the label only the NIGHTLY's own jobs name, so a runner minted for them
 # is never handed a cmux-tui tree job queued on cmux-need-secret-nightly (test_nightly_owned_minis_only.OWN_LABEL_JOBS).
 OWN_LABEL = 'cmux-linux-nightly'
-OWN_LABEL_JOBS = ('check-nightly-webviews', 'early-nightly-webviews', 'nightly-next-one-presign')
+OWN_LABEL_JOBS = ('check-nightly-webviews', 'early-nightly-webviews', 'nightly-next-one-presign',
+                  'await-nightly-tree-marker', 'nightly-next-hedge-verdict')
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
                    'check-nightly-webviews',
                    'early-nightly-webviews', 'nightly-next-one-presign', 'nightly-next-hedge-verdict',
@@ -1525,7 +1526,8 @@ class LightJobsOnCmuxLinux(unittest.TestCase):
 
     def test_a_light_job_takes_cmux_linux(self):
         for job in self.LIGHT:
-            for changes, expected in (({}, CMUX_LINUX), ({'github.run_attempt': 2}, CMUX_LINUX),
+            expected_linux = OWN_LABEL if job in OWN_LABEL_JOBS else CMUX_LINUX
+            for changes, expected in (({}, expected_linux), ({'github.run_attempt': 2}, expected_linux),
                                       ({'github.repository_owner': 'someone'}, 'ubuntu-24.04')):
                 with self.subTest(job=job, changes=changes):
                     self.assertEqual(self.runs_on(job, **changes), expected)

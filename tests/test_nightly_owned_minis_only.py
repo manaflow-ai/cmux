@@ -157,7 +157,8 @@ CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24
 # the signer 6.5 min. Over the last 10 nightly-next runs those three jobs waited a mean 2.5-2.9 min (max 9.9) there,
 # while 64 jobs on cmux-linux-nightly that day (nightly-pr-build's coalesce, route, helpers) waited a mean 0.5 (max 2.8).
 OWN_LABEL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-nightly' }}"
-OWN_LABEL_JOBS = ("check-nightly-webviews", "early-nightly-webviews", "nightly-next-one-presign")
+OWN_LABEL_JOBS = ("check-nightly-webviews", "early-nightly-webviews", "nightly-next-one-presign",
+                  "await-nightly-tree-marker", "nightly-next-hedge-verdict")
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
                    "check-nightly-webviews", "early-nightly-webviews",
                    # The signer's webview checks, off the signer (no secret).
