@@ -224,7 +224,7 @@ impl Store for LocalStore {
     }
 
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
-        let mut count = 0;
+        let mut count = 0u64;
         let mut last = after;
         let mut done = false;
         for (_, path) in self.segments(id)?.into_iter().rev() {
@@ -234,7 +234,7 @@ impl Store for LocalStore {
                     done = true;
                     return false;
                 }
-                count += 1;
+                count = count.saturating_add(1);
                 last = last.max(rec.seq);
                 true
             })?;
@@ -251,7 +251,7 @@ impl Store for LocalStore {
         after: u64,
         cancelled: &mut dyn FnMut() -> bool,
     ) -> Result<Option<(u64, u64)>> {
-        let mut count = 0;
+        let mut count = 0u64;
         let mut last = after;
         let mut done = false;
         let mut stopped = false;
@@ -266,7 +266,7 @@ impl Store for LocalStore {
                     done = true;
                     return false;
                 }
-                count += 1;
+                count = count.saturating_add(1);
                 last = last.max(rec.seq);
                 true
             })?;
@@ -308,9 +308,11 @@ impl Store for LocalStore {
             let mut file = cold_segments::open_segment(&path)?;
             let end = match &mut file {
                 cold_segments::SegmentFile::Cold(cold) => cold.offset_of_seq(before)?,
-                cold_segments::SegmentFile::Local(local) => offset_of_seq(local, before)?,
+                cold_segments::SegmentFile::Local(local) => {
+                    log_line::offset_of_seq_at(local, before)?
+                }
             };
-            for_each_line_rev_from(&mut file, end, &mut |line| {
+            log_line::for_each_line_rev_from_at(&mut file, end, &mut |line| {
                 let Some(seq) = record_seq(line).or_else(|| parse_record(line).ok().map(|r| r.seq))
                 else {
                     return true;
@@ -319,7 +321,7 @@ impl Store for LocalStore {
                     return true;
                 }
                 window.newest = window.newest.max(seq);
-                seen += 1;
+                seen = seen.saturating_add(1);
                 if seen > n {
                     window.after = seq;
                     done = true;
@@ -601,9 +603,9 @@ impl Store for LocalStore {
                 return Some((index, h.offset, reader));
             }
             // The checkpoint's own last line, whole: the scan starts at the line after it.
-            (from > 0 && seq == from - 1 && line.ends_with(b"\n")).then(|| {
+            (from > 0 && seq == from.saturating_sub(1) && line.ends_with(b"\n")).then(|| {
                 line.clear();
-                (index, h.offset + n as u64, reader)
+                (index, h.offset.saturating_add(u64::try_from(n).unwrap_or(u64::MAX)), reader)
             })
         });
         let (start, mut first) = match hinted {
@@ -627,7 +629,7 @@ impl Store for LocalStore {
                     break;
                 }
                 let at = LinePos { segment: *index, offset: pos };
-                pos += n as u64;
+                pos = pos.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
                 let more = if line.iter().all(u8::is_ascii_whitespace)
                     || record_seq(&line).is_some_and(|seq| seq < from)
                 {

@@ -156,7 +156,7 @@ impl CreationKeyboardClaims {
             return Some(false);
         }
         if let Some(claim) = self.claims.get_mut(&window) {
-            claim.kept += 1;
+            claim.kept = claim.kept.saturating_add(1);
         }
         Some(true)
     }

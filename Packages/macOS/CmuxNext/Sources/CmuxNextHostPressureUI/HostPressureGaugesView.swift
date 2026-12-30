@@ -92,8 +92,15 @@ final class HostPressureGaugeBar: NSView {
     private let level: String
     private let segments: Int
     private let fills: [CALayer]
+    struct BarPaintKey: Equatable {
+        let size: CGSize
+        let track: CGColor
+        let fill: CGColor
+    }
+
     private let theme: HostPressureGaugeTheme
     private var lastLayoutSize: CGSize?
+    private(set) var appliedBarPaintKey: BarPaintKey?
 
     init(gauge: HostPressureGauge, segments: Int, theme: HostPressureGaugeTheme) {
         self.theme = theme
@@ -130,6 +137,8 @@ final class HostPressureGaugeBar: NSView {
 
     override func updateLayer() {
         let (track, fill) = theme.barColors(self, level)
+        let key = BarPaintKey(size: bounds.size, track: track, fill: fill)
+        if appliedBarPaintKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -138,8 +147,9 @@ final class HostPressureGaugeBar: NSView {
             let fillFrame = CGRect(x: 0, y: 0, width: (bounds.width * fraction).rounded(), height: bounds.height)
             if fills[0].frame != bounds { fills[0].frame = bounds }
             if fills[1].frame != fillFrame { fills[1].frame = fillFrame }
-            fills[0].backgroundColor = track
-            fills[1].backgroundColor = fill
+            if fills[0].backgroundColor != track { fills[0].backgroundColor = track }
+            if fills[1].backgroundColor != fill { fills[1].backgroundColor = fill }
+            appliedBarPaintKey = key
             return
         }
         // Each cell: one track layer, and its fill layer drawn when the gauge reaches it.
@@ -151,15 +161,18 @@ final class HostPressureGaugeBar: NSView {
             let (back, front) = (fills[2 * index], fills[2 * index + 1])
             if back.frame != frame { back.frame = frame }
             if front.frame != frame { front.frame = frame }
-            back.backgroundColor = track
-            front.backgroundColor = index < lit ? fill : nil
+            if back.backgroundColor != track { back.backgroundColor = track }
+            let frontColor: CGColor? = index < lit ? fill : nil
+            if front.backgroundColor != frontColor { front.backgroundColor = frontColor }
         }
+        appliedBarPaintKey = key
     }
 }
 
 /// A compact gauge: its name and percent on the theme's group fill.
 final class HostPressureGaugeChip: NSStackView {
     private let theme: HostPressureGaugeTheme
+    private(set) var appliedFillColor: CGColor?
     init(views: [NSView], theme: HostPressureGaugeTheme) {
         self.theme = theme
         super.init(frame: .zero)
@@ -177,6 +190,10 @@ final class HostPressureGaugeChip: NSStackView {
     override func updateLayer() {
         let radius = bounds.height / 2
         if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
-        layer?.backgroundColor = theme.chipFill(self)
+        let fill = theme.chipFill(self)
+        if appliedFillColor != fill || layer?.backgroundColor != fill {
+            layer?.backgroundColor = fill
+            appliedFillColor = fill
+        }
     }
 }

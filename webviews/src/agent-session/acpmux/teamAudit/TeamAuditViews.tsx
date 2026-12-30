@@ -188,13 +188,10 @@ function perPrLines(rows: readonly TeamAuditRow[], team: number | undefined): Pe
     const cost = perPr(row.costAsTimeMinutes, prs);
     const outlier =
       row.outlier === true || (agent !== undefined && team !== undefined && team > 0 && agent >= team * 2);
-    lines.push({
-      row,
-      prs,
-      outlier,
-      ...(agent !== undefined ? { agent } : {}),
-      ...(cost !== undefined ? { cost } : {}),
-    });
+    const entry: PerPrLine = { row, prs, outlier };
+    if (agent !== undefined) entry.agent = agent;
+    if (cost !== undefined) entry.cost = cost;
+    lines.push(entry);
   }
   // Longest agent time per PR first; rows with no landed PR after them, by agent time.
   if (lines.length > 1) {

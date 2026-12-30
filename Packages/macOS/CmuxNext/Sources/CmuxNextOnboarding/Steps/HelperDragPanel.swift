@@ -240,9 +240,10 @@ final class HelperDragPanel: NSPanel {
 
     /// The panel's frame docked to a System Settings window at window-list `bounds`.
     func dockedFrame(for bounds: CGRect) -> NSRect? {
-        guard let primary = NSScreen.screens.first else { return nil }
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return nil }
         let settings = SystemSettingsWindow.appKitFrame(bounds, primaryHeight: primary.frame.height)
-        let screen = NSScreen.screens.first { $0.frame.intersects(settings) } ?? fallbackScreen
+        let screen = screens.first { $0.frame.intersects(settings) } ?? fallbackScreen
         return SystemSettingsWindow.dockedFrame(panel: frame.size, iconCenter: Self.iconCenter, settings: settings,
                                                 listBottom: listBottom, visible: screen?.visibleFrame)
     }

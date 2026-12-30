@@ -54,8 +54,9 @@ export function recordSteer(
   act: SteerAct,
   storage?: Pick<Storage, "setItem"> & Partial<Pick<Storage, "getItem">>,
 ): SteerAct[] {
-  const kept = { ...act, ...(act.text ? { text: act.text.slice(0, TEXT_LIMIT) } : {}) };
-  const next = [...log, kept].slice(-STEER_LOG_LIMIT);
+  const kept: SteerAct =
+    act.text && act.text.length > TEXT_LIMIT ? { ...act, text: act.text.slice(0, TEXT_LIMIT) } : { ...act };
+  const next = log.length < STEER_LOG_LIMIT ? [...log, kept] : [...log.slice(log.length - STEER_LOG_LIMIT + 1), kept];
   try {
     const store = storage ?? safeLocalStorage();
     if (store) {

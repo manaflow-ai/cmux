@@ -1,3 +1,4 @@
+import { isPageHidden } from "../ui/visibleInterval";
 // Where an annotation's text is, on any surface: character offsets over a root element's text nodes,
 // skipping the surface's chrome (`skip`), so the same offsets find the same words after the root
 // draws again or the page reloads. A surface names its root (a reply row, a markdown document, a
@@ -79,6 +80,15 @@ export function annotationText(root: Element, skip: string): string {
 
 /** The boxes of a range's characters that have a size. */
 export function visibleRects(range: Range): DOMRect[] {
+  const container = range.commonAncestorContainer;
+  const doc = container
+    ? container.nodeType === 9
+      ? (container as Document)
+      : container.ownerDocument
+    : typeof document === "undefined"
+      ? undefined
+      : document;
+  if (isPageHidden(doc)) return [];
   const list = range.getClientRects?.();
   const rects: DOMRect[] = [];
   if (list) {

@@ -9,6 +9,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Notice } from "./Notice";
 import { Button } from "./Button";
 import { KeyHint } from "./KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 type Specimen = "menu" | "popover" | "tooltip" | "toast" | "dialog";
 const SPECIMENS: Specimen[] = ["menu", "popover", "tooltip", "toast", "dialog"];
@@ -66,11 +67,45 @@ export function FloatingRoles() {
   useLayoutEffect(() => {
     const node = root.current;
     if (!node) return;
-    const read = () => setRows(SPECIMENS.map((s) => measure(node, s)).filter((m): m is Measure => m !== null));
-    read();
-    // Fonts and the host's variables can land after the first layout.
-    const timer = window.setTimeout(read, 300);
-    return () => window.clearTimeout(timer);
+    const doc = node.ownerDocument;
+    const win = doc.defaultView ?? window;
+    let timer: number | undefined;
+    let pendingFollowup = true;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        win.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const read = () => {
+      if (isPageHidden(doc)) return;
+      setRows(SPECIMENS.map((s) => measure(node, s)).filter((m): m is Measure => m !== null));
+    };
+    const schedule = () => {
+      if (isPageHidden(doc)) {
+        clearTimer();
+        return;
+      }
+      read();
+      // Fonts and the host's variables can land after the first layout.
+      if (pendingFollowup && timer === undefined) {
+        timer = win.setTimeout(() => {
+          timer = undefined;
+          if (isPageHidden(doc)) return;
+          pendingFollowup = false;
+          read();
+        }, 300);
+      }
+    };
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else schedule();
+    }, doc);
+    schedule();
+    return () => {
+      stop();
+      clearTimer();
+    };
   }, []);
   return (
     <div ref={root} className="ui-floating-roles">

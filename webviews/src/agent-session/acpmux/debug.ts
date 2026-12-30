@@ -132,18 +132,19 @@ function openMenuRows(
   popup = [...document.querySelectorAll<HTMLElement>("[role=menu],[role=listbox]")].at(-1) ?? null,
 ): Record<string, unknown> | null {
   if (!popup) return null;
-  const rows = [...popup.querySelectorAll('[role^="menuitem"],[role=option]')];
+  const rows = popup.querySelectorAll('[role^="menuitem"],[role=option]');
   const frame = popup.getBoundingClientRect();
   const top = Math.max(0, frame.top);
   const bottom = Math.min(innerHeight, frame.bottom);
-  const whole = rows.filter((row) => {
-    const box = row.getBoundingClientRect();
-    return box.height > 0 && box.top >= top - 0.5 && box.bottom <= bottom + 0.5;
-  });
+  let shownInPage = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const box = rows[i]!.getBoundingClientRect();
+    if (box.height > 0 && box.top >= top - 0.5 && box.bottom <= bottom + 0.5) shownInPage += 1;
+  }
   const dialog = popup.closest<HTMLElement>("[role=dialog]");
   return {
     rows: rows.length,
-    shown_in_page: whole.length,
+    shown_in_page: shownInPage,
     height: Math.round(frame.height),
     ...(dialog ? { dialog_height: Math.round(dialog.getBoundingClientRect().height) } : {}),
     // A Base UI menu marks its positioner; a self-positioned list doesn't (popupHost.ts).
@@ -457,9 +458,14 @@ export function createAcpmuxDebug(
       if (!openPicker(label)) return { error: `no menu labelled ${JSON.stringify(label)}`, menus: pickerLabels() };
       await nextFrame();
       await nextFrame();
-      const button = [...document.querySelectorAll<HTMLElement>("button[data-menu]")].find(
-        (node) => node.dataset.menu === label,
-      );
+      let button: HTMLElement | undefined;
+      const menuButtons = document.querySelectorAll<HTMLElement>("button[data-menu]");
+      for (let i = 0; i < menuButtons.length; i += 1) {
+        if (menuButtons[i]!.dataset.menu === label) {
+          button = menuButtons[i]!;
+          break;
+        }
+      }
       // The menu may hand rows to the window's host a frame after showing (popupHost.ts).
       await nextFrame();
       await nextFrame();
@@ -664,25 +670,38 @@ function transcriptScroll() {
 /// Prompts as drawn, top first: sender ("Sent from <Chief>" label or author chip, "Sam (guest)"),
 /// collapsed view line and bubble.
 function userBubblesState() {
-  return [...document.querySelectorAll<HTMLElement>(".cv-user")].slice(0, 8).map((row) => ({
-    from: (row.querySelector(".cv-user__from") ?? row.querySelector(".cv-author__name"))?.textContent ?? null,
-    context: row.querySelector(".cv-user__context summary")?.textContent ?? null,
-    text: (row.querySelector(".cv-user__bubble")?.textContent ?? "").slice(0, 400),
-    top: Math.round(row.getBoundingClientRect().top),
-  }));
+  const nodes = document.querySelectorAll<HTMLElement>(".cv-user");
+  const limit = Math.min(nodes.length, 8);
+  const out: { from: string | null; context: string | null; text: string; top: number }[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const row = nodes[i]!;
+    out.push({
+      from: (row.querySelector(".cv-user__from") ?? row.querySelector(".cv-author__name"))?.textContent ?? null,
+      context: row.querySelector(".cv-user__context summary")?.textContent ?? null,
+      text: (row.querySelector(".cv-user__bubble")?.textContent ?? "").slice(0, 400),
+      top: Math.round(row.getBoundingClientRect().top),
+    });
+  }
+  return out;
 }
 
 /// Summary card rows as drawn: each subagent's name and status; null with no card.
 function summaryCardState() {
   const card = document.querySelector(".acpmux-summary-card");
   if (!card) return null;
-  return {
-    collapsed: card.hasAttribute("data-collapsed"),
-    agents: [...card.querySelectorAll<HTMLElement>(".acpmux-summary-agent")].map((row) => ({
+  const rows = card.querySelectorAll<HTMLElement>(".acpmux-summary-agent");
+  const agents: { name: string; status: string; current: boolean }[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    agents.push({
       name: row.querySelector(".acpmux-summary-agent__name")?.textContent ?? "",
       status: row.dataset.status ?? "",
       current: row.getAttribute("aria-current") === "true",
-    })),
+    });
+  }
+  return {
+    collapsed: card.hasAttribute("data-collapsed"),
+    agents,
   };
 }
 

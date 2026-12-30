@@ -74,3 +74,12 @@ fn splits_sentences_like_the_gui() {
     assert_eq!(sentences("Reading a.rs now"), ["Reading a.rs now"]);
     assert_eq!(sentences("Wait... ok!"), ["Wait", "ok"]);
 }
+
+#[test]
+fn ellipsis_and_adjective_edge_cases_match_gui_rules() {
+    assert!(!is_takeaway("Waiting… Checking the failed jobs."));
+    assert!(is_takeaway("Checking the cache… found a leak."));
+    assert!(is_takeaway("Line 1\n   \nLine 3"));
+    assert!(is_takeaway("1. first item"));
+    assert!(is_takeaway("See https://example.com"));
+}

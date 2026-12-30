@@ -1083,8 +1083,8 @@ channel_daemon_test_setup() {
   fi
 }
 channel_daemon_tests() {
-  local status=0 crates_state="" plan="" channel_prism_state=""
-  local -a cr_env=()
+  local status=0 crates_state="" plan="" log_ok=1 channel_prism_state=""
+  local -a pipe_status=() cr_env=()
   channel_daemon_tests_ran=0
   channel_daemon_tests_reused=0
   channel_daemon_members_ran=()
@@ -1095,18 +1095,18 @@ channel_daemon_tests() {
   # On hit, releases 100% of the shared POSIX jobserver tokens to channel_build_acpmux immediately.
   local prism_dev_debug="${CARGO_PROFILE_DEV_DEBUG:-0}"
   local prism_fast_debug="${CARGO_PROFILE_FAST_TEST_DEBUG:-$prism_dev_debug}"
-  if [[ -f ../scripts/ci/cargo_test_verdict.py ]]; then
-    channel_prism_state="$(mktemp "${TMPDIR:-/tmp}/channel-daemon-prism-state.XXXXXX")"
+  if [[ -f ../scripts/ci/cargo_test_verdict.py ]] &&
+      channel_prism_state="$(mktemp "${TMPDIR:-/tmp}/channel-daemon-prism-state.XXXXXX")"; then
     if env \
         CARGO_PROFILE_DEV_DEBUG="$prism_dev_debug" \
         CARGO_PROFILE_FAST_TEST_DEBUG="$prism_fast_debug" \
         ACPMUX_TEST_SHARD="$channel_test_shard" \
         python3 -I ../scripts/ci/cargo_test_verdict.py prism-check \
           --repo "${root:-..}" --mode daemon-tests --state "$channel_prism_state"; then
-      echo "cmux_next_ test members: reused verified pass from prismd L1 AC" | tee "$channel_out/daemon-tests.txt"
-      channel_daemon_tests_reused=1
+      echo "cmux_next_ test members: reused verified pass from prismd L1 AC" | tee "$channel_out/daemon-tests.txt" || status=$?
       rm -f "$channel_prism_state"
-      return 0
+      if [[ "$status" -eq 0 ]]; then channel_daemon_tests_reused=1; fi
+      return "$status"
     fi
   fi
   # Reuse per-crate cmux_next_ passes already stored in StepResults (matching ci/steps.toml's
@@ -1133,13 +1133,15 @@ channel_daemon_tests() {
     crates_state="$(mktemp "${TMPDIR:-/tmp}/channel-crates.XXXXXX")"
     plan="$(env ${cr_env[@]+"${cr_env[@]}"} python3 ../scripts/ci/crate_results.py plan "$crates_state" -- "${channel_members[@]}" || true)"
     if [[ "$plan" == REUSED_ALL ]]; then
-      echo "cmux_next_ test members: every one reused; nothing to run" | tee "$channel_out/daemon-tests.txt"
-      channel_daemon_tests_reused=1
-      if [[ -n "$channel_prism_state" && -s "$channel_prism_state" && -f ../scripts/ci/cargo_test_verdict.py ]]; then
-        python3 -I ../scripts/ci/cargo_test_verdict.py prism-record --repo "${root:-..}" --state "$channel_prism_state" >/dev/null 2>&1 || true
+      echo "cmux_next_ test members: every one reused; nothing to run" | tee "$channel_out/daemon-tests.txt" || status=$?
+      if [[ "$status" -eq 0 ]]; then
+        channel_daemon_tests_reused=1
+        if [[ -n "$channel_prism_state" && -s "$channel_prism_state" && -f ../scripts/ci/cargo_test_verdict.py ]]; then
+          python3 -I ../scripts/ci/cargo_test_verdict.py prism-record --repo "${root:-..}" --state "$channel_prism_state" >/dev/null 2>&1 || true
+        fi
       fi
       rm -f "$crates_state" "$channel_prism_state"
-      return 0
+      return "$status"
     elif [[ -n "$plan" ]]; then
       read -r -a channel_members < <(printf '%s\n' "$plan")
     fi
@@ -1194,23 +1196,28 @@ channel_daemon_tests() {
     export RUST_TEST_THREADS="$channel_test_threads"
     if [[ -n "$channel_test_shard" ]]; then export ACPMUX_TEST_SHARD="$channel_test_shard"; else unset ACPMUX_TEST_SHARD; fi
     if [[ -n "$channel_test_rustflags" ]]; then export RUSTFLAGS="$channel_test_rustflags"; fi
-    if [[ -n "${channel_jobserver_flag:-}" ]]; then
-      unset CARGO_BUILD_JOBS
-      export MAKEFLAGS="$channel_jobserver_flag" CARGO_MAKEFLAGS="$channel_jobserver_flag"
-    fi
     TMPDIR="$tests_tmp" cargo test ${channel_test_profile_args[@]+"${channel_test_profile_args[@]}"} \
       "${channel_members[@]}" "${channel_test_acpmux_config[@]}" --no-fail-fast --locked cmux_next_
-  ) 2>&1 | tee "$channel_out/daemon-tests.txt" || status=${PIPESTATUS[0]}
+  ) 2>&1 | tee "$channel_out/daemon-tests.txt" || {
+    pipe_status=("${PIPESTATUS[@]}")
+    status="${pipe_status[0]}"
+    if [[ "${pipe_status[1]}" -ne 0 ]]; then
+      status="${pipe_status[1]}"
+      log_ok=0
+    fi
+  }
   rm -rf "$tests_tmp"
   if [[ -n "$crates_state" && -f "$crates_state" ]]; then
-    if grep -q -- '--status' ../scripts/ci/crate_results.py 2>/dev/null; then
+    if [[ "$log_ok" -eq 0 ]]; then
+      echo "channel: incomplete daemon log; skipping crate result publication" >&2
+    elif grep -q -- '--status' ../scripts/ci/crate_results.py 2>/dev/null; then
       env ${cr_env[@]+"${cr_env[@]}"} python3 ../scripts/ci/crate_results.py post "$crates_state" --status "$status" --log "$channel_out/daemon-tests.txt" || true
     elif [[ "$status" -eq 0 ]]; then
       env ${cr_env[@]+"${cr_env[@]}"} python3 ../scripts/ci/crate_results.py post "$crates_state" || true
     fi
     rm -f "$crates_state"
   fi
-  if [[ "$status" -eq 0 && -n "$channel_prism_state" && -s "$channel_prism_state" && -f ../scripts/ci/cargo_test_verdict.py ]]; then
+  if [[ "$status" -eq 0 && "$log_ok" -eq 1 && -n "$channel_prism_state" && -s "$channel_prism_state" && -f ../scripts/ci/cargo_test_verdict.py ]]; then
     python3 -I ../scripts/ci/cargo_test_verdict.py prism-record --repo "${root:-..}" --state "$channel_prism_state" >/dev/null 2>&1 || true
   fi
   rm -f "$channel_prism_state"
@@ -1219,12 +1226,12 @@ channel_daemon_tests() {
 channel_build_acpmux() {
   local features cargo_build=(cargo build)
   # shellcheck source=scripts/lib/rust-targets.sh
-  source "$root/scripts/lib/rust-targets.sh"
+  source "$root/scripts/lib/rust-targets.sh" || return 1
   ensure_rust_targets "$channel_triple" >/dev/null || return 1
   # cargo-zigbuild where the worker has it (as cmux-tui-build-package.yml builds the leg), else
   # cargo with the musl target and musl-gcc.
   if cargo zigbuild --version >/dev/null 2>&1; then cargo_build=(cargo zigbuild); fi
-  features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$channel_triple")"
+  features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$channel_triple")" || return 1
   CMUX_TUI_BUILD_COMMIT="$(git -C "$root" rev-parse HEAD)" \
     CMUX_TUI_GHOSTTY_COMMIT="$(git -C "$root/ghostty-next" rev-parse HEAD 2>/dev/null || echo unknown)" \
     CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
@@ -1289,25 +1296,37 @@ for n in names:
 print(f"channel prune ({mode_kind}): kept {len(names) - gone} files of {len(keep)} units, deleted {gone} stale files in {deps}")
 PY
 }
+channel_private_prune_dir() {
+  local dir="$1" expected="$2" resolved
+  [[ "${CMUX_RUST_CHECK_KEEP_TARGET_DIR:-0}" != 1 && "$dir" == "$expected" && -d "$dir" ]] || return 1
+  resolved="$(cd -P -- "$dir" && pwd -P)" || return 1
+  [[ "$resolved" == "$expected" ]]
+}
 channel_prune_targets() {
   local -a prune_members=()
   local do_debug=0 do_musl=0
   channel_daemon_test_setup
-  if [[ "${channel_daemon_tests_ran:-1}" -eq 1 && -d "$channel_test_deps_dir" ]]; then
-    if ((${#channel_daemon_members_ran[@]})); then
+  local expected_deps="$root/.build/cmux-tui-rust-target/debug/deps"
+  if [[ "$channel_test_deps_dir" == "$CARGO_TARGET_DIR/fast-test/deps" ]]; then
+    expected_deps="$root/.build/cmux-tui-rust-target/fast-test/deps"
+  fi
+  if [[ "${channel_daemon_tests_ran:-1}" -eq 1 && -z "${fleet_target_helper:-}" ]] &&
+      channel_private_prune_dir "$channel_test_deps_dir" "$expected_deps"; then
+    if [[ -n "${channel_daemon_members_ran[*]:-}" ]]; then
       prune_members=("${channel_daemon_members_ran[@]}")
     elif channel_daemon_members 2>/dev/null; then
       prune_members=("${channel_members[@]}")
     fi
   fi
   ((${#prune_members[@]})) && do_debug=1
-  if [[ "${channel_build_rc:-1}" -eq 0 && -d "$channel_musl_target/$channel_triple/release/deps" ]]; then
+  if [[ "${channel_build_rc:-1}" -eq 0 ]] &&
+      channel_private_prune_dir "$channel_musl_target/$channel_triple/release/deps" "$root/.build/cmux-tui-channel-musl-target/$channel_triple/release/deps"; then
     do_musl=1
   fi
 
   _prune_debug() {
     local list
-    list="$(mktemp "${TMPDIR:-/tmp}/channel-debug-artifacts.XXXXXX")"
+    list="$(mktemp "${TMPDIR:-/tmp}/channel-debug-artifacts.XXXXXX")" || return 0
     if (
       export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
       export CARGO_PROFILE_FAST_TEST_DEBUG="${CARGO_PROFILE_FAST_TEST_DEBUG:-${CARGO_PROFILE_DEV_DEBUG}}"
@@ -1319,7 +1338,9 @@ channel_prune_targets() {
       cargo test ${channel_test_profile_args[@]+"${channel_test_profile_args[@]}"} \
         "${prune_members[@]}" "${channel_test_acpmux_config[@]}" --locked --no-run --message-format=json
     ) >"$list" 2>/dev/null; then
-      channel_prune_deps_dir "$channel_test_deps_dir" "$list" prefix-only
+      if channel_private_prune_dir "$channel_test_deps_dir" "$expected_deps"; then
+        channel_prune_deps_dir "$channel_test_deps_dir" "$list" prefix-only
+      fi
     fi
     rm -f "$list"
   }
@@ -1328,7 +1349,7 @@ channel_prune_targets() {
     local list features cargo_build=(cargo build)
     if cargo zigbuild --version >/dev/null 2>&1; then cargo_build=(cargo zigbuild); fi
     features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$channel_triple" 2>/dev/null || true)"
-    list="$(mktemp "${TMPDIR:-/tmp}/channel-musl-artifacts.XXXXXX")"
+    list="$(mktemp "${TMPDIR:-/tmp}/channel-musl-artifacts.XXXXXX")" || return 0
     if CARGO_TARGET_DIR="$channel_musl_target" \
       CMUX_TUI_BUILD_COMMIT="$(git -C "$root" rev-parse HEAD)" \
       CMUX_TUI_GHOSTTY_COMMIT="$(git -C "$root/ghostty-next" rev-parse HEAD 2>/dev/null || echo unknown)" \
@@ -1337,31 +1358,138 @@ channel_prune_targets() {
         --config profile.release.package.acpmux.codegen-units=16 \
         -p acpmux-standalone --bin acpmux-standalone ${features:+"$features"} \
         --message-format=json >"$list" 2>/dev/null; then
-      channel_prune_deps_dir "$channel_musl_target/$channel_triple/release/deps" "$list" exact
-      channel_prune_deps_dir "$channel_musl_target/release/deps" "$list" exact
+      if channel_private_prune_dir "$channel_musl_target/$channel_triple/release/deps" "$root/.build/cmux-tui-channel-musl-target/$channel_triple/release/deps"; then
+        channel_prune_deps_dir "$channel_musl_target/$channel_triple/release/deps" "$list" exact
+      fi
+      if channel_private_prune_dir "$channel_musl_target/release/deps" "$root/.build/cmux-tui-channel-musl-target/release/deps"; then
+        channel_prune_deps_dir "$channel_musl_target/release/deps" "$list" exact
+      fi
     fi
     rm -f "$list"
   }
 
   if (( do_debug && do_musl )); then
-    # Debug and musl targets use separate CARGO_TARGET_DIR locks: prune both concurrently.
-    local debug_log musl_log p_debug p_musl
-    debug_log="$(mktemp "${TMPDIR:-/tmp}/channel-prune-debug.XXXXXX")"
-    musl_log="$(mktemp "${TMPDIR:-/tmp}/channel-prune-musl.XXXXXX")"
-    _prune_debug >"$debug_log" 2>&1 &
-    p_debug=$!
-    _prune_musl >"$musl_log" 2>&1 &
-    p_musl=$!
-    wait "$p_debug" || true
-    wait "$p_musl" || true
-    cat "$debug_log" "$musl_log" 2>/dev/null || true
-    rm -f "$debug_log" "$musl_log"
+    channel_prune_pair
   elif (( do_debug )); then
     _prune_debug
   elif (( do_musl )); then
     _prune_musl
   fi
 }
+channel_prune_pair() (
+  # Both Cargo artifact-listing commands can compile. Reestablish the same
+  # bounded jobserver, or serialize when the inherited budget is unavailable.
+  # Keep cleanup and temporary jobserver state in this subshell.
+  local musl_log p_musl
+  if musl_log="$(mktemp "${TMPDIR:-/tmp}/channel-prune-musl.XXXXXX")"; then
+    if channel_jobserver_init; then
+      trap 'channel_jobserver_cleanup; rm -f "$musl_log"' EXIT
+      (
+        channel_jobserver_run _prune_musl >"$musl_log" 2>&1 || true
+        printf '+' >&9
+      ) &
+      p_musl=$!
+      channel_jobserver_run _prune_debug || true
+      printf '+' >&9
+      wait "$p_musl" || true
+      cat "$musl_log" 2>/dev/null || true
+      return 0
+    fi
+    rm -f "$musl_log"
+  fi
+  _prune_debug
+  _prune_musl
+)
+channel_jobserver_cleanup() {
+  if [[ -n "$channel_jobserver_flag" ]]; then
+    exec 9>&-
+  fi
+  if [[ -n "$channel_jobserver_dir" ]]; then
+    rm -f "$channel_jobserver_dir/tokens"
+    rmdir "$channel_jobserver_dir"
+  fi
+  channel_jobserver_flag=""
+  channel_jobserver_dir=""
+}
+channel_jobserver_init() {
+  channel_jobserver_flag=""
+  channel_jobserver_dir=""
+  # An inherited jobserver owns this shell's implicit slot. Do not replace it.
+  case "${CARGO_MAKEFLAGS:-} ${MAKEFLAGS:-} ${MFLAGS:-}" in *--jobserver-*) return 1 ;; esac
+  # Bound the write to PIPE_BUF below; reject malformed/unreasonably large counts
+  # before shell arithmetic. Unknown budgets and one slot use serial execution.
+  [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]{0,3}$ ]] && (( CARGO_BUILD_JOBS >= 2 )) || return 1
+  # FD 9 may already be an inherited target lifetime lease (or another
+  # caller-owned descriptor). Never replace or close it. Serial Cargo is safe
+  # in that case; the subshell probe does not alter this shell's descriptors.
+  if ( : <&9 ) 2>/dev/null; then return 1; fi
+  channel_jobserver_dir="$(mktemp -d /tmp/cmux-channel-js.XXXXXX)" || return 1
+  if ! mkfifo "$channel_jobserver_dir/tokens" || ! exec 9<>"$channel_jobserver_dir/tokens"; then
+    channel_jobserver_cleanup
+    return 1
+  fi
+  channel_jobserver_flag="-j --jobserver-auth=fifo:$channel_jobserver_dir/tokens"
+  # Each independent Cargo owns an implicit slot, so reserve BOTH up front.
+  # Avoid a blocking write even if a caller supplied an excessive budget.
+  if ! python3 -c 'import os, sys; n = int(sys.argv[1]); sys.exit(0 if n + 2 <= os.fpathconf(9, "PC_PIPE_BUF") and os.write(9, b"+" * n) == n else 1)' "$((CARGO_BUILD_JOBS - 2))"; then
+    channel_jobserver_cleanup
+    return 1
+  fi
+}
+channel_jobserver_run() {
+  # Preserve the daemon reuse decisions in the caller shell. Scope the
+  # jobserver environment and descriptor redirection to this invocation.
+  # Bash can still export an outer variable shadowed by a local unset.
+  # Temporarily unexport the actual budget; keep its shell value and restore
+  # the export attribute even on command or redirection failure.
+  local channel_jobs_exported=0 channel_jobs_status=0
+  if [[ $(declare -p CARGO_BUILD_JOBS) == declare\ -*x*\ CARGO_BUILD_JOBS=* ]]; then
+    channel_jobs_exported=1
+    export -n CARGO_BUILD_JOBS
+  fi
+  local -x MAKEFLAGS="$channel_jobserver_flag" CARGO_MAKEFLAGS="$channel_jobserver_flag"
+  "$@" 9>&- || channel_jobs_status=$?
+  if (( channel_jobs_exported )); then export CARGO_BUILD_JOBS; fi
+  return "$channel_jobs_status"
+}
+channel_jobserver_build() {
+  local status=0
+  # The wrapper must return the reservation even if opening the build log fails.
+  channel_jobserver_run "$@" >"$channel_build_log" 2>&1 || status=$?
+  # Once the whole child has returned, transfer its implicit reservation to
+  # the remaining Cargo. This also happens when the child fails.
+  printf '+' >&9 || return 1
+  return "$status"
+}
+channel_run_builds() {
+  channel_build_rc=0
+  channel_daemon_tests_ran=0
+  channel_daemon_tests_reused=0
+  channel_daemon_members_ran=()
+  if channel_jobserver_init; then
+    echo "channel: shared Cargo jobserver ($CARGO_BUILD_JOBS jobs, 2 implicit reservations)"
+    trap 'channel_jobserver_cleanup' EXIT
+    channel_build_t0=$SECONDS
+    channel_jobserver_build channel_build_in_target &
+    channel_build_pid=$!
+    step "channel daemon tests" channel_jobserver_run channel_daemon_tests
+    # Return the daemon reservation even if step skipped it due to fail-fast.
+    printf '+' >&9 || { [[ "$first_rc" -ne 0 ]] || first_rc=1; }
+    wait "$channel_build_pid" || channel_build_rc=$?
+    channel_jobserver_cleanup
+    trap - EXIT
+  else
+    echo "channel: serial builds (no shared jobserver)"
+    step "channel daemon tests" channel_daemon_tests
+    channel_build_t0=$SECONDS
+    channel_build_in_target >"$channel_build_log" 2>&1 || channel_build_rc=$?
+  fi
+}
+channel_build_in_target() (
+  export CARGO_TARGET_DIR="$channel_musl_target"
+  channel_build_acpmux
+)
+
 channel_candidate() {
   python3 - "$root" "$channel_out" "$channel_triple" "${channel_daemon_tests_reused:-0}" <<'PY'
 import hashlib, json, os, re, subprocess, sys, time
@@ -1397,52 +1525,20 @@ if [[ "$mode" == channel ]]; then
   #    cacheable (incremental workspace crates...)"), so every workspace crate compiled from
   #    nothing on each roll; without it the crates this commit did not change come from the
   #    shared cache like the registry crates do.
-  #  - The musl release build runs beside the daemon tests: different profile and target
+  #  - The musl release build can run beside the daemon tests: different profile and target
   #    directories (cargo locks each apart), and the box was mostly idle. The candidate is
   #    still written only when both passed.
   export CARGO_INCREMENTAL=0
   step go ensure_go
-  channel_build_t0=$SECONDS
   channel_build_log="$channel_out/acpmux-build.txt"
   # Its own target dir: one cargo target dir is one lock, so a shared one would make the build wait for the
   # tests instead of running beside them (ci-v2.md step 10b). Guard it once on toolchain/zig changes just
   # like CARGO_TARGET_DIR (already guarded above).
   channel_musl_target="$root/.build/cmux-tui-channel-musl-target"
   (export CARGO_TARGET_DIR="$channel_musl_target"; warm_target_guard)
-  # Share the slot's CARGO_BUILD_JOBS budget across the two concurrent cargo builds via a POSIX FIFO
-  # jobserver instead of letting each run a full CARGO_BUILD_JOBS (2x CPU/RAM oversubscription: step
-  # 2510174753c7 hit 16.99 peak cores and 41.2 GiB RSS on an 8-core slot). When one finishes early,
-  # the other dynamically uses the full token pool.
-  channel_jobserver_fifo=""
-  channel_jobserver_flag=""
-  if [[ "${CARGO_BUILD_JOBS:-}" =~ ^[0-9]+$ ]] && (( CARGO_BUILD_JOBS >= 2 )) && command -v mkfifo >/dev/null 2>&1; then
-    channel_jobserver_fifo="$(mktemp -u "${TMPDIR:-/tmp}/cmux-channel-js.XXXXXX")"
-    if mkfifo "$channel_jobserver_fifo" 2>/dev/null; then
-      exec 9<>"$channel_jobserver_fifo"
-      python3 -c 'import os, sys; os.write(9, b"+" * int(sys.argv[1]))' "$((CARGO_BUILD_JOBS - 1))" 2>/dev/null \
-        && channel_jobserver_flag="--jobserver-auth=fifo:$channel_jobserver_fifo" \
-        || { exec 9>&-; rm -f "$channel_jobserver_fifo"; channel_jobserver_fifo=""; }
-    else
-      channel_jobserver_fifo=""
-    fi
-  fi
-  (
-    export CARGO_TARGET_DIR="$channel_musl_target"
-    if [[ -n "$channel_jobserver_flag" ]]; then
-      unset CARGO_BUILD_JOBS
-      export MAKEFLAGS="$channel_jobserver_flag" CARGO_MAKEFLAGS="$channel_jobserver_flag"
-    fi
-    channel_build_acpmux
-  ) >"$channel_build_log" 2>&1 &
-  channel_build_pid=$!
-  step "channel daemon tests" channel_daemon_tests
-  channel_build_rc=0
-  wait "$channel_build_pid" || channel_build_rc=$?
-  if [[ -n "$channel_jobserver_fifo" ]]; then
-    exec 9>&-
-    rm -f "$channel_jobserver_fifo"
-  fi
-  echo "=== step channel acpmux $channel_triple: channel_build_acpmux (beside the daemon tests)"
+  # Share the slot's Cargo job budget, or run serially if a shared budget cannot be established.
+  channel_run_builds
+  echo "=== step channel acpmux $channel_triple: channel_build_acpmux"
   cat "$channel_build_log"
   if [[ "$channel_build_rc" -eq 0 ]]; then
     step_rows+=("channel acpmux $channel_triple"$'\t'"pass"$'\t'"$((SECONDS - channel_build_t0))")

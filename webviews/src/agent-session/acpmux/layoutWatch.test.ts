@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "../../../test/support/domTeardown";
+import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 import * as watcher from "./layoutWatch";
 
 const { layoutWatch } = watcher;
@@ -19,7 +20,7 @@ type Appeared = { element: string; at_ms: number; box: Box };
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 const doc = dom.window.document;
 const scope = globalThis as Record<string, unknown>;
-const saved = (["window", "document", "requestAnimationFrame"] as const).map(
+const saved = (["window", "document", "requestAnimationFrame", "getComputedStyle"] as const).map(
   (key) => [key, key in scope, scope[key]] as const,
 );
 
@@ -33,6 +34,7 @@ beforeAll(() => {
   Object.assign(scope, {
     window: dom.window,
     document: doc,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: (callback: FrameRequestCallback) => {
       frame += 1;
       clock += 10;
@@ -449,3 +451,86 @@ function newTabPageClasses(): Set<string> {
     for (const name of node.classList) if (name.startsWith("acpmux-")) names.add(name);
   return names;
 }
+
+test("a chat transcript reports copy-to-live swap, scroll jumps on either side without false swap jumps, and caps grew at 8", async () => {
+  const makeScrollable = (root: ParentNode, initialScrollTop: number, initialScrollHeight: number) => {
+    const scroller = doc.createElement("div");
+    scroller.className = "cv-scroller";
+    scroller.style.overflowY = "auto";
+    let scrollHeight = initialScrollHeight;
+    let scrollTop = initialScrollTop;
+    Object.defineProperty(scroller, "clientHeight", { get: () => 200, configurable: true });
+    Object.defineProperty(scroller, "scrollHeight", { get: () => scrollHeight, configurable: true });
+    Object.defineProperty(scroller, "scrollTop", { get: () => scrollTop, configurable: true });
+    const row1 = doc.createElement("div");
+    row1.className = "cv-message";
+    row1.textContent = "Hello world";
+    const row2 = doc.createElement("div");
+    row2.className = "cv-message";
+    row2.textContent = "Hello world";
+    scroller.append(row1, row2);
+    const composer = doc.createElement("div");
+    composer.className = "acpmux-composer";
+    root.append(scroller, composer);
+    place(scroller, 0, 0, 600, 200);
+    place(row1, 0, 0, 600, 40);
+    place(row2, 0, 44, 600, 40);
+    place(composer, 0, 200, 600, 80);
+    return {
+      setScrollTop(value: number) {
+        scrollTop = value;
+      },
+      setScrollHeight(value: number) {
+        scrollHeight = value;
+      },
+    };
+  };
+
+  // Mount live transcript behind the drawn copy.
+  const live = makeScrollable(doc.body, 100, 500);
+  const host = doc.createElement(SNAPSHOT_HOST_TAG);
+  const shadow = host.attachShadow({ mode: "open" });
+  const copy = makeScrollable(shadow, 400, 600);
+  doc.body.append(host);
+
+  clock = 0;
+  frame = 0;
+  before = (index) => {
+    if (index === 1) {
+      // Pre-swap scroll jump and height growth inside the copy document.
+      copy.setScrollTop(420);
+      copy.setScrollHeight(630);
+    } else if (index === 2) {
+      // Swap from copy (scrollTop=420, scrollHeight=630) to live (scrollTop=100, scrollHeight=500):
+      // must record swap_ms/swap_parts and MUST NOT emit a false scroll jump or height growth.
+      host.style.visibility = "hidden";
+    } else if (index >= 3 && index <= 12) {
+      // 10 live height changes (+1 pre-swap = 11 total) to verify grew caps at 8, plus 1 live scroll jump.
+      live.setScrollHeight(500 + (index - 2) * 20);
+      if (index === 4) live.setScrollTop(140);
+    }
+  };
+
+  const report = (await layoutWatch({ ms: 130, tolerance: 1 })) as {
+    first_from_copy: boolean;
+    first_rows: number;
+    swap_ms: number | null;
+    swap_parts: { scroll_top: number; scroll_height: number } | null;
+    scroll_jumps: { at_ms: number; scroll_top: number }[];
+    grew: { at_ms: number; scroll_height: number }[];
+  };
+
+  expect(report.first_from_copy).toBe(true);
+  expect(report.first_rows).toBe(2);
+  expect(report.swap_ms).toBe(20);
+  expect(report.swap_parts?.scroll_top).toBe(100);
+  expect(report.swap_parts?.scroll_height).toBe(500);
+  // Pre-swap jump at 10ms (copy) + post-swap jump at 40ms (live); no false jump at 20ms swap frame.
+  expect(report.scroll_jumps).toEqual([
+    { at_ms: 10, scroll_top: 420 },
+    { at_ms: 40, scroll_top: 140 },
+  ]);
+  // 1 pre-swap growth (10ms) + 7 post-swap growths (30..90ms) = capped at 8, no false growth at 20ms swap.
+  expect(report.grew.length).toBe(8);
+  expect(report.grew.map((entry) => entry.at_ms)).toEqual([10, 30, 40, 50, 60, 70, 80, 90]);
+});

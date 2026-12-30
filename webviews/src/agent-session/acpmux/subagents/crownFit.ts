@@ -27,8 +27,19 @@ const LABELS_BACK = 4;
 const NAME_MIN_EM = 4;
 
 function levelOf(bar: HTMLElement): number {
-  const tokens = (bar.dataset.fit ?? "").split(" ").filter(Boolean);
-  return tokens.length;
+  const fit = bar.dataset.fit;
+  if (!fit) return 0;
+  let count = 0;
+  let inToken = false;
+  for (let i = 0; i < fit.length; i += 1) {
+    if (fit.charCodeAt(i) === 32) {
+      inToken = false;
+    } else if (!inToken) {
+      inToken = true;
+      count += 1;
+    }
+  }
+  return count;
 }
 
 function setLevel(bar: HTMLElement, level: number): void {

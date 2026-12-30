@@ -207,7 +207,7 @@ pub(super) fn read(
         if MESSAGE_FINDER.find(line).is_none() {
             return;
         }
-        tally.messages += 1;
+        tally.messages = tally.messages.saturating_add(1);
         if tally.first_prompt.is_none()
             && let Ok(record) = serde_json::from_slice::<DroidMessageLine>(line)
             && let Some(msg) = record.message

@@ -89,8 +89,17 @@ export function SiteDataWindow({
     close();
   };
   const entries = state.entries;
-  const firstParty = entries?.filter((entry) => !entry.isThirdParty) ?? [];
-  const thirdParty = entries?.filter((entry) => entry.isThirdParty) ?? [];
+  let firstParty: SiteDataEntry[] | undefined;
+  let thirdParty: SiteDataEntry[] | undefined;
+  if (look === "grouped" && entries && entries.length > 0) {
+    firstParty = [];
+    thirdParty = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (entry.isThirdParty) thirdParty.push(entry);
+      else firstParty.push(entry);
+    }
+  }
   return (
     <WindowFrame look={look} label={t("pageInfo.siteData.subtitle")} onClose={close} onReturn={close}>
       <form className="piw-section" onSubmit={done}>
@@ -99,18 +108,18 @@ export function SiteDataWindow({
         {entries && entries.length > 0 && look !== "grouped" && (
           <Entries entries={entries} withParty strings={strings} send={onCommand} />
         )}
-        {look === "grouped" &&
-          [
-            { id: "thisSite", title: t("pageInfo.siteData.thisSite"), list: firstParty },
-            { id: "thirdParty", title: t("pageInfo.siteData.thirdParty"), list: thirdParty },
-          ]
-            .filter((group) => group.list.length > 0)
-            .map((group) => (
-              <div key={group.id} className="piw-list">
-                <h2 className="piw-title">{group.title}</h2>
-                <Entries entries={group.list} withParty={false} strings={strings} send={onCommand} />
-              </div>
-            ))}
+        {firstParty && firstParty.length > 0 && (
+          <div key="thisSite" className="piw-list">
+            <h2 className="piw-title">{t("pageInfo.siteData.thisSite")}</h2>
+            <Entries entries={firstParty} withParty={false} strings={strings} send={onCommand} />
+          </div>
+        )}
+        {thirdParty && thirdParty.length > 0 && (
+          <div key="thirdParty" className="piw-list">
+            <h2 className="piw-title">{t("pageInfo.siteData.thirdParty")}</h2>
+            <Entries entries={thirdParty} withParty={false} strings={strings} send={onCommand} />
+          </div>
+        )}
         <div className="piw-footer">
           <DialogButton
             dialogKey="return"

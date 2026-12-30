@@ -132,6 +132,8 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
     }
     (0..text.len())
         .step_by(2)
-        .map(|at| text.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok()))
+        .map(|at| {
+            text.get(at..at.saturating_add(2)).and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
         .collect()
 }

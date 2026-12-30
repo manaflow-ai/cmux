@@ -334,11 +334,11 @@ pub fn no_proxy_matches(list: &str, host: &str) -> bool {
         }
         let entry = entry.trim_start_matches("*.").trim_start_matches('.');
         host.eq_ignore_ascii_case(entry)
-            || host.len().checked_sub(entry.len() + 1).is_some_and(|dot| {
+            || host.len().checked_sub(entry.len().saturating_add(1)).is_some_and(|dot| {
                 host.as_bytes().get(dot) == Some(&b'.')
                     && host
                         .as_bytes()
-                        .get(dot + 1..)
+                        .get(dot.saturating_add(1)..)
                         .is_some_and(|tail| tail.eq_ignore_ascii_case(entry.as_bytes()))
             })
     })
@@ -347,11 +347,11 @@ pub fn no_proxy_matches(list: &str, host: &str) -> bool {
 fn in_network(ip: IpAddr, net: IpAddr, bits: u32) -> bool {
     match (ip, net) {
         (IpAddr::V4(ip), IpAddr::V4(net)) if bits <= 32 => {
-            let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+            let mask = if bits == 0 { 0 } else { u32::MAX << 32u32.saturating_sub(bits) };
             u32::from(ip) & mask == u32::from(net) & mask
         }
         (IpAddr::V6(ip), IpAddr::V6(net)) if bits <= 128 => {
-            let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+            let mask = if bits == 0 { 0 } else { u128::MAX << 128u32.saturating_sub(bits) };
             u128::from(ip) & mask == u128::from(net) & mask
         }
         _ => false,

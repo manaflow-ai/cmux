@@ -33,7 +33,9 @@ export const PresetApprovalCard = memo(function PresetApprovalCard({
   const [shownError, setShownError] = useState(error);
   if (error && error !== shownError) setShownError(error);
   // The agent, as acpmux names its harness, then the preset's model and effort, when it sets them.
-  const agent = [ask.harness, ask.model, ask.effort].filter(Boolean).join(" · ");
+  let agent = ask.harness ?? "";
+  if (ask.model) agent = agent ? `${agent} · ${ask.model}` : ask.model;
+  if (ask.effort) agent = agent ? `${agent} · ${ask.effort}` : ask.effort;
   const starts = ask.host
     ? t("presetApproval.startsOn", { agent, policy: ask.policy, host: ask.host })
     : t("presetApproval.starts", { agent, policy: ask.policy });

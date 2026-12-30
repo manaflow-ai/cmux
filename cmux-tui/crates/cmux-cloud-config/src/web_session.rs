@@ -143,9 +143,11 @@ pub fn own_page(auth_web_origin: &str, url: &str) -> Option<String> {
     if !path.starts_with('/') || path.starts_with("//") || path.starts_with("/\\") {
         return None;
     }
-    let extra_query = page.query.map_or(0, |q| q.len() + 1);
-    let extra_fragment = page.fragment.map_or(0, |f| f.len() + 1);
-    let mut after = String::with_capacity(path.len() + extra_query + extra_fragment);
+    let extra_query = page.query.map_or(0, |q| q.len().saturating_add(1));
+    let extra_fragment = page.fragment.map_or(0, |f| f.len().saturating_add(1));
+    let mut after = String::with_capacity(
+        path.len().saturating_add(extra_query).saturating_add(extra_fragment),
+    );
     after.push_str(path);
     if let Some(query) = page.query {
         after.push('?');
@@ -181,10 +183,11 @@ pub fn has_web_session(cookie_names: &[String], stack_project_id: &str) -> bool 
 /// The exchange's form body: `after`, `access_token`, `refresh_token`, form-encoded.
 pub fn exchange_form(after: &str, access_token: &str, refresh_token: &str) -> String {
     let mut out = String::with_capacity(
-        "after=&access_token=&refresh_token=".len()
-            + after.len()
-            + access_token.len()
-            + refresh_token.len(),
+        "after=&access_token=&refresh_token="
+            .len()
+            .saturating_add(after.len())
+            .saturating_add(access_token.len())
+            .saturating_add(refresh_token.len()),
     );
     out.push_str("after=");
     push_form_encoded(&mut out, after);
