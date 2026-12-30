@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextDesignTokens
 
 /// Keeps cards away while it lasts.
 public nonisolated enum HoverSuppression: String, Hashable, Sendable, CaseIterable {

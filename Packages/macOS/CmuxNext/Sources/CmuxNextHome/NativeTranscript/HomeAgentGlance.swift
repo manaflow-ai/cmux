@@ -1,5 +1,6 @@
 public import CmuxNextIcons
 public import CmuxNextDesignTokens
+package import CmuxNextHomeModel
 
 /// One of the user's agents as the empty Chief conversation lists it
 /// (`HomeFirstRunView`): its tab, the name its tab shows, and one word for

@@ -1,3 +1,5 @@
+public import CmuxNextDesignTokens
+
 /// What a window is (plans/cmux-next/windows.md). The kind alone decides a
 /// window's chrome, background, close semantics and what each shortcut
 /// means there. Overlay panels (palette, hover cards,

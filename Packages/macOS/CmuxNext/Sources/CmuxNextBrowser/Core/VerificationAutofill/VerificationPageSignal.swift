@@ -1,5 +1,6 @@
 public import CmuxNextCompat
 public import Foundation
+public import CmuxNextBrowserCore
 
 /// A tab's top frame waits for a verification email: it shows a field
 /// marked `autocomplete="one-time-code"`, or text saying a code or link was

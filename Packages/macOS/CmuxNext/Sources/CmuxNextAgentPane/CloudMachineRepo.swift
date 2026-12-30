@@ -1,11 +1,12 @@
 public import Foundation
+import CmuxNextCloud
 
 /// `cloud new-machine --repo OWNER/NAME[@REF]` (or any https git URL): the repository the new machine
 /// clones into `~/work/NAME` before its bootstrap script runs. The forms, the checks, `repo.json` and
 /// the `repo` step are Rust's (cmux-cloud-start-core's `machine_repo`, with their tests), asked over
 /// the app FFI (`cloud_machine_repo_*`). The step writes no token; it uses the GitHub or host access
 /// the machine already has and resets every other helper.
-public struct CloudMachineRepo: Equatable, Sendable, Encodable {
+public nonisolated struct CloudMachineRepo: Equatable, Sendable, Encodable {
     public static let gitHub = "github.com"
 
     /// On GitHub, the owner; elsewhere the group path (`group/subgroup` on GitLab).
@@ -25,7 +26,7 @@ public struct CloudMachineRepo: Equatable, Sendable, Encodable {
 
     public var isGitHub: Bool { host == Self.gitHub }
 
-    public enum Invalid: String, Error, Equatable, Decodable {
+    public nonisolated enum Invalid: String, Error, Equatable, Decodable {
         /// Not a GitHub repository or an https git URL in one of the accepted forms.
         case unrecognized
         /// A token or password in the URL: it would land in the machine's git config.
@@ -34,7 +35,7 @@ public struct CloudMachineRepo: Equatable, Sendable, Encodable {
     }
 
     /// Everything Rust says of a repository: its URL, folder, spec, `repo.json` and step.
-    struct Description: Decodable {
+    nonisolated struct Description: Decodable {
         var owner: String, name: String, ref: String?, host: String
         var url: String, directory: String, spec: String, record: String, step: String
         var repo: CloudMachineRepo { CloudMachineRepo(owner: owner, name: name, ref: ref, host: host) }
@@ -56,8 +57,8 @@ public struct CloudMachineRepo: Equatable, Sendable, Encodable {
     /// `owner/name`, a GitHub https, scp or ssh URL, or another host's https URL, each with an
     /// optional `@REF`; Rust says which repository it names or why it names none.
     public static func parse(_ raw: String) throws -> CloudMachineRepo {
-        struct Request: Encodable { var spec: String }
-        struct Reply: Decodable { var repo: Description?, invalid: Invalid? }
+        nonisolated struct Request: Encodable { var spec: String }
+        nonisolated struct Reply: Decodable { var repo: Description?, invalid: Invalid? }
         guard let reply = CloudStartCore().call("cloud_machine_repo_parse", Request(spec: raw), as: Reply.self) else { throw Invalid.unrecognized }
         if let repo = reply.repo { return repo.repo }
         throw reply.invalid ?? .unrecognized
@@ -65,8 +66,8 @@ public struct CloudMachineRepo: Equatable, Sendable, Encodable {
 
     /// A branch, tag or commit name the step can use without quoting.
     static func isRef(_ value: String) -> Bool {
-        struct Request: Encodable { var ref: String }
-        struct Reply: Decodable { var isRef: Bool }
+        nonisolated struct Request: Encodable { var ref: String }
+        nonisolated struct Reply: Decodable { var isRef: Bool }
         return CloudStartCore().call("cloud_machine_repo_is_ref", Request(ref: value), as: Reply.self)?.isRef ?? false
     }
 }

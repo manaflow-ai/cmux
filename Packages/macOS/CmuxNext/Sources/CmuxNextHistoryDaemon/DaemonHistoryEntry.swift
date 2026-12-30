@@ -1,4 +1,5 @@
 public import Foundation
+public import CmuxNextHistory
 
 /// One entry of the daemon's merged history (`history.entries.list`; serde snake_case of
 /// cmux-history's `HistoryEntry`, times as the catalog's decimal strings). Nonisolated, so

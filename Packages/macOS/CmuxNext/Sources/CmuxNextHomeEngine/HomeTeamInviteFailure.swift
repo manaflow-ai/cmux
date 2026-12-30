@@ -1,3 +1,5 @@
+package import CmuxNextHomeModel
+
 /// Why a team invite did not go out, in the words Invite to Team shows (and a CLI or agent run gets).
 public enum HomeTeamInviteFailure: Hashable, Sendable {
     /// The address belongs to someone already in the team (the server's `already_member`).

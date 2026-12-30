@@ -1,3 +1,5 @@
+public import CmuxNextDesignTokens
+
 /// How the launch mark resolves on the window glass (`LaunchMarkView`).
 public nonisolated enum LaunchMarkStyle: String, Sendable, CaseIterable, TunableChoice {
     /// The outline draws itself, then the body fills in.

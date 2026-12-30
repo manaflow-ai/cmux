@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextDesignTokens
 
 /// The texture treatment applied once to a backdrop image when it is loaded.
 public nonisolated struct BackdropTexture: Hashable, Sendable {
