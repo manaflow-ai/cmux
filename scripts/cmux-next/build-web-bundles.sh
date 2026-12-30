@@ -92,7 +92,9 @@ local_cache_dir() {
   if [ -n "${CMUX_WEB_BUNDLES_CACHE_DIR:-}" ]; then
     printf '%s' "$CMUX_WEB_BUNDLES_CACHE_DIR"
   elif [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
-    printf '%s' "$CI_SHARED_CACHE_DIR/cmux-web-bundles"
+    printf '%s' "${CI_SHARED_CACHE_DIR%/}/cmux-web-bundles"
+  elif [ -n "${CMUX_CI_CACHE_DIR:-}" ]; then
+    printf '%s' "${CMUX_CI_CACHE_DIR%/}/cmux-web-bundles"
   elif [ "$(uname -s)" = "Darwin" ]; then
     printf '%s' "$HOME/Library/Caches/cmux-web-bundles"
   else
