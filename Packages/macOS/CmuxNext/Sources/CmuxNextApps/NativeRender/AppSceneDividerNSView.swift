@@ -3,12 +3,13 @@ import CmuxNextDesign
 
 /// `Divider`: a one-pixel hairline in the separator color across the width.
 final class AppSceneDividerNSView: AppSceneNodeNSView {
+    private static let lineActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     let lineLayer = CALayer()
     private(set) var appliedSeparatorColor: CGColor?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
-        lineLayer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+        lineLayer.actions = Self.lineActions
         layer?.addSublayer(lineLayer)
     }
 

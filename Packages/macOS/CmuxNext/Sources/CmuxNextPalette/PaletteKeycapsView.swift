@@ -42,8 +42,10 @@ final class PaletteKeycapsView: NSView {
         let fallbackWidth: CGFloat
     }
 
-    private static let glyphMetricsCacheLimit = 64
+    static let glyphMetricsCacheLimit = 64
     private(set) var glyphMetricsCache: [GlyphMetricsKey: GlyphMetrics] = [:]
+    private var glyphMetricsOrder: [GlyphMetricsKey] = []
+    private var glyphMetricsOrderHead = 0
 
     struct PlateKey: Equatable {
         let y: CGFloat
@@ -210,8 +212,16 @@ final class PaletteKeycapsView: NSView {
         let key = GlyphMetricsKey(text: text, font: font)
         if let cached = glyphMetricsCache[key] { return cached }
         let measured = Self.defaultGlyphMetrics(text, font: font, ink: measureGlyphInk(text, font))
-        if glyphMetricsCache.count >= Self.glyphMetricsCacheLimit { glyphMetricsCache.removeAll(keepingCapacity: true) }
+        while glyphMetricsCache.count >= Self.glyphMetricsCacheLimit, glyphMetricsOrderHead < glyphMetricsOrder.count {
+            glyphMetricsCache.removeValue(forKey: glyphMetricsOrder[glyphMetricsOrderHead])
+            glyphMetricsOrderHead += 1
+        }
+        if glyphMetricsOrderHead >= Self.glyphMetricsCacheLimit {
+            glyphMetricsOrder.removeFirst(glyphMetricsOrderHead)
+            glyphMetricsOrderHead = 0
+        }
         glyphMetricsCache[key] = measured
+        glyphMetricsOrder.append(key)
         return measured
     }
 

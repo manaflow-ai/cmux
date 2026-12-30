@@ -41,7 +41,11 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
     private var indexByName: [String: Int]?
     private var appliedSelection: (selection: Set<String>, rows: IndexSet)?
     private var sizeStrings: [Int64: String] = [:]
+    private var sizeOrder: [Int64] = []
+    private var sizeOrderHead = 0
     private var dateStrings: [DateKey: String] = [:]
+    private var dateOrder: [DateKey] = []
+    private var dateOrderHead = 0
     private(set) var selectionResolveCount = 0
     private(set) var sizeFormatCount = 0
     private(set) var dateFormatCount = 0
@@ -98,9 +102,17 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
 
     func formattedSize(for bytes: Int64) -> String {
         if let cached = sizeStrings[bytes] { return cached }
-        if sizeStrings.count >= Self.maxFormattedEntries { sizeStrings.removeAll(keepingCapacity: true) }
+        while sizeStrings.count >= Self.maxFormattedEntries, sizeOrderHead < sizeOrder.count {
+            sizeStrings.removeValue(forKey: sizeOrder[sizeOrderHead])
+            sizeOrderHead += 1
+        }
+        if sizeOrderHead >= Self.maxFormattedEntries {
+            sizeOrder.removeFirst(sizeOrderHead)
+            sizeOrderHead = 0
+        }
         let formatted = Self.byteFormatter.string(fromByteCount: bytes)
         sizeStrings[bytes] = formatted
+        sizeOrder.append(bytes)
         sizeFormatCount += 1
         return formatted
     }
@@ -111,9 +123,17 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
         let key = DateKey(second: Int64(date.timeIntervalSince1970.rounded(.towardZero)), day: day,
                           localeID: Locale.current.identifier, timeZoneID: tz.identifier)
         if let cached = dateStrings[key] { return cached }
-        if dateStrings.count >= Self.maxFormattedEntries { dateStrings.removeAll(keepingCapacity: true) }
+        while dateStrings.count >= Self.maxFormattedEntries, dateOrderHead < dateOrder.count {
+            dateStrings.removeValue(forKey: dateOrder[dateOrderHead])
+            dateOrderHead += 1
+        }
+        if dateOrderHead >= Self.maxFormattedEntries {
+            dateOrder.removeFirst(dateOrderHead)
+            dateOrderHead = 0
+        }
         let formatted = Self.dateFormatter.string(from: date)
         dateStrings[key] = formatted
+        dateOrder.append(key)
         dateFormatCount += 1
         return formatted
     }

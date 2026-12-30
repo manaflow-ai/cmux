@@ -22,7 +22,7 @@ final class SidebarEmojiGlyphView: NSView {
     private struct FitKey: Equatable { let text: String; let target: CGFloat; let pixelScale: CGFloat }
     private nonisolated static let deviceRGB = CGColorSpaceCreateDeviceRGB()
     /// Ink rect of an emoji at a point size and pixel scale, relative to its baseline origin.
-    private static var inkCache: [Key: CGRect] = [:]
+    private static var inkCache: (entries: [Key: CGRect], order: [Key], head: Int) = ([:], [], 0)
     private static let maxCacheEntries = 512
     /// Cached fitted `(size, ink)` for this view's last drawn `(text, target, pixelScale)`.
     private var cachedFit: (key: FitKey, size: CGFloat, ink: CGRect)?
@@ -96,7 +96,7 @@ final class SidebarEmojiGlyphView: NSView {
     /// The emoji's ink at `size` points: drawn at `pixelScale` into an RGBA bitmap and scanned.
     static func ink(_ text: String, size: CGFloat, pixelScale: CGFloat) -> CGRect? {
         let key = Key(text: text, size: size, pixelScale: pixelScale)
-        if let cached = inkCache[key] { return cached }
+        if let cached = inkCache.entries[key] { return cached }
         let side = Int(ceil(size * 3 * pixelScale)), origin = size
         guard side > 0,
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
@@ -120,8 +120,16 @@ final class SidebarEmojiGlyphView: NSView {
                            y: CGFloat(side - 1 - maxY) / pixelScale - origin,
                            width: CGFloat(maxX - minX + 1) / pixelScale,
                            height: CGFloat(maxY - minY + 1) / pixelScale)
-        if inkCache.count >= maxCacheEntries { inkCache.removeAll(keepingCapacity: true) }
-        inkCache[key] = found
+        while inkCache.entries.count >= maxCacheEntries, inkCache.head < inkCache.order.count {
+            inkCache.entries.removeValue(forKey: inkCache.order[inkCache.head])
+            inkCache.head += 1
+        }
+        if inkCache.head >= maxCacheEntries {
+            inkCache.order.removeFirst(inkCache.head)
+            inkCache.head = 0
+        }
+        inkCache.entries[key] = found
+        inkCache.order.append(key)
         return found
     }
 }
