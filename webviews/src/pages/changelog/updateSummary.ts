@@ -82,10 +82,13 @@ function summarize(changes: Change[], language: string, unlisted = 0): UpdateSum
   for (const change of changes) {
     const said = plainChange(change.title, undefined, language, false);
     if (!said) continue;
-    const entry: Change =
-      said.title === change.title
-        ? change
-        : { title: said.title, category: change.category, ...(change.area ? { area: change.area } : {}) };
+    let entry: Change;
+    if (said.title === change.title) {
+      entry = change;
+    } else {
+      entry = { title: said.title, category: change.category };
+      if (change.area) entry.area = change.area;
+    }
     const key = entry.area ?? `category:${entry.category}`;
     let bucket = buckets.get(key);
     if (!bucket) {

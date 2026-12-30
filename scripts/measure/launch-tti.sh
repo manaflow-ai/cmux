@@ -48,6 +48,13 @@
 # A non-zero exit ends with one TTI-FAIL line: the exit code and the reason (a CONSOLE-SESSION-FAIL, sudo refusal,
 # traceback or the log's last line), so a bare "exit 1" never comes back.
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
   # shellcheck source=scripts/measure/build-cache-env.sh
   . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
@@ -174,7 +181,7 @@ elif [[ "$measure_phase" != build ]]; then
     dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
   fi
   echo "TTI dmg $dmg"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-tti/1 -o "$out/in.dmg" "$dmg" || { echo "TTI download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$out/in.dmg" "cmux-launch-tti/1" "TTI" || { echo "TTI download failed"; exit 3; }
   source_args=(--dmg "$out/in.dmg")
 fi
 if [[ "$measure_phase" == build ]]; then

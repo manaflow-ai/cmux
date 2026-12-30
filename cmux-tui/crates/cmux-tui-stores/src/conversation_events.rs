@@ -120,11 +120,16 @@ impl ConversationEvent {
                     "conversation": conversation,
                     "participant": participant,
                 });
-                if let Some(scheduled) = scheduled {
-                    value["scheduled"] = scheduled.clone();
-                }
-                if let Some((id, reason, seq)) = removed {
-                    value["removed"] = json!({"id": id, "reason": reason, "seq": seq});
+                if let Some(map) = value.as_object_mut() {
+                    if let Some(scheduled) = scheduled {
+                        map.insert("scheduled".to_string(), scheduled.clone());
+                    }
+                    if let Some((id, reason, seq)) = removed {
+                        map.insert(
+                            "removed".to_string(),
+                            json!({"id": id, "reason": reason, "seq": seq}),
+                        );
+                    }
                 }
                 value
             }

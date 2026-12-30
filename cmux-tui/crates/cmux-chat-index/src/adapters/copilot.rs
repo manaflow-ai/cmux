@@ -461,7 +461,7 @@ pub(super) fn read(
     let (from, mut tally) = session.resume_point(prev, &stamp);
     let offset = session.fold_from(from, |line| {
         if USER_FINDER.find(line).is_some() {
-            tally.messages += 1;
+            tally.messages = tally.messages.saturating_add(1);
             if tally.first_prompt.is_none()
                 && let Ok(record) =
                     serde_json::from_slice::<CopilotEventData<CopilotDataContent>>(line)
@@ -469,7 +469,7 @@ pub(super) fn read(
                 tally.first_prompt = record.0.and_then(|d| d.content);
             }
         } else if ASSISTANT_FINDER.find(line).is_some() {
-            tally.messages += 1;
+            tally.messages = tally.messages.saturating_add(1);
         } else if TITLE_FINDER.find(line).is_some()
             && let Ok(record) = serde_json::from_slice::<CopilotEventData<CopilotDataTitle>>(line)
             && let Some(title) = record.0.and_then(|d| d.title)
@@ -546,7 +546,7 @@ fn read_history(path: &Path, stamp: FileStamp) -> io::Result<Option<ChatEntry>> 
     let mut count = 0u64;
     let mut first_prompt = None;
     for message in turns {
-        count += 1;
+        count = count.saturating_add(1);
         if first_prompt.is_none() && message.get("role").and_then(Value::as_str) == Some("user") {
             first_prompt = message.get("content").and_then(prompt_text);
         }

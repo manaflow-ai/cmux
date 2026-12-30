@@ -24,6 +24,9 @@ test-support = []
 # `Patience::run_async`, waiting on the tokio timer.
 tokio = ["dep:tokio"]
 
+[lib]
+doctest = false
+
 [dependencies]
 arc-swap.workspace = true
 cmux-config = { path = "../cmux-config", default-features = false, features = ["managed-read"], optional = true }
@@ -33,7 +36,7 @@ cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false, o
 getrandom.workspace = true
 libc.workspace = true
 rusqlite = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
+serde = { version = "1", default-features = false, features = ["std"], optional = true }
 serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["time"], optional = true }
 

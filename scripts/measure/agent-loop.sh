@@ -13,6 +13,13 @@
 # bundles (build-web-bundles.sh), and swiftc for the screen reader (evidence only; without it the
 # probe still runs). Prints one AGENT-LOOP line and keeps result.json and the logs in report.tgz.
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 export GIT_TERMINAL_PROMPT=0  # a public fetch never waits on a credential prompt
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
@@ -67,7 +74,7 @@ bounded() {
   return "$status"
 }
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-agent-loop/1 -o "$work/in.dmg" "$url" || { echo "AGENT-LOOP download failed"; exit 3; }
+measure_download_nightly_dmg "$url" "$work/in.dmg" "cmux-agent-loop/1" "AGENT-LOOP" || { echo "AGENT-LOOP download failed"; exit 3; }
 # The app's commit, read from the DMG before the launch: the web tree must be the one it was built from.
 mkdir -p "$mount"
 hdiutil attach -nobrowse -readonly -noverify -mountpoint "$mount" "$work/in.dmg" >/dev/null || { echo "AGENT-LOOP mount failed"; exit 3; }

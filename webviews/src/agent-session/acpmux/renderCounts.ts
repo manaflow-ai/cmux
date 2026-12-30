@@ -54,7 +54,9 @@ const HostComponent = 5;
 const ForwardRef = 11;
 const SimpleMemoComponent = 15;
 const PerformedWork = 1;
-const COMPONENTS = new Set([FunctionComponent, ClassComponent, ForwardRef, SimpleMemoComponent]);
+function isComponentTag(tag: number): boolean {
+  return tag === FunctionComponent || tag === ClassComponent || tag === ForwardRef || tag === SimpleMemoComponent;
+}
 
 export type RenderReport = {
   commits: number;
@@ -79,6 +81,7 @@ export class RenderTally {
   private overflow = 0;
   private shortNames = 0;
   private names = new WeakMap<object, string>();
+  private walkStack: (Fiber | undefined)[] = [];
 
   /** One commit: `current` is the root's new tree. */
   commit(current: Fiber | null | undefined): void {
@@ -88,19 +91,22 @@ export class RenderTally {
 
   private walk(start: Fiber): void {
     // Iterative, sibling-first: a deep tree must not grow the stack.
-    const stack: Fiber[] = [start];
-    while (stack.length) {
-      const fiber = stack.pop()!;
-      if (fiber.sibling) stack.push(fiber.sibling);
+    const stack = this.walkStack;
+    let top = 0;
+    stack[top++] = start;
+    while (top > 0) {
+      const fiber = stack[--top]!;
+      stack[top] = undefined;
+      if (fiber.sibling) stack[top++] = fiber.sibling;
       const before = fiber.alternate;
       const mount = before === null;
-      if (COMPONENTS.has(fiber.tag) && (mount || (fiber.flags & PerformedWork) !== 0)) this.count(fiber, mount);
+      if (isComponentTag(fiber.tag) && (mount || (fiber.flags & PerformedWork) !== 0)) this.count(fiber, mount);
       // A subtree whose fiber kept its child list bailed out: nothing under it rendered. That holds for
       // a memo wrapper too (memo(fn, compare), a MemoComponent fiber): one that draws, or whose inner
       // component has its own update, hands down a new inner fiber; one that bailed out keeps the inner
       // fiber it mounted, whose `alternate` stays null until it draws again, so walking into it read the
       // whole row as mounted on every commit.
-      if (fiber.child && (mount || fiber.child !== before!.child)) stack.push(fiber.child);
+      if (fiber.child && (mount || fiber.child !== before!.child)) stack[top++] = fiber.child;
     }
   }
 
@@ -140,20 +146,51 @@ export class RenderTally {
   }
 
   report(): RenderReport {
-    const rows = [...this.byName.entries()]
-      .map(([component, tally]) => ({ component, renders: tally.renders, mounts: tally.mounts }))
-      .sort((a, b) => b.renders - b.mounts - (a.renders - a.mounts) || b.renders - a.renders);
-    const top = rows.slice(0, TOP_COMPONENTS);
-    const other = rows.slice(TOP_COMPONENTS).reduce((sum, row) => sum + row.renders, 0) + this.overflow;
+    const rows: { component: string; renders: number; mounts: number }[] = [];
+    for (const [component, tally] of this.byName) {
+      rows.push({ component, renders: tally.renders, mounts: tally.mounts });
+    }
+    rows.sort((a, b) => b.renders - b.mounts - (a.renders - a.mounts) || b.renders - a.renders);
+    let other = this.overflow;
+    if (rows.length > TOP_COMPONENTS) {
+      for (let index = TOP_COMPONENTS; index < rows.length; index += 1) other += rows[index]!.renders;
+      rows.length = TOP_COMPONENTS;
+    }
     return {
       commits: this.commits,
       renders: this.renders,
       mounts: this.mounts,
-      top,
+      top: rows,
       other,
       minified: this.byName.size > 0 && this.shortNames * 2 > this.byName.size,
     };
   }
+}
+
+const WHITESPACE_RE = /\s+/;
+
+function firstClassToken(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const len = raw.length;
+  let start = 0;
+  while (start < len) {
+    const code = raw.charCodeAt(start);
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 12) {
+      start += 1;
+      continue;
+    }
+    if (code >= 128) return raw.trim().split(WHITESPACE_RE)[0] ?? "";
+    break;
+  }
+  if (start === len) return "";
+  let end = start + 1;
+  while (end < len) {
+    const code = raw.charCodeAt(end);
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 12) break;
+    if (code >= 128) return raw.trim().split(WHITESPACE_RE)[0] ?? "";
+    end += 1;
+  }
+  return start === 0 && end === len ? raw : raw.slice(start, end);
 }
 
 /** The first host element under a component, as `tag.firstClass`, within a few levels; else null. */
@@ -163,7 +200,7 @@ function firstElement(fiber: Fiber): string | null {
     if (node.tag === HostComponent) {
       const element = node.stateNode as { tagName?: string; getAttribute?(name: string): string | null } | null;
       const tag = (element?.tagName ?? String(node.type ?? "")).toLowerCase();
-      const cls = (element?.getAttribute?.("class") ?? "").trim().split(/\s+/)[0];
+      const cls = firstClassToken(element?.getAttribute?.("class"));
       return cls ? `${tag}.${cls}` : tag;
     }
     node = node.child;
@@ -253,7 +290,11 @@ export type ShiftEnv = {
 };
 
 export class ShiftSampler {
-  private last = new Map<string, number>();
+  private prevKeys: string[] = [];
+  private prevTops: number[] = [];
+  private prevLen = 0;
+  private currKeys: string[] = [];
+  private currTops: number[] = [];
   private inputAt = -Infinity;
   private count = 0;
   private maxPx = 0;
@@ -271,32 +312,63 @@ export class ShiftSampler {
   frame(): void {
     const now = this.env.now();
     const recentInput = now - this.inputAt < INPUT_GRACE_MS;
-    const seen = new Map<string, number>();
+    const positions = this.env.positions();
+    const len = positions.length;
+    const prevKeys = this.prevKeys;
+    const prevTops = this.prevTops;
+    const prevLen = this.prevLen;
+    const currKeys = this.currKeys;
+    const currTops = this.currTops;
     let moved = false;
-    for (const { key, what, top } of this.env.positions()) {
-      seen.set(key, top);
-      const before = this.last.get(key);
-      if (before === undefined || recentInput) continue;
+    let prevMap: Map<string, number> | undefined;
+    for (let index = 0; index < len; index += 1) {
+      const entry = positions[index]!;
+      const key = entry.key;
+      const top = entry.top;
+      currKeys[index] = key;
+      currTops[index] = top;
+      if (recentInput || prevLen === 0) continue;
+      let before: number | undefined;
+      if (prevMap === undefined && index < prevLen && prevKeys[index] === key) {
+        before = prevTops[index];
+      } else {
+        if (prevMap === undefined) {
+          prevMap = new Map<string, number>();
+          for (let j = 0; j < prevLen; j += 1) prevMap.set(prevKeys[j]!, prevTops[j]!);
+        }
+        before = prevMap.get(key);
+      }
+      if (before === undefined) continue;
       const px = Math.abs(top - before);
       if (px < SHIFT_PX) continue;
       moved = true;
       this.count += 1;
-      this.maxPx = Math.max(this.maxPx, px);
-      const row = this.byWhat.get(what) ?? { count: 0, max_px: 0 };
-      row.count += 1;
-      row.max_px = Math.max(row.max_px, px);
-      this.byWhat.set(what, row);
+      if (px > this.maxPx) this.maxPx = px;
+      let row = this.byWhat.get(entry.what);
+      if (row === undefined) {
+        row = { count: 1, max_px: px };
+        this.byWhat.set(entry.what, row);
+      } else {
+        row.count += 1;
+        if (px > row.max_px) row.max_px = px;
+      }
     }
     if (moved) this.frames += 1;
-    this.last = seen;
+    this.prevKeys = currKeys;
+    this.prevTops = currTops;
+    this.prevLen = len;
+    this.currKeys = prevKeys;
+    this.currTops = prevTops;
   }
 
   stop(): ShiftReport {
     this.undo();
-    const top = [...this.byWhat.entries()]
-      .map(([what, row]) => ({ what, count: row.count, max_px: Math.round(row.max_px) }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 10);
+    const top: { what: string; count: number; max_px: number }[] = [];
+    for (const [what, row] of this.byWhat) {
+      top.push({ what, count: row.count, max_px: Math.round(row.max_px) });
+    }
+    top.sort((a, b) => b.count - a.count);
+    if (top.length > 10) top.length = 10;
     return { source: "sampled", count: this.count, max_px: Math.round(this.maxPx), frames: this.frames, top };
   }
 }
@@ -314,7 +386,15 @@ export function browserShiftEnv(): ShiftEnv {
           if (out.length >= MAX_TRACKED) break;
           const rect = row.getBoundingClientRect();
           if (rect.bottom < box.top || rect.top > box.bottom) continue;
-          const kind = [...row.classList].find((name) => name !== "acpmux-row") ?? "acpmux-row";
+          let kind = "acpmux-row";
+          const classes = row.classList;
+          for (let index = 0; index < classes.length; index += 1) {
+            const name = classes[index]!;
+            if (name !== "acpmux-row") {
+              kind = name;
+              break;
+            }
+          }
           out.push({ key: `row:${row.dataset.rowId}`, what: kind, top: rect.top - box.top + scroller.scrollTop });
         }
       }

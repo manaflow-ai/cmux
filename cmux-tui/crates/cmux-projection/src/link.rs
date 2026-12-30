@@ -199,7 +199,7 @@ impl Link {
     fn watch(&self, generation: u64, ended: &AtomicBool) {
         let stall_ms = whole_ms(self.stall_wait);
         let mut state = self.lock();
-        let mut beat = Instant::now() + self.heartbeat;
+        let mut beat = Instant::now().checked_add(self.heartbeat).unwrap_or_else(Instant::now);
         loop {
             if ended.load(Ordering::Acquire) {
                 return;
@@ -208,13 +208,16 @@ impl Link {
             if at < beat {
                 state = self
                     .changed
-                    .wait_timeout(state, beat - at)
+                    .wait_timeout(state, beat.saturating_duration_since(at))
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
                 continue;
             }
-            let paused = at > beat + self.heartbeat + Duration::from_secs(1);
-            beat = at + self.heartbeat;
+            let paused = beat
+                .checked_add(self.heartbeat)
+                .and_then(|t| t.checked_add(Duration::from_secs(1)))
+                .is_some_and(|t| at > t);
+            beat = at.checked_add(self.heartbeat).unwrap_or(at);
             let now = ms_since(self.epoch);
             let Some(attached) =
                 state.attached.as_mut().filter(|attached| attached.generation == generation)
@@ -268,7 +271,7 @@ impl Link {
         let heard = Arc::new(AtomicU64::new(ms_since(self.epoch)));
         let generation = {
             let mut state = self.lock();
-            state.generation += 1;
+            state.generation = state.generation.saturating_add(1);
             let generation = state.generation;
             state.dropped = None;
             state.attached = Some(Attached {
@@ -354,7 +357,7 @@ impl Link {
     /// Sends one ask (made by `make` from its number) and waits for its answer, over whichever
     /// stream is attached, asking again on a newer stream when one replaces it.
     fn ask(&self, make: &dyn Fn(u32) -> Ask) -> Result<Vec<Part>, FetchError> {
-        let deadline = Instant::now() + self.away_wait;
+        let deadline = Instant::now().checked_add(self.away_wait).unwrap_or_else(Instant::now);
         loop {
             let (receiver, number, generation) = self.send(make, deadline)?;
             let sent = Instant::now();
@@ -411,11 +414,12 @@ impl Link {
                 return Ok((receiver, number, generation));
             }
             // A stream that just dropped is likely back soon (a resumed machine's carrier).
-            let deadline =
-                state.dropped.map_or(deadline, |dropped| deadline.max(dropped + self.drop_grace));
+            let deadline = state.dropped.map_or(deadline, |dropped| {
+                deadline.max(dropped.checked_add(self.drop_grace).unwrap_or(deadline))
+            });
             let now = Instant::now();
             let deadline = match state.attached.as_ref().and_then(|attached| attached.stalled) {
-                Some(since) => deadline.max(since + self.stall_hold),
+                Some(since) => deadline.max(since.checked_add(self.stall_hold).unwrap_or(deadline)),
                 None => deadline,
             };
             if now >= deadline {
@@ -423,7 +427,7 @@ impl Link {
             }
             state = self
                 .changed
-                .wait_timeout(state, deadline - now)
+                .wait_timeout(state, deadline.saturating_duration_since(now))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -561,10 +565,10 @@ fn answer_of(source: &(dyn Source + Sync), ask: &Ask) -> Vec<Part> {
     // keeps only its stat, and the machine asks for its bytes again.
     let mut total = 0u64;
     for part in &mut parts {
-        if total + part.bytes.len() as u64 > wire::MAX_ANSWER {
+        if total.saturating_add(part.bytes.len() as u64) > wire::MAX_ANSWER {
             part.keep_stat_only();
         }
-        total += part.bytes.len() as u64;
+        total = total.saturating_add(part.bytes.len() as u64);
     }
     parts
 }

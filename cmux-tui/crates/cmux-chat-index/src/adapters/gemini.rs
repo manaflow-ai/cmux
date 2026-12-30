@@ -482,9 +482,9 @@ fn read_checkpoint(path: &Path, stamp: FileStamp) -> io::Result<Option<ChatEntry
 #[inline]
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
+        b'0'..=b'9' => Some(byte.saturating_sub(b'0')),
+        b'a'..=b'f' => Some(byte.saturating_sub(b'a').saturating_add(10)),
+        b'A'..=b'F' => Some(byte.saturating_sub(b'A').saturating_add(10)),
         _ => None,
     }
 }
@@ -496,17 +496,18 @@ fn percent_decode(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
+    let mut at = 0usize;
     while let Some(&byte) = bytes.get(at) {
         if byte == b'%'
-            && let (Some(&hi), Some(&lo)) = (bytes.get(at + 1), bytes.get(at + 2))
+            && let (Some(&hi), Some(&lo)) =
+                (bytes.get(at.saturating_add(1)), bytes.get(at.saturating_add(2)))
             && let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo))
         {
             out.push((h << 4) | l);
-            at += 3;
+            at = at.saturating_add(3);
         } else {
             out.push(byte);
-            at += 1;
+            at = at.saturating_add(1);
         }
     }
     Cow::Owned(String::from_utf8_lossy(&out).into_owned())
@@ -531,12 +532,17 @@ pub(super) fn add_logged_sessions(kind: AdapterKind, root: &Path, entries: &mut 
             }
             let at = record.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms);
             let prompt = record.get("message").and_then(typed_prompt);
-            let slot_at = *index.entry(id.to_owned()).or_insert_with(|| {
-                sessions.push((id.to_owned(), Logged::default()));
-                sessions.len() - 1
-            });
+            let slot_at = match index.get(id).copied() {
+                Some(existing) => existing,
+                None => {
+                    let at_idx = sessions.len();
+                    sessions.push((id.to_owned(), Logged::default()));
+                    index.insert(id.to_owned(), at_idx);
+                    at_idx
+                }
+            };
             let Some((_, slot)) = sessions.get_mut(slot_at) else { continue };
-            slot.count += 1;
+            slot.count = slot.count.saturating_add(1);
             slot.first_ms = match (slot.first_ms, at) {
                 (Some(first), Some(at)) => Some(first.min(at)),
                 (first, at) => first.or(at),

@@ -557,14 +557,18 @@ def _scan_targets_imports(
     _SCAN_INTERESTING_B = interesting
     workers = min(os.cpu_count() or 1, 16)
     try:
-        if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+        if (len(items) >= 128 and workers >= 2 and sys.platform != "win32"
                 and threading.active_count() == 1
                 and getattr(sys.modules.get(__name__), "_scan_import_chunk", None) is _scan_import_chunk):
             import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
-            chunks = [items[i:i + 64] for i in range(0, len(items), 64)]
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                return {hit for group in pool.map(_scan_import_chunk, chunks) for hit in group}
+            chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+            chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    return {hit for group in pool.map(_scan_import_chunk, chunks) for hit in group}
+            except (OSError, ValueError):
+                pass
         return set(_scan_import_chunk(items))
     finally:
         _SCAN_INTERESTING_B = {}

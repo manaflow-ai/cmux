@@ -174,7 +174,7 @@ impl SentRing {
         if self.entries.is_empty() {
             self.base = seq;
         }
-        self.bytes += sent.datagram.len();
+        self.bytes = self.bytes.saturating_add(sent.datagram.len());
         self.entries.push_back(sent);
     }
 
@@ -332,9 +332,10 @@ impl LatestMap {
         self.entries.retain(|key, &mut (_, seen_at)| {
             now.saturating_duration_since(seen_at) < LATEST_TTL || live_keys.contains(key)
         });
-        self.next_prune = Some(now + LATEST_TTL / 2);
+        let half_ttl = LATEST_TTL.checked_div(2).unwrap_or(Duration::ZERO);
+        self.next_prune = Some(now.checked_add(half_ttl).unwrap_or(now));
         if self.entries.len() > LATEST_HARD_CAP {
-            let excess = self.entries.len() - LATEST_HARD_TARGET;
+            let excess = self.entries.len().saturating_sub(LATEST_HARD_TARGET);
             let mut evictable: Vec<(Instant, u32)> = self
                 .entries
                 .iter()

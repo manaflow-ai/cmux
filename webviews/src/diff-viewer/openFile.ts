@@ -22,7 +22,7 @@ export function diffFileOpenCall(
 ): ((path: string, line?: number, where?: DiffOpenTarget) => Promise<unknown>) | undefined {
   if (!page || !ops?.includes(DIFF_OPEN_FILE_OP)) return undefined;
   return (path, line, where = "tab") =>
-    page.call<unknown>(DIFF_OPEN_FILE_OP, { path, where, ...(line === undefined ? {} : { line }) });
+    page.call<unknown>(DIFF_OPEN_FILE_OP, line === undefined ? { path, where } : { path, where, line });
 }
 
 /** The viewer's open: the host's, with `failed` run when the host refuses or nothing opened. */

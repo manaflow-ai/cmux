@@ -120,7 +120,7 @@ impl Walk {
         let mut kinds = Vec::with_capacity(entries.len());
         for entry in entries {
             if enters(entry, depth, &self.rule) {
-                entered.push((child(&folder, entry.name), depth + 1));
+                entered.push((child(&folder, entry.name), depth.saturating_add(1)));
                 kinds.push(None);
             } else {
                 kinds.push(item_kind(entry, &self.rule));
@@ -146,7 +146,7 @@ impl Walk {
         let mut entered = Vec::new();
         for (idx, entry) in entries.iter().enumerate() {
             let raw = if enters(entry, depth, &self.rule) {
-                entered.push((child(&folder, entry.name), depth + 1));
+                entered.push((child(&folder, entry.name), depth.saturating_add(1)));
                 0
             } else {
                 item_kind(entry, &self.rule).map_or(0, MediaKind::raw)

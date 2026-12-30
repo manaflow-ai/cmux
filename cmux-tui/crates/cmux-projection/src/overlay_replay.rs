@@ -151,7 +151,7 @@ impl Replay {
                 scan.misses.pop_front();
             }
             if scan.misses.len() >= SCAN_MISSES {
-                scan.until = Some(now + SCAN_HOLD);
+                scan.until = Some(now.checked_add(SCAN_HOLD).unwrap_or(now));
             }
         }
         scan.until.is_some_and(|until| now < until)
@@ -233,17 +233,19 @@ impl Overlay {
             {
                 continue;
             }
-            if total + entry.size > budget {
+            if total.saturating_add(entry.size) > budget {
                 break;
             }
-            if batch.len() >= wire::MAX_BATCH as usize || batch_bytes + entry.size > BATCH_BYTES {
+            if batch.len() >= wire::MAX_BATCH as usize
+                || batch_bytes.saturating_add(entry.size) > BATCH_BYTES
+            {
                 if !self.replay_batch(std::mem::take(&mut batch), &mut report) {
                     return report;
                 }
                 batch_bytes = 0;
             }
-            total += entry.size;
-            batch_bytes += entry.size;
+            total = total.saturating_add(entry.size);
+            batch_bytes = batch_bytes.saturating_add(entry.size);
             batch.push(index);
         }
         if !batch.is_empty() {
@@ -281,8 +283,8 @@ impl Overlay {
             return true;
         }
         batch.sort_unstable();
-        report.batches += 1;
-        report.asked += batch.len() as u64;
+        report.batches = report.batches.saturating_add(1);
+        report.asked = report.asked.saturating_add(batch.len() as u64);
         let generations: Vec<u64> = batch.iter().map(|index| self.generation_of(*index)).collect();
         let answers = self.fetch.batch(&batch);
         let mut away = !answers.is_empty();
@@ -293,8 +295,8 @@ impl Overlay {
                     away = false;
                     self.count(expected);
                     if keep((*index, WHOLE), &bytes, generation) {
-                        report.fetched += 1;
-                        report.bytes += expected;
+                        report.fetched = report.fetched.saturating_add(1);
+                        report.bytes = report.bytes.saturating_add(expected);
                     }
                 }
                 Err(FetchError::Away) => {}

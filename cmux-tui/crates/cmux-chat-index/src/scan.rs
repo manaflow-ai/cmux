@@ -103,7 +103,7 @@ pub fn scan_root(
                 }
                 scan.files.push((path, read.state));
             }
-            Err(_) => scan.skipped += 1,
+            Err(_) => scan.skipped = scan.skipped.saturating_add(1),
         }
     }
     adapters::finish_scan(config.kind, &config.root, &mut scan.entries);

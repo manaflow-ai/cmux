@@ -424,7 +424,7 @@ impl HostReplica {
             let generation = match state.lease.as_ref() {
                 Some(old) if renewal => old.generation,
                 _ => {
-                    state.generations += 1;
+                    state.generations = state.generations.saturating_add(1);
                     state.generations
                 }
             };
@@ -668,7 +668,7 @@ impl Driver {
                 Ok(Ended::Dropped(why)) => {
                     self.inner.set_phase(Phase::Backoff, Some(why));
                     self.inner.wait(seen, Some(backoff));
-                    backoff = (backoff * 2).min(self.inner.options.backoff_max);
+                    backoff = backoff.saturating_mul(2).min(self.inner.options.backoff_max);
                 }
                 Ok(Ended::Blocked(blocked)) | Err(blocked) => {
                     // The old token expired (HostDO closes 4401), but the app already
@@ -708,7 +708,7 @@ impl Driver {
                     };
                     if retry_purge {
                         self.inner.wait(seen, Some(backoff));
-                        backoff = (backoff * 2).min(self.inner.options.backoff_max);
+                        backoff = backoff.saturating_mul(2).min(self.inner.options.backoff_max);
                     }
                 }
             }
@@ -816,9 +816,14 @@ impl Driver {
             403 => return Err(Err(Phase::Forbidden)),
             status => return Err(Ok(format!("host.enroll answered HTTP {status}"))),
         }
-        let id = reply.body["value"]["id"].as_str().filter(|id| valid_host_id(id));
+        let id =
+            reply.body.pointer("/value/id").and_then(Value::as_str).filter(|id| valid_host_id(id));
         let Some(id) = id else {
-            let code = reply.body["error"]["code"].as_str().unwrap_or("invalid reply").to_string();
+            let code = reply
+                .body
+                .pointer("/error/code")
+                .and_then(Value::as_str)
+                .unwrap_or("invalid reply");
             return Err(Ok(format!("host.enroll: {code}")));
         };
         let mut state = self.inner.lock();
@@ -833,16 +838,23 @@ impl Driver {
         let stream = stream_of(host);
         let poll = self.inner.options.poll;
         // Welcome first: where the replica stands.
-        let deadline = Instant::now() + self.inner.options.backoff_max.max(poll * 4);
+        let now = Instant::now();
+        let welcome_wait = self.inner.options.backoff_max.max(poll.saturating_mul(4));
+        let deadline = now.checked_add(welcome_wait).unwrap_or(now);
         let heads = loop {
             if self.lease_changed(lease.generation) && !self.inner.lock().purge {
                 return Ended::LeaseChanged;
             }
             match wire.recv(poll) {
                 WireRecv::Text(text) => {
-                    let frame: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-                    if frame["t"] == "welcome" && frame["role"] == "publisher" {
-                        break frame["heads"].clone();
+                    let mut frame: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                    if frame.get("t").and_then(Value::as_str) == Some("welcome")
+                        && frame.get("role").and_then(Value::as_str) == Some("publisher")
+                    {
+                        break frame
+                            .as_object_mut()
+                            .and_then(|o| o.remove("heads"))
+                            .unwrap_or(Value::Null);
                     }
                 }
                 WireRecv::Idle if Instant::now() < deadline => {}
@@ -857,14 +869,17 @@ impl Driver {
             let mut state = self.inner.lock();
             // A stream the replica does not hold starts at the wall clock, so
             // it is ahead of any cursor a reader kept from before a purge.
-            let floor = match heads[&stream].as_u64() {
-                Some(head) => head,
-                None => (self.inner.options.now_ms)(),
-            };
+            let floor = heads
+                .get(&stream)
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| (self.inner.options.now_ms)());
             state.seq = state.seq.max(floor);
         }
         let chief = chief_stream_of(host);
-        let chief_floor = heads[&chief].as_u64().unwrap_or_else(|| (self.inner.options.now_ms)());
+        let chief_floor = heads
+            .get(&chief)
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| (self.inner.options.now_ms)());
         self.chief_seq = self.chief_seq.max(chief_floor);
         self.chief_last = None;
         // A snapshot after every connect: the replica holds exactly this state.
@@ -898,7 +913,9 @@ impl Driver {
             if let Some(first) = first_change {
                 let now = Instant::now();
                 let options = &self.inner.options;
-                if now >= last_change + options.settle || now >= first + options.max_delay {
+                if now.saturating_duration_since(last_change) >= options.settle
+                    || now.saturating_duration_since(first) >= options.max_delay
+                {
                     first_change = None;
                     if let Err(why) = self.publish(lease, &stream, &mut *wire, false) {
                         return Ended::Dropped(why);
@@ -910,15 +927,11 @@ impl Driver {
             }
             match wire.recv(poll) {
                 WireRecv::Text(text) => {
-                    let frame_stream = serde_json::from_str::<Value>(&text)
-                        .ok()
-                        .and_then(|f| f["stream"].as_str().map(str::to_owned));
-                    let target = if frame_stream.as_deref() == Some(chief.as_str()) {
-                        &chief
-                    } else {
-                        &stream
-                    };
-                    if let Err(why) = self.on_frame(lease, target, &mut *wire, &text) {
+                    let Ok(frame) = serde_json::from_str::<Value>(&text) else { continue };
+                    let is_chief =
+                        frame.get("stream").and_then(Value::as_str) == Some(chief.as_str());
+                    let target = if is_chief { &chief } else { &stream };
+                    if let Err(why) = self.on_frame(lease, target, is_chief, &mut *wire, &frame) {
                         return Ended::Dropped(why);
                     }
                 }
@@ -964,7 +977,7 @@ impl Driver {
         }
         let sealed = {
             let mut guard = self.inner.lock();
-            let seq = guard.seq + 1;
+            let seq = guard.seq.saturating_add(1);
             // Sealed before the seq moves: a state that does not seal is not sent.
             match self.at_rest(stream, seq, state) {
                 Ok(state) => {
@@ -997,66 +1010,6 @@ impl Driver {
         self.inner.lock().published_seq = seq;
         self.last_state = Some(text);
         Ok(())
-    }
-
-    fn on_frame(
-        &mut self,
-        lease: &Use,
-        stream: &str,
-        wire: &mut dyn CloudWire,
-        text: &str,
-    ) -> Result<(), String> {
-        let Ok(frame) = serde_json::from_str::<Value>(text) else { return Ok(()) };
-        let is_chief = stream.ends_with(&format!("/{CHIEF_STREAM_SUFFIX}"));
-        match frame["t"].as_str() {
-            Some("snapshot.request") if is_chief => {
-                self.chief_snapshot_request(stream, wire, &frame)
-            }
-            Some("snapshot.request") => {
-                if let Some(to) = frame["to"].as_str() {
-                    // A reader's pending keys: only the host knows its decided keys.
-                    let pending: Vec<&str> = frame["pending"]
-                        .as_array()
-                        .map(|keys| keys.iter().filter_map(Value::as_str).take(1000).collect())
-                        .unwrap_or_default();
-                    let decided: Vec<Value> = pending
-                        .iter()
-                        .filter_map(|key| {
-                            self.decided.get(key).map(|a| json!({ "idempotency_key": key, "ok": a.ok, "sequence": a.sequence }))
-                        })
-                        .collect();
-                    // The state published at `published_seq` (each event carries
-                    // the whole state), so the seq and the state agree.
-                    let seq = self.inner.lock().published_seq;
-                    let Some(state) = self
-                        .last_state
-                        .as_deref()
-                        .and_then(|t| serde_json::from_str::<Value>(t).ok())
-                    else {
-                        return Ok(());
-                    };
-                    let state = match self.at_rest(stream, seq, state) {
-                        Ok(state) => state,
-                        Err(why) => {
-                            self.inner.set_phase(Phase::Online, Some(why));
-                            return Ok(());
-                        }
-                    };
-                    let answer = json!({ "t": "snapshot", "to": to, "stream": stream, "seq": seq,
-                        "state": state, "decided": decided });
-                    return wire.send(&answer.to_string()).map_err(|error| error.0);
-                }
-                // The replica's own request (a gap or a long tail): a new snapshot.
-                self.publish(lease, stream, wire, true)
-            }
-            Some("op") => self.on_op(lease, stream, wire, &frame),
-            Some("error") => {
-                let code = frame["code"].as_str().unwrap_or("error");
-                self.inner.set_phase(Phase::Online, Some(format!("replica refused: {code}")));
-                Ok(())
-            }
-            _ => Ok(()),
-        }
     }
 }
 

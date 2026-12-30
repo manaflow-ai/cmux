@@ -258,7 +258,7 @@ pub struct Review {
 /// retry finds the review it may already have posted.
 pub fn marker(key: &str) -> String {
     let digest: [u8; 32] = Sha256::digest(key.as_bytes()).into();
-    let mut out = String::with_capacity("<!-- cmux-review: -->".len() + 24);
+    let mut out = String::with_capacity("<!-- cmux-review: -->".len().saturating_add(24));
     out.push_str("<!-- cmux-review:");
     crate::push_hex_lower(&mut out, digest.get(..12).unwrap_or_default());
     out.push_str(" -->");

@@ -14,27 +14,121 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 
 /// The summary's fields the composer's chips and the header are drawn from, which a listed row may
 /// lack. Never the live ones (status, queue, usage, retry): a stale one of those would be a claim.
-const CHROME: readonly (keyof Summary)[] = [
-  "modes",
-  "configOptions",
-  "model",
-  "effort",
-  "harness",
-  "family",
-  "cwd",
-  "branch",
-  "worktree",
-  "title",
-  "name",
-  "promptCapabilities",
-  "tools",
-  "mcpServers",
-];
+function mergeMissingChrome(shown: Summary, onto: Summary | undefined, sessionId: string): Summary | undefined {
+  if (!onto) {
+    let hasAny = false;
+    const kept: Partial<Summary> & { sessionId: string } = { sessionId };
+    if (shown.modes !== undefined) {
+      kept.modes = shown.modes;
+      hasAny = true;
+    }
+    if (shown.configOptions !== undefined) {
+      kept.configOptions = shown.configOptions;
+      hasAny = true;
+    }
+    if (shown.model !== undefined) {
+      kept.model = shown.model;
+      hasAny = true;
+    }
+    if (shown.effort !== undefined) {
+      kept.effort = shown.effort;
+      hasAny = true;
+    }
+    if (shown.harness !== undefined) {
+      kept.harness = shown.harness;
+      hasAny = true;
+    }
+    if (shown.family !== undefined) {
+      kept.family = shown.family;
+      hasAny = true;
+    }
+    if (shown.cwd !== undefined) {
+      kept.cwd = shown.cwd;
+      hasAny = true;
+    }
+    if (shown.branch !== undefined) {
+      kept.branch = shown.branch;
+      hasAny = true;
+    }
+    if (shown.worktree !== undefined) {
+      kept.worktree = shown.worktree;
+      hasAny = true;
+    }
+    if (shown.title !== undefined) {
+      kept.title = shown.title;
+      hasAny = true;
+    }
+    if (shown.name !== undefined) {
+      kept.name = shown.name;
+      hasAny = true;
+    }
+    if (shown.promptCapabilities !== undefined) {
+      kept.promptCapabilities = shown.promptCapabilities;
+      hasAny = true;
+    }
+    if (shown.tools !== undefined) {
+      kept.tools = shown.tools;
+      hasAny = true;
+    }
+    if (shown.mcpServers !== undefined) {
+      kept.mcpServers = shown.mcpServers;
+      hasAny = true;
+    }
+    return hasAny ? (kept as Summary) : undefined;
+  }
+  const missingModes = shown.modes !== undefined && onto.modes === undefined;
+  const missingConfig = shown.configOptions !== undefined && onto.configOptions === undefined;
+  const missingModel = shown.model !== undefined && onto.model === undefined;
+  const missingEffort = shown.effort !== undefined && onto.effort === undefined;
+  const missingHarness = shown.harness !== undefined && onto.harness === undefined;
+  const missingFamily = shown.family !== undefined && onto.family === undefined;
+  const missingCwd = shown.cwd !== undefined && onto.cwd === undefined;
+  const missingBranch = shown.branch !== undefined && onto.branch === undefined;
+  const missingWorktree = shown.worktree !== undefined && onto.worktree === undefined;
+  const missingTitle = shown.title !== undefined && onto.title === undefined;
+  const missingName = shown.name !== undefined && onto.name === undefined;
+  const missingCaps = shown.promptCapabilities !== undefined && onto.promptCapabilities === undefined;
+  const missingTools = shown.tools !== undefined && onto.tools === undefined;
+  const missingMcp = shown.mcpServers !== undefined && onto.mcpServers === undefined;
+  if (
+    !missingModes &&
+    !missingConfig &&
+    !missingModel &&
+    !missingEffort &&
+    !missingHarness &&
+    !missingFamily &&
+    !missingCwd &&
+    !missingBranch &&
+    !missingWorktree &&
+    !missingTitle &&
+    !missingName &&
+    !missingCaps &&
+    !missingTools &&
+    !missingMcp
+  ) {
+    return undefined;
+  }
+  const kept: Summary = { ...onto };
+  if (missingModes) kept.modes = shown.modes;
+  if (missingConfig) kept.configOptions = shown.configOptions;
+  if (missingModel) kept.model = shown.model;
+  if (missingEffort) kept.effort = shown.effort;
+  if (missingHarness) kept.harness = shown.harness;
+  if (missingFamily) kept.family = shown.family;
+  if (missingCwd) kept.cwd = shown.cwd;
+  if (missingBranch) kept.branch = shown.branch;
+  if (missingWorktree) kept.worktree = shown.worktree;
+  if (missingTitle) kept.title = shown.title;
+  if (missingName) kept.name = shown.name;
+  if (missingCaps) kept.promptCapabilities = shown.promptCapabilities;
+  if (missingTools) kept.tools = shown.tools;
+  if (missingMcp) kept.mcpServers = shown.mcpServers;
+  return kept;
+}
 
 /// The client's `connection` on the frame its attach landed (direct.ts `emit("attached")`), and the
 /// ones that say the chat will not be read.
 const ATTACHED = "attached";
-const ENDED = new Set(["failed", "disconnected"]);
 
 export type ShownChrome = {
   /// `next` as the page draws it: itself, or with the chrome `previous` showed of the same chat
@@ -85,7 +179,7 @@ export function shownChrome(): ShownChrome {
       const sessionId = next.sessionId ?? next.summary?.sessionId;
       if (!sessionId) return next;
       if (!named.has(sessionId) && previous?.summary?.sessionId === sessionId) note(previous.summary);
-      if (ENDED.has(next.connection)) {
+      if (next.connection === "failed" || next.connection === "disconnected") {
         attached.add(sessionId);
         return next;
       }
@@ -103,11 +197,9 @@ export function shownChrome(): ShownChrome {
       // The frame drawn last is what shows now: the client's same summary on it draws the same one.
       if (last && last.onto === onto && (last.from === shown || last.value === shown)) summary = last.value;
       else if (shown !== onto) {
-        const missing = CHROME.filter((key) => shown[key] !== undefined && onto?.[key] === undefined);
-        if (missing.length > 0) {
-          const kept: Record<string, unknown> = { ...(onto ?? { sessionId }) };
-          for (const key of missing) kept[key] = shown[key];
-          summary = kept as Summary;
+        const merged = mergeMissingChrome(shown, onto, sessionId);
+        if (merged) {
+          summary = merged;
           last = { from: shown, onto, value: summary };
         }
       }

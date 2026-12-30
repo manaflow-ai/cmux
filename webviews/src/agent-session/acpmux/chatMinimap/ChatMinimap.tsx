@@ -356,8 +356,32 @@ const Minimap = memo(function Minimap({
   useEffect(() => {
     const node = scroller.current;
     if (streaming < 0 || !node) return;
-    drawn.current.atLatest = node.scrollHeight - node.clientHeight - node.scrollTop <= LATEST_PX;
-    placeView();
+    const doc = node.ownerDocument;
+    const sync = () => {
+      if (isPageHidden(doc) || !node.isConnected) return;
+      drawn.current.atLatest = node.scrollHeight - node.clientHeight - node.scrollTop <= LATEST_PX;
+      placeView();
+    };
+    if (!isPageHidden(doc)) {
+      sync();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      sync();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [streaming, scroller, placeView]);
 
   useEffect(() => {

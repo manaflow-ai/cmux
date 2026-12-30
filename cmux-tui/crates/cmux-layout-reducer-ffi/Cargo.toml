@@ -11,6 +11,7 @@ workspace = "../cmux-app-ffi"
 description = "C ABI for the app's pure Rust rules: the JSON channel's ops (one op module per file in src/) and the typed per-handle C functions"
 
 [lib]
+doctest = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]

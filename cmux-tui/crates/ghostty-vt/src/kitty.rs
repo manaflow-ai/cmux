@@ -27,8 +27,10 @@ pub const fn kitty_inflight_replay_limit_for_image_bytes(image_bytes: u64) -> u6
 }
 
 /// Maximum retained byte prefix for a valid incomplete direct Kitty upload.
-pub const KITTY_INFLIGHT_REPLAY_MAX_BYTES: usize =
-    kitty_inflight_replay_limit_for_image_bytes(MAX_KITTY_IMAGE_BYTES as u64) as usize;
+pub const KITTY_INFLIGHT_REPLAY_MAX_BYTES: usize = {
+    let encoded = MAX_KITTY_IMAGE_BYTES.div_ceil(3).saturating_mul(4);
+    encoded.saturating_add(256 * 1024)
+};
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
 /// Bounded copy of a Kitty direct transmission that libghostty is still
@@ -78,7 +80,7 @@ impl KittyInFlightTracker {
                     } else if continuation.remaining == 1 {
                         KittyStreamScan::Ground
                     } else {
-                        continuation.remaining -= 1;
+                        continuation.remaining = continuation.remaining.saturating_sub(1);
                         continuation.next_min = 0x80;
                         continuation.next_max = 0xbf;
                         KittyStreamScan::Utf8(continuation)
@@ -269,7 +271,7 @@ impl KittyInFlightTracker {
                 if self.prefix.capacity() < total {
                     let target =
                         total.max(self.prefix.capacity().saturating_mul(2)).min(self.max_bytes);
-                    self.prefix.reserve_exact(target - self.prefix.len());
+                    self.prefix.reserve_exact(target.saturating_sub(self.prefix.len()));
                 }
                 self.prefix.extend_from_slice(&command.bytes);
             }
@@ -362,14 +364,16 @@ impl KittyCommand {
         };
         let retained = introducer.len().min(max_bytes);
         let mut bytes = Vec::with_capacity(retained);
-        bytes.extend_from_slice(&introducer[..retained]);
+        if let Some(prefix) = introducer.get(..retained) {
+            bytes.extend_from_slice(prefix);
+        }
         Self { bytes, saw_escape: false, overflowed: retained != introducer.len(), max_bytes }
     }
 
     fn push(&mut self, byte: u8) {
         if self.bytes.len() < self.max_bytes {
             if self.bytes.len() == self.bytes.capacity() {
-                let remaining = self.max_bytes - self.bytes.len();
+                let remaining = self.max_bytes.saturating_sub(self.bytes.len());
                 let growth = remaining.min(self.bytes.capacity().max(64));
                 self.bytes.reserve_exact(growth);
             }
@@ -389,7 +393,7 @@ impl KittyCommand {
         if take == 0 {
             return;
         }
-        if self.bytes.capacity() - self.bytes.len() < take {
+        if self.bytes.capacity().saturating_sub(self.bytes.len()) < take {
             let growth = take.max(self.bytes.capacity().max(64)).min(room);
             self.bytes.reserve_exact(growth);
         }
@@ -432,20 +436,28 @@ fn kitty_transmission_state(command: &[u8]) -> KittyTransmissionState {
     } else {
         return KittyTransmissionState::Unknown;
     };
-    let Some(header_end) =
-        command[header_start..].iter().position(|byte| *byte == b';').map(|end| end + header_start)
-    else {
+    let Some(after_introducer) = command.get(header_start..) else {
+        return KittyTransmissionState::Unknown;
+    };
+    let Some(header_len) = memchr::memchr(b';', after_introducer) else {
+        return KittyTransmissionState::Unknown;
+    };
+    let Some(header) = after_introducer.get(..header_len) else {
         return KittyTransmissionState::Unknown;
     };
     let mut action = b't';
     let mut direct = true;
     let mut more = false;
-    for parameter in command[header_start..header_end].split(|byte| *byte == b',') {
-        let Some(separator) = parameter.iter().position(|byte| *byte == b'=') else {
+    for parameter in header.split(|byte| *byte == b',') {
+        let Some(separator) = memchr::memchr(b'=', parameter) else {
             continue;
         };
-        let key = &parameter[..separator];
-        let value = &parameter[separator + 1..];
+        let Some((key, rest)) = parameter.split_at_checked(separator) else {
+            continue;
+        };
+        let Some((_, value)) = rest.split_first() else {
+            continue;
+        };
         match key {
             b"a" => {
                 let Some(value) = value.first() else {
@@ -868,8 +880,20 @@ fn snapshot_impl(
             anchors.insert(placement.key, anchor);
         }
     }
-    let current_generations = images.values().map(|image| image.generation).collect::<HashSet<_>>();
-    pixel_cache.retain(|image_generation, _| current_generations.contains(image_generation));
+    if !pixel_cache.is_empty() {
+        if images.is_empty() {
+            pixel_cache.clear();
+        } else if images.len() <= 16 {
+            pixel_cache.retain(|image_generation, _| {
+                images.values().any(|image| image.generation == *image_generation)
+            });
+        } else {
+            let current_generations =
+                images.values().map(|image| image.generation).collect::<HashSet<_>>();
+            pixel_cache
+                .retain(|image_generation, _| current_generations.contains(image_generation));
+        }
+    }
 
     Ok(KittyReplaySnapshot {
         graphics: KittyGraphicsSnapshot {
@@ -1032,76 +1056,178 @@ unsafe extern "C" fn decode_png(
         if decoded_len > MAX_KITTY_IMAGE_BYTES {
             return false;
         }
+        let header_info = reader.info();
+        let header_rgba_len = rgba_byte_len(header_info.width, header_info.height);
+        if matches!(reader.output_color_type().0, png::ColorType::Rgba)
+            && header_rgba_len == Some(decoded_len)
+        {
+            let Some(buffer) = GhosttyImageBuffer::alloc(allocator, decoded_len) else {
+                return false;
+            };
+            // SAFETY: `buffer` owns `decoded_len` writable bytes; zeroing
+            // guarantees initialization before exposing `&mut [u8]` to `png`.
+            let slice = unsafe {
+                ptr::write_bytes(buffer.ptr, 0, decoded_len);
+                std::slice::from_raw_parts_mut(buffer.ptr, decoded_len)
+            };
+            let Ok(info) = reader.next_frame(slice) else {
+                return false;
+            };
+            let Some(rgba_len) = rgba_byte_len(info.width, info.height) else {
+                return false;
+            };
+            if info.color_type != png::ColorType::Rgba
+                || info.buffer_size() != rgba_len
+                || rgba_len != decoded_len
+            {
+                return false;
+            }
+            let output = buffer.into_raw();
+            unsafe {
+                *out = sys::GhosttySysImage {
+                    width: info.width,
+                    height: info.height,
+                    data: output,
+                    data_len: rgba_len,
+                };
+            }
+            return true;
+        }
         let mut decoded = vec![0; decoded_len];
         let info = match reader.next_frame(&mut decoded) {
             Ok(info) => info,
             Err(_) => return false,
         };
-        let pixel_count = match usize::try_from(info.width).ok().and_then(|width| {
-            usize::try_from(info.height).ok().and_then(|height| width.checked_mul(height))
-        }) {
-            Some(count) => count,
-            None => return false,
-        };
-        let rgba_len = match pixel_count.checked_mul(4) {
-            Some(len) if len <= MAX_KITTY_IMAGE_BYTES => len,
-            Some(_) | None => return false,
+        let Some(rgba_len) = rgba_byte_len(info.width, info.height) else {
+            return false;
         };
         let source_len = info.buffer_size();
         if source_len > decoded.len() || source_len > MAX_KITTY_IMAGE_BYTES {
             return false;
         }
-        let rgba = match info.color_type {
-            png::ColorType::Rgba => {
-                if source_len != rgba_len {
-                    return false;
-                }
-                decoded.truncate(source_len);
-                decoded
-            }
-            color_type => {
-                let source = &decoded[..source_len];
-                let mut rgba = Vec::with_capacity(rgba_len);
-                match color_type {
-                    png::ColorType::Rgb => {
-                        for pixel in source.chunks_exact(3) {
-                            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
-                        }
-                    }
-                    png::ColorType::GrayscaleAlpha => {
-                        for pixel in source.chunks_exact(2) {
-                            rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
-                        }
-                    }
-                    png::ColorType::Grayscale => {
-                        for value in source {
-                            rgba.extend_from_slice(&[*value, *value, *value, 255]);
-                        }
-                    }
-                    png::ColorType::Indexed | png::ColorType::Rgba => return false,
-                }
-                rgba
-            }
+        let Some(source) = decoded.get(..source_len) else {
+            return false;
         };
-        if rgba.len() != rgba_len {
+        let Some(buffer) = GhosttyImageBuffer::alloc(allocator, rgba_len) else {
+            return false;
+        };
+        // SAFETY: `buffer` owns `rgba_len` writable bytes; we write every byte
+        // via `MaybeUninit<u8>` without ever reading uninitialized memory.
+        let dst = unsafe {
+            std::slice::from_raw_parts_mut(buffer.ptr.cast::<std::mem::MaybeUninit<u8>>(), rgba_len)
+        };
+        if !expand_to_rgba(info.color_type, source, dst) {
             return false;
         }
-        let output = unsafe { sys::ghostty_alloc(allocator, rgba.len()) };
-        if output.is_null() {
-            return false;
-        }
+        let output = buffer.into_raw();
         unsafe {
-            ptr::copy_nonoverlapping(rgba.as_ptr(), output, rgba.len());
             *out = sys::GhosttySysImage {
                 width: info.width,
                 height: info.height,
                 data: output,
-                data_len: rgba.len(),
+                data_len: rgba_len,
             };
         }
         true
     })
     .unwrap_or(false)
+}
+
+struct GhosttyImageBuffer {
+    allocator: *const sys::GhosttyAllocator,
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl GhosttyImageBuffer {
+    fn alloc(allocator: *const sys::GhosttyAllocator, len: usize) -> Option<Self> {
+        let ptr = unsafe { sys::ghostty_alloc(allocator, len) };
+        (!ptr.is_null()).then_some(Self { allocator, ptr, len })
+    }
+
+    fn into_raw(mut self) -> *mut u8 {
+        let ptr = self.ptr;
+        self.ptr = ptr::null_mut();
+        ptr
+    }
+}
+
+impl Drop for GhosttyImageBuffer {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { sys::ghostty_free(self.allocator, self.ptr, self.len) };
+        }
+    }
+}
+
+fn rgba_byte_len(width: u32, height: u32) -> Option<usize> {
+    usize::try_from(width)
+        .ok()
+        .and_then(|width| usize::try_from(height).ok().and_then(|height| width.checked_mul(height)))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .filter(|&len| len <= MAX_KITTY_IMAGE_BYTES)
+}
+
+fn expand_to_rgba(
+    color_type: png::ColorType,
+    source: &[u8],
+    dst: &mut [std::mem::MaybeUninit<u8>],
+) -> bool {
+    let pixel_count = dst.len() / 4;
+    match color_type {
+        png::ColorType::Rgba => {
+            if source.len() != dst.len() {
+                return false;
+            }
+            for (&byte, slot) in source.iter().zip(dst.iter_mut()) {
+                slot.write(byte);
+            }
+            true
+        }
+        png::ColorType::Rgb => {
+            if source.len() != pixel_count.saturating_mul(3) {
+                return false;
+            }
+            for (pixel, out) in source.chunks_exact(3).zip(dst.chunks_exact_mut(4)) {
+                if let ([r, g, b], [o0, o1, o2, o3]) = (pixel, out) {
+                    o0.write(*r);
+                    o1.write(*g);
+                    o2.write(*b);
+                    o3.write(255);
+                }
+            }
+            true
+        }
+        png::ColorType::GrayscaleAlpha => {
+            if source.len() != pixel_count.saturating_mul(2) {
+                return false;
+            }
+            for (pixel, out) in source.chunks_exact(2).zip(dst.chunks_exact_mut(4)) {
+                if let ([v, a], [o0, o1, o2, o3]) = (pixel, out) {
+                    o0.write(*v);
+                    o1.write(*v);
+                    o2.write(*v);
+                    o3.write(*a);
+                }
+            }
+            true
+        }
+        png::ColorType::Grayscale => {
+            if source.len() != pixel_count {
+                return false;
+            }
+            for (&v, out) in source.iter().zip(dst.chunks_exact_mut(4)) {
+                if let [o0, o1, o2, o3] = out {
+                    o0.write(v);
+                    o1.write(v);
+                    o2.write(v);
+                    o3.write(255);
+                }
+            }
+            true
+        }
+        png::ColorType::Indexed => false,
+    }
 }
 
 fn png_header_within_limits(encoded: &[u8]) -> bool {
