@@ -71,7 +71,10 @@ public final class ShortcutHintOverlayView: NSView {
     /// Chips are reused while a modifier is held; a release removes them.
     private var badges: [ShortcutHintChipView] = []
     private let fader: any ShortcutHintChipFading
+    static let chipSizeCacheLimit = 64
     private var cachedChipSizes: [ChipSizeKey: CGSize] = [:]
+    private var chipSizeOrder: [ChipSizeKey] = []
+    private var chipSizeHead = 0
     var onMeasureChipSize: (@MainActor () -> Void)?
 
     /// Creates an empty overlay.
@@ -91,8 +94,16 @@ public final class ShortcutHintOverlayView: NSView {
         let key = ChipSizeKey(text: badge.text, size: badge.size, userScale: userScale)
         if let cached = cachedChipSizes[key] { return cached }
         let measured = badge.fittingSize
-        if cachedChipSizes.count >= 64 { cachedChipSizes.removeAll(keepingCapacity: true) }
+        while cachedChipSizes.count >= Self.chipSizeCacheLimit, chipSizeHead < chipSizeOrder.count {
+            cachedChipSizes.removeValue(forKey: chipSizeOrder[chipSizeHead])
+            chipSizeHead += 1
+        }
+        if chipSizeHead >= Self.chipSizeCacheLimit {
+            chipSizeOrder.removeFirst(chipSizeHead)
+            chipSizeHead = 0
+        }
         cachedChipSizes[key] = measured
+        chipSizeOrder.append(key)
         onMeasureChipSize?()
         return measured
     }

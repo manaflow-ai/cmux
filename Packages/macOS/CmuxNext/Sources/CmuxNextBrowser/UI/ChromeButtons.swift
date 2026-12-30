@@ -14,7 +14,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private(set) var iconName = IconName.placeholder
     private var iconLabel = ""
     private var appliedBackingScale: CGFloat?
-    private var cachedIcons: [IconKey: NSImage] = [:]
+    private var cachedIcons: (entries: [IconKey: NSImage], order: [IconKey], head: Int) = ([:], [], 0)
     private(set) var appliedIconKey: IconKey?
     private var appliedIconLabel: String?
     private(set) var appliedFillState: FillPaintState?
@@ -148,10 +148,13 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         let side = iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : CGFloat.iconRowSize(forLabelPointSize: BrowserMetrics.symbolPointSize))
         let key = IconKey(icon: iconName, size: side)
         if appliedIconKey == key, appliedIconLabel == label, drawnGlyph != nil { return }
-        let icon = cachedIcons[key] ?? {
-            if cachedIcons.count >= 8 { cachedIcons.removeAll(keepingCapacity: true) }
+        let icon = cachedIcons.entries[key] ?? {
+            while cachedIcons.entries.count >= 8, cachedIcons.head < cachedIcons.order.count {
+                cachedIcons.entries.removeValue(forKey: cachedIcons.order[cachedIcons.head]); cachedIcons.head += 1
+            }
+            if cachedIcons.head >= 8 { cachedIcons.order.removeFirst(cachedIcons.head); cachedIcons.head = 0 }
             let resolved = NSImage.icon(iconName, size: side)
-            cachedIcons[key] = resolved
+            cachedIcons.entries[key] = resolved; cachedIcons.order.append(key)
             return resolved
         }()
         if icon.accessibilityDescription != label { icon.accessibilityDescription = label }

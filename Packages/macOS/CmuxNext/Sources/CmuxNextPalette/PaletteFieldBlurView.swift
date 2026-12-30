@@ -86,9 +86,11 @@ final class PaletteFieldBlurView: NSView {
         filter.setValue(true, forKey: "inputNormalizeEdges")
         let layer = backdropClass.init()
         layer.filters = [filter]
-        layer.actions = ["bounds": NSNull(), "position": NSNull()]
+        layer.actions = Self.backdropActions
         // crash-allow: the scale write runs only after responds(to: setScale:) says the setter exists.
         if layer.responds(to: NSSelectorFromString("setScale:")) { layer.setValue(1.0, forKey: "scale") }
         return layer
     }
+
+    private static let backdropActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull()]
 }
