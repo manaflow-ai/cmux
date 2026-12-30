@@ -26,4 +26,21 @@ import Testing
         button.isEnabled = true
         #expect(titleBuilds == 2)
     }
+
+    @Test func layoutGuardsCornerRadiusWritesAcrossRepeatedBounds() {
+        let button = AppStoreButton("Install", style: .primary) {}
+        var radiusWrites = 0
+        button.onApplyCornerRadius = { radiusWrites += 1 }
+        button.frame = CGRect(x: 0, y: 0, width: 120, height: 32)
+        button.layout()
+        #expect(radiusWrites == 1)
+
+        button.layout()
+        button.layout()
+        #expect(radiusWrites == 1, "unchanged bounds skip redundant CALayer.cornerRadius writes")
+
+        button.frame = CGRect(x: 0, y: 0, width: 120, height: 18)
+        button.layout()
+        #expect(radiusWrites == 2, "resized bounds update CALayer.cornerRadius")
+    }
 }

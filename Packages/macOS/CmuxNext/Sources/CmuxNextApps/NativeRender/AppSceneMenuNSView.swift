@@ -31,9 +31,13 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     private(set) var appliedInkColor: CGColor?
     private(set) var appliedFillPaintState: FillPaintState?
 
+    private static let fillActions: [String: any CAAction] = [
+        "backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(),
+    ]
+
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
-        fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        fill.actions = Self.fillActions
         fill.cornerCurve = .continuous
         layer?.addSublayer(fill)
         title.font = Typography.body

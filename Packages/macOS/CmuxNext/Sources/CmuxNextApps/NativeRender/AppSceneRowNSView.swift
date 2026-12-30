@@ -35,10 +35,14 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
     private var renderedAccessory: (symbol: String, size: CGFloat)?
     var resolveIcon: @MainActor (String, CGFloat) -> NSImage = { NSImage.icon(symbol: $0, size: $1) }
 
+    private static let decorationActions: [String: any CAAction] = [
+        "backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(),
+    ]
+
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
         for decoration in [pill, unreadDot] {
-            decoration.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+            decoration.actions = Self.decorationActions
             decoration.cornerCurve = .continuous
             layer?.addSublayer(decoration)
         }

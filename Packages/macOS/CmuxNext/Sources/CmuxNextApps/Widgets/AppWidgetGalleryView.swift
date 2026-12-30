@@ -151,6 +151,7 @@ final class AppWidgetPreviewButton: NSView {
     private var isPressed = false {
         didSet { if isPressed != oldValue { needsDisplay = true } }
     }
+    private static let pressActions: [String: any CAAction] = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     private let press = CALayer()
     private var appliedLayoutKey: LayoutKey?
     private var appliedPressColor: ColorKey?
@@ -164,7 +165,7 @@ final class AppWidgetPreviewButton: NSView {
         addSubview(tile)
         press.cornerCurve = .continuous
         press.zPosition = 1
-        press.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        press.actions = Self.pressActions
         layer?.addSublayer(press)
         let label = AppWidgetStrings.addSized(title, AppWidgetStrings.size(preview.size))
         themedToolTip = label

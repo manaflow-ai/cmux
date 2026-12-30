@@ -37,11 +37,15 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
     var measureTitleSize: @MainActor (ChromeLabel) -> CGSize = { $0.naturalSize }
     var onPaint: (@MainActor () -> Void)?
 
+    private static let cardActions: [String: any CAAction] = [
+        "backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(),
+    ]
+
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
         surface.takesThemeTint = true
         card.cornerCurve = .continuous
-        card.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "borderColor": NSNull()]
+        card.actions = Self.cardActions
         layer?.addSublayer(card)
         title.font = Typography.caption
         title.maximumNumberOfLines = 1
@@ -150,7 +154,8 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
             let width = (view as? AppSceneNodeNSView)?.naturalWidth.map { min($0, inside) } ?? inside
             let frame = CGRect(x: inner, y: y, width: width, height: height)
             // The title is this view's subview; children live in `content`, whose origin is the card's.
-            view.frame = view === title ? frame.offsetBy(dx: box.minX, dy: box.minY) : frame
+            let targetFrame = view === title ? frame.offsetBy(dx: box.minX, dy: box.minY) : frame
+            if view.frame != targetFrame { view.frame = targetFrame }
             y += height + spacing
         }
     }

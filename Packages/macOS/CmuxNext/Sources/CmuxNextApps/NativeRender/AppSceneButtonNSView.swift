@@ -47,9 +47,13 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
     var measureTitleSize: @MainActor (ChromeLabel) -> CGSize = { $0.naturalSize }
     var onApplyInk: (@MainActor () -> Void)?
 
+    private static let fillActions: [String: any CAAction] = [
+        "backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(),
+    ]
+
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
-        fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        fill.actions = Self.fillActions
         fill.cornerCurve = .continuous
         layer?.addSublayer(fill)
         title.maximumNumberOfLines = 1

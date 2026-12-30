@@ -83,13 +83,19 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
     var layoutApplyCount = 0
     var paintApplyCount = 0
 
+    private static let shapeActions: [String: any CAAction] = [
+        "path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(),
+        "position": NSNull(), "strokeStart": NSNull(), "strokeEnd": NSNull(), "lineWidth": NSNull(),
+    ]
+    private static let hostActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull()]
+    private static let maskActions: [String: any CAAction] = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeStart": NSNull(), "strokeEnd": NSNull()]
+    private static let gradientActions: [String: any CAAction] = ["colors": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
-        let still: [String: any CAAction] = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(),
-                                             "position": NSNull(), "strokeStart": NSNull(), "strokeEnd": NSNull(), "lineWidth": NSNull()]
-        shape.actions = still
-        host.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull()]
-        fillGradientMask.actions = still
+        shape.actions = Self.shapeActions
+        host.actions = Self.hostActions
+        fillGradientMask.actions = Self.shapeActions
         host.addSublayer(shape)
         layer?.addSublayer(host)
     }
@@ -291,7 +297,7 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
         if gradient == nil {
             fill.masksToBounds = false
             fill.cornerRadius = 0
-            mask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeStart": NSNull(), "strokeEnd": NSNull()]
+            mask.actions = Self.maskActions
             mask.path = shape.path
             mask.frame = shape.frame
             mask.lineWidth = shape.lineWidth
@@ -318,7 +324,7 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
         }
         let drawn = fillGradient ?? {
             let made = CAGradientLayer()
-            made.actions = ["colors": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+            made.actions = Self.gradientActions
             fillGradientMask.fillColor = NSColor.black.cgColor
             fillGradientMask.path = shape.path
             fillGradientMask.frame = CGRect(origin: .zero, size: shape.frame.size)
