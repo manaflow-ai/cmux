@@ -6,7 +6,7 @@ use super::{
 };
 use crate::relayout;
 use crate::style::{Color, FAINT, Style};
-use crate::terminal::{Cell, Row, SPACER_HEAD, Terminal, WIDE, WIDE_TAIL};
+use crate::terminal::{Cell, NARROW, Row, SPACER_HEAD, Terminal, WIDE, WIDE_TAIL};
 
 /// Reusable scratch buffers and `Vec<Cell>` pool for `wrap_line_into`,
 /// eliminating per-line intermediate allocations across `paint_now`.
@@ -25,7 +25,7 @@ impl WrapScratch {
         if let Some(mut v) = self.cell_pool.pop() {
             v.clear();
             if v.capacity() < cap {
-                v.reserve(cap - v.capacity());
+                v.reserve(cap.saturating_sub(v.capacity()));
             }
             v
         } else {
@@ -95,11 +95,11 @@ pub(super) fn wrap_line_into(
         out.push(ProjectedRow::default());
         return (None, true);
     }
-    let cursor_cell = cursor.map(|(k, x)| k * host_cols + x);
+    let cursor_cell = cursor.map(|(k, x)| k.saturating_mul(host_cols).saturating_add(x));
     let cursor_spacers =
         cursor_cell.map_or(0, |c| scratch.spacer_heads.partition_point(|&at| at < c));
     let cut = compact && compact_anchored(term, rows, host_cols, cols, &mut scratch.units);
-    let cursor_offset = cursor_cell.map(|c| c - cursor_spacers);
+    let cursor_offset = cursor_cell.map(|c| c.saturating_sub(cursor_spacers));
     let first_cap = if scratch.units.is_empty() { 0 } else { cols.min(scratch.units.len()) };
     let first_cells = if first_cap == 0 { Vec::new() } else { scratch.take_cells(first_cap) };
     out.push(ProjectedRow { cells: first_cells, wrapped: false });
@@ -116,44 +116,51 @@ pub(super) fn wrap_line_into(
         {
             // The cursor is on this glyph (or on the empty cells before it).
             let need_w = 1.max(if offset == target { width } else { 1 });
-            if col + need_w > cols {
+            if col.saturating_add(need_w) > cols {
                 if let Some(row) = out.last_mut() {
                     row.wrapped = true;
                 }
-                let cells = scratch.take_cells(cols.min(unit_len - idx));
+                let cells = scratch.take_cells(cols.min(unit_len.saturating_sub(idx)));
                 out.push(ProjectedRow { cells, wrapped: false });
                 col = 0;
             }
-            cursor_at = Some((out.len() - 1 - base_row, col));
+            cursor_at = Some((out.len().saturating_sub(1).saturating_sub(base_row), col));
         }
-        if col + width > cols {
+        if col.saturating_add(width) > cols {
             if let Some(row) = out.last_mut() {
                 row.wrapped = true;
             }
-            let cells = scratch.take_cells(cols.min(unit_len - idx));
+            let cells = scratch.take_cells(cols.min(unit_len.saturating_sub(idx)));
             out.push(ProjectedRow { cells, wrapped: false });
             col = 0;
         }
         if let Some(out_row) = out.last_mut() {
             out_row.cells.push(cell);
         }
-        col += width;
-        end_offset = offset + width;
+        col = col.saturating_add(width);
+        end_offset = offset.saturating_add(width);
     }
     if cut && cursor_offset.is_some() && cursor_at.is_none() {
         // Past a row cut at the phone's edge: the cursor stays on it.
-        cursor_at = Some((out.len() - 1 - base_row, col.min(cols - 1)));
+        cursor_at = Some((
+            out.len().saturating_sub(1).saturating_sub(base_row),
+            col.min(cols.saturating_sub(1)),
+        ));
     }
     if let (Some(target), None) = (cursor_offset, cursor_at) {
         // Past the line's end: the blank cells up to the cursor count.
         let blanks = target.saturating_sub(end_offset);
-        if compact && padded && col + blanks >= cols {
-            cursor_at = Some((out.len() - 1 - base_row, col.min(cols - 1)));
-        } else if col + blanks < cols {
-            cursor_at = Some((out.len() - 1 - base_row, col + blanks));
+        let after_blanks = col.saturating_add(blanks);
+        if compact && padded && after_blanks >= cols {
+            cursor_at = Some((
+                out.len().saturating_sub(1).saturating_sub(base_row),
+                col.min(cols.saturating_sub(1)),
+            ));
+        } else if after_blanks < cols {
+            cursor_at = Some((out.len().saturating_sub(1).saturating_sub(base_row), after_blanks));
         } else {
             for _ in 0..=blanks {
-                if col + 1 > cols {
+                if col.saturating_add(1) > cols {
                     if let Some(row) = out.last_mut() {
                         row.wrapped = true;
                     }
@@ -161,11 +168,11 @@ pub(super) fn wrap_line_into(
                     out.push(ProjectedRow { cells, wrapped: false });
                     col = 0;
                 }
-                cursor_at = Some((out.len() - 1 - base_row, col));
+                cursor_at = Some((out.len().saturating_sub(1).saturating_sub(base_row), col));
                 if let Some(row) = out.last_mut() {
                     row.cells.push(Cell::blank(0));
                 }
-                col += 1;
+                col = col.saturating_add(1);
             }
         }
     }
@@ -186,13 +193,26 @@ fn try_wrap_single_row_direct(
     out: &mut Vec<ProjectedRow>,
 ) -> Option<bool> {
     let cells = &row.cells;
-    let trim = if cells.last().is_some_and(|c| {
-        c.ch != 0 && c.ch != u32::from(b' ') && c.kind != SPACER_HEAD && c.kind != WIDE_TAIL
-    }) {
-        cells.len()
-    } else {
+    // Fast-trim trailing `Cell::default()` in a single zero-style-lookup pass.
+    let mut trim = cells.len();
+    while let Some(&cell) = trim.checked_sub(1).and_then(|i| cells.get(i)) {
+        if cell == Cell::default() {
+            trim = trim.saturating_sub(1);
+        } else {
+            break;
+        }
+    }
+    if trim > 0
+        && let Some(&last) = cells.get(trim.saturating_sub(1))
+        && (last.ch == 0
+            || last.ch == u32::from(b' ')
+            || last.kind == SPACER_HEAD
+            || last.kind == WIDE_TAIL)
+    {
         let edge = cells.get(host_cols.saturating_sub(1)).is_some_and(|c| c.ch == u32::from(b' '));
         let run = cells
+            .get(..trim)
+            .unwrap_or_default()
             .iter()
             .rev()
             .filter(|c| c.kind != SPACER_HEAD && c.kind != WIDE_TAIL)
@@ -201,20 +221,18 @@ fn try_wrap_single_row_direct(
             .take(2)
             .count();
         let padded = edge || run >= 2;
-        let mut trim = cells.len();
         while trim > 0 {
-            let Some(&cell) = cells.get(trim - 1) else { break };
+            let Some(&cell) = cells.get(trim.saturating_sub(1)) else { break };
             if cell.kind == SPACER_HEAD
                 || cell.kind == WIDE_TAIL
                 || is_trimmed_blank(term, cell, compact, padded)
             {
-                trim -= 1;
+                trim = trim.saturating_sub(1);
             } else {
                 break;
             }
         }
-        trim
-    };
+    }
     if trim == 0 {
         out.push(ProjectedRow::default());
         return Some(true);
@@ -224,8 +242,8 @@ fn try_wrap_single_row_direct(
         let last = slice.last().copied()?;
         if !is_blank(last) {
             // Conservative end width (at least the true end without spacer heads).
-            let end = (trim - 1) + last.width();
-            let by_edge = end + 3 >= host_cols;
+            let end = trim.saturating_sub(1).saturating_add(last.width());
+            let by_edge = end.saturating_add(3) >= host_cols;
             if end > cols || by_edge {
                 if by_edge || is_right_edge(last.ch) {
                     return None;
@@ -244,22 +262,34 @@ fn try_wrap_single_row_direct(
             }
         }
     }
+    // Pure narrow rows (all ASCII / width-1 glyphs, the common case): copy each wrapped chunk
+    // in one `extend_from_slice` instead of pushing cell-by-cell.
+    if slice.iter().all(|c| c.kind == NARROW) {
+        let chunks = slice.chunks(cols);
+        let n_chunks = chunks.len();
+        for (idx, chunk) in chunks.enumerate() {
+            let mut cur = scratch.take_cells(chunk.len());
+            cur.extend_from_slice(chunk);
+            out.push(ProjectedRow { cells: cur, wrapped: idx.saturating_add(1) < n_chunks });
+        }
+        return Some(false);
+    }
     let mut cur = scratch.take_cells(cols.min(trim));
     let mut col = 0usize;
     let mut rem = trim;
     for &cell in slice {
-        rem -= 1;
+        rem = rem.saturating_sub(1);
         if cell.kind == SPACER_HEAD || cell.kind == WIDE_TAIL {
             continue;
         }
         let width = cell.width();
-        if col + width > cols {
+        if col.saturating_add(width) > cols {
             out.push(ProjectedRow { cells: cur, wrapped: true });
-            cur = scratch.take_cells(cols.min(rem + 1));
+            cur = scratch.take_cells(cols.min(rem.saturating_add(1)));
             col = 0;
         }
         cur.push(cell);
-        col += width;
+        col = col.saturating_add(width);
     }
     out.push(ProjectedRow { cells: cur, wrapped: false });
     Some(false)
@@ -319,12 +349,12 @@ fn line_units_into(
         let padded = edge || run >= 2;
         let mut trim = cells.len();
         while trim > 0 {
-            let Some(&cell) = cells.get(trim - 1) else { break };
+            let Some(&cell) = cells.get(trim.saturating_sub(1)) else { break };
             if cell.kind == SPACER_HEAD
                 || cell.kind == WIDE_TAIL
                 || is_trimmed_blank(term, cell, compact, padded)
             {
-                trim -= 1;
+                trim = trim.saturating_sub(1);
             } else {
                 break;
             }
@@ -336,22 +366,22 @@ fn line_units_into(
         let mut spacers = 0usize;
         for (x, &cell) in cells.get(..trim).unwrap_or_default().iter().enumerate() {
             if cell.kind == SPACER_HEAD {
-                spacers += 1;
+                spacers = spacers.saturating_add(1);
                 continue;
             }
             if cell.kind == WIDE_TAIL {
                 continue;
             }
-            scratch.units.push((x - spacers, cell));
+            scratch.units.push((x.saturating_sub(spacers), cell));
         }
         return padded;
     }
     let cap: usize = rows.iter().map(|r| r.cells.len()).sum();
     scratch.units.reserve(cap);
     for (k, row) in rows.iter().enumerate() {
-        let base = k * host_cols;
+        let base = k.saturating_mul(host_cols);
         for (x, &cell) in row.cells.iter().enumerate() {
-            let at = base + x;
+            let at = base.saturating_add(x);
             if cell.kind == SPACER_HEAD {
                 scratch.spacer_heads.push(at);
                 continue;
@@ -359,7 +389,7 @@ fn line_units_into(
             if cell.kind == WIDE_TAIL {
                 continue;
             }
-            scratch.units.push((at - scratch.spacer_heads.len(), cell));
+            scratch.units.push((at.saturating_sub(scratch.spacer_heads.len()), cell));
         }
     }
     let run = scratch
@@ -398,12 +428,12 @@ pub(super) fn encode_line_with(
 ) -> (Vec<u8>, u64) {
     let mut wrapped_rows = Vec::new();
     wrap_line_into(term, rows, term.cols, cols, None, compact, scratch, &mut wrapped_rows);
-    let est: usize = wrapped_rows.iter().map(|r| r.cells.len()).sum::<usize>() + 16;
+    let est: usize = wrapped_rows.iter().map(|r| r.cells.len()).sum::<usize>().saturating_add(16);
     let mut out = Vec::with_capacity(est);
     let mut style = Style::default();
     let mut style_id: Option<u16> = Some(0);
     let mut previous_wrapped = false;
-    let row_count = wrapped_rows.len() as u64;
+    let row_count = u64::try_from(wrapped_rows.len()).unwrap_or(u64::MAX);
     for row in &wrapped_rows {
         // A line's rows follow by the phone's own autowrap.
         let entered = row.cells.first().map(|c| term.styles.get(c.style));
@@ -417,7 +447,8 @@ pub(super) fn encode_line_with(
                 style_id = Some(cell.style);
             }
             if cell.ch < 0x80 {
-                out.push(if cell.ch == 0 { b' ' } else { cell.ch as u8 });
+                let [b, ..] = cell.ch.to_le_bytes();
+                out.push(if b == 0 { b' ' } else { b });
             } else {
                 term.write_cell(cell, &mut out);
             }

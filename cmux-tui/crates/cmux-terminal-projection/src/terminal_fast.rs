@@ -3,7 +3,8 @@
 //! points without per-byte parser bounce.
 
 use super::{Cell, NARROW, Row, State, Terminal, WIDE, WIDE_TAIL, blank_row};
-use crate::csi::ascii_printable_len;
+use crate::csi::{CsiParams, ascii_printable_len};
+use crate::style::Style;
 
 impl Terminal {
     /// Feeds `bytes` in batches (printable ASCII runs, complete CSI sequences,
@@ -24,22 +25,82 @@ impl Terminal {
                 {
                     let run = self.print_ascii(rest);
                     if run > 0 {
-                        next += run;
+                        next = next.saturating_add(run);
                         continue;
                     }
                 }
                 // 2. Complete CSI sequence (`ESC [` params final) directly from slice.
                 if first == 0x1b && rest.get(1) == Some(&b'[') {
+                    // Single-pass parse for simple `;`-separated numeric CSI (`ESC [ <digits;> <final>`),
+                    // covering SGR (`m`), CUP (`H`/`f`), EL (`K`), ED (`J`), and cursor moves without
+                    // re-scanning the slice. Falls back to `self.csi(seq)` for private markers,
+                    // intermediates, colon sub-parameters, or >16 params.
                     let scan_limit = rest.len().min(257);
                     let mut pos = 2usize;
+                    let mut simple = true;
+                    let mut vals = [0u16; 16];
+                    let mut len = 0usize;
+                    let mut cur: u32 = 0;
+                    let mut has_param = false;
+                    let mut bad_token = false;
                     while pos < scan_limit {
                         let b = rest.get(pos).copied().unwrap_or(0);
                         if (0x40..=0x7e).contains(&b) {
-                            self.seq.clear();
-                            if let Some(seq) = rest.get(..=pos) {
-                                self.csi(seq);
+                            if simple && has_param {
+                                if let Some(slot) = vals.get_mut(len) {
+                                    *slot = if bad_token {
+                                        0
+                                    } else {
+                                        u16::try_from(cur).unwrap_or(u16::MAX)
+                                    };
+                                    len = len.saturating_add(1);
+                                } else {
+                                    simple = false;
+                                }
                             }
-                            next += pos + 1;
+                            if simple {
+                                match b {
+                                    b'm' => {
+                                        if len == 0 || (len == 1 && vals[0] == 0) {
+                                            self.cursor.style = Style {
+                                                link: self.cursor.style.link,
+                                                ..Style::default()
+                                            };
+                                        } else {
+                                            let params = CsiParams::Inline { vals, len };
+                                            self.cursor.style.apply_sgr_params(&params);
+                                        }
+                                    }
+                                    b'H' | b'f' => {
+                                        let r = usize::from(vals[0].max(1)).saturating_sub(1);
+                                        let c = usize::from(vals[1].max(1)).saturating_sub(1);
+                                        self.cursor_position(r, c);
+                                    }
+                                    b'K' => self.erase_line(vals[0]),
+                                    b'J' => self.erase_display(vals[0]),
+                                    b'G' | b'`' => {
+                                        self.set_column(
+                                            usize::from(vals[0].max(1)).saturating_sub(1),
+                                        );
+                                    }
+                                    b'A' => self.cursor_up(usize::from(vals[0].max(1))),
+                                    b'B' | b'e' => self.cursor_down(usize::from(vals[0].max(1))),
+                                    b'C' | b'a' => self.cursor_forward(usize::from(vals[0].max(1))),
+                                    b'D' => self.cursor_back(usize::from(vals[0].max(1))),
+                                    _ => {
+                                        self.seq.clear();
+                                        if let Some(seq) = rest.get(..=pos) {
+                                            self.csi(seq);
+                                        }
+                                    }
+                                }
+                            } else {
+                                self.seq.clear();
+                                if let Some(seq) = rest.get(..=pos) {
+                                    self.csi(seq);
+                                }
+                            }
+                            next = next.saturating_add(pos).saturating_add(1);
                             if self.alt_active != was_alt {
                                 return next;
                             }
@@ -49,7 +110,38 @@ impl Terminal {
                         if !(0x20..=0x3f).contains(&b) {
                             break;
                         }
-                        pos += 1;
+                        if simple {
+                            if b.is_ascii_digit() {
+                                has_param = true;
+                                if !bad_token {
+                                    let d = u32::from(b.wrapping_sub(b'0'));
+                                    if let Some(nv) =
+                                        cur.checked_mul(10).and_then(|x| x.checked_add(d))
+                                    {
+                                        cur = nv;
+                                    } else {
+                                        bad_token = true;
+                                    }
+                                }
+                            } else if b == b';' {
+                                has_param = true;
+                                if let Some(slot) = vals.get_mut(len) {
+                                    *slot = if bad_token {
+                                        0
+                                    } else {
+                                        u16::try_from(cur).unwrap_or(u16::MAX)
+                                    };
+                                    len = len.saturating_add(1);
+                                    cur = 0;
+                                    bad_token = false;
+                                } else {
+                                    simple = false;
+                                }
+                            } else {
+                                simple = false;
+                            }
+                        }
+                        pos = pos.saturating_add(1);
                     }
                     if pos == usize::MAX {
                         continue;
@@ -58,7 +150,7 @@ impl Terminal {
                 // 3. Common C0 controls (CR, LF, TAB, BS, BEL, VT, FF).
                 if matches!(first, 0x07..=0x0d) {
                     self.execute(first);
-                    next += 1;
+                    next = next.saturating_add(1);
                     continue;
                 }
                 // 4. Complete multi-byte UTF-8 character directly from slice.
@@ -71,7 +163,7 @@ impl Terminal {
                             self.utf8[1] = b1;
                             let cp = (u32::from(b0 & 0x1f) << 6) | u32::from(b1 & 0x3f);
                             self.print(char::from_u32(cp).unwrap_or('\u{fffd}'));
-                            next += 2;
+                            next = next.saturating_add(2);
                             continue;
                         }
                     } else if first <= 0xef {
@@ -91,7 +183,7 @@ impl Terminal {
                                 '\u{fffd}'
                             };
                             self.print(ch);
-                            next += 3;
+                            next = next.saturating_add(3);
                             continue;
                         }
                     } else if first <= 0xf4
@@ -100,10 +192,7 @@ impl Terminal {
                         && b2 & 0xc0 == 0x80
                         && b3 & 0xc0 == 0x80
                     {
-                        self.utf8[0] = b0;
-                        self.utf8[1] = b1;
-                        self.utf8[2] = b2;
-                        self.utf8[3] = b3;
+                        self.utf8 = [b0, b1, b2, b3];
                         let cp = (u32::from(b0 & 0x07) << 18)
                             | (u32::from(b1 & 0x3f) << 12)
                             | (u32::from(b2 & 0x3f) << 6)
@@ -114,13 +203,13 @@ impl Terminal {
                             '\u{fffd}'
                         };
                         self.print(ch);
-                        next += 4;
+                        next = next.saturating_add(4);
                         continue;
                     }
                 }
             }
             let byte = rest.first().copied().unwrap_or(0);
-            next += 1;
+            next = next.saturating_add(1);
             self.advance(byte);
             if self.alt_active != was_alt {
                 return next;
@@ -165,30 +254,40 @@ impl Terminal {
             let style = *style_id.get_or_insert_with(|| self.styles.id(self.cursor.style));
             let (x, y) = (self.cursor.x, self.cursor.y);
             let take = rest.len().min(cols.saturating_sub(x)).max(1);
-            let end = x + take;
+            let end = x.saturating_add(take);
             if let Some(row) = self.screen().get_mut(y) {
                 // Only wide glyphs straddling the overwritten slice boundaries
                 // can have an untouched other half; interior pairs are overwritten whole.
                 if x > 0
                     && row.cells.get(x).is_some_and(|c| c.kind == WIDE_TAIL)
-                    && let Some(prev) = row.cells.get_mut(x - 1)
+                    && let Some(prev) = row.cells.get_mut(x.saturating_sub(1))
                 {
                     *prev = Cell::blank(prev.style);
                 }
                 if end < cols
-                    && row.cells.get(end - 1).is_some_and(|c| c.kind == WIDE)
+                    && row.cells.get(end.saturating_sub(1)).is_some_and(|c| c.kind == WIDE)
                     && let Some(next_cell) = row.cells.get_mut(end)
                 {
                     *next_cell = Cell::blank(next_cell.style);
                 }
                 if let (Some(dst), Some(src)) = (row.cells.get_mut(x..end), rest.get(..take)) {
-                    for (cell, &byte) in dst.iter_mut().zip(src) {
+                    let (dst4, dst_rem) = dst.as_chunks_mut::<4>();
+                    let (src4, src_rem) = src.as_chunks::<4>();
+                    for (dc, &[b0, b1, b2, b3]) in dst4.iter_mut().zip(src4) {
+                        *dc = [
+                            Cell { ch: u32::from(b0), style, kind: NARROW },
+                            Cell { ch: u32::from(b1), style, kind: NARROW },
+                            Cell { ch: u32::from(b2), style, kind: NARROW },
+                            Cell { ch: u32::from(b3), style, kind: NARROW },
+                        ];
+                    }
+                    for (cell, &byte) in dst_rem.iter_mut().zip(src_rem) {
                         *cell = Cell { ch: u32::from(byte), style, kind: NARROW };
                     }
                 }
             }
             if end >= cols {
-                self.cursor.x = cols - 1;
+                self.cursor.x = cols.saturating_sub(1);
                 self.cursor.pending_wrap = self.autowrap;
             } else {
                 self.cursor.x = end;
@@ -205,30 +304,36 @@ impl Terminal {
     /// leaving a region that starts at the top go to the scrollback.
     pub(super) fn scroll_up(&mut self, n: usize) {
         let (top, bottom, cols) = (self.scroll_top, self.scroll_bottom, self.cols);
-        let n = n.min(bottom - top + 1);
+        let n = n.min(bottom.saturating_sub(top).saturating_add(1));
         let erased = self.erased_id();
         let to_history = !self.alt_active && top == 0;
         let blank = Cell::blank(erased);
         if to_history {
+            let max_reuse_cap = cols.max(1);
             for i in 0..n {
                 if let Some(row) = self.primary.get_mut(i) {
-                    let keep =
-                        row.cells.iter().rposition(|c| *c != Cell::default()).map_or(0, |k| k + 1);
+                    let keep = row
+                        .cells
+                        .iter()
+                        .rposition(|c| *c != Cell::default())
+                        .map_or(0, |k| k.saturating_add(1));
                     let wrapped = row.wrapped;
                     let prompt = row.prompt;
-                    self.history_pushed += 1;
+                    self.history_pushed = self.history_pushed.saturating_add(1);
                     if self.history_limit == 0 {
-                        self.history_dropped += 1;
+                        self.history_dropped = self.history_dropped.saturating_add(1);
                     } else {
                         let mut reused = None;
                         if self.history.len() >= self.history_limit {
                             while self.history.len() > self.history_limit {
                                 self.history.pop_front();
-                                self.history_dropped += 1;
+                                self.history_dropped = self.history_dropped.saturating_add(1);
                             }
                             if let Some(mut front) = self.history.pop_front() {
-                                self.history_dropped += 1;
-                                if front.cells.capacity() == keep {
+                                self.history_dropped = self.history_dropped.saturating_add(1);
+                                let cap = front.cells.capacity();
+                                if cap >= keep && cap <= keep.saturating_add(24).min(max_reuse_cap)
+                                {
                                     front.cells.clear();
                                     front.cells.extend_from_slice(
                                         row.cells.get(..keep).unwrap_or_default(),
@@ -272,12 +377,12 @@ impl Terminal {
 
     pub(super) fn scroll_down(&mut self, n: usize) {
         let (top, bottom) = (self.scroll_top, self.scroll_bottom);
-        let n = n.min(bottom - top + 1);
+        let n = n.min(bottom.saturating_sub(top).saturating_add(1));
         let erased = self.erased_id();
         let blank = Cell::blank(erased);
         if let Some(region) = self.screen().get_mut(top..=bottom) {
             let len = region.len();
-            for row in region.iter_mut().skip(len - n) {
+            for row in region.iter_mut().skip(len.saturating_sub(n)) {
                 row.cells.fill(blank);
                 row.wrapped = false;
                 row.prompt = false;

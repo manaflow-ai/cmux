@@ -190,36 +190,64 @@ pub(crate) fn parse_u16_param(v: &[u8]) -> u16 {
     u16::try_from(acc).unwrap_or(u16::MAX)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn ascii_printable_len_avx2(bytes: &[u8]) -> (usize, bool) {
+    use std::arch::x86_64::*;
+
+    let v_lo = _mm256_set1_epi8(0x1f);
+    let v_hi = _mm256_set1_epi8(0x7f);
+    let mut offset = 0usize;
+    for chunk in bytes.as_chunks::<32>().0 {
+        // SAFETY: `chunk` is `&[u8; 32]`.
+        let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast::<__m256i>()) };
+        // Signed i8 comparison: `b > 0x1f && b < 0x7f` is exact for `0x20..=0x7e`
+        // (bytes `>= 0x80` are negative i8, `< 0x20` fail `> 0x1f`, `0x7f` fails `< 0x7f`).
+        let ok = _mm256_and_si256(_mm256_cmpgt_epi8(v, v_lo), _mm256_cmpgt_epi8(v_hi, v));
+        let bad = !_mm256_movemask_epi8(ok).cast_unsigned();
+        if bad != 0 {
+            return (
+                offset.saturating_add(usize::try_from(bad.trailing_zeros()).unwrap_or(0)),
+                true,
+            );
+        }
+        offset = offset.saturating_add(32);
+    }
+    (offset, false)
+}
+
 /// Length of the leading printable ASCII (`0x20..=0x7e`) prefix of `bytes`,
-/// scanning 8 bytes per step via SWAR.
+/// using AVX2 32-byte/step when available and 8-byte SWAR otherwise.
 #[inline]
 pub(crate) fn ascii_printable_len(bytes: &[u8]) -> usize {
     const HI: u64 = 0x8080_8080_8080_8080;
     const LO20: u64 = 0x2020_2020_2020_2020;
     const ONE: u64 = 0x0101_0101_0101_0101;
     let mut offset = 0usize;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let Ok(arr) = <[u8; 8]>::try_from(chunk) else {
-            break;
-        };
-        let w = u64::from_ne_bytes(arr);
+    #[cfg(target_arch = "x86_64")]
+    if bytes.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: runtime AVX2 feature verified above.
+        let (n, done) = unsafe { ascii_printable_len_avx2(bytes) };
+        if done {
+            return n;
+        }
+        offset = n;
+    }
+    let rem = bytes.get(offset..).unwrap_or_default();
+    let (chunks, tail) = rem.as_chunks::<8>();
+    for chunk in chunks {
+        let w = u64::from_le_bytes(*chunk);
         // All 8 bytes are in 0x20..=0x7e iff no byte has bit 7 set,
         // subtracting 0x20 does not borrow into bit 7, and adding 1 does not
         // carry into bit 7 (rejecting 0x7f).
         let non_ascii = (w & HI) | (w.wrapping_sub(LO20) & HI) | (w.wrapping_add(ONE) & HI);
         if non_ascii != 0 {
-            for &b in chunk {
-                if !(0x20..=0x7e).contains(&b) {
-                    return offset;
-                }
-                offset = offset.saturating_add(1);
-            }
-            return offset;
+            return offset
+                .saturating_add(usize::try_from(non_ascii.trailing_zeros() >> 3).unwrap_or(0));
         }
         offset = offset.saturating_add(8);
     }
-    for &b in chunks.remainder() {
+    for &b in tail {
         if !(0x20..=0x7e).contains(&b) {
             return offset;
         }

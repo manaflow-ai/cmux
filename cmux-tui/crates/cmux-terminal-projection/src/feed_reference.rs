@@ -25,7 +25,7 @@ impl Projection {
         let mut sync_open = false;
         if reading.is_some() {
             let mut live = held::paint_live(&self.term);
-            live.truncate(live.len() - b"\x1b[?2026l".len());
+            live.truncate(live.len().saturating_sub(b"\x1b[?2026l".len()));
             segments.push(Segment::Raw(live));
             sync_open = true;
         } else {
@@ -52,7 +52,7 @@ impl Projection {
                 // The mode it was entered with (47 and 1047 neither save the
                 // cursor nor clear as 1049 does).
                 segments.push(Segment::Raw(format!("\x1b[?{}h", self.term.alt_mode).into_bytes()));
-                raw_start = Some(i + 1);
+                raw_start = Some(i.saturating_add(1));
             } else {
                 let start = raw_start.take().unwrap_or(0);
                 let mut raw = bytes.get(start..=i).unwrap_or_default().to_vec();
@@ -86,7 +86,8 @@ impl Projection {
             match reading {
                 Some(anchor) if self.term.is_alternate() && !self.term.held.is_empty() => {
                     let held = &self.term.held;
-                    let back = held.pushed().saturating_sub(anchor) as usize;
+                    let back =
+                        usize::try_from(held.pushed().saturating_sub(anchor)).unwrap_or(usize::MAX);
                     self.alt_back = back.clamp(1, held.len());
                     segments.push(Segment::Raw(held::paint_back(&self.term, held, self.alt_back)));
                 }
@@ -233,8 +234,8 @@ pub fn case_from_bytes(data: &[u8]) -> FeedCase {
     let viewport = match byte(3) % 4 {
         0 => None,
         1 => Some((cols, rows)),
-        2 => Some((1 + cols / 2, rows + 1)),
-        _ => Some((cols + 3, 1 + rows / 2)),
+        2 => Some((1usize.saturating_add(cols >> 1), rows.saturating_add(1))),
+        _ => Some((cols.saturating_add(3), 1usize.saturating_add(rows >> 1))),
     };
     let chunks = vec![
         1 + usize::from(byte(4) % 64),
@@ -248,7 +249,10 @@ pub fn case_from_bytes(data: &[u8]) -> FeedCase {
     while let Some(&pick) = rest.next() {
         if pick < 0xC0 {
             bytes.extend_from_slice(
-                PIECES.get(usize::from(pick) % PIECES.len()).copied().unwrap_or(b""),
+                PIECES
+                    .get(usize::from(pick).checked_rem(PIECES.len()).unwrap_or(0))
+                    .copied()
+                    .unwrap_or(b""),
             );
         } else if let Some(&raw) = rest.next() {
             bytes.push(raw);
@@ -266,11 +270,16 @@ fn run(case: &FeedCase, fast: bool) -> (Vec<Vec<Segment>>, String) {
         out.push(projection.set_viewport(cols, rows));
     }
     let mut at = 0;
-    let mut chunk = 0;
+    let mut chunk = 0usize;
     while at < case.bytes.len() {
-        let len = case.chunks.get(chunk % case.chunks.len().max(1)).copied().unwrap_or(1).max(1);
-        chunk += 1;
-        let end = (at + len).min(case.bytes.len());
+        let len = case
+            .chunks
+            .get(chunk.checked_rem(case.chunks.len().max(1)).unwrap_or(0))
+            .copied()
+            .unwrap_or(1)
+            .max(1);
+        chunk = chunk.saturating_add(1);
+        let end = at.saturating_add(len).min(case.bytes.len());
         let piece = case.bytes.get(at..end).unwrap_or_default();
         out.push(if fast {
             projection.feed(piece, case.paint_each)
@@ -279,11 +288,11 @@ fn run(case: &FeedCase, fast: bool) -> (Vec<Vec<Segment>>, String) {
         });
         at = end;
         if let Some(rows) = case.pan
-            && chunk % 3 == 0
+            && chunk.is_multiple_of(3)
         {
             let back = projection.alt_pan(rows);
             out.push(vec![Segment::Raw(format!("{back:?}").into_bytes())]);
-            if chunk % 2 == 0 {
+            if chunk.is_multiple_of(2) {
                 let forward = projection.alt_pan(-rows / 2.0);
                 out.push(vec![Segment::Raw(format!("{forward:?}").into_bytes())]);
             }
