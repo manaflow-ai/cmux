@@ -863,13 +863,21 @@ export async function stripeBillingStatusForTeam(
 export async function hasActiveTeamSubscriptionForTeam(
   stackTeamId: string,
 ): Promise<boolean> {
+  return hasActiveTeamSubscriptionAmong([stackTeamId]);
+}
+
+/** Whether any of these teams has an active Team subscription. */
+export async function hasActiveTeamSubscriptionAmong(
+  stackTeamIds: readonly string[],
+): Promise<boolean> {
+  if (stackTeamIds.length === 0) return false;
   try {
     const rows = await cloudDb()
       .select({ id: stripeSubscriptions.id })
       .from(stripeSubscriptions)
       .where(
         and(
-          eq(stripeSubscriptions.stackTeamId, stackTeamId),
+          inArray(stripeSubscriptions.stackTeamId, [...stackTeamIds]),
           eq(stripeSubscriptions.scope, "team"),
           eq(stripeSubscriptions.plan, TEAM_PLAN_ID),
           inArray(stripeSubscriptions.status, ACTIVE_STRIPE_PRO_STATUSES),
@@ -883,16 +891,43 @@ export async function hasActiveTeamSubscriptionForTeam(
   }
 }
 
+/** A user whose teams can be listed (a Stack server user). */
+export type TeamSeatUser = Pick<ProReconcileUser, "id"> & {
+  listTeams?(): Promise<readonly { readonly id: string }[]>;
+};
+
+/** Which of these team ids is paid, as one question (the test seam). */
+export type ActiveTeamSubscriptionQuery = (
+  stackTeamIds: readonly string[],
+) => Promise<boolean>;
+
+/** Whether the person is a member of a team with an active Team subscription. */
+export async function hasPaidTeamSeat(
+  user: TeamSeatUser,
+  hasActiveTeamSubscription: ActiveTeamSubscriptionQuery = hasActiveTeamSubscriptionAmong,
+): Promise<boolean> {
+  if (typeof user.listTeams !== "function") return false;
+  const teams = await user.listTeams();
+  if (teams.length === 0) return false;
+  return hasActiveTeamSubscription(teams.map((team) => team.id));
+}
+
+/**
+ * The iOS app comes with a personal Pro or Max subscription, and with a seat
+ * in a paid team: Team is sold as everything in Pro for every member.
+ */
 export async function isTestflightEligible(
-  user: Pick<ProReconcileUser, "id">,
+  user: TeamSeatUser,
   options: {
     hasActiveStripeSubscription?: ActiveStripeSubscriptionQuery;
+    hasActiveTeamSubscription?: ActiveTeamSubscriptionQuery;
   } = {},
 ): Promise<boolean> {
   if (!user.id) return false;
-  return (options.hasActiveStripeSubscription ?? hasActiveStripeProSubscription)(
+  const personal = await (options.hasActiveStripeSubscription ?? hasActiveStripeProSubscription)(
     user.id,
   );
+  return personal || hasPaidTeamSeat(user, options.hasActiveTeamSubscription);
 }
 
 export function metadataPlanId(raw: unknown): string | null {

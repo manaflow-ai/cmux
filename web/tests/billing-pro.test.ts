@@ -452,17 +452,28 @@ describe("resolveProPlanStatus", () => {
 });
 
 describe("isTestflightEligible", () => {
-  test("requires personal Pro without mutating Stack metadata or granting Team access", async () => {
-    const user = metadataUser({ cmuxPlan: PRO_PLAN_ID }, "team-member") as MetadataUser & {
-      selectedTeam: { id: string; clientReadOnlyMetadata: unknown };
-    };
-    user.selectedTeam = {
-      id: "team-paid",
-      clientReadOnlyMetadata: { cmuxPlan: "team" },
-    };
+  const member = (...teamIds: string[]) => Object.assign(
+    metadataUser({ cmuxPlan: PRO_PLAN_ID }, "team-member") as MetadataUser,
+    { listTeams: async () => teamIds.map((id) => ({ id })) },
+  );
+  const paid = async (teamIds: readonly string[]) => teamIds.includes("team-paid");
+
+  test("a seat in a paid team includes the iOS app, whichever team is selected", async () => {
+    const user = member("team-own", "team-paid");
 
     await expect(isTestflightEligible(user, {
       hasActiveStripeSubscription: async () => false,
+      hasActiveTeamSubscription: paid,
+    })).resolves.toBe(true);
+    expect(user.updates).toEqual([]);
+  });
+
+  test("plan metadata without a paid subscription, of the person or a team, grants nothing", async () => {
+    const user = member("team-own");
+
+    await expect(isTestflightEligible(user, {
+      hasActiveStripeSubscription: async () => false,
+      hasActiveTeamSubscription: paid,
     })).resolves.toBe(false);
     expect(user.updates).toEqual([]);
   });

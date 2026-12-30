@@ -249,7 +249,7 @@ describe("dashboard TestFlight screen", () => {
     ["joined", "Apple will email your TestFlight invite shortly."],
     ["left", "You have left the iOS TestFlight group."],
     ["error", "TestFlight could not be updated. Try again shortly."],
-    ["ineligible", "An active personal Pro subscription is required for iOS TestFlight."],
+    ["ineligible", "iOS TestFlight requires an active Pro subscription or a seat in a paid team."],
     ["needs_email", "Add a verified primary email before joining iOS TestFlight."],
     ["unavailable", "TestFlight enrollment is not available right now."],
     ["busy", "Another change to your account is in progress. Try again in a moment."],

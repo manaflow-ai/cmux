@@ -777,7 +777,7 @@
         "upsellTitle": "Upgrade when you need cloud agents.",
         "upsellBody": "Choose Pro for personal cloud features, or Team for your whole team with centralized billing.",
         "testflightTitle": "Get the cmux iOS app",
-        "testflightBody": "The iOS beta is available through TestFlight for active personal Pro subscribers.",
+        "testflightBody": "The iOS beta is available through TestFlight with an active Pro subscription or a seat in a paid team.",
         "testflightCta": "Join the iOS beta"
       },
       "pro": {
@@ -1011,14 +1011,14 @@
         "joined": "Apple will email your TestFlight invite shortly.",
         "left": "You have left the iOS TestFlight group.",
         "error": "TestFlight could not be updated. Try again shortly.",
-        "ineligible": "An active personal Pro subscription is required for iOS TestFlight.",
+        "ineligible": "iOS TestFlight requires an active Pro subscription or a seat in a paid team.",
         "needs_email": "Add a verified primary email before joining iOS TestFlight.",
         "unavailable": "TestFlight enrollment is not available right now.",
         "busy": "Another change to your account is in progress. Try again in a moment."
       },
       "notEligible": {
         "title": "Subscription required",
-        "body": "iOS TestFlight access is available to active personal Pro subscribers."
+        "body": "iOS TestFlight access comes with an active Pro subscription or a seat in a paid team."
       },
       "needsEmail": {
         "title": "Verified email required",
