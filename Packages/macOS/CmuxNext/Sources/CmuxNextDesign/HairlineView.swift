@@ -5,6 +5,24 @@ public import AppKit
 /// it fills with `Palette.separator` in its theme scope, which is clear
 /// under borders none, and keeps its size either way.
 public final class HairlineView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private var appliedSeparatorKey: ColorKey?
+    var onApplyLayer: (@MainActor () -> Void)?
+
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -16,11 +34,23 @@ public final class HairlineView: NSView {
     nonisolated public override var wantsUpdateLayer: Bool { true }
 
     public override func updateLayer() {
-        layer?.backgroundColor = performWithTheme { Palette.separator.cgColor }
+        performWithTheme {
+            let separator = Palette.separator
+            let key = ColorKey(separator)
+            if let key, appliedSeparatorKey == key, layer?.backgroundColor != nil { return }
+            layer?.backgroundColor = separator.cgColor
+            appliedSeparatorKey = key
+            onApplyLayer?()
+        }
     }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { needsDisplay = true }
     }
 }

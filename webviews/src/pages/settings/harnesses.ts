@@ -33,12 +33,24 @@ export function offersUpdate(row: HarnessRow): boolean {
 /** A job still being created, running, or whose creation reply was lost blocks a second update;
  * any end observation (`exited`, even with an unknown outcome) settles it. */
 export function updateUnsettled(state: HarnessesState | null | undefined, id: string): boolean {
-  return (state?.jobs ?? []).some((job) => job.profiles.includes(id) && job.state !== "exited");
+  const jobs = state?.jobs;
+  if (!jobs) return false;
+  for (let i = 0; i < jobs.length; i += 1) {
+    const job = jobs[i]!;
+    if (job.state !== "exited" && job.profiles.includes(id)) return true;
+  }
+  return false;
 }
 
 /** Whether Settings > Agents wants a look: a harness is outdated, signed out or its sign-in expired. */
 export function harnessesNeedAttention(state: HarnessesState | null | undefined): boolean {
-  return (state?.harnesses ?? []).some((row) => row.outdated || row.auth === "signedOut" || row.auth === "expired");
+  const harnesses = state?.harnesses;
+  if (!harnesses) return false;
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const row = harnesses[i]!;
+    if (row.outdated || row.auth === "signedOut" || row.auth === "expired") return true;
+  }
+  return false;
 }
 
 /** The provider family whose accounts a harness row lists (`codex`, `claude`), or null. */
@@ -51,8 +63,11 @@ export function harnessFamily(row: HarnessRow): string | null {
 /** The ids of the rows that carry their family's accounts: the first row of each family. */
 export function accountRows(state: HarnessesState | null | undefined): Map<string, string> {
   const rows = new Map<string, string>();
+  const harnesses = state?.harnesses;
+  if (!harnesses || harnesses.length === 0) return rows;
   const seenFamilies = new Set<string>();
-  for (const row of state?.harnesses ?? []) {
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const row = harnesses[i]!;
     const family = harnessFamily(row);
     if (family && !seenFamilies.has(family)) {
       seenFamilies.add(family);
@@ -64,21 +79,28 @@ export function accountRows(state: HarnessesState | null | undefined): Map<strin
 
 /** A family's accounts, the CLI's own login first; null when the daemon lists no accounts. */
 export function accountsFor(state: HarnessesState | null | undefined, family: string): ProviderAccount[] | null {
-  if (!state?.accounts) return null;
+  const accounts = state?.accounts;
+  if (!accounts) return null;
   const builtin: ProviderAccount[] = [];
   const extra: ProviderAccount[] = [];
-  for (const account of state.accounts) {
+  for (let i = 0; i < accounts.length; i += 1) {
+    const account = accounts[i]!;
     if (account.family !== family) continue;
     if (account.builtin) builtin.push(account);
     else extra.push(account);
   }
-  for (const account of extra) builtin.push(account);
+  for (let i = 0; i < extra.length; i += 1) builtin.push(extra[i]!);
   return builtin;
 }
 
 /** The account a provider row's "Authenticated · plan" line speaks for: the CLI's own login. */
 export function primaryAccount(accounts: ProviderAccount[] | null): ProviderAccount | null {
-  return accounts?.find((account) => account.builtin) ?? null;
+  if (!accounts) return null;
+  for (let i = 0; i < accounts.length; i += 1) {
+    const account = accounts[i]!;
+    if (account.builtin) return account;
+  }
+  return null;
 }
 
 // Each provider's plan ids, as its sign-in reports them, by the name the provider shows.
@@ -233,9 +255,12 @@ export function planName(family: string, plan: string | null | undefined): strin
 
 /** When acpmux last checked any harness (ms since the epoch), or null. */
 export function newestCheck(state: HarnessesState | null | undefined): number | null {
+  const harnesses = state?.harnesses;
+  if (!harnesses) return null;
   let newest: number | null = null;
-  for (const row of state?.harnesses ?? []) {
-    if (typeof row.checkedAt === "number" && (newest === null || row.checkedAt > newest)) newest = row.checkedAt;
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const checkedAt = harnesses[i]!.checkedAt;
+    if (typeof checkedAt === "number" && (newest === null || checkedAt > newest)) newest = checkedAt;
   }
   return newest;
 }

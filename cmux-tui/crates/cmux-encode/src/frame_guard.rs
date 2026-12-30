@@ -99,7 +99,10 @@ impl FrameGuard {
         if wanted < self.floor && self.floor <= HOLD_FLOOR_MAX {
             return self.floor;
         }
-        if wanted > 0 && (wanted - RISE_SLACK..=wanted + FALL_SLACK).contains(&self.floor) {
+        if wanted > 0
+            && (wanted.saturating_sub(RISE_SLACK)..=wanted.saturating_add(FALL_SLACK))
+                .contains(&self.floor)
+        {
             return self.floor;
         }
         wanted
@@ -168,8 +171,14 @@ fn floor_for(k: f64, changed: u64, budget: usize) -> i32 {
     if at_zero <= target {
         return 0;
     }
-    let qp = (6.0 * (at_zero / target).log2()).ceil() as i32;
-    if qp < MIN_FLOOR { 0 } else { qp.min(MAX_QP) }
+    let qp_f = (6.0 * (at_zero / target).log2()).ceil();
+    if !qp_f.is_finite() || qp_f < f64::from(MIN_FLOOR) {
+        return 0;
+    }
+    if qp_f >= f64::from(MAX_QP) {
+        return MAX_QP;
+    }
+    (MIN_FLOOR..=MAX_QP).find(|&q| f64::from(q) >= qp_f).unwrap_or(MAX_QP)
 }
 
 /// The most bytes a keyframe of `pixels` should take: 15/32 of a byte per pixel, 972 KB at
@@ -186,10 +195,17 @@ pub fn keyframe_max_bytes(pixels: usize) -> usize {
 pub fn next_keyframe_floor(floor: i32, bytes: usize, max: usize, min_floor: i32) -> i32 {
     let max = max.max(1);
     if bytes > max {
-        let raise = (6.0 * (bytes as f64 / max as f64).log2()).ceil() as i32;
-        (floor + raise).min(MAX_QP)
+        let raise_f = (6.0 * (bytes as f64 / max as f64).log2()).ceil();
+        let raise = if !raise_f.is_finite() || raise_f <= 0.0 {
+            0
+        } else if raise_f >= f64::from(MAX_QP) {
+            MAX_QP
+        } else {
+            (1..=MAX_QP).find(|&q| f64::from(q) >= raise_f).unwrap_or(MAX_QP)
+        };
+        floor.saturating_add(raise).min(MAX_QP)
     } else if bytes < max / 4 {
-        (floor - 6).max(min_floor)
+        floor.saturating_sub(6).max(min_floor)
     } else {
         floor
     }

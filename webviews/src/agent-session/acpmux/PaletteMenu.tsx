@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useContext } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useContext } from "react";
 import { focusAfterEscape } from "../../ui/escapeFocus";
 import { focusWithRing } from "../../ui/focusWithRing";
 import { UI_ANCHOR_GAP, useUiAnchor } from "../../ui/anchor";
@@ -165,10 +165,9 @@ export function PaletteMenu({
       window.removeEventListener("blur", blur);
     };
   }, [open, close]);
-  useEffect(() => {
-    setActive((current) => Math.min(current, Math.max(rows.length - 1, 0)));
-  }, [rows.length]);
-  useEffect(() => {
+  const maxActive = Math.max(rows.length - 1, 0);
+  if (active > maxActive) setActive(maxActive);
+  useLayoutEffect(() => {
     if (!open || !rows.length) return;
     return scrollActiveMenuRow(menu.current, `${menuId}-${selected}`);
   }, [open, rows.length, menuId, selected]);

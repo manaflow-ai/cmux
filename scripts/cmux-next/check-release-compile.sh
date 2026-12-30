@@ -214,7 +214,7 @@ if [[ -z "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}" && "${#extra_settings[@]}" -eq 
     done < <(cmux_next_cas_settings "$cas_real_dd" "$cas_real_repo")
     extra_settings+=("${fleet_plugin_lines[@]}")
     echo "check-release-compile: auto-enabled fleet-cas compilation cache"
-  elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  elif [[ -n "${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}" ]]; then
     cas_xcode_major=""
     cas_dev_dir="${DEVELOPER_DIR:-}"
     [[ -n "$cas_dev_dir" ]] || cas_dev_dir="$(xcode-select -p 2>/dev/null || true)"
@@ -222,7 +222,8 @@ if [[ -z "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}" && "${#extra_settings[@]}" -eq 
       cas_xcode_major="$(sed -n "/<key>CFBundleShortVersionString<\/key>/{n;s/.*<string>\([0-9][0-9]*\).*/\1/p;}" "$cas_dev_dir/../version.plist" | head -n 1)"
     fi
     if (( kept_path )) || [[ -n "$cas_xcode_major" && "$cas_xcode_major" =~ ^[0-9]+$ && "$cas_xcode_major" -ge 27 ]]; then
-      local_cas_path="$CI_SHARED_CACHE_DIR/xcode-release-cas"
+      local_cas_path="${CI_SHARED_CACHE_DIR:-$CMUX_CI_CACHE_DIR}"
+      local_cas_path="${local_cas_path%/}/xcode-release-cas"
       if mkdir -p "$local_cas_path" 2>/dev/null && [[ -w "$local_cas_path" ]]; then
         while IFS= read -r setting; do
           [[ -n "$setting" ]] && extra_settings+=("$setting")

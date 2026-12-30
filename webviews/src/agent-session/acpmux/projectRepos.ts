@@ -284,13 +284,19 @@ export function projectRows<T extends { cwd: string; label: string; repo?: Proje
   projects: readonly T[],
   current?: string,
 ): T[] {
-  const folders = projects.map((project) => ({
-    id: project.cwd,
-    label: project.label,
-    ...(project.repo ? { repo: project.repo } : {}),
-    project,
-  }));
-  return groupByRepo(folders, current).map((group) => group.lead.project);
+  const folders: { id: string; label: string; repo?: ProjectRepo; project: T }[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const project = projects[i]!;
+    folders.push(
+      project.repo
+        ? { id: project.cwd, label: project.label, repo: project.repo, project }
+        : { id: project.cwd, label: project.label, project },
+    );
+  }
+  const groups = groupByRepo(folders, current);
+  const out: T[] = [];
+  for (let i = 0; i < groups.length; i += 1) out.push(groups[i]!.lead.project);
+  return out;
 }
 
 /// The rows of a project menu that lists no worktrees (ProjectChooser: the new chat's hero, the New
@@ -301,10 +307,23 @@ export function projectRows<T extends { cwd: string; label: string; repo?: Proje
 /// folders only when the words name them, not just their repository (shownRepoRows): "cmux" lists
 /// cmux once, "next-reds" its lane, so a hidden folder is one search away. Another machine's
 /// folders are never folded (this Mac reads none of their repositories) and come last, as given.
+const REPO_QUERY_WS_RE = /\s+/;
+const EMPTY_QUERY_WORDS: readonly string[] = [];
+
+function queryWords(query: string): readonly string[] {
+  const trimmed = query.trim();
+  return trimmed ? trimmed.toLowerCase().split(REPO_QUERY_WS_RE) : EMPTY_QUERY_WORDS;
+}
+
 export function chooserRows<T extends ChooserProject>(projects: readonly T[], query: string, current?: string): T[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = queryWords(query);
   const { local, remote, groups, ungrouped } = chooserBase(projects, current);
-  if (words.length === 0) return [...groups.map((group) => group.lead.project), ...remote];
+  if (words.length === 0) {
+    const out: T[] = [];
+    for (let i = 0; i < groups.length; i += 1) out.push(groups[i]!.lead.project);
+    for (let i = 0; i < remote.length; i += 1) out.push(remote[i]!);
+    return out;
+  }
   const has = (project: T) => {
     const text = chooserText(project);
     return words.every((word) => text.includes(word));
@@ -333,17 +352,34 @@ const chooserBases = new WeakMap<readonly object[], { current: string | undefine
 function chooserBase<T extends ChooserProject>(projects: readonly T[], current: string | undefined): ChooserBase<T> {
   const kept = chooserBases.get(projects);
   if (kept && kept.current === current) return kept.base as ChooserBase<T>;
-  const local = projects.filter((project) => !project.peer);
-  const remote = projects.filter((project) => project.peer);
-  const folders = local.map((project) => ({
-    id: project.cwd,
-    label: project.label,
-    ...(project.repo ? { repo: project.repo } : {}),
-    project,
-  }));
+  const local: T[] = [];
+  const remote: T[] = [];
+  const folders: ChooserFolder<T>[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const project = projects[i]!;
+    if (project.peer) {
+      remote.push(project);
+    } else {
+      local.push(project);
+      folders.push({
+        id: project.cwd,
+        label: project.label,
+        ...(project.repo ? { repo: project.repo } : {}),
+        project,
+      });
+    }
+  }
   const groups = groupByRepo(folders, current);
-  const grouped = new Set(groups.flatMap((group) => group.members.map((member) => member.project)));
-  const ungrouped = new Set(local.filter((project) => !grouped.has(project)));
+  const grouped = new Set<T>();
+  for (let i = 0; i < groups.length; i += 1) {
+    const members = groups[i]!.members;
+    for (let j = 0; j < members.length; j += 1) grouped.add(members[j]!.project);
+  }
+  const ungrouped = new Set<T>();
+  for (let i = 0; i < local.length; i += 1) {
+    const project = local[i]!;
+    if (!grouped.has(project)) ungrouped.add(project);
+  }
   const base: ChooserBase<T> = { local, remote, groups, ungrouped };
   chooserBases.set(projects, { current, base: base as ChooserBase<object> });
   return base;
@@ -365,7 +401,7 @@ function chooserText(project: ChooserProject): string {
 export function chooserRowsScan<
   T extends { cwd: string; label: string; repo?: ProjectRepo; peer?: string; host?: string },
 >(projects: readonly T[], query: string, current?: string): T[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = queryWords(query);
   const has = (project: T) => {
     const text = `${project.label} ${project.cwd} ${project.host ?? ""}`.toLowerCase();
     return words.every((word) => text.includes(word));
@@ -426,14 +462,20 @@ export function inPlaces<T extends { cwd: string }>(rows: readonly T[], places: 
 /// The projects in the order they were last used: those a chat used, newest chat first, then the
 /// rest in the order given.
 export function byRecentUse<T extends { cwd: string }>(projects: readonly T[], recent: readonly string[]): T[] {
+  if (projects.length <= 1 || recent.length === 0) return projects.slice();
   const rank = new Map<string, number>();
-  recent.forEach((cwd, index) => rank.set(trim(cwd), index));
+  for (let i = 0; i < recent.length; i += 1) rank.set(trim(recent[i]!), i);
   // Each project's rank read once, not in every comparison: thousands of folders at Leo's scale,
   // sorted again whenever another folder's chat becomes the newest (bench/session-scale-typing.bench.ts).
-  return projects
-    .map((project, index) => ({ project, index, order: rank.get(trim(project.cwd)) ?? recent.length }))
-    .sort((a, b) => a.order - b.order || a.index - b.index)
-    .map((ranked) => ranked.project);
+  const decorated: { project: T; index: number; order: number }[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const project = projects[i]!;
+    decorated.push({ project, index: i, order: rank.get(trim(project.cwd)) ?? recent.length });
+  }
+  decorated.sort((a, b) => a.order - b.order || a.index - b.index);
+  const out: T[] = [];
+  for (let i = 0; i < decorated.length; i += 1) out.push(decorated[i]!.project);
+  return out;
 }
 
 /// What a worktree row is called: its branch, else its folder's name. A folder inside a checkout
@@ -613,7 +655,7 @@ export function shownRepoRowsScan<T extends RepoFolder>(
   query: string,
   expanded: ReadonlySet<string>,
 ): { group: RepoGroup<T>; worktrees: T[] }[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = queryWords(query);
   if (words.length === 0)
     return groups.map((group) => ({
       group,
@@ -650,9 +692,21 @@ const commonFolders = new WeakMap<RepoGroup<RepoFolder>, string>();
 function commonFolder(group: RepoGroup<RepoFolder>): string {
   const kept = commonFolders.get(group);
   if (kept !== undefined) return kept;
-  const ids = group.members.map((other) => trim(other.id));
-  let common = ids[0] ?? "";
-  for (const id of ids) while (common && !(id + "/").startsWith(common + "/")) common = common.replace(/\/?[^/]*$/, "");
+  const members = group.members;
+  let common = members.length > 0 ? trim(members[0]!.id) : "";
+  for (let i = 1; i < members.length && common; i += 1) {
+    const id = trim(members[i]!.id);
+    while (common) {
+      if (
+        id === common ||
+        (id.length > common.length && id.charCodeAt(common.length) === 47 && id.startsWith(common))
+      ) {
+        break;
+      }
+      const slash = common.lastIndexOf("/");
+      common = slash >= 0 ? common.slice(0, slash) : "";
+    }
+  }
   commonFolders.set(group, common);
   return common;
 }

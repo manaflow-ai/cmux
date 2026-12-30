@@ -55,7 +55,7 @@ pub(crate) fn exact_prefix_len(exact: &str, path: &[String]) -> Option<usize> {
     for (idx, seg) in path.iter().enumerate() {
         let after = rest.strip_prefix(seg.as_str())?;
         if after.is_empty() {
-            return Some(idx + 1);
+            return Some(idx.saturating_add(1));
         }
         rest = after.strip_prefix(' ')?;
     }

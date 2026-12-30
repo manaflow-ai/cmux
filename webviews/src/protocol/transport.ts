@@ -66,8 +66,7 @@ export abstract class BaseTransport implements Transport {
       for (let i = 0; i < queued.length; i += 1) cb(queued[i]!);
     }
     return () => {
-      this.messageListeners.delete(cb);
-      this.messageListenersSnapshot = null;
+      if (this.messageListeners.delete(cb)) this.messageListenersSnapshot = null;
     };
   }
 
@@ -94,9 +93,16 @@ export abstract class BaseTransport implements Transport {
 
   protected deliver(msg: TransportMessage): void {
     if (this.closeInfo) return;
-    if (this.messageListeners.size === 0) {
+    const size = this.messageListeners.size;
+    if (size === 0) {
       this.pending.push(msg);
       return;
+    }
+    if (size === 1) {
+      for (const cb of this.messageListeners) {
+        cb(msg);
+        return;
+      }
     }
     if (this.messageListenersSnapshot === null) {
       this.messageListenersSnapshot = Array.from(this.messageListeners);
@@ -109,11 +115,23 @@ export abstract class BaseTransport implements Transport {
     if (this.closeInfo) return;
     this.closeInfo = info;
     this.pending.length = 0;
-    const listeners = this.closeListeners.size > 0 ? Array.from(this.closeListeners) : null;
+    const closeSize = this.closeListeners.size;
+    let singleClose: ((info: TransportCloseInfo) => void) | undefined;
+    let listeners: ((info: TransportCloseInfo) => void)[] | null = null;
+    if (closeSize === 1) {
+      for (const cb of this.closeListeners) {
+        singleClose = cb;
+        break;
+      }
+    } else if (closeSize > 1) {
+      listeners = Array.from(this.closeListeners);
+    }
     this.closeListeners.clear();
     this.messageListeners.clear();
     this.messageListenersSnapshot = null;
-    if (listeners) {
+    if (singleClose) {
+      singleClose(info);
+    } else if (listeners) {
       for (let i = 0; i < listeners.length; i += 1) listeners[i]!(info);
     }
   }

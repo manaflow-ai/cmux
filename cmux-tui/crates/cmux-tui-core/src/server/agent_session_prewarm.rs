@@ -67,7 +67,10 @@ pub const PREWARM_CHAT_FOLDER_SWITCH: &str = "CMUX_PREWARM_CHAT_FOLDER";
 /// `off` (any case, trimmed), and on when unset.
 pub(crate) fn chat_folder_switch_on(value: Option<&str>) -> bool {
     !value.is_some_and(|value| {
-        matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off")
+        let trimmed = value.trim();
+        trimmed == "0"
+            || trimmed.eq_ignore_ascii_case("false")
+            || trimmed.eq_ignore_ascii_case("off")
     })
 }
 

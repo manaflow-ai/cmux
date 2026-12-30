@@ -122,3 +122,33 @@ fn the_same_page_key_lowercases_only_the_host() {
     assert_eq!(url_key("https://Example.COM"), "https://example.com/");
     assert_eq!(url_key("https://User@[::1]:80/x"), "https://User@[::1]:80/x");
 }
+
+#[test]
+fn search_score_rank_handle_empty_utf8_and_duplicate_url_keys() {
+    let cafe = node(1, "bar", "url", "Café Naïve", Some("https://example.com/café"));
+    let dup_low = node(2, "bar", "url", "alpha", Some("HTTPS://Example.COM/page"));
+    let mut dup_high = node(3, "bar", "url", "Alpha Docs", Some("https://example.com/page"));
+    dup_high.last_used_ms = Some(NOW);
+    let canonical = node(4, "bar", "url", "Alpha Home", Some("https://example.com/"));
+    let tree = Tree::from_listing(
+        "default",
+        [cafe.clone(), dup_low.clone(), dup_high.clone(), canonical.clone()],
+    );
+
+    assert!(search(&tree, "").is_empty());
+    assert!(search(&tree, "   \t\n  ").is_empty());
+    assert_eq!(score(&cafe, "   ", NOW), None);
+    assert!(rank([&cafe], "", NOW, 10).is_empty());
+
+    let found = search(&tree, "cafe naive");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, cafe.id);
+
+    // Duplicate canonical/mixed-case URLs collapse to one row with the higher score.
+    let ranked = rank([&dup_low, &dup_high, &canonical], "alpha", NOW, 10);
+    assert_eq!(ranked.len(), 2);
+    assert!(ranked.iter().any(|r| r.bookmark.id == dup_high.id));
+    assert!(!ranked.iter().any(|r| r.bookmark.id == dup_low.id));
+    assert_eq!(url_key("https://example.com/path?x=1#y"), "https://example.com/path?x=1#y");
+    assert_eq!(url_key("mailto:user@example.com"), "mailto:user@example.com");
+}

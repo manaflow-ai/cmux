@@ -133,17 +133,30 @@ nonisolated public final class ChromeTextLayer: CALayer {
     }
 
     static func wordStarts(in text: NSString, line: CTLine) -> [TitleFadeGeometry.WordStart] {
+        let length = text.length
+        guard length > 1 else { return [] }
         let spaces = CharacterSet.whitespacesAndNewlines
-        func isSpace(_ index: Int) -> Bool { UnicodeScalar(text.character(at: index)).map(spaces.contains) ?? false }
+        @inline(__always)
+        func isSpaceUnit(_ unit: unichar) -> Bool {
+            if unit < 0x80 { return unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D || unit == 0x0B || unit == 0x0C }
+            return UnicodeScalar(unit).map(spaces.contains) ?? false
+        }
         var starts: [TitleFadeGeometry.WordStart] = []
+        var prevSpace = isSpaceUnit(text.character(at: 0))
         var index = 1
-        while index < text.length {
-            let glyph = text.rangeOfComposedCharacterSequence(at: index)
-            defer { index = glyph.upperBound }
-            guard isSpace(index - 1), !isSpace(index) else { continue }
-            let x = CTLineGetOffsetForStringIndex(line, index, nil)
-            let end = CTLineGetOffsetForStringIndex(line, glyph.upperBound, nil)
-            if end > x { starts.append(.init(x: x, firstGlyphEnd: end)) }
+        while index < length {
+            let curSpace = isSpaceUnit(text.character(at: index))
+            if prevSpace && !curSpace {
+                let glyph = text.rangeOfComposedCharacterSequence(at: index)
+                let x = CTLineGetOffsetForStringIndex(line, index, nil)
+                let end = CTLineGetOffsetForStringIndex(line, glyph.upperBound, nil)
+                if end > x { starts.append(.init(x: x, firstGlyphEnd: end)) }
+                index = glyph.upperBound
+                prevSpace = false
+                continue
+            }
+            prevSpace = curSpace
+            index += 1
         }
         return starts
     }

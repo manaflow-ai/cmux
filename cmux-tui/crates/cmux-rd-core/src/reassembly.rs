@@ -14,16 +14,17 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use cmux_rd_proto::{
-    DatagramHeader, DatagramKind, FRAME_LTR_PREFIX_LEN, FRAME_PREFIX_LEN, FrameBody,
-    MAX_NACK_FRAMES, MAX_NACK_INDEXES, Nack, REF_NONE, fec_blocks, flags,
+    DatagramHeader, DatagramKind, FrameBody, MAX_NACK_FRAMES, MAX_NACK_INDEXES, Nack, REF_NONE,
+    fec_blocks, flags,
 };
 
 use crate::cc::{OUTAGE_FREEZE_MAX_US, outage_threshold_us};
 use crate::fec;
 use crate::link::ViewerLinkState;
-
-/// Top bit of `FrameBody`'s encoded `au_len` marking an inline LTR token.
-const TOKEN_FLAG: u32 = 1 << 31;
+use crate::reassembly_store::{
+    NackMark, Pending, ShardStore, decode_from_shards, median_stack, parse_frame_prefix,
+};
+pub use crate::reassembly_store::{RttEstimator, repair_window_us};
 
 /// A frame ready to decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,132 +60,6 @@ struct Timing {
     away_us: u64,
 }
 
-/// Storage for a pending frame's received shards.
-#[derive(Debug)]
-enum ShardStore {
-    /// Fast path: data shards `0..prefix_count` arrived strictly in order and live
-    /// contiguously in `buf`, eliminating per-shard `Vec<u8>` allocations and
-    /// allowing zero-copy `FrameBody` extraction on completion.
-    InOrder { buf: Vec<u8>, prefix_count: u16 },
-    /// General path: out-of-order arrival or parity shard arrived before all data
-    /// shards completed. Length is always `total` (`count + fec_count`).
-    Sparse(Vec<Option<Vec<u8>>>),
-}
-
-#[derive(Debug)]
-struct Pending {
-    away_base_us: u64,
-    first_seen_us: u64,
-    last_seen_us: u64,
-    complete_us: Option<u64>,
-    highest_index: u16,
-    /// Lazily allocated on the first NACK emitted for this frame.
-    nacked: Vec<Option<NackMark>>,
-    /// Lazily allocated on the first out-of-order gap observed for this frame.
-    gap_seen_us: Vec<Option<u64>>,
-    flags: u8,
-    count: u16,
-    total: u16,
-    blocks: u16,
-    shard_len: Option<usize>,
-    received_total: u16,
-    received_data: u16,
-    decodable: bool,
-    /// Per-block received counts for multi-block frames (`blocks > 1`); empty when `blocks == 1`.
-    block_received: Vec<u16>,
-    blocks_ready: u16,
-    store: ShardStore,
-    held: usize,
-    body: Option<Result<FrameBody, ()>>,
-}
-
-impl Pending {
-    #[inline]
-    fn has_shard(&self, i: usize) -> bool {
-        match &self.store {
-            ShardStore::InOrder { prefix_count, .. } => i < usize::from(*prefix_count),
-            ShardStore::Sparse(shards) => shards.get(i).is_some_and(Option::is_some),
-        }
-    }
-
-    fn insert_shard(&mut self, index: usize, payload: &[u8]) {
-        let count = usize::from(self.count);
-        let total = usize::from(self.total);
-        match &mut self.store {
-            ShardStore::InOrder { buf, prefix_count }
-                if index == usize::from(*prefix_count) && index < count =>
-            {
-                if *prefix_count == 0 && count > 1 && !payload.is_empty() {
-                    buf.reserve(payload.len().saturating_mul(count.min(32)));
-                }
-                buf.extend_from_slice(payload);
-                *prefix_count += 1;
-            }
-            ShardStore::InOrder { buf, prefix_count } => {
-                let mut shards = vec![None; total];
-                let existing = usize::from(*prefix_count);
-                if existing > 0 {
-                    let slen = self.shard_len.unwrap_or(0);
-                    if slen == 0 {
-                        for slot in shards.iter_mut().take(existing) {
-                            *slot = Some(Vec::new());
-                        }
-                    } else {
-                        for (slot, chunk) in
-                            shards.iter_mut().take(existing).zip(buf.chunks_exact(slen))
-                        {
-                            *slot = Some(chunk.to_vec());
-                        }
-                    }
-                }
-                if let Some(slot) = shards.get_mut(index) {
-                    *slot = Some(payload.to_vec());
-                }
-                self.store = ShardStore::Sparse(shards);
-            }
-            ShardStore::Sparse(shards) => {
-                if let Some(slot) = shards.get_mut(index) {
-                    *slot = Some(payload.to_vec());
-                }
-            }
-        }
-        self.received_total += 1;
-        if index < count {
-            self.received_data += 1;
-        }
-        if !self.decodable {
-            if self.blocks == 1 {
-                if self.received_total >= self.count {
-                    self.decodable = true;
-                }
-            } else {
-                let blocks = usize::from(self.blocks);
-                if self.block_received.is_empty() {
-                    self.block_received = vec![0u16; blocks];
-                }
-                let block = if index < count { index % blocks } else { (index - count) % blocks };
-                let needed = if block < count { (count - 1 - block) / blocks + 1 } else { 0 };
-                if let Some(cnt) = self.block_received.get_mut(block) {
-                    *cnt += 1;
-                    if usize::from(*cnt) == needed {
-                        self.blocks_ready += 1;
-                    }
-                }
-                if self.received_data >= self.count || self.blocks_ready >= self.blocks {
-                    self.decodable = true;
-                }
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct NackMark {
-    at_us: u64,
-    first_us: u64,
-    times: u8,
-}
-
 /// The shortest RTT-derived NACK retry ([`Reassembler::set_rtt_nack_retry`]),
 /// whatever the measured repair round trip.
 pub const NACK_RETRY_FLOOR_US: u64 = 5_000;
@@ -209,6 +84,8 @@ pub struct Reassembler {
     pending_bytes: usize,
     released_recent: VecDeque<u32>,
     link: ViewerLinkState,
+    /// Cached earliest expiry deadline across incomplete pending frames (0 = needs rescan).
+    next_expire_check_us: u64,
 }
 
 /// Most payload bytes held for incomplete frames; shards beyond it are ignored.
@@ -242,125 +119,10 @@ const MIN_FRAME_INTERVAL_US: u64 = 8_333;
 const MAX_FRAME_INTERVAL_US: u64 = 33_333;
 
 /// Samples kept for the repair round trip and the frame interval.
-const TIMING_SAMPLES: usize = 16;
+pub(crate) const TIMING_SAMPLES: usize = 16;
 
 /// Repair samples needed before they count toward the round trip.
 const MIN_REPAIR_SAMPLES: u32 = 3;
-
-/// A smoothed round trip and its variation, as TCP keeps them (RFC 6298).
-#[derive(Debug, Clone, Default)]
-pub struct RttEstimator {
-    srtt_us: u64,
-    rttvar_us: u64,
-    samples: u32,
-}
-
-impl RttEstimator {
-    /// Adds one round-trip sample.
-    pub fn sample(&mut self, rtt_us: u64) {
-        if self.samples == 0 {
-            self.srtt_us = rtt_us;
-            self.rttvar_us = rtt_us / 2;
-        } else {
-            let err = self.srtt_us.abs_diff(rtt_us);
-            self.rttvar_us = (self.rttvar_us.saturating_mul(3).saturating_add(err)) / 4;
-            self.srtt_us = (self.srtt_us.saturating_mul(7).saturating_add(rtt_us)) / 8;
-        }
-        self.samples = self.samples.saturating_add(1);
-    }
-
-    /// The smoothed round trip (SRTT), once a sample arrived.
-    pub fn smoothed_us(&self) -> Option<u64> {
-        (self.samples > 0).then_some(self.srtt_us)
-    }
-
-    /// SRTT + 4 RTTVAR, once at least `min_samples` samples arrived.
-    pub fn estimate_us(&self, min_samples: u32) -> Option<u64> {
-        (self.samples >= min_samples.max(1))
-            .then(|| self.srtt_us.saturating_add(self.rttvar_us.saturating_mul(4)))
-    }
-}
-
-/// The repair window for a path with round trip `rtt_us`.
-pub fn repair_window_us(rtt_us: Option<u64>, frame_interval_us: u64, ceiling_us: u64) -> u64 {
-    let floor = frame_interval_us.saturating_mul(MIN_REPAIR_FRAMES).min(ceiling_us);
-    rtt_us.map_or(ceiling_us, |rtt| rtt.saturating_add(REPAIR_MARGIN_US).clamp(floor, ceiling_us))
-}
-
-fn median_stack(samples: &VecDeque<u64>) -> Option<u64> {
-    let n = samples.len();
-    if n == 0 {
-        return None;
-    }
-    let mut buf = [0u64; TIMING_SAMPLES];
-    let mut len = 0usize;
-    for &v in samples {
-        if let Some(slot) = buf.get_mut(len) {
-            *slot = v;
-            len += 1;
-        }
-    }
-    let slice = buf.get_mut(..len)?;
-    slice.sort_unstable();
-    slice.get(len / 2).copied()
-}
-
-/// Parses the `FrameBody` prefix (16 or 24 bytes) directly from a slice without copying.
-#[inline]
-fn parse_frame_prefix(bytes: &[u8]) -> Option<(usize, usize, u64, u32, Option<u64>)> {
-    let raw_len = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?);
-    let au_len = (raw_len & !TOKEN_FLAG) as usize;
-    let t_capture_us = u64::from_le_bytes(bytes.get(4..12)?.try_into().ok()?);
-    let ref_frame = u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?);
-    let (prefix_len, ltr_token) = if raw_len & TOKEN_FLAG != 0 {
-        let token = u64::from_le_bytes(bytes.get(16..24)?.try_into().ok()?);
-        (FRAME_LTR_PREFIX_LEN, Some(token))
-    } else {
-        (FRAME_PREFIX_LEN, None)
-    };
-    Some((prefix_len, au_len, t_capture_us, ref_frame, ltr_token))
-}
-
-/// Decodes a `FrameBody` directly from `data_shards` in a single allocation and copy.
-fn decode_from_shards(data_shards: &[Option<Vec<u8>>]) -> Result<FrameBody, ()> {
-    if data_shards.len() == 1 {
-        let first = data_shards.first().and_then(Option::as_deref).unwrap_or(&[]);
-        return FrameBody::decode(first).map_err(|_| ());
-    }
-    let first = data_shards.first().and_then(Option::as_deref).ok_or(())?;
-    if first.len() < FRAME_LTR_PREFIX_LEN {
-        let total_len: usize = data_shards.iter().flatten().map(Vec::len).sum();
-        let mut bytes = Vec::with_capacity(total_len);
-        for shard in data_shards.iter().flatten() {
-            bytes.extend_from_slice(shard);
-        }
-        return FrameBody::decode(&bytes).map_err(|_| ());
-    }
-    let (prefix_len, au_len, t_capture_us, ref_frame, ltr_token) =
-        parse_frame_prefix(first).ok_or(())?;
-    let total_len: usize = data_shards.iter().flatten().map(Vec::len).sum();
-    if total_len.checked_sub(prefix_len).is_none_or(|avail| avail < au_len) {
-        return Err(());
-    }
-    let mut access_unit = Vec::with_capacity(au_len);
-    let mut remaining = au_len;
-    let first_tail = first.get(prefix_len..).unwrap_or_default();
-    let take = first_tail.len().min(remaining);
-    access_unit.extend_from_slice(first_tail.get(..take).unwrap_or_default());
-    remaining -= take;
-    for shard in data_shards.iter().skip(1).flatten() {
-        if remaining == 0 {
-            break;
-        }
-        let take = shard.len().min(remaining);
-        access_unit.extend_from_slice(shard.get(..take).unwrap_or_default());
-        remaining -= take;
-    }
-    if remaining != 0 {
-        return Err(());
-    }
-    Ok(FrameBody { t_capture_us, ref_frame, ltr_token, access_unit })
-}
 
 impl Reassembler {
     /// Creates a reassembler with default reorder grace [`NACK_AFTER_US`].
@@ -388,6 +150,7 @@ impl Reassembler {
             pending_bytes: 0,
             released_recent: VecDeque::new(),
             link: ViewerLinkState::default(),
+            next_expire_check_us: u64::MAX,
         }
     }
 
@@ -399,6 +162,7 @@ impl Reassembler {
         self.cached_frame_interval_us = median_stack(&self.frame_gaps)
             .unwrap_or(DEFAULT_FRAME_INTERVAL_US)
             .clamp(MIN_FRAME_INTERVAL_US, MAX_FRAME_INTERVAL_US);
+        self.next_expire_check_us = 0;
     }
 
     /// Records that a datagram of any kind arrived on the link at `now_us`.
@@ -415,6 +179,7 @@ impl Reassembler {
     /// The session's round trip as measured outside reassembly.
     pub fn set_path_rtt_us(&mut self, rtt_us: Option<u64>) {
         self.path_rtt_us = rtt_us;
+        self.next_expire_check_us = 0;
     }
 
     /// The round trip a repair takes.
@@ -439,6 +204,7 @@ impl Reassembler {
     /// Counts each gap's reorder grace from when the gap is first seen.
     pub fn set_gap_grace(&mut self, on: bool) {
         self.gap_grace = on;
+        self.next_expire_check_us = 0;
     }
 
     /// Retries NACKs every `max(2 x smoothed repair RTT + 4 x its deviation, NACK_RETRY_FLOOR_US)`.
@@ -500,13 +266,13 @@ impl Reassembler {
         {
             return self.release_ready(now_us);
         }
-        let total = usize::from(header.count) + usize::from(header.fec_count);
+        let total = usize::from(header.count).saturating_add(usize::from(header.fec_count));
         let prev_interval = self.cached_frame_interval_us;
         match self.newest_started {
             Some((frame, _)) if header.frame <= frame => {}
             Some((_, at)) => {
                 if now_us > at {
-                    self.record_frame_gap(now_us - at);
+                    self.record_frame_gap(now_us.saturating_sub(at));
                 }
                 self.newest_started = Some((header.frame, now_us));
             }
@@ -543,8 +309,11 @@ impl Reassembler {
         }
 
         let away_base_us = self.link.away_total_us();
+        let mut inserted_new = false;
         let entry = self.pending.entry(header.frame).or_insert_with(|| {
-            let blocks = fec_blocks(header.count, header.fec_count) as u16;
+            inserted_new = true;
+            let blocks =
+                u16::try_from(fec_blocks(header.count, header.fec_count)).unwrap_or(u16::MAX);
             Pending {
                 away_base_us,
                 first_seen_us: now_us,
@@ -555,7 +324,7 @@ impl Reassembler {
                 gap_seen_us: Vec::new(),
                 flags: header.flags,
                 count: header.count,
-                total: total as u16,
+                total: u16::try_from(total).unwrap_or(u16::MAX),
                 blocks,
                 shard_len: None,
                 received_total: 0,
@@ -563,7 +332,7 @@ impl Reassembler {
                 decodable: false,
                 block_received: Vec::new(),
                 blocks_ready: 0,
-                store: ShardStore::InOrder { buf: Vec::new(), prefix_count: 0 },
+                store: ShardStore::InOrder { buf: Vec::new(), prefix_count: 0, parsed: None },
                 held: 0,
                 body: None,
             }
@@ -575,7 +344,7 @@ impl Reassembler {
         if usize::from(entry.total) == total
             && entry.count == header.count
             && shard_len_ok
-            && self.pending_bytes + payload.len() <= MAX_PENDING_BYTES
+            && self.pending_bytes.saturating_add(payload.len()) <= MAX_PENDING_BYTES
             && index < total
             && !entry.has_shard(index)
         {
@@ -586,7 +355,11 @@ impl Reassembler {
                 repair_sample = Some(now_us.saturating_sub(mark.at_us));
             }
             entry.last_seen_us = now_us;
-            let from = if entry.held == 0 { 0 } else { usize::from(entry.highest_index) + 1 };
+            let from = if entry.held == 0 {
+                0
+            } else {
+                usize::from(entry.highest_index).saturating_add(1)
+            };
             let to = index.min(usize::from(entry.count));
             if from < to {
                 for j in from..to {
@@ -601,16 +374,20 @@ impl Reassembler {
                 }
             }
             entry.highest_index = entry.highest_index.max(header.index);
-            self.pending_bytes += payload.len();
-            entry.held += payload.len();
+            self.pending_bytes = self.pending_bytes.saturating_add(payload.len());
+            entry.held = entry.held.saturating_add(payload.len());
             entry.insert_shard(index, payload);
             if entry.complete_us.is_none() && entry.decodable {
                 entry.complete_us = Some(now_us);
             }
         }
         let entry_decodable = entry.decodable;
+        if inserted_new || now_us < prev_last_seen {
+            self.next_expire_check_us = 0;
+        }
         if let Some(sample) = repair_sample {
             self.repair_rtt.sample(sample);
+            self.next_expire_check_us = 0;
         }
         if prev_interval != self.cached_frame_interval_us
             || repair_sample.is_some()
@@ -700,11 +477,12 @@ impl Reassembler {
     }
 
     fn observed_data(p: &Pending) -> usize {
-        (usize::from(p.highest_index) + 1).min(usize::from(p.count))
+        usize::from(p.highest_index).saturating_add(1).min(usize::from(p.count))
     }
 
     /// Takes the due NACKs that fit in one feedback packet.
     pub fn take_nacks(&mut self, now_us: u64, after_us: u64, retry_us: u64) -> Vec<Nack> {
+        self.next_expire_check_us = 0;
         let retry_us = self.nack_retry_us(retry_us);
         let grace = self.gap_grace;
         self.pending
@@ -721,7 +499,7 @@ impl Reassembler {
                             && now_us >= Self::shard_nack_at(p, i, after_us, retry_us, grace)
                     })
                     .take(MAX_NACK_INDEXES)
-                    .map(|i| i as u16)
+                    .filter_map(|i| u16::try_from(i).ok())
                     .collect();
                 if !indexes.is_empty() && p.nacked.is_empty() {
                     p.nacked.resize(usize::from(p.count), None);
@@ -819,15 +597,26 @@ impl Reassembler {
 
     fn expire(&mut self, now_us: u64) {
         if self.pending.is_empty() {
+            self.next_expire_check_us = u64::MAX;
+            return;
+        }
+        if now_us <= self.next_expire_check_us {
             return;
         }
         let t = self.timing_at(now_us);
         let mut expired: Option<Vec<u32>> = None;
+        let mut min_at = u64::MAX;
         for (&f, p) in &self.pending {
             if !p.decodable {
                 let at = Self::give_up_at(p, &t);
-                if now_us > at && !self.silence_may_be_outage(at, now_us) {
-                    expired.get_or_insert_with(Vec::new).push(f);
+                if now_us > at {
+                    if !self.silence_may_be_outage(at, now_us) {
+                        expired.get_or_insert_with(Vec::new).push(f);
+                    } else {
+                        min_at = 0;
+                    }
+                } else {
+                    min_at = min_at.min(at);
                 }
             }
         }
@@ -845,6 +634,7 @@ impl Reassembler {
             self.take_pending(&f);
             self.lose(f);
         }
+        self.next_expire_check_us = if self.pending.is_empty() { u64::MAX } else { min_at };
     }
 
     /// The frame to try next.
@@ -880,14 +670,28 @@ impl Reassembler {
         let needs_fec = p.received_data < p.count;
         let store = &mut p.store;
         p.body.get_or_insert_with(|| match store {
-            ShardStore::InOrder { buf, .. } => {
-                let (prefix_len, au_len, t_capture_us, ref_frame, ltr_token) =
-                    parse_frame_prefix(buf).ok_or(())?;
-                if buf.len().checked_sub(prefix_len).is_none_or(|avail| avail < au_len) {
+            ShardStore::InOrder { buf, parsed: Some(hdr), .. } => {
+                if buf.len() < hdr.au_len {
                     return Err(());
                 }
                 let mut access_unit = std::mem::take(buf);
-                access_unit.copy_within(prefix_len..prefix_len + au_len, 0);
+                access_unit.truncate(hdr.au_len);
+                Ok(FrameBody {
+                    t_capture_us: hdr.t_capture_us,
+                    ref_frame: hdr.ref_frame,
+                    ltr_token: hdr.ltr_token,
+                    access_unit,
+                })
+            }
+            ShardStore::InOrder { buf, parsed: None, .. } => {
+                let (prefix_len, au_len, t_capture_us, ref_frame, ltr_token) =
+                    parse_frame_prefix(buf).ok_or(())?;
+                let end = prefix_len.checked_add(au_len).ok_or(())?;
+                if buf.len() < end {
+                    return Err(());
+                }
+                let mut access_unit = std::mem::take(buf);
+                access_unit.copy_within(prefix_len..end, 0);
                 access_unit.truncate(au_len);
                 Ok(FrameBody { t_capture_us, ref_frame, ltr_token, access_unit })
             }
@@ -911,6 +715,7 @@ impl Reassembler {
         self.losses.push(FrameLoss::Incomplete { frame });
         self.need_recovery = true;
         self.finished_through = self.finished_through.max(frame);
+        self.next_expire_check_us = 0;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -925,6 +730,7 @@ impl Reassembler {
         out: &mut Vec<CompleteFrame>,
     ) {
         self.finished_through = self.finished_through.max(frame);
+        self.next_expire_check_us = 0;
         let tile = frame_flags & flags::TILE != 0;
         let keyframe = !tile && (frame_flags & flags::KEYFRAME != 0 || body.ref_frame == REF_NONE);
         let referenced = !tile && self.last_released != 0 && body.ref_frame == self.last_released;

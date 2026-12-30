@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+import concurrent.futures
 import hashlib
 import http.client
 import json
@@ -67,7 +68,36 @@ ARTIFACT_SPECS: dict[str, dict[str, str]] = {
         "schema": "cmux-acpmux-bin-cas/v1",
         "key_prefix": "acpmux-bin-",
     },
+    "app-ffi": {
+        "scope": "ci-app-ffi-xcframework",
+        "schema": "cmux-app-ffi-xcframework-cas/v1",
+        "key_prefix": "app-ffi-xcf-",
+    },
+    "cmux-tui": {
+        "scope": "ci-cmux-tui-bin",
+        "schema": "cmux-cmux-tui-bin-cas/v1",
+        "key_prefix": "cmux-tui-bin-",
+    },
+    "screen-sharing-helper": {
+        "scope": "ci-screen-sharing-helper",
+        "schema": "cmux-screen-sharing-helper-cas/v1",
+        "key_prefix": "screen-helper-",
+    },
+    "optchat-chief": {
+        "scope": "ci-optchat-chief",
+        "schema": "cmux-optchat-chief-cas/v1",
+        "key_prefix": "optchat-chief-",
+    },
 }
+
+APP_FFI_STAGE_ENTRIES = (
+    "CCmuxAppFFI.xcframework",
+    "headers",
+    ".xcframework.stamp",
+    "macos/libcmux_app_ffi.a",
+    "macos/libcmux_app_ffi.dylib",
+    "macos/libcmux_app_ffi.dylib.dSYM",
+)
 
 WEB_BUNDLE_DIRS = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane",
@@ -262,11 +292,128 @@ def ac_digest_for(
 
 
 def _sha256_file(path: Path) -> str:
+    if hasattr(hashlib, "file_digest"):
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
     h = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1048576), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _tree_sha256(root: Path) -> str:
+    """Deterministic SHA-256 manifest digest of all files and symlinks under ``root``."""
+    h = hashlib.sha256()
+    entries: list[tuple[str, Path]] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        filenames.sort()
+        rel_dir = os.path.relpath(dirpath, root)
+        for name in filenames:
+            rel = name if rel_dir == "." else os.path.join(rel_dir, name)
+            entries.append((rel.replace(os.sep, "/"), Path(dirpath) / name))
+    entries.sort(key=lambda item: item[0])
+    for rel, fp in entries:
+        if fp.is_symlink():
+            h.update(f"L\0{rel}\0{os.readlink(fp)}\0".encode("utf-8"))
+        elif fp.is_file():
+            st = fp.stat()
+            h.update(f"F\0{rel}\0{st.st_size}\0{_sha256_file(fp)}\0".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _git_subtree_and_dirty_digest(
+    repo: Path,
+    *,
+    tree_path: str,
+    status_paths: tuple[str, ...],
+) -> str:
+    """Return O(1) HEAD:<tree_path> OID plus content digest of any dirty files under status_paths."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", f"HEAD:{tree_path}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if p.returncode != 0 or not p.stdout.strip():
+        return ""
+    tree_oid = p.stdout.strip()
+    try:
+        st = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--", *status_paths],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if st.returncode != 0:
+        return ""
+    if not st.stdout:
+        return tree_oid
+    h = hashlib.sha256()
+    h.update(f"head:{tree_oid}\0".encode("utf-8"))
+    tokens = st.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec or len(rec) < 4:
+            continue
+        code = rec[:2].decode("utf-8", errors="replace")
+        rel = rec[3:].decode("utf-8", errors="replace")
+        if code[0] in ("R", "C") and idx < len(tokens):
+            idx += 1
+        fp = repo / rel
+        if fp.is_symlink():
+            h.update(f"D\0{code}\0{rel}\0L:{os.readlink(fp)}\0".encode("utf-8"))
+        elif fp.is_file():
+            h.update(f"D\0{code}\0{rel}\0F:{_sha256_file(fp)}\0".encode("utf-8"))
+        else:
+            h.update(f"D\0{code}\0{rel}\0ABSENT\0".encode("utf-8"))
+    return f"{tree_oid}-dirty-{h.hexdigest()[:24]}"
+
+
+def _copy_or_link_file(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        if dst.exists() or dst.is_symlink():
+            dst.unlink()
+        os.symlink(os.readlink(src), dst)
+        return
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def _stage_app_ffi_outputs(src_root: Path, staging: Path) -> bool:
+    """Stage only clean CCmuxAppFFI output artifacts (never Cargo target/slices)."""
+    xcf = src_root / "CCmuxAppFFI.xcframework"
+    lib_a = src_root / "macos" / "libcmux_app_ffi.a"
+    dylib = src_root / "macos" / "libcmux_app_ffi.dylib"
+    if not ((xcf / "Info.plist").is_file() and lib_a.is_file() and dylib.is_file()):
+        return False
+    for rel in APP_FFI_STAGE_ENTRIES:
+        src_item = src_root / rel
+        dst_item = staging / rel
+        if not src_item.exists() and not src_item.is_symlink():
+            continue
+        if src_item.is_dir() and not src_item.is_symlink():
+            for dirpath, _, filenames in os.walk(src_item):
+                rel_sub = os.path.relpath(dirpath, src_item)
+                for fn in filenames:
+                    s_fp = Path(dirpath) / fn
+                    d_fp = dst_item / fn if rel_sub == "." else dst_item / rel_sub / fn
+                    _copy_or_link_file(s_fp, d_fp)
+        else:
+            _copy_or_link_file(src_item, dst_item)
+    return True
 
 
 def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None = None) -> tuple[str | None, str]:
@@ -332,7 +479,51 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
                 if len(cols) >= 2 and cols[0] == ghostty_sha:
                     pinned = cols[1]
                     break
-        key = f"{ghostty_sha}-{flavor}" + (f"-{pinned[:16]}" if pinned else "")
+        dirty_suffix = ""
+        if ghostty_dir.is_dir():
+            try:
+                gst = subprocess.run(
+                    ["git", "-C", str(ghostty_dir), "status", "--porcelain", "-z"],
+                    capture_output=True,
+                    timeout=15,
+                    check=False,
+                )
+                if gst.returncode == 0 and gst.stdout:
+                    dh = hashlib.sha256()
+                    dh.update(f"head:{ghostty_sha}\0".encode("utf-8"))
+                    dirty_count = 0
+                    tokens = gst.stdout.split(b"\0")
+                    idx = 0
+                    while idx < len(tokens):
+                        rec = tokens[idx]
+                        idx += 1
+                        if not rec or len(rec) < 4:
+                            continue
+                        code = rec[:2].decode("utf-8", errors="replace")
+                        rel = rec[3:].decode("utf-8", errors="replace")
+                        if code[0] in ("R", "C") and idx < len(tokens):
+                            idx += 1
+                        rel_norm = rel.rstrip("/")
+                        if (
+                            rel_norm == "macos"
+                            or rel_norm == "macos/GhosttyKit.xcframework"
+                            or rel_norm.startswith("macos/GhosttyKit.xcframework/")
+                            or rel_norm.startswith("macos/.cmux-hydrate-")
+                        ):
+                            continue
+                        dirty_count += 1
+                        fp = ghostty_dir / rel
+                        if fp.is_symlink():
+                            dh.update(f"D\0{code}\0{rel}\0L:{os.readlink(fp)}\0".encode("utf-8"))
+                        elif fp.is_file():
+                            dh.update(f"D\0{code}\0{rel}\0F:{_sha256_file(fp)}\0".encode("utf-8"))
+                        else:
+                            dh.update(f"D\0{code}\0{rel}\0ABSENT\0".encode("utf-8"))
+                    if dirty_count > 0:
+                        dirty_suffix = f"-dirty-{dh.hexdigest()[:24]}"
+            except (OSError, subprocess.SubprocessError):
+                pass
+        key = f"{ghostty_sha}-{flavor}" + (f"-{pinned[:16]}" if pinned else "") + dirty_suffix
         return key, ""
 
     if artifact == "acpmux":
@@ -343,9 +534,149 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
             if fp.is_file():
                 h.update(f"{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
                 found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui",
+            status_paths=("cmux-tui", "scripts/cmux-tui-client-pin.txt"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
         if not found_any:
             return None, "missing_acpmux_pin_or_lockfile"
+        archs_opt = (e.get("CMUX_NEXT_ACPMUX_ARCHS") or "").strip()
+        profile_opt = (e.get("CMUX_NEXT_ACPMUX_PROFILE") or "").strip()
+        if archs_opt:
+            h.update(f"archs:{archs_opt}\0".encode("utf-8"))
+        if profile_opt:
+            h.update(f"profile:{profile_opt}\0".encode("utf-8"))
         h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
+        return h.hexdigest(), ""
+
+    if artifact == "app-ffi":
+        h = hashlib.sha256()
+        archs_raw = (e.get("CMUX_APP_FFI_ARCHS") or platform.machine()).replace(",", " ").split()
+        archs_norm = ",".join(sorted("arm64" if a in ("arm64", "aarch64") else a for a in archs_raw))
+        lto = (e.get("CMUX_APP_FFI_LTO") or "fat").strip()
+        features = (e.get("CMUX_APP_FFI_FEATURES") or "").strip()
+        deploy_target = (e.get("MACOSX_DEPLOYMENT_TARGET") or "14.0").strip()
+        h.update(
+            f"app-ffi\0os={platform.system()}\0archs={archs_norm}\0lto={lto}\0"
+            f"features={features}\0deploy={deploy_target}\0".encode("utf-8")
+        )
+        found_any = False
+        for rel in (
+            "scripts/cmux-next/build-app-ffi.sh",
+            "cmux-tui/Cargo.lock",
+            "cmux-tui/Cargo.toml",
+            "cmux-tui/rust-toolchain.toml",
+            "cmux-tui/crates/cmux-app-ffi/Cargo.toml",
+        ):
+            fp = repo / rel
+            if fp.is_file():
+                h.update(f"file:{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
+                found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui/crates",
+            status_paths=(
+                "cmux-tui/crates",
+                "cmux-tui/Cargo.toml",
+                "cmux-tui/Cargo.lock",
+                "cmux-tui/rust-toolchain.toml",
+                "scripts/cmux-next/build-app-ffi.sh",
+            ),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
+        else:
+            src_fallback = repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src"
+            if src_fallback.is_dir():
+                h.update(f"fallback_src:{_tree_sha256(src_fallback)}\0".encode("utf-8"))
+                found_any = True
+        if not found_any:
+            return None, "missing_app_ffi_inputs"
+        return h.hexdigest(), ""
+
+    if artifact == "cmux-tui":
+        h = hashlib.sha256()
+        found_any = False
+        for rel in (
+            "scripts/cmux-next/cmux-tui.pin",
+            "scripts/cmux-tui-client-pin.txt",
+            "cmux-tui/Cargo.lock",
+            "cmux-tui/Cargo.toml",
+            "cmux-tui/rust-toolchain.toml",
+        ):
+            fp = repo / rel
+            if fp.is_file():
+                h.update(f"file:{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
+                found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui",
+            status_paths=("cmux-tui", "scripts/cmux-next/cmux-tui.pin", "scripts/cmux-tui-client-pin.txt"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
+        if not found_any:
+            return None, "missing_cmux_tui_inputs"
+        h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
+        return h.hexdigest(), ""
+
+    if artifact == "screen-sharing-helper":
+        helper_sh = repo / "scripts" / "cmux-next" / "build-screen-sharing-helper.sh"
+        archs_opt = (e.get("CMUX_NEXT_SCREEN_HELPER_ARCHS") or platform.machine()).replace(",", " ").split()
+        arch_key = "-".join("arm64" if a in ("arm64", "aarch64") else a for a in archs_opt)
+        if helper_sh.is_file():
+            try:
+                p = subprocess.run(
+                    ["bash", str(helper_sh), "--print-key"],
+                    cwd=str(repo),
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                if p.returncode == 0 and p.stdout.strip():
+                    return f"{p.stdout.strip()}-{arch_key}", ""
+            except (OSError, subprocess.SubprocessError):
+                pass
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui/crates/cmux-rd-host",
+            status_paths=("cmux-tui/crates/cmux-rd-host", "scripts/cmux-next/build-screen-sharing-helper.sh"),
+        )
+        if tree_dig:
+            return f"{tree_dig}-{arch_key}", ""
+        return None, "missing_screen_sharing_helper_inputs"
+
+    if artifact == "optchat-chief":
+        h = hashlib.sha256()
+        found_any = False
+        for rel in (
+            "Native/OptChat/optchat-chief/Cargo.lock",
+            "Native/OptChat/optchat-chief/Cargo.toml",
+            "scripts/cmux-next/build-optchat-chief.sh",
+        ):
+            fp = repo / rel
+            if fp.is_file():
+                h.update(f"file:{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
+                found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="Native/OptChat/optchat-chief",
+            status_paths=("Native/OptChat/optchat-chief", "scripts/cmux-next/build-optchat-chief.sh"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
+        if not found_any:
+            return None, "missing_optchat_chief_inputs"
+        archs_opt = (e.get("CMUX_NEXT_OPTCHAT_CHIEF_ARCHS") or platform.machine()).strip()
+        h.update(f"{platform.system()}\0{archs_opt}".encode("utf-8"))
         return h.hexdigest(), ""
 
     return None, f"unknown_artifact:{artifact}"
@@ -530,9 +861,27 @@ def publish_artifact(
                 target_dir = repo / "ghostty" / "macos" / "GhosttyKit.xcframework"
             elif artifact == "acpmux":
                 target_dir = repo / ".build" / "hydrated" / "acpmux"
+            elif artifact == "app-ffi":
+                e = os.environ if env is None else env
+                out_env = (e.get("CMUX_APP_FFI_OUT") or "").strip()
+                target_dir = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
+            elif artifact == "cmux-tui":
+                target_dir = repo / ".build" / "hydrated" / "cmux-tui"
+            elif artifact == "screen-sharing-helper":
+                target_dir = repo / ".build" / "hydrated" / "screen-sharing-helper"
+            elif artifact == "optchat-chief":
+                target_dir = repo / ".build" / "hydrated" / "optchat-chief"
+        if artifact == "app-ffi" and target_dir is not None:
+            stage_parent = str(target_dir.parent) if target_dir.parent.is_dir() and os.access(target_dir.parent, os.W_OK) else None
+            tmp_stage = Path(tempfile.mkdtemp(prefix=".cmux-prism-stage-app-ffi-", dir=stage_parent))
+            if not _stage_app_ffi_outputs(target_dir, tmp_stage):
+                res["reason"] = "invalid_or_missing_app_ffi_outputs"
+                return res
+            target_dir = tmp_stage
         if target_dir is None or not _dir_has_files(target_dir):
             res["reason"] = "empty_or_missing_src"
             return res
+        tree_sha = _tree_sha256(target_dir)
 
         gen_id = f"{int(time.time())}-{os.getpid()}-{secrets.token_hex(4)}"
         rc, data, stderr = _run_prism_artifact(
@@ -586,6 +935,7 @@ def publish_artifact(
                 "os": platform.system(),
                 "schema": ARTIFACT_SPECS[artifact]["schema"],
                 "source_key": source_key,
+                "tree_sha256": tree_sha,
             }
             res["ac_written"] = ac_put_receipt(sock_path, artifact, digest, receipt)
         res["elapsed_ms"] = round((time.monotonic() - t0) * 1000.0, 2)
@@ -642,6 +992,9 @@ def _probe_artifact(
     receipt = ac_get_receipt(sock_path, artifact, digest, source_key, art_key) if sock_path else None
     out["ac_hit"] = receipt is not None
     expected_digest = str(receipt["content_digest"]) if receipt else ""
+    receipt_tree_sha = ""
+    if receipt and isinstance(receipt.get("tree_sha256"), str) and _HEX64_RE.match(receipt["tree_sha256"]):
+        receipt_tree_sha = receipt["tree_sha256"]
 
     if receipt:
         manifest_hash = str(receipt["manifest_hash"])
@@ -658,6 +1011,7 @@ def _probe_artifact(
                         "selector": ["--manifest", manifest_hash],
                         "manifest_hash": manifest_hash,
                         "content_digest": expected_digest,
+                        "tree_sha256": receipt_tree_sha,
                         "files": int(cand.get("files") or 0),
                         "logical_bytes": int(cand.get("logical_bytes") or 0),
                     }
@@ -684,6 +1038,7 @@ def _probe_artifact(
             "selector": ["--key", art_key],
             "manifest_hash": str(cand.get("manifest_hash") or ""),
             "content_digest": cand_digest,
+            "tree_sha256": receipt_tree_sha,
             "files": int(cand.get("files") or 0),
             "logical_bytes": int(cand.get("logical_bytes") or 0),
         }
@@ -733,6 +1088,37 @@ def hydrate_artifact(
             target_dest = repo / "ghostty" / "macos" / "GhosttyKit.xcframework"
         elif artifact == "acpmux":
             target_dest = repo / ".build" / "hydrated" / "acpmux"
+        elif artifact == "app-ffi":
+            e = os.environ if env is None else env
+            out_env = (e.get("CMUX_APP_FFI_OUT") or "").strip()
+            target_dest = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
+        elif artifact == "cmux-tui":
+            target_dest = repo / ".build" / "hydrated" / "cmux-tui"
+        elif artifact == "screen-sharing-helper":
+            target_dest = repo / ".build" / "hydrated" / "screen-sharing-helper"
+        elif artifact == "optchat-chief":
+            target_dest = repo / ".build" / "hydrated" / "optchat-chief"
+
+    # Buck2 zero-copy output-digest early cutoff: if target_dest already matches
+    # the verified AC receipt's tree_sha256, preserve every inode & mtime!
+    expected_tree_sha = str(probe.get("tree_sha256") or "")
+    if not install_via_build_from and target_dest is not None and expected_tree_sha and target_dest.is_dir():
+        try:
+            if _tree_sha256(target_dest) == expected_tree_sha:
+                res.update(
+                    {
+                        "hydrated": True,
+                        "early_cutoff": True,
+                        "installed_to": str(target_dest),
+                        "bytes_restored": 0,
+                        "cloned_files": 0,
+                        "reused_files": int(probe.get("files") or 0),
+                        "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+                    }
+                )
+                return res
+        except OSError:
+            pass
 
     tmp_parent = str(target_dest.parent) if target_dest is not None else tempfile.gettempdir()
     os.makedirs(tmp_parent, exist_ok=True)
@@ -749,6 +1135,30 @@ def hydrate_artifact(
         if artifact == "ghosttykit" and not (tmp_dir / "Info.plist").is_file():
             res["reason"] = "invalid_ghosttykit_bundle"
             return res
+        if artifact == "app-ffi" and not (
+            (tmp_dir / "CCmuxAppFFI.xcframework" / "Info.plist").is_file()
+            and (tmp_dir / "macos" / "libcmux_app_ffi.a").is_file()
+            and (tmp_dir / "macos" / "libcmux_app_ffi.dylib").is_file()
+        ):
+            res["reason"] = "invalid_app_ffi_bundle"
+            return res
+        if expected_tree_sha and _tree_sha256(tmp_dir) != expected_tree_sha:
+            res["reason"] = "tree_sha256_mismatch"
+            return res
+        for art_name, bin_name in (
+            ("acpmux", "acpmux"),
+            ("screen-sharing-helper", "cmux-screen-sharing"),
+            ("optchat-chief", "optchat-chief"),
+        ):
+            if artifact == art_name:
+                bin_fp = tmp_dir / bin_name
+                if bin_fp.is_file() and not bin_fp.is_symlink():
+                    try:
+                        st_mode = bin_fp.stat().st_mode
+                        if not (st_mode & stat.S_IXUSR):
+                            os.chmod(bin_fp, st_mode | 0o755)
+                    except OSError:
+                        pass
 
         if install_via_build_from:
             builder = repo / "scripts" / "cmux-next" / "build-web-bundles.sh"
@@ -852,9 +1262,72 @@ def run_ac_run_fail_open(argv: list[str], env: Mapping[str, str] | None = None) 
 
 
 def _resolve_artifact_list(name: str) -> list[str]:
-    if name == "all":
+    raw = (name or "all").strip()
+    if raw == "all":
         return list(ARTIFACT_SPECS.keys())
-    return [name]
+    items: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if tok == "all":
+            return list(ARTIFACT_SPECS.keys())
+        if tok not in ARTIFACT_SPECS:
+            raise ValueError(f"unknown artifact: {tok} (valid: {', '.join(ARTIFACT_SPECS.keys())}, all)")
+        if tok not in seen:
+            seen.add(tok)
+            items.append(tok)
+    if not items:
+        raise ValueError("empty --artifact list")
+    return items
+
+
+def _run_parallel_ordered(items: list[str], fn, *, jobs: int) -> list[dict]:
+    if len(items) <= 1 or jobs <= 1:
+        return [fn(item) for item in items]
+    max_workers = max(1, min(jobs, len(items)))
+    results: list[dict | None] = [None] * len(items)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {pool.submit(fn, item): idx for idx, item in enumerate(items)}
+        for fut in concurrent.futures.as_completed(future_map):
+            results[future_map[fut]] = fut.result()
+    return [r for r in results if r is not None]
+
+
+def _format_bytes(n: int) -> str:
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f} MiB"
+    if n >= 1024:
+        return f"{n / 1024:.1f} KiB"
+    return f"{n} B"
+
+
+def _summarize_results(results: list[dict], *, mode: str, wall_ms: float) -> dict:
+    total = len(results)
+    if mode == "status":
+        hits = sum(1 for r in results if r.get("cas_hit"))
+        ac_hits = sum(1 for r in results if r.get("ac_hit"))
+        return {
+            "mode": "status",
+            "total": total,
+            "cas_hits": hits,
+            "ac_hits": ac_hits,
+            "hit_rate_pct": round((hits / total) * 100.0, 1) if total else 0.0,
+            "wall_ms": round(wall_ms, 2),
+        }
+    hydrated = sum(1 for r in results if r.get("hydrated"))
+    early_cutoff = sum(1 for r in results if r.get("early_cutoff"))
+    bytes_restored = sum(int(r.get("bytes_restored") or 0) for r in results)
+    return {
+        "mode": "hydrate",
+        "total": total,
+        "hydrated": hydrated,
+        "early_cutoff": early_cutoff,
+        "hit_rate_pct": round((hydrated / total) * 100.0, 1) if total else 0.0,
+        "bytes_restored": bytes_restored,
+        "wall_ms": round(wall_ms, 2),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -869,17 +1342,19 @@ def main(argv: list[str] | None = None) -> int:
 
     p_status = sub.add_parser("status", help="inspect keys and Prism CAS/AC availability")
     p_status.add_argument("--repo", type=Path, default=Path.cwd())
-    p_status.add_argument("--artifact", choices=("all", *ARTIFACT_SPECS.keys()), default="all")
+    p_status.add_argument("--artifact", default="all", help="artifact name, comma-separated list, or 'all'")
     p_status.add_argument("--key", default=None, help="explicit source key (single artifact only)")
     p_status.add_argument("--store", default=None, help="explicit Prism artifact CAS store dir")
+    p_status.add_argument("--jobs", type=int, default=len(ARTIFACT_SPECS), help="parallel worker count for multi-artifact probes")
     p_status.add_argument("--json", action="store_true")
 
     p_hydrate = sub.add_parser("hydrate", help="hydrate warm artifacts from Prism CAS / prismd L1 AC")
     p_hydrate.add_argument("--repo", type=Path, default=Path.cwd())
-    p_hydrate.add_argument("--artifact", choices=("all", *ARTIFACT_SPECS.keys()), default="all")
+    p_hydrate.add_argument("--artifact", default="all", help="artifact name, comma-separated list, or 'all'")
     p_hydrate.add_argument("--key", default=None, help="explicit source key (single artifact only)")
     p_hydrate.add_argument("--dest", type=Path, default=None, help="explicit destination directory (single artifact only)")
     p_hydrate.add_argument("--store", default=None, help="explicit Prism artifact CAS store dir")
+    p_hydrate.add_argument("--jobs", type=int, default=len(ARTIFACT_SPECS), help="parallel worker count for multi-artifact hydration")
     p_hydrate.add_argument("--dry-run", action="store_true")
     p_hydrate.add_argument("--strict", action="store_true", help="exit 1 if any requested artifact missed")
     p_hydrate.add_argument("--json", action="store_true")
@@ -896,13 +1371,25 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(raw_argv)
     if args.cmd == "status":
-        items = _resolve_artifact_list(args.artifact)
+        try:
+            items = _resolve_artifact_list(args.artifact)
+        except ValueError as exc:
+            parser.error(str(exc))
         if args.key and len(items) > 1:
             parser.error("--key requires a single --artifact")
-        results = [
-            {k: v for k, v in _probe_artifact(artifact=a, repo=args.repo, explicit_key=args.key, store_dir=args.store).items() if k != "selector"}
-            for a in items
-        ]
+        t_wall = time.monotonic()
+        results = _run_parallel_ordered(
+            items,
+            lambda a: {
+                k: v
+                for k, v in _probe_artifact(
+                    artifact=a, repo=args.repo, explicit_key=args.key, store_dir=args.store
+                ).items()
+                if k != "selector"
+            },
+            jobs=args.jobs,
+        )
+        wall_ms = (time.monotonic() - t_wall) * 1000.0
         if args.json:
             print(json.dumps(results if len(results) > 1 else results[0], sort_keys=True))
         else:
@@ -913,30 +1400,43 @@ def main(argv: list[str] | None = None) -> int:
                     f"ac={int(bool(r['ac_hit']))} key={r['source_key'][:16] or '-'}"
                     + (f" ({r['reason']})" if r.get("reason") else "")
                 )
+            if len(results) > 1:
+                s = _summarize_results(results, mode="status", wall_ms=wall_ms)
+                print(
+                    f"Summary: {s['cas_hits']}/{s['total']} warm in Prism CAS ({s['hit_rate_pct']:.0f}%), "
+                    f"ac={s['ac_hits']}/{s['total']}, {s['wall_ms']:.1f}ms wall"
+                )
         return 0
 
     if args.cmd == "hydrate":
-        items = _resolve_artifact_list(args.artifact)
+        try:
+            items = _resolve_artifact_list(args.artifact)
+        except ValueError as exc:
+            parser.error(str(exc))
         if (args.key or args.dest) and len(items) > 1:
             parser.error("--key and --dest require a single --artifact")
-        results = [
-            hydrate_artifact(
+        t_wall = time.monotonic()
+        results = _run_parallel_ordered(
+            items,
+            lambda a: hydrate_artifact(
                 artifact=a,
                 repo=args.repo,
                 dest_dir=args.dest,
                 explicit_key=args.key,
                 store_dir=args.store,
                 dry_run=args.dry_run,
-            )
-            for a in items
-        ]
+            ),
+            jobs=args.jobs,
+        )
+        wall_ms = (time.monotonic() - t_wall) * 1000.0
         if args.json:
             print(json.dumps(results if len(results) > 1 else results[0], sort_keys=True))
         else:
             for r in results:
                 if r.get("hydrated"):
+                    ec_tag = ", early_cutoff=true" if r.get("early_cutoff") else ""
                     print(
-                        f"hydrated {r['artifact']} from Prism CAS ({r['source']}, "
+                        f"hydrated {r['artifact']} from Prism CAS ({r['source']}{ec_tag}, "
                         f"files={r.get('files', 0)}, cloned={r.get('cloned_files', 0)}, "
                         f"{r.get('elapsed_ms', 0.0):.1f}ms)"
                     )
@@ -944,6 +1444,13 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[dry-run] would hydrate {r['artifact']} ({r['source']}, key={r['source_key'][:16]})")
                 else:
                     print(f"miss {r['artifact']}: {r.get('reason') or 'not cached'} (fail-open)")
+            if len(results) > 1 and not args.dry_run:
+                s = _summarize_results(results, mode="hydrate", wall_ms=wall_ms)
+                print(
+                    f"Summary: {s['hydrated']}/{s['total']} hydrated ({s['hit_rate_pct']:.0f}%), "
+                    f"early_cutoff={s['early_cutoff']}, restored={_format_bytes(s['bytes_restored'])}, "
+                    f"{s['wall_ms']:.1f}ms wall"
+                )
         if args.strict:
             ok = all(r.get("hydrated") or (args.dry_run and r.get("cas_hit")) for r in results)
             return 0 if ok else 1

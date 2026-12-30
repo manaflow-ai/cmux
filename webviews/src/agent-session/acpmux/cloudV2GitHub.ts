@@ -53,6 +53,9 @@ export type CloudV2GitHubPort = {
 
 const WS_SPLIT_RE = /\s+/;
 const RATE_LIMIT_RE = /rate limit/i;
+const RETURN_UNDEF = () => undefined;
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const OPENED_FALSE = { opened: false };
 
 /// How long one answer serves the menu: its status read, then its list read, are one ask.
 export const CLOUD_V2_PICKER_FRESH_MS = 60_000;
@@ -82,17 +85,35 @@ export function cloudV2PickerOf(answer: unknown): CloudV2Picker | undefined {
 
 function activeBridgeAccount(picker: CloudV2Picker | undefined): { host: string; user: string } | undefined {
   if (!picker) return undefined;
-  const account = picker.accounts.find((a) => a.active) ?? picker.accounts[0];
+  const accounts = picker.accounts;
+  let account: CloudV2Picker["accounts"][number] | undefined;
+  for (let i = 0; i < accounts.length; i += 1) {
+    if (accounts[i]!.active) {
+      account = accounts[i];
+      break;
+    }
+  }
+  if (!account) account = accounts[0];
   return account?.user ? { host: account.host || "github.com", user: account.user } : undefined;
 }
 
 /// `github.status` for what the bridge read.
 export function cloudV2GitHubStatus(picker: CloudV2Picker): Record<string, unknown> {
   const account = activeBridgeAccount(picker);
-  const own = { repos_scope: null, own_login: true };
-  if (!account) return { state: "not_connected", ...own, message: translate("cloudV2.github.noLogin") };
-  if (!picker.carried) return { state: "not_connected", ...own, message: translate("cloudV2.github.notCarried") };
-  return { state: "ready", ...own, repos_scope: "all", ...(account.user ? { account: account.user } : {}) };
+  if (!account) {
+    return { state: "not_connected", repos_scope: null, own_login: true, message: translate("cloudV2.github.noLogin") };
+  }
+  if (!picker.carried) {
+    return {
+      state: "not_connected",
+      repos_scope: null,
+      own_login: true,
+      message: translate("cloudV2.github.notCarried"),
+    };
+  }
+  const status: Record<string, unknown> = { state: "ready", repos_scope: "all", own_login: true };
+  if (account.user) status.account = account.user;
+  return status;
 }
 
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
@@ -195,7 +216,7 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
     if (!all || query === null) return all;
     const near = stale(query) ?? all;
     if (near.repos.length || !near.truncated || !near.accounts.length || !near.carried) return near;
-    const asking = out.get(query) ?? port.ask(`picker:${query}`).then(cloudV2PickerOf, () => undefined);
+    const asking = out.get(query) ?? port.ask(`picker:${query}`).then(cloudV2PickerOf, RETURN_UNDEF);
     out.set(query, asking);
     const far = await asking;
     out.delete(query);
@@ -265,7 +286,7 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
       const picker = await read(query);
       if (!picker) return host(method, params);
       if (!picker.carried) {
-        if (lastHostStatus === undefined) await readHostStatus({});
+        if (lastHostStatus === undefined) await readHostStatus(EMPTY_PARAMS);
         if (lastHostStatus?.state === "ready") return host(method, params);
       }
       if (!picker.accounts.length || !picker.carried) throw refusal("github.not_connected", "");
@@ -278,13 +299,13 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
       const picker = await read(null, true);
       if (!picker) return host(method, params);
       if (!picker.carried) {
-        if (lastHostStatus === undefined) await readHostStatus({});
+        if (lastHostStatus === undefined) await readHostStatus(EMPTY_PARAMS);
         if (hostOwnsFlow(lastHostStatus)) return host(method, params);
       }
       if (!picker.accounts.length) throw refusal("github.connect_failed", translate("cloudV2.github.noLogin"));
       if (!picker.carried) throw refusal("github.connect_failed", translate("cloudV2.github.notCarried"));
       // Connected already via this Mac's gh login, and nothing of cmux's opens on GitHub.
-      return { opened: false };
+      return OPENED_FALSE;
     }
     return host(method, params);
   };

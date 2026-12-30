@@ -25,16 +25,20 @@ export function nativeSessionInfoDrawn(): boolean {
   return drawn;
 }
 
+function subscribeNativeSessionInfoHost(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function serverNativeSessionInfoDrawn(): boolean {
+  return false;
+}
+
 /// Whether the App draws Session Info, following the host.
 export function useNativeSessionInfoHost(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    nativeSessionInfoDrawn,
-    () => false,
-  );
+  return useSyncExternalStore(subscribeNativeSessionInfoHost, nativeSessionInfoDrawn, serverNativeSessionInfoDrawn);
 }
 
 /// The model the page sent last: its row actions, and the panel's own handler.
@@ -54,7 +58,17 @@ export function runNativeSessionInfoAction(value: unknown): void {
   let rect: NativeInfoRect | undefined;
   if (event?.rect !== undefined) {
     const box = event.rect as Partial<NativeInfoRect> | null;
-    if (!box || ![box.left, box.top, box.right, box.bottom].every((n) => typeof n === "number" && Number.isFinite(n)))
+    if (
+      !box ||
+      typeof box.left !== "number" ||
+      !Number.isFinite(box.left) ||
+      typeof box.top !== "number" ||
+      !Number.isFinite(box.top) ||
+      typeof box.right !== "number" ||
+      !Number.isFinite(box.right) ||
+      typeof box.bottom !== "number" ||
+      !Number.isFinite(box.bottom)
+    )
       return;
     rect = box as NativeInfoRect;
     if (rect.right < rect.left || rect.bottom < rect.top) return;

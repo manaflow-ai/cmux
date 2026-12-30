@@ -176,7 +176,7 @@ impl Overlay {
             return best;
         }
         let rows = i16::try_from(self.rows).unwrap_or(i16::MAX);
-        for by in (-(rows / 4)..rows).filter(|by| *by != 0) {
+        for by in ((rows / 4).wrapping_neg()..rows).filter(|by| *by != 0) {
             let mut moved = self.clone();
             moved.scroll(drawn, by);
             let candidate = Delta { seq, at_ms, shift: by, spans: moved.diff(drawn, real) };
@@ -199,7 +199,7 @@ impl Overlay {
         }
         let incoming = if by > 0 {
             self.cells.rotate_left(n);
-            rows - n..rows
+            rows.saturating_sub(n)..rows
         } else {
             self.cells.rotate_right(n);
             0..n
@@ -259,23 +259,47 @@ impl Overlay {
             return None;
         }
         let rows = shown.len();
-        let blank_row = row_hash((0..self.cols).map(|_| &BLANK));
+        let blank_row = blank_row_hash(self.cols);
         let from = |by: i16, y: usize| -> Option<usize> {
             let n = usize::from(by.unsigned_abs());
             if by >= 0 { y.checked_add(n).filter(|from| *from < rows) } else { y.checked_sub(n) }
         };
         let shifted = |by: i16, y: usize| from(by, y).and_then(|y| shown.get(y)).copied();
-        let lined_up = |by: i16| {
-            real_hashes
-                .iter()
-                .enumerate()
-                .filter(|(y, want)| shifted(by, *y).unwrap_or(blank_row) == **want)
-                .count()
+        let lined_up = |by: i16| -> usize {
+            let n = usize::from(by.unsigned_abs());
+            let mut matched = 0usize;
+            if by >= 0 {
+                let overlap = rows.saturating_sub(n).min(real_hashes.len());
+                let src = shown.get(n..n.saturating_add(overlap)).unwrap_or_default();
+                let dst = real_hashes.get(..overlap).unwrap_or_default();
+                for (&a, &b) in src.iter().zip(dst.iter()) {
+                    matched = matched.saturating_add(usize::from(a == b));
+                }
+                for &want in real_hashes.get(overlap..).unwrap_or_default() {
+                    matched = matched.saturating_add(usize::from(want == blank_row));
+                }
+            } else {
+                let head = n.min(real_hashes.len());
+                for &want in real_hashes.get(..head).unwrap_or_default() {
+                    matched = matched.saturating_add(usize::from(want == blank_row));
+                }
+                let rem = real_hashes.len().saturating_sub(head);
+                let overlap = rem.min(rows);
+                let src = shown.get(..overlap).unwrap_or_default();
+                let dst = real_hashes.get(head..head.saturating_add(overlap)).unwrap_or_default();
+                for (&a, &b) in src.iter().zip(dst.iter()) {
+                    matched = matched.saturating_add(usize::from(a == b));
+                }
+                for &want in real_hashes.get(head.saturating_add(overlap)..).unwrap_or_default() {
+                    matched = matched.saturating_add(usize::from(want == blank_row));
+                }
+            }
+            matched
         };
         let base_score = lined_up(0);
         let mut tries = [(0i16, base_score); SHIFT_TRIES + 1];
         let limit = i16::try_from(self.rows).unwrap_or(i16::MAX);
-        for by in (-(limit / 4)..limit).filter(|by| *by != 0) {
+        for by in ((limit / 4).wrapping_neg()..limit).filter(|by| *by != 0) {
             let score = lined_up(by);
             // Kept best first; a later shift needs strictly more rows to displace one.
             let Some((_, kept)) = tries.split_first_mut() else { continue };
@@ -324,11 +348,12 @@ impl Overlay {
         spans: &mut Vec<Span>,
     ) {
         let Ok(row_no) = u16::try_from(y) else { return };
+        let real_row = real.cells.get(y).map(Vec::as_slice).unwrap_or_default();
+        let src_row = source.map(Vec::as_slice).unwrap_or_default();
         changes.clear();
         for x in 0..usize::from(self.cols) {
-            let want = cell_at(real, y, x).unwrap_or(&BLANK);
-            let shown =
-                source.and_then(|row| row.get(x)).and_then(Option::as_ref).unwrap_or(&BLANK);
+            let want = real_row.get(x).unwrap_or(&BLANK);
+            let shown = src_row.get(x).and_then(Option::as_ref).unwrap_or(&BLANK);
             let change = if shown.looks_same(want) {
                 CellChange::Keep
             } else if BLANK.looks_same(want) {
@@ -338,7 +363,7 @@ impl Overlay {
             };
             changes.push(change);
         }
-        row_spans(|x| cell_at(real, y, x), row_no, changes, spans);
+        row_spans(|x| real_row.get(x), row_no, changes, spans);
     }
 
     /// Apply a delta: its scroll, then its spans.
@@ -390,7 +415,7 @@ fn row_spans<'a>(
     // narrow glyph, or a wide glyph's spacer the grid left plain) goes as its own span
     // before the glyph's, so the glyph is written over it and stays.
     for x in 0..changes.len().saturating_sub(1) {
-        let (Some(glyph), Some(right)) = (cell_fn(x), cell_fn(x + 1)) else {
+        let (Some(glyph), Some(right)) = (cell_fn(x), cell_fn(x.saturating_add(1))) else {
             break;
         };
         let paired = right.text.is_empty()
@@ -427,7 +452,7 @@ fn row_spans<'a>(
             }
         }
         match (change, &mut open) {
-            (CellChange::Clear, Some(Span::Clear { len, .. })) => *len += 1,
+            (CellChange::Clear, Some(Span::Clear { len, .. })) => *len = len.saturating_add(1),
             (CellChange::Set | CellChange::SetRightHalf, Some(Span::Set { cells, .. }))
                 if cells
                     .first()
@@ -513,7 +538,7 @@ pub fn row_hash<'a>(cells: impl Iterator<Item = &'a Cell>) -> u64 {
                     if !rem.is_empty() {
                         let mut tail = 0u64;
                         for (idx, &b) in rem.iter().enumerate() {
-                            tail |= u64::from(b) << (idx * 8);
+                            tail |= u64::from(b) << idx.saturating_mul(8);
                         }
                         h = fx_mix(h, tail);
                     }
@@ -529,14 +554,41 @@ pub fn row_hash<'a>(cells: impl Iterator<Item = &'a Cell>) -> u64 {
     h ^ (h >> 31)
 }
 
+/// Hash of a row of `cols` completely blank plain cells (identical to `row_hash` over `cols`
+/// copies of `&BLANK`, without per-cell style/text checks).
+#[inline]
+pub(crate) fn blank_row_hash(cols: u16) -> u64 {
+    let mut h = 0x9e37_79b9_7f4a_7c15u64;
+    for _ in 0..cols {
+        h = fx_mix(h, 0);
+        h = fx_mix(h, 0);
+    }
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
+}
+
 /// [`row_hash`] of each of `grid`'s rows, `cols` cells each (a missing cell is blank), into `out`.
 pub fn grid_row_hashes(grid: &Grid, cols: u16, rows: u16, out: &mut Vec<u64>) {
     out.clear();
-    out.extend(
-        (0..usize::from(rows)).map(|y| {
-            row_hash((0..usize::from(cols)).map(|x| cell_at(grid, y, x).unwrap_or(&BLANK)))
-        }),
-    );
+    let cols_usize = usize::from(cols);
+    let rows_usize = usize::from(rows);
+    out.reserve(rows_usize);
+    let blank_hash = blank_row_hash(cols);
+    for y in 0..rows_usize {
+        if let Some(row) = grid.cells.get(y) {
+            if row.len() >= cols_usize {
+                out.push(row_hash(row.get(..cols_usize).unwrap_or_default().iter()));
+            } else {
+                let pad = cols_usize.saturating_sub(row.len());
+                out.push(row_hash(row.iter().chain(std::iter::repeat_n(&BLANK, pad))));
+            }
+        } else {
+            out.push(blank_hash);
+        }
+    }
 }
 
 impl Delta {

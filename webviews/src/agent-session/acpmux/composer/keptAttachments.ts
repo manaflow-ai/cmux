@@ -77,6 +77,47 @@ export function keepElsewhere(store: KeptAttachments, chat: string, chips: Compo
 
 type Pending = { sessionId: string; chips: ComposerAttachment[]; timer: ReturnType<typeof setTimeout> };
 
+type WrittenState = {
+  sessionId?: string;
+  chips?: readonly ComposerAttachment[];
+  refused?: boolean;
+  stored: ReadonlySet<string>;
+};
+
+type KeptTracker = {
+  lastWrite: Map<string, number>;
+  refused: Map<string, ComposerAttachment[]>;
+  pendingHandoffs: Map<string, ComposerAttachment[]>;
+  unreadShown: Set<string>;
+  removedWhileUnread: Set<string>;
+};
+
+type ShownState = {
+  sessionId: string | undefined;
+  attachments: ComposerAttachment[];
+  readFor: string | undefined;
+  store: KeptAttachments | undefined;
+};
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_CHIPS: readonly ComposerAttachment[] = [];
+const INITIAL_WRITTEN: WrittenState = { stored: EMPTY_STRING_SET };
+const DEFAULT_SUPPRESS_CARRY = (_from: string | undefined) => false;
+const incrementRetry = (n: number) => n + 1;
+
+function ensureKeptTracker(ref: { current: KeptTracker | null }): KeptTracker {
+  if (!ref.current) {
+    ref.current = {
+      lastWrite: new Map(),
+      refused: new Map(),
+      pendingHandoffs: new Map(),
+      unreadShown: new Set(),
+      removedWhileUnread: new Set(),
+    };
+  }
+  return ref.current;
+}
+
 /// Puts chat `sessionId`'s kept chips back when it shows and keeps them as they change. `carrying`
 /// says, when the session changes, whether the chips held now move to the new one (a harness
 /// switch's new session, as the typed prompt does); otherwise the chat shows only its own. Nothing
@@ -87,20 +128,13 @@ export function useKeptAttachments(
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
   store: KeptAttachments | undefined,
   carrying: () => boolean,
-  suppressCarry: (from: string | undefined) => boolean = () => false,
+  suppressCarry: (from: string | undefined) => boolean = DEFAULT_SUPPRESS_CARRY,
 ): boolean {
   const [readFor, setReadFor] = useState<string>();
   const [readRetry, setReadRetry] = useState(0);
   const awaitingRetry = useRef(false);
   /// The chips' ids the host holds for the chat as last written, and which of them it has contents for.
-  const written = useRef<{
-    sessionId?: string;
-    chips?: readonly ComposerAttachment[];
-    refused?: boolean;
-    stored: Set<string>;
-  }>({
-    stored: new Set(),
-  });
+  const written = useRef<WrittenState>(INITIAL_WRITTEN);
   const pending = useRef<Pending | undefined>(undefined);
   /// The newest write: only its answer says what the host holds.
   const sequence = useRef(0);
@@ -112,33 +146,28 @@ export function useKeptAttachments(
   const ownerStore = useRef<KeptAttachments | undefined>(store);
   /// Writes sent and not answered yet.
   const inFlight = useRef(0);
-  /// Each chat's newest write, and the chats whose newest write the host refused (with what it held).
-  const lastWrite = useRef(new Map<string, number>());
-  const refused = useRef(new Map<string, ComposerAttachment[]>());
-  /// Chips added to a chat left before its read finished, kept here when the handoff read or write
-  /// failed so we never overwrite that chat's saved list before a read succeeds.
-  const pendingHandoffs = useRef(new Map<string, ComposerAttachment[]>());
+  /// Lazily initialized maps/sets for writes, refusals, deferred handoffs, and unread removals.
+  const trackerRef = useRef<KeptTracker | null>(null);
   /// Chip ids shown for the current chat after a deferred-handoff read failure, and ids the user
   /// removed before a retry read succeeded so retries never put removed chips back.
   const trackingUnreadRemovals = useRef(false);
-  const unreadShown = useRef(new Set<string>());
-  const removedWhileUnread = useRef(new Set<string>());
   /// What a web update's reload would bring back (pages/shared/webSwap.ts).
-  const shown = useRef({ sessionId, attachments, readFor, store });
+  const shown = useRef<ShownState | null>(null);
 
   /// Writes chat `sessionId`'s chips: the shown chat's (`shownChat`) also says what the host holds now.
   const write = (sessionId: string, chips: ComposerAttachment[], sent: ComposerAttachment[], shownChat: boolean) => {
     if (!store) return;
+    const tracker = ensureKeptTracker(trackerRef);
     const n = ++sequence.current;
-    lastWrite.current.set(sessionId, n);
+    tracker.lastWrite.set(sessionId, n);
     inFlight.current += 1;
-    const settle = (held: Set<string>, failed = false) => {
+    const settle = (held: ReadonlySet<string>, failed = false) => {
       inFlight.current -= 1;
       // Only the chat's newest write says what the host keeps for it.
-      if (lastWrite.current.get(sessionId) !== n) return;
+      if (tracker.lastWrite.get(sessionId) !== n) return;
       // A refused write goes again on the next ask, even once another chat shows.
-      if (failed) refused.current.set(sessionId, chips);
-      else refused.current.delete(sessionId);
+      if (failed) tracker.refused.set(sessionId, chips);
+      else tracker.refused.delete(sessionId);
       if (!shownChat || written.current.sessionId !== sessionId) return;
       written.current.stored = held;
       // A refused write holds nothing: the same chips coming back go again.
@@ -149,31 +178,36 @@ export function useKeptAttachments(
     };
     void store.write(sessionId, sent).then(
       (reply) => {
-        const held = new Set<string>();
-        if (Array.isArray(reply?.held)) {
-          for (let i = 0; i < reply.held.length; i += 1) {
-            const id = reply.held[i];
-            if (typeof id === "string") held.add(id);
-          }
+        if (!Array.isArray(reply?.held) || reply.held.length === 0) {
+          settle(EMPTY_STRING_SET);
+          return;
         }
-        settle(held);
+        const held = new Set<string>();
+        for (let i = 0; i < reply.held.length; i += 1) {
+          const id = reply.held[i];
+          if (typeof id === "string") held.add(id);
+        }
+        settle(held.size > 0 ? held : EMPTY_STRING_SET);
       },
-      () => settle(new Set(), true),
+      () => settle(EMPTY_STRING_SET, true),
     );
   };
   const send = (sessionId: string, chips: ComposerAttachment[]) => {
     if (!store) return;
     // Only chips still here keep their "already sent": one sent, then put back, goes again in full.
     const had = written.current.sessionId === sessionId ? written.current.stored : undefined;
-    const stored = new Set<string>();
-    const sent: ComposerAttachment[] = new Array(chips.length);
+    let stored: Set<string> | undefined;
+    const sent: ComposerAttachment[] = [];
     for (let i = 0; i < chips.length; i += 1) {
       const chip = chips[i]!;
       const alreadyStored = had !== undefined && had.has(chip.id);
-      if (alreadyStored) stored.add(chip.id);
-      sent[i] = chip.data && alreadyStored ? { ...chip, data: undefined } : chip;
+      if (alreadyStored) {
+        if (!stored) stored = new Set<string>();
+        stored.add(chip.id);
+      }
+      sent.push(chip.data && alreadyStored ? { ...chip, data: undefined } : chip);
     }
-    written.current = { sessionId, chips, stored };
+    written.current = { sessionId, chips, stored: stored ?? EMPTY_STRING_SET };
     write(sessionId, chips, sent, true);
   };
   const writeNow = useRef(write);
@@ -190,6 +224,7 @@ export function useKeptAttachments(
   /// read or write fails, keeps `chips` in `pendingHandoffs` without overwriting saved attachments.
   const handoffUnsaved = (targetStore: KeptAttachments, chat: string, chips: ComposerAttachment[]) => {
     if (!chips.length) return;
+    const tracker = ensureKeptTracker(trackerRef);
     const handoffs = storeHandoffs(targetStore);
     const writtenIds = new Set<string>();
     for (let i = 0; i < chips.length; i += 1) writtenIds.add(chips[i]!.id);
@@ -202,12 +237,12 @@ export function useKeptAttachments(
       })
       .then(
         () => {
-          const remaining = pendingHandoffs.current.get(chat)?.filter((chip) => !writtenIds.has(chip.id));
-          if (remaining?.length) pendingHandoffs.current.set(chat, remaining);
-          else pendingHandoffs.current.delete(chat);
+          const remaining = tracker.pendingHandoffs.get(chat)?.filter((chip) => !writtenIds.has(chip.id));
+          if (remaining?.length) tracker.pendingHandoffs.set(chat, remaining);
+          else tracker.pendingHandoffs.delete(chat);
         },
         () => {
-          pendingHandoffs.current.set(chat, appendAttachments(pendingHandoffs.current.get(chat) ?? [], chips));
+          tracker.pendingHandoffs.set(chat, appendAttachments(tracker.pendingHandoffs.get(chat) ?? [], chips));
         },
       )
       .finally(() => {
@@ -228,7 +263,6 @@ export function useKeptAttachments(
     sendNow.current = send;
     handoffNow.current = handoffUnsaved;
   });
-  const retryReadNow = useRef(() => setReadRetry((n) => n + 1));
 
   useEffect(() => {
     const prevOwner = ownerSession.current;
@@ -243,17 +277,18 @@ export function useKeptAttachments(
     // promotion) unless carry from `undefined` is explicitly suppressed (text-only recovery).
     if (prevOwner !== nextSession) {
       trackingUnreadRemovals.current = false;
-      unreadShown.current.clear();
-      removedWhileUnread.current.clear();
+      trackerRef.current?.unreadShown.clear();
+      trackerRef.current?.removedWhileUnread.clear();
     }
     const switchingAway = prevOwner !== nextSession && (prevOwner !== undefined ? !keepHeld || suppressed : suppressed);
     if (switchingAway) {
       if (prevOwner !== undefined && prevStore) {
-        const unsaved = keptChips(shown.current.attachments);
+        const currentShown = shown.current;
+        const unsaved = keptChips(currentShown ? currentShown.attachments : EMPTY_CHIPS);
         const alreadySaved =
           written.current.sessionId === prevOwner && sameChipSignature(written.current.chips, unsaved);
         if (!alreadySaved) {
-          if (shown.current.readFor !== prevOwner) {
+          if (currentShown?.readFor !== prevOwner) {
             // Leaving before the prior chat's read finished: the write effect never scheduled a save,
             // so merge any chips added meanwhile into that chat's store before clearing visible state.
             if (unsaved.length) handoffUnsaved(prevStore, prevOwner, unsaved);
@@ -297,9 +332,10 @@ export function useKeptAttachments(
         // removed while the chat was unread. If this read also failed while a handoff or unread
         // removal is pending, keep the chips visible without marking the chat read so we never
         // overwrite saved attachments until a reconnect retry succeeds.
-        const removed = removedWhileUnread.current;
-        const unkept = refused.current.get(nextSession);
-        const deferred = pendingHandoffs.current.get(nextSession);
+        const tracker = trackerRef.current;
+        const removed = tracker ? tracker.removedWhileUnread : EMPTY_STRING_SET;
+        const unkept = tracker?.refused.get(nextSession);
+        const deferred = tracker?.pendingHandoffs.get(nextSession);
         let back = read;
         let backIds: ReadonlySet<string> = stored;
         if (unkept || deferred) {
@@ -322,7 +358,7 @@ export function useKeptAttachments(
                 merged.push(chip);
               }
             }
-            if (!readFailed) pendingHandoffs.current.delete(nextSession);
+            if (!readFailed) tracker?.pendingHandoffs.delete(nextSession);
           }
           back = merged;
           backIds = mergedIds;
@@ -360,8 +396,8 @@ export function useKeptAttachments(
           awaitingRetry.current = true;
         } else {
           trackingUnreadRemovals.current = false;
-          unreadShown.current.clear();
-          removedWhileUnread.current.clear();
+          tracker?.unreadShown.clear();
+          tracker?.removedWhileUnread.clear();
           setReadFor(nextSession);
         }
       });
@@ -376,15 +412,18 @@ export function useKeptAttachments(
   useEffect(() => {
     if (!store?.onReconnect) return;
     return store.onReconnect(() => {
-      const active = shown.current.sessionId;
-      for (const [chat, chips] of pendingHandoffs.current) {
-        if (chat === active) continue;
-        pendingHandoffs.current.delete(chat);
-        handoffNow.current(store, chat, chips);
+      const active = shown.current?.sessionId;
+      const handoffs = trackerRef.current?.pendingHandoffs;
+      if (handoffs && handoffs.size > 0) {
+        for (const [chat, chips] of handoffs) {
+          if (chat === active) continue;
+          handoffs.delete(chat);
+          handoffNow.current(store, chat, chips);
+        }
       }
       if (awaitingRetry.current) {
         awaitingRetry.current = false;
-        retryReadNow.current();
+        setReadRetry(incrementRetry);
       }
     });
   }, [store]);
@@ -395,23 +434,24 @@ export function useKeptAttachments(
       if (!trackingUnreadRemovals.current) return;
       // Track chips shown after a deferred-handoff read failure so a user removal before a retry
       // succeeds prunes the deferred copy and prevents retries from re-inserting it.
+      const tracker = ensureKeptTracker(trackerRef);
       const currentIds = new Set<string>();
       for (let i = 0; i < attachments.length; i += 1) currentIds.add(attachments[i]!.id);
-      for (const id of unreadShown.current) {
+      for (const id of tracker.unreadShown) {
         if (!currentIds.has(id)) {
-          removedWhileUnread.current.add(id);
-          unreadShown.current.delete(id);
+          tracker.removedWhileUnread.add(id);
+          tracker.unreadShown.delete(id);
         }
       }
       for (const id of currentIds) {
-        removedWhileUnread.current.delete(id);
-        unreadShown.current.add(id);
+        tracker.removedWhileUnread.delete(id);
+        tracker.unreadShown.add(id);
       }
-      const deferred = pendingHandoffs.current.get(sessionId);
-      if (deferred && removedWhileUnread.current.size) {
-        const remaining = deferred.filter((chip) => !removedWhileUnread.current.has(chip.id));
-        if (remaining.length) pendingHandoffs.current.set(sessionId, remaining);
-        else pendingHandoffs.current.delete(sessionId);
+      const deferred = tracker.pendingHandoffs.get(sessionId);
+      if (deferred && tracker.removedWhileUnread.size) {
+        const remaining = deferred.filter((chip) => !tracker.removedWhileUnread.has(chip.id));
+        if (remaining.length) tracker.pendingHandoffs.set(sessionId, remaining);
+        else tracker.pendingHandoffs.delete(sessionId);
       }
       return;
     }
@@ -441,24 +481,29 @@ export function useKeptAttachments(
   useEffect(
     () =>
       holdWebSwap(() => {
-        const { sessionId, attachments, readFor, store } = shown.current;
+        const currentShown = shown.current;
+        if (!currentShown) return null;
+        const { sessionId, attachments, readFor, store } = currentShown;
         if (attachments.some((chip) => chip.shellRun)) return "composer.shell-run";
         // A write resting or in flight (a removal's empty list too): what a reload reads back is not known yet.
         if (pending.current || inFlight.current) return "composer.attachments-unsaved";
         // Another chat's refused write or deferred mid-read handoff: retry once per ask.
         let other = false;
-        for (const [chat, chips] of refused.current) {
-          if (chat === sessionId) continue;
-          writeNow.current(chat, chips, chips, false);
-          other = true;
-        }
-        for (const [chat, chips] of pendingHandoffs.current) {
-          if (chat === sessionId) continue;
-          if (store) {
-            pendingHandoffs.current.delete(chat);
-            handoffNow.current(store, chat, chips);
+        const tracker = trackerRef.current;
+        if (tracker) {
+          for (const [chat, chips] of tracker.refused) {
+            if (chat === sessionId) continue;
+            writeNow.current(chat, chips, chips, false);
+            other = true;
           }
-          other = true;
+          for (const [chat, chips] of tracker.pendingHandoffs) {
+            if (chat === sessionId) continue;
+            if (store) {
+              tracker.pendingHandoffs.delete(chat);
+              handoffNow.current(store, chat, chips);
+            }
+            other = true;
+          }
         }
         if (other) return "composer.attachments-unsaved";
         const chips = keptChips(attachments);
@@ -466,7 +511,7 @@ export function useKeptAttachments(
         if (sessionId && store && readFor !== sessionId) {
           if (awaitingRetry.current) {
             awaitingRetry.current = false;
-            retryReadNow.current();
+            setReadRetry(incrementRetry);
           }
           return "composer.attachments-unread";
         }
@@ -491,7 +536,9 @@ export function useKeptAttachments(
   useEffect(
     () =>
       holdSwapReveal(() => {
-        const { sessionId, readFor, store } = shown.current;
+        const currentShown = shown.current;
+        if (!currentShown) return null;
+        const { sessionId, readFor, store } = currentShown;
         return sessionId && store && readFor !== sessionId ? "composer.chips-unread" : null;
       }),
     [],

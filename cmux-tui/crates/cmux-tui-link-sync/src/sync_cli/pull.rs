@@ -498,10 +498,12 @@ fn pull_based(
         "fast_forwarded_repositories": fast_forwarded,
         "manifest_saved": saved.as_ref().is_some_and(Result::is_ok),
     });
-    if let Some(Err(error)) = saved {
+    if let Some(Err(error)) = saved
+        && let Some(fields) = answer.as_object_mut()
+    {
         // The edits already landed. Keep their result, but say why the base did not advance:
         // silently losing this error makes a later sync conflict look like an edit conflict.
-        answer["manifest_save_error"] = json!(format!("{error:#}"));
+        fields.insert("manifest_save_error".into(), Value::String(format!("{error:#}")));
     }
     if per_file && let Some(fields) = answer.as_object_mut() {
         fields.insert("written_files".into(), json!(written_files));
@@ -622,7 +624,7 @@ fn expected(side: &Side) -> Option<Expected> {
 
 /// A working-tree path of the record: no repository folder under any
 /// spelling, not a part file.
-fn is_tree_path(relative: &str) -> bool {
+pub(super) fn is_tree_path(relative: &str) -> bool {
     names::safe_relative(relative)
         && relative != ".cmux-sync.json"
         && !relative.ends_with(".cmux-sync-part")
@@ -768,16 +770,25 @@ fn machine_files(
 }
 
 /// The folders the push sent files in, relative to the top.
-fn pushed_folders(manifest: &Manifest) -> BTreeSet<String> {
-    manifest
-        .files
-        .keys()
-        .filter(|path| is_tree_path(path))
-        .flat_map(|path| {
-            let parts: Vec<&str> = path.split('/').collect();
-            (1..parts.len()).map(move |end| parts[..end].join("/"))
-        })
-        .collect()
+pub(crate) fn pushed_folders(manifest: &Manifest) -> BTreeSet<String> {
+    let mut folders = BTreeSet::new();
+    let mut last_parent: Option<&str> = None;
+    for path in manifest.files.keys().filter(|path| is_tree_path(path)) {
+        let Some((mut dir, _)) = path.rsplit_once('/') else { continue };
+        if last_parent == Some(dir) {
+            continue;
+        }
+        last_parent = Some(dir);
+        loop {
+            if folders.contains(dir) {
+                break;
+            }
+            folders.insert(dir.to_owned());
+            let Some((parent, _)) = dir.rsplit_once('/') else { break };
+            dir = parent;
+        }
+    }
+    folders
 }
 
 /// The names in this Mac's folder `dir` (relative to `local`); none when it
@@ -825,8 +836,11 @@ pub(super) fn hook_folders(local: &Path) -> anyhow::Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let mut folders = vec![parts.join("/")];
-    if parts.len() > 1 && parts.last().is_some_and(|last| last == "_") {
-        folders.push(parts[..parts.len() - 1].join("/"));
+    if let Some((last, parent_parts)) = parts.split_last()
+        && !parent_parts.is_empty()
+        && last == "_"
+    {
+        folders.push(parent_parts.join("/"));
     }
     Ok(folders)
 }
