@@ -786,42 +786,67 @@ function EnvironmentPickerRows({
     checkedRow?.startsWith(SAVED) === true &&
     saved?.environments.find((environment) => SAVED + environment.id === checkedRow)?.kind === "local";
   const anotherPicked = checkedRow !== undefined && !isLocalId(checkedRow) && !cloudChecked && !savedLocal;
+  const localOrderedIds: string[] = [];
+  for (let i = 0; i < ordered.length; i += 1) {
+    const environment = ordered[i]!;
+    if (isLocal(environment)) localOrderedIds.push(environment.id);
+  }
   const where = [
-    ...ordered.filter(isLocal).map((environment) => environment.id),
+    ...localOrderedIds,
     ...autoRows,
     ...(cloudRow ? [cloudRow] : []),
     ...(devicesMenu ? [devicesMenu.value] : []),
   ];
   // Which machine: connected first, then dialing (drawn the same), then greyed; no Cloud row;
   // Add Machine… last. Saved environments stay behind Machines….
-  const readyFirst = (items: Environment[]) => [
-    ...items.filter(environmentReady),
-    ...items.filter((environment) => !environmentReady(environment) && environmentPickable(environment, groupedAt)),
-    ...items.filter((environment) => !environmentPickable(environment, groupedAt)),
-  ];
-  const choicesGrouped = grouped(
-    [
-      ...(includeLocal ? shown.filter(isLocal).map((environment) => environment.id) : []),
-      ...readyFirst(
-        shown.filter((environment) => !isLocal(environment) && !(ownOnly && environment.kind === "cloud")),
-      ).map((environment) => environment.id),
-    ],
-    addMachine && words.length === 0 ? [addMachine.value] : [],
-  );
+  const pushReadyFirstIds = (out: string[], items: readonly Environment[]) => {
+    const pickable: string[] = [];
+    const unavailable: string[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const environment = items[i]!;
+      if (environmentReady(environment)) {
+        out.push(environment.id);
+      } else if (environmentPickable(environment, groupedAt)) {
+        pickable.push(environment.id);
+      } else {
+        unavailable.push(environment.id);
+      }
+    }
+    for (let i = 0; i < pickable.length; i += 1) out.push(pickable[i]!);
+    for (let i = 0; i < unavailable.length; i += 1) out.push(unavailable[i]!);
+  };
+  const choiceIds: string[] = [];
+  const nonLocalChoices: Environment[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const environment = shown[i]!;
+    if (isLocal(environment)) {
+      if (includeLocal) choiceIds.push(environment.id);
+    } else if (!(ownOnly && environment.kind === "cloud")) {
+      nonLocalChoices.push(environment);
+    }
+  }
+  pushReadyFirstIds(choiceIds, nonLocalChoices);
+  const choicesGrouped = grouped(choiceIds, addMachine && words.length === 0 ? [addMachine.value] : []);
   // Other devices' list: ready first, the rest greyed with their state (long-down ones under
   // Unavailable), as its own search keeps them; Add Machine… last.
   // With no search, agent machines sit behind their row, whose list opens to the side.
   // The person's own devices (their Macs, SSH machines) lead; Cloud machines (a Cloud chat's VM, kept or live) follow
   // as their own category under a heading, never mixed in as if they were devices (Austin, 2026-12-07: "these are
   // not my other devices these are all the cloud machines ... prioritize the other devices that the user has first").
-  const deviceRows = (devicesWords.length === 0 ? ownDevices : devices).filter((environment) =>
-    matches(devicesWords, environmentSearchText(environment, sections)),
-  );
+  const deviceSource = devicesWords.length === 0 ? ownDevices : devices;
+  const ownDeviceRows: Environment[] = [];
+  const cloudDeviceRows: Environment[] = [];
+  for (let i = 0; i < deviceSource.length; i += 1) {
+    const environment = deviceSource[i]!;
+    if (!matches(devicesWords, environmentSearchText(environment, sections))) continue;
+    if (isCloudDevice(environment)) cloudDeviceRows.push(environment);
+    else ownDeviceRows.push(environment);
+  }
+  const deviceIds: string[] = [];
+  pushReadyFirstIds(deviceIds, ownDeviceRows);
+  pushReadyFirstIds(deviceIds, cloudDeviceRows);
   const devicesGrouped = grouped(
-    [
-      ...readyFirst(deviceRows.filter((environment) => !isCloudDevice(environment))),
-      ...readyFirst(deviceRows.filter(isCloudDevice)),
-    ].map((environment) => environment.id),
+    deviceIds,
     devicesWords.length === 0
       ? [...(agentMachines.length > 0 ? [AGENTS_MENU] : []), ...(addMachine ? [addMachine.value] : [])]
       : [],
@@ -850,11 +875,15 @@ function EnvironmentPickerRows({
   }, [devicesState, deviceList, byId]);
   // The agent machines' list: ready first, the rest greyed with their state, kept by its own search
   // (name and how each connects).
-  const agentRows = readyFirst(
-    agentMachines.filter((environment) =>
-      matches(agentWords, `${environment.label} ${t(KIND_LABELS[environment.kind])}`),
-    ),
-  ).map((environment) => environment.id);
+  const matchingAgents: Environment[] = [];
+  for (let i = 0; i < agentMachines.length; i += 1) {
+    const environment = agentMachines[i]!;
+    if (matches(agentWords, `${environment.label} ${t(KIND_LABELS[environment.kind])}`)) {
+      matchingAgents.push(environment);
+    }
+  }
+  const agentRows: string[] = [];
+  pushReadyFirstIds(agentRows, matchingAgents);
   const agentList = useStableOrder(
     agentRows,
     open && devicesState !== undefined && agentsState !== undefined,
@@ -873,11 +902,7 @@ function EnvironmentPickerRows({
           ? machines
           : listRows === "where" || listRows === "run"
             ? listRows === "run"
-              ? [
-                  ...ordered.filter(isLocal).map((environment) => environment.id),
-                  ...autoRows,
-                  ...(cloudRow ? [cloudRow] : []),
-                ]
+              ? [...localOrderedIds, ...autoRows, ...(cloudRow ? [cloudRow] : [])]
               : where
             : main;
   // Rows as they settle while open (rowPresence.ts): it opens with final rows, and rows the data

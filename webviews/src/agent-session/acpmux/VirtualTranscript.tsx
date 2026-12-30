@@ -525,7 +525,13 @@ function holdUnderStack(
     stack.held = still.map((each) => each.animate(hold, { ...timing, composite: "add" }));
     stack.cuts = new Map();
   } else for (const held of stack.held ?? []) setEffectKeyframes(held.effect as KeyframeEffect, hold);
-  const heldRows = new Set(stack.held?.map((held) => (held.effect as KeyframeEffect).target));
+  const heldRows = new Set<Element | null>();
+  const heldAnims = stack.held;
+  if (heldAnims) {
+    for (let i = 0; i < heldAnims.length; i += 1) {
+      heldRows.add((heldAnims[i]!.effect as KeyframeEffect).target);
+    }
+  }
   for (const each of rows) {
     if (heldRows.has(each)) continue;
     // A row rising with the thread moves with it, so its box reads its settled place.
@@ -1895,13 +1901,28 @@ function TranscriptView({
   /// Notes the stack's queued prompts; called first by each size observer (the stack's, and the view's for a stack under the transcript) and on each queue change (below). A prompt the queue's fold hides (ComposerQueue `data-folded-ids`) is still queued: closing the fold is not a card leaving, and no room is kept for it (Leo 2026-10-21: the queue closed left a hole over the stack, then the rows dropped).
   const noteQueue = useCallback(() => {
     const dock = dockRef.current;
-    const now = new Set([
-      ...[...(dock?.querySelectorAll<HTMLElement>(".acpmux-queued") ?? [])].map((card) => card.dataset.promptId ?? ""),
-      ...[...(dock?.querySelectorAll<HTMLElement>("[data-folded-ids]") ?? [])].flatMap((list) =>
-        (list.dataset.foldedIds ?? "").split(" "),
-      ),
-      ...(queueIds ?? []),
-    ]);
+    const now = new Set<string>();
+    if (dock) {
+      const cards = dock.querySelectorAll<HTMLElement>(".acpmux-queued");
+      for (let i = 0; i < cards.length; i += 1) now.add(cards[i]!.dataset.promptId ?? "");
+      const foldedLists = dock.querySelectorAll<HTMLElement>("[data-folded-ids]");
+      for (let i = 0; i < foldedLists.length; i += 1) {
+        const raw = foldedLists[i]!.dataset.foldedIds ?? "";
+        let start = 0;
+        for (;;) {
+          const sp = raw.indexOf(" ", start);
+          if (sp < 0) {
+            now.add(raw.slice(start));
+            break;
+          }
+          now.add(raw.slice(start, sp));
+          start = sp + 1;
+        }
+      }
+    }
+    if (queueIds) {
+      for (let i = 0; i < queueIds.length; i += 1) now.add(queueIds[i]!);
+    }
     // Another chat's queue, or another stack, starts over: the last one's prompts never left this one (#24182: after switching chats, the last chat's prompts read as cards that left, and a later withdrawn prompt kept room as a sent one).
     if (notedIn.current.sessionId !== queueSession.current || notedIn.current.dock !== dock) {
       notedIn.current = { sessionId: queueSession.current, dock };
@@ -2638,7 +2659,9 @@ function TranscriptView({
   // Keyed by frame (model.ts `rowFrameKey`): a row in an already-drawn frame is not new.
   if (knownRows.current === null || sessionChanged) {
     const mounting = knownRows.current === null;
-    knownRows.current = new Set(rows.map(rowFrameKey));
+    const nextKnown = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) nextKnown.add(rowFrameKey(rows[i]!));
+    knownRows.current = nextKnown;
     // An empty chat draws no transcript: it mounts with the first prompt just sent (and its thinking
     // line), entering on the send's clock like later prompts (conversation.css SEND-ENTRANCE). A
     // transcript remounted over an older chat does not. A prompt drawn while its chat still starts
@@ -2711,7 +2734,10 @@ function TranscriptView({
     // by every row a chat ever had (20,000 keys, 0.6 MB a page at 10,000 turns; Leo 2026-11-14:
     // "memory and cpu staying flat on infinite chats"). A shed row returning is older history (above
     // `oldFirst`, drawn in place) or one this page drew (`redrawn`). Rebuilt only past twice the rows held: amortized O(1).
-    if (knownRows.current.size > 2 * rows.length + KNOWN_ROWS_SLACK) knownRows.current = new Set(rows.map(rowFrameKey));
+    if (knownRows.current.size > 2 * rows.length + KNOWN_ROWS_SLACK) {
+      knownRows.current.clear();
+      for (let i = 0; i < rows.length; i += 1) knownRows.current.add(rowFrameKey(rows[i]!));
+    }
     // A row arriving while the chat is hidden, or before its first frame back, came while the user was away:
     // it draws in place. WebKit suspends a hidden page's animations, so its entrance would play on return
     // (shared/pageReveal.ts). Rows a reader-opened "Worked for" reveals fade in with its fold (turnFold.ts).
@@ -3271,7 +3297,8 @@ function TranscriptView({
       const tailKept = unchangedRowSuffix(previous, rows, start);
       if (start + tailKept >= previous.length) return;
     }
-    const ids = new Set(rows.map((row) => row.id));
+    const ids = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) ids.add(rows[i]!.id);
     const cache = measurementCache.current;
     for (const id of cache.keys()) if (!ids.has(id)) cache.delete(id);
     // No row gone and nothing asked still waiting: no update. An unneeded ask was a sync render of the whole transcript inside every chat switch (test/transcript-return-keeps-layout.test.tsx).
@@ -4849,10 +4876,22 @@ function TranscriptView({
       (current) =>
         current && {
           session: current.session,
-          rows: current.rows.flatMap((each) => {
-            const at = rowsRef.current.findIndex((row) => row.id === each.id);
-            return at < 0 ? [] : [{ ...each, index: at, fromEnd: rowsRef.current.length - at }];
-          }),
+          rows: (() => {
+            const currentList = rowsRef.current;
+            const out: typeof current.rows = [];
+            for (let i = 0; i < current.rows.length; i += 1) {
+              const each = current.rows[i]!;
+              let at = -1;
+              for (let j = 0; j < currentList.length; j += 1) {
+                if (currentList[j]!.id === each.id) {
+                  at = j;
+                  break;
+                }
+              }
+              if (at >= 0) out.push({ ...each, index: at, fromEnd: currentList.length - at });
+            }
+            return out;
+          })(),
         },
     );
   }, [heldMoved]);
