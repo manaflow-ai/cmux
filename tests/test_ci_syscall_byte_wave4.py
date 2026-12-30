@@ -2004,6 +2004,161 @@ class SwiftSuitesAndCoverageWave160Tests(unittest.TestCase):
             self.assertIn("NewAddedTests (2 tests)", warns[0])
 
 
+class NextRouteAndJobFingerprintWave162Tests(unittest.TestCase):
+    """Wave 162: cmux_next_route.py precompiled globs/lazy registry/target index & job_input_fingerprint.py batched rev-parse."""
+
+    def test_cmux_next_route_lazy_linux_registry_indexed_owner_and_parallel_repin(self) -> None:
+        nr = _load_file("cmux_next_route_w162", CI / "cmux_next_route.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "Packages/macOS/CmuxNext"
+            (pkg / "Sources/ModA").mkdir(parents=True)
+            (pkg / "Sources/ModA/Foo.swift").write_text("struct Foo {}\n", encoding="utf-8")
+            (pkg / "Tests/ModATests").mkdir(parents=True)
+            (pkg / "Tests/ModATests/FooTests.swift").write_text("struct FooTests {}\n", encoding="utf-8")
+            (root / "scripts/cmux-next").mkdir(parents=True)
+            (root / "scripts/cmux-next/cmux-tui-tree-inputs.txt").write_text("tree cmux-tui\n", encoding="utf-8")
+            (root / "scripts/cmux-next/fast-tier.json").write_text(json.dumps({"entries": []}), encoding="utf-8")
+            (root / "scripts/cmux-next/generated_outputs.py").write_text(
+                "OUTPUTS = []\ndef output_of(p):\n    return None\n", encoding="utf-8"
+            )
+            graph = {
+                "packages": {},
+                "targets": {
+                    "ModA": {"kind": "regular", "path": "Packages/macOS/CmuxNext/Sources/ModA", "targets": [], "packages": []},
+                    "ModATests": {"kind": "test", "path": "Packages/macOS/CmuxNext/Tests/ModATests", "targets": ["ModA"], "packages": []},
+                    "CmuxNextDaemon": {"kind": "regular", "path": "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon", "targets": [], "packages": []},
+                    "CmuxNextMobile": {"kind": "regular", "path": "Packages/macOS/CmuxNext/Sources/CmuxNextMobile", "targets": [], "packages": []},
+                },
+            }
+            (pkg / "ci-target-graph.json").write_text(json.dumps(graph), encoding="utf-8")
+
+            # 1. Precompiled glob helpers match exact expected patterns & _owning_target_index matches owning_target.
+            self.assertTrue(nr.web_fast("webviews/src/App.tsx"))
+            self.assertFalse(nr.web_fast("Packages/macOS/CmuxNext/Sources/ModA/Foo.swift"))
+            self.assertTrue(nr.ci_only("scripts/ci/foo.py"))
+            self.assertTrue(nr.matches("Packages/macOS/CmuxNext/Sources/A.swift", "Packages/macOS/CmuxNext/Sources/**/*.swift"))
+            idx = nr._owning_target_index(graph)
+            sample = "Packages/macOS/CmuxNext/Sources/ModA/Foo.swift"
+            self.assertEqual(nr._owning_target_from_index(idx, sample), nr.owning_target(graph, sample))
+
+            # 2. path_route skips linux_guard_tests() when no changed file is under tests/test_*.py or registry.
+            linux_calls = 0
+
+            def spy_linux(_r):
+                nonlocal linux_calls
+                linux_calls += 1
+                return frozenset()
+
+            with mock.patch.object(nr, "linux_guard_tests", new=spy_linux), \
+                    mock.patch.object(nr, "daemon_graph", return_value=None):
+                res = nr.path_route(root, "pull_request", [sample], set())
+            self.assertEqual(linux_calls, 0)
+            self.assertTrue(res.native)
+            self.assertIn("ModATests", res.tests)
+
+            # Touching a tests/test_*.py file DOES consult linux_guard_tests().
+            with mock.patch.object(nr, "linux_guard_tests", new=spy_linux), \
+                    mock.patch.object(nr, "daemon_graph", return_value=None):
+                nr.path_route(root, "pull_request", ["tests/test_sample.py"], set())
+            self.assertEqual(linux_calls, 1)
+
+            # 3. pure_ffi_repin overlaps its two `git show` subprocesses via Barrier(2).
+            show_barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_subproc_run(cmd, **kw):
+                if "show" in cmd:
+                    show_barrier.wait()
+                    return subprocess.CompletedProcess(cmd, 1, "", "missing")
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+
+            with mock.patch.object(nr.subprocess, "run", new=fake_subproc_run):
+                self.assertIsNone(nr.pure_ffi_repin(root, list(nr.REPIN_PATHS), "a" * 40))
+
+    def test_job_input_fingerprint_batched_rev_parse_parallel_base_and_o1_keep_ancestors(self) -> None:
+        jif = _load_file("job_input_fingerprint_w162", CI / "job_input_fingerprint.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], env=env, check=True)
+            wf_dir = repo / (".git" + "hub/workflows")
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "cmux-next.yml").write_text("name: next\n", encoding="utf-8")
+            (wf_dir / "nightly-pr-build.yml").write_text("name: nightly-pr\n", encoding="utf-8")
+            (repo / "scripts/ci").mkdir(parents=True)
+            (repo / "scripts/ci/nightly_pr_build.py").write_text("pass\n", encoding="utf-8")
+            (repo / "docs/mdm").mkdir(parents=True)
+            (repo / "docs/mdm/keep.json").write_text("{}\n", encoding="utf-8")
+            (repo / "docs/drop.md").write_text("drop\n", encoding="utf-8")
+            (repo / "src").mkdir()
+            (repo / "src/app.swift").write_text("let a = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"],
+                env=env, check=True,
+            )
+            base = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True
+            ).stdout.strip()
+            (repo / "src/app.swift").write_text("let a = 2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head"],
+                env=env, check=True,
+            )
+
+            # 1. fingerprint() resolves commit, recipe, workflow, tree, base in ONE git rev-parse subprocess.
+            cmds: list[list[str]] = []
+            real_run = jif.run_bounded
+
+            def spy_run(cmd, *a, **kw):
+                cmds.append(list(cmd))
+                return real_run(cmd, *a, **kw)
+
+            extras = [
+                "xcode=27.2", "macos=15.5", "macos_build=24F74", "arch=arm64",
+                "pool=owned", "web_bundles=wb1", "mini=1", "xcode_app=Xcode",
+            ]
+            with mock.patch.object(jif, "run_bounded", new=spy_run):
+                digest, val = jif.fingerprint(str(repo), "HEAD", "generated-files", extras, base_rev=base)
+            self.assertEqual(len(digest), 64)
+            self.assertIn("tree", val)
+            self.assertIn("base_inputs", val)
+            rev_parse_cmds = [c for c in cmds if "rev-parse" in c]
+            self.assertEqual(len(rev_parse_cmds), 1, rev_parse_cmds)
+
+            # 2. object_ids() with empty paths returns {} without spawning git.
+            cmds.clear()
+            with mock.patch.object(jif, "run_bounded", new=spy_run):
+                self.assertEqual(jif.object_ids(str(repo), "HEAD", []), {})
+            self.assertEqual(cmds, [])
+
+            # 3. product_inputs() keeps docs/mdm via O(1) keep_ancestors while dropping docs/drop.md.
+            with mock.patch.object(jif, "product_keeps", return_value={"docs/mdm/keep.json"}):
+                prod = jif.product_inputs(str(repo), "HEAD")
+            self.assertIn("docs/mdm/keep.json", prod)
+            self.assertNotIn("docs/drop.md", prod)
+            self.assertIn("src", prod)
+
+            # 4. nightly-pr-build with recipe_rev overlaps product_inputs and recipe object_ids via Barrier(2).
+            pr_barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_prod(_r, _c):
+                pr_barrier.wait()
+                return {"src": "040000 tree " + "1" * 40}
+
+            def fake_oids(_r, _c, paths):
+                pr_barrier.wait()
+                return {p: "100644 blob " + "2" * 40 for p in paths}
+
+            with mock.patch.object(jif, "product_inputs", new=fake_prod), \
+                    mock.patch.object(jif, "object_ids", new=fake_oids):
+                d2, v2 = jif.fingerprint(str(repo), "HEAD", "nightly-pr-build", ["arch=arm64"], recipe_rev=base)
+            self.assertEqual(len(d2), 64)
+            self.assertIn("scripts/ci/nightly_pr_build.py", v2["inputs"])
+
+
 def _run_pool_case(item):
     cls_name, method_name = item
     cls = globals()[cls_name]

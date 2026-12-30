@@ -63,14 +63,8 @@ Usage: cmux_next_route.py --event NAME [--changed-files FILE] [--labels a,b]
 
 from __future__ import annotations
 
-import argparse
-import fnmatch
-import functools
-import importlib.util
-import json, os
-import re
-import subprocess
-import sys
+import argparse, fnmatch, functools, importlib.util, json, os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -245,12 +239,13 @@ CEF_SHIM_INPUTS = (
 )
 
 
-def cef_shim_input(path: str) -> bool:
-    return any(fnmatch.fnmatch(path, pattern) for pattern in CEF_SHIM_INPUTS)
-
-
-def mac_release_input(path: str) -> bool:
-    return any(fnmatch.fnmatch(path, pattern) for pattern in MAC_RELEASE_INPUTS)
+@functools.lru_cache(maxsize=None)
+def _glob_re(pattern: str) -> re.Pattern[str]: return re.compile(fnmatch.translate(pattern))
+@functools.lru_cache(maxsize=64)
+def _compile_globs(patterns: tuple[str, ...]) -> re.Pattern[str] | None: return re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in patterns)) if patterns else None
+def _match_any_glob(path: str, patterns: tuple[str, ...]) -> bool: return (c := _compile_globs(patterns)) is not None and c.match(path) is not None
+def cef_shim_input(path: str) -> bool: return _match_any_glob(path, CEF_SHIM_INPUTS)
+def mac_release_input(path: str) -> bool: return _match_any_glob(path, MAC_RELEASE_INPUTS)
 
 
 # The path classes of the original routing: these never need a Mac.
@@ -357,7 +352,7 @@ NO_APP_INPUT = (
 
 
 def no_app_input(path: str) -> bool:
-    return any(fnmatch.fnmatch(path, pattern) for pattern in NO_APP_INPUT)
+    return _match_any_glob(path, NO_APP_INPUT)
 
 
 CI_ONLY = (
@@ -426,17 +421,11 @@ MAX_PRIORITY_SUITES = 40
 
 def web_fast(path: str) -> bool:
     """Web sources, their checked bundles, docs: ci-web and the checks job cover them all."""
-    if path in NATIVE_SCRIPT_INPUTS:
-        return False
-    if any(fnmatch.fnmatch(path, pattern) for pattern in WEBVIEW + CHECKED_WEB_BUNDLES):
-        return True
-    if no_app_input(path):
-        return True
-    return any(fnmatch.fnmatch(path, pattern) for pattern in WEB_ONLY) and not path.startswith(PACKAGE)
+    if path in NATIVE_SCRIPT_INPUTS: return False
+    return _match_any_glob(path, WEBVIEW + CHECKED_WEB_BUNDLES) or no_app_input(path) or (_match_any_glob(path, WEB_ONLY) and not path.startswith(PACKAGE))
 
 
-def ci_only(path: str) -> bool:
-    return path not in NATIVE_SCRIPT_INPUTS and any(fnmatch.fnmatch(path, pattern) for pattern in CI_ONLY)
+def ci_only(path: str) -> bool: return path not in NATIVE_SCRIPT_INPUTS and _match_any_glob(path, CI_ONLY)
 
 
 # The Python test registry. A tests/test_*.py file whose lane there is linux-guard runs only on
@@ -501,14 +490,19 @@ def source_literals(directory: Path) -> frozenset[str] | None:
         return None
 
 
+@functools.lru_cache(maxsize=8)
+def _generated_outputs_module(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    spec = importlib.util.spec_from_file_location("cmux_next_generated_outputs", path_str)
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); return module
+
+
 @functools.lru_cache(maxsize=None)
 def generated_output(root: Path, path: str) -> bool:
     """Whether a generator writes `path` (generated_outputs.py OUTPUTS); True when that cannot be read."""
     try:
-        spec = importlib.util.spec_from_file_location("cmux_next_generated_outputs", root / GENERATED_OUTPUTS)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module.output_of(path) is not None
+        script = root / GENERATED_OUTPUTS; st = script.stat()
+        return _generated_outputs_module(str(script), st.st_mtime_ns, st.st_size).output_of(path) is not None
     except (OSError, ImportError, AttributeError, SyntaxError, SystemExit):
         return True
 
@@ -578,7 +572,7 @@ def consumed(path: str, tree_inputs: list[str], read) -> bool:
         return True
     if path in DAEMON_PATHS or path in FAST_TIER_INPUTS or any(matches(path, p) for p in SWIFT_JOB_INPUTS + tuple(tree_inputs)):
         return True
-    if any(matches(path, p) for p in GENERATED_INPUTS) and not any(fnmatch.fnmatch(path, b) for b in CHECKED_WEB_BUNDLES):
+    if any(matches(path, p) for p in GENERATED_INPUTS) and not _match_any_glob(path, CHECKED_WEB_BUNDLES):
         return True
     return read(path)
 
@@ -726,13 +720,10 @@ def load_graph(root: Path) -> dict:
 
 def tree_input_paths(root: Path) -> list[str]:
     """The v2 cmux-tui tree key's inputs (the classic ghostty gitlink is v1 only)."""
-    paths = []
-    for line in (root / TREE_INPUTS).read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if len(parts) != 2 or line.startswith("#") or parts == ["gitlink", "ghostty"]:
-            continue
-        paths.append(parts[1] + ("/" if parts[0] == "tree" else ""))
-    return paths
+    p = root / TREE_INPUTS; st = p.stat(); key = ("tree-inputs", p, st.st_mtime_ns, st.st_size)
+    if key not in _READ:
+        _READ[key] = tuple(parts[1] + ("/" if parts[0] == "tree" else "") for line in p.read_text(encoding="utf-8").splitlines() if not line.startswith("#") and len(parts := line.split()) == 2 and parts != ["gitlink", "ghostty"])
+    return list(_READ[key])
 
 
 # The routing replay (cmux_next_route_replay.py) accepts dropped native and scheme tiers with this reason.
@@ -807,7 +798,7 @@ def matches(path: str, pattern: str) -> bool:
     `Sources/A.swift` too, which fnmatch alone would miss."""
     if "*" in pattern:
         pattern = pattern + "*" if pattern.endswith("/") else pattern
-        return fnmatch.fnmatchcase(path, pattern) or ("/**/" in pattern and fnmatch.fnmatchcase(path, pattern.replace("/**/", "/")))
+        return _glob_re(pattern).match(path) is not None or ("/**/" in pattern and _glob_re(pattern.replace("/**/", "/")).match(path) is not None)
     return under(path, pattern) if pattern.endswith("/") else path == pattern
 
 
@@ -834,27 +825,41 @@ def package_inputs(root: Path, graph: dict) -> dict[str, set[str]]:
     return result
 
 
-def owning_target(graph: dict, path: str) -> str | None:
-    best = None
+def _owning_target_index(graph: dict) -> dict[str, str]:
+    index: dict[str, str] = {}
     for name, target in graph["targets"].items():
-        prefix = target["path"]
-        if prefix and under(path, prefix + "/") and (best is None or len(prefix) > len(graph["targets"][best]["path"])):
-            best = name
-    return best
-
-
+        if prefix := target["path"]: index.setdefault(prefix.rstrip("/"), name)
+    return index
+def _owning_target_from_index(index: dict[str, str], path: str) -> str | None:
+    parent, sep, _ = path.rpartition("/")
+    while sep:
+        if (hit := index.get(parent)) is not None: return hit
+        parent, sep, _ = parent.rpartition("/")
+    return None
+def owning_target(graph: dict, path: str) -> str | None: return _owning_target_from_index(_owning_target_index(graph), path)
 def _test_swift_index(root: Path, graph: dict) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
     layout = tuple(sorted((n, t.get("path", "")) for n, t in graph["targets"].items() if t["kind"] == "test" and t.get("path")))
     key = ("test-swift", root, layout)
     if key not in _READ:
-        sources: dict[str, list[str]] = {}
-        stems: dict[str, set[str]] = {}
-        for name, rel in layout:
-            files = [os.path.join(dp, fn) for dp, _d, fns in os.walk(root / rel) for fn in fns if fn.endswith(".swift")] if (root / rel).is_dir() else []
-            files.sort()
+        def _scan(item: tuple[str, str]) -> tuple[str, list[str]]:
+            d, files = root / item[1], []
+            if d.is_dir():
+                stack = [os.fspath(d)]
+                while stack:
+                    with os.scandir(stack.pop()) as entries:
+                        for e in entries:
+                            if e.is_dir(follow_symlinks=False): stack.append(e.path)
+                            elif e.name.endswith(".swift"): files.append(e.path)
+                files.sort()
+            return item[0], files
+        if len(layout) > 4:
+            with ThreadPoolExecutor(max_workers=min(8, len(layout))) as pool: scanned = list(pool.map(_scan, layout))
+        else:
+            scanned = [_scan(it) for it in layout]
+        sources, stems = {}, {}
+        for name, files in scanned:
             sources[name] = files
-            for f in files:
-                stems.setdefault(os.path.basename(f)[:-6], set()).add(name)
+            for f in files: stems.setdefault(os.path.basename(f)[:-6], set()).add(name)
         _READ[key] = (sources, stems)
     return _READ[key]
 
@@ -1240,7 +1245,8 @@ def pure_ffi_repin(root: Path, changed: list[str] | None, base_rev: str | None) 
         def git(*args: str) -> subprocess.CompletedProcess:
             return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120)
 
-        base_pin, base_manifest = (git("show", f"{base_rev}:{path}") for path in (REPIN_PIN_FILE, REPIN_MANIFEST))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            base_pin, base_manifest = (f.result() for f in (pool.submit(git, "show", f"{base_rev}:{REPIN_PIN_FILE}"), pool.submit(git, "show", f"{base_rev}:{REPIN_MANIFEST}")))
         if base_pin.returncode != 0 or base_manifest.returncode != 0:
             return None
         head_pin = (root / REPIN_PIN_FILE).read_text(encoding="utf-8")
@@ -1467,7 +1473,7 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     result.priority_suites = priority_suites(root, graph, changed)
     read, readers_of = _reads_index(graph, tests)
     tree_inputs = tree_input_paths(root)
-    linux_tests = linux_guard_tests(root)
+    linux_tests = linux_guard_tests(root) if any(p.startswith("tests/test_") or p == REGISTRY or REGISTRY_FRAGMENT.fullmatch(p) for p in changed) else frozenset()
     unread = {path for path in changed if unread_doc(root, graph, path, tree_inputs)}
     for path in sorted(unread):
         result.reasons.append(f"{path} is a doc no test or generator names {UNREAD_DOC_REASON}")
@@ -1484,6 +1490,7 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     if daemon is None:
         result.reasons.append("the crate graph could not be read: the daemon tier routes by the tree key's inputs")
     daemon_closure = closure(graph, set(LIVE_DAEMON_SUBJECTS))
+    target_prefixes = _owning_target_index(graph)
     changed_targets: set[str] = set()
     fast_packages, fast = _fast_tier_packages(root), None
 
@@ -1499,9 +1506,9 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
         if path in NATIVE_SCRIPT_INPUTS:
             result.native = result.scheme = True
             result.reasons.append(f"{path} is read by the app build or its packaging (NATIVE_SCRIPT_INPUTS)")
-        elif any(fnmatch.fnmatch(path, pattern) for pattern in WEBVIEW):
+        elif _match_any_glob(path, WEBVIEW):
             result.webview = True
-        elif any(fnmatch.fnmatch(path, pattern) for pattern in WEB_ONLY) and not path.startswith(PACKAGE):
+        elif _match_any_glob(path, WEB_ONLY) and not path.startswith(PACKAGE):
             pass
         elif no_app_input(path):
             result.reasons.append(f"{path} is in no Mac build input {NO_SWIFT_COMPILE_REASON}")
@@ -1521,7 +1528,7 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
         elif ci_only(path) or linux_only_test(path, linux_tests):
             # Alone it runs no Mac tier (above); beside other files it adds none either.
             result.reasons.append(f"{path} is a CI file or a Linux-lane test {NO_SWIFT_COMPILE_REASON}")
-        elif mac_release_input(path) or any(fnmatch.fnmatch(path, pattern) for pattern in BUNDLE_INPUTS):
+        elif mac_release_input(path) or _match_any_glob(path, BUNDLE_INPUTS):
             result.native = result.scheme = True
         elif no_swift_compile_root(path):
             # A build or packaging script, a test, Rust a build phase builds: the scheme compile reads it.
@@ -1563,14 +1570,14 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
             result.fast_registry = True
             result.reasons.append(f"{path} is the Mac fast tier's registry or runner")
 
-        if any(fnmatch.fnmatch(path, pattern) for pattern in BUNDLE_INPUTS):
+        if _match_any_glob(path, BUNDLE_INPUTS):
             # The compiles ship the bundles; swift test reads none of their content (BUNDLE_INPUTS).
             shipped = {name for name in BUNDLE_TARGETS if name in graph["targets"]}
             result.native = True
             result.reasons.append(f"{path} is built into the web bundles of {', '.join(sorted(shipped))}"
                                   f" {BUNDLE_SWIFT_TEST_REASON}")
 
-        owner = owning_target(graph, path)
+        owner = _owning_target_from_index(target_prefixes, path)
         if owner is not None:
             changed_targets.add(owner)
             result.native = True
@@ -1666,20 +1673,8 @@ def canary_swift_path(path: str) -> bool:
 
 
 def canary_targets(graph: dict, changed_targets: set[str]) -> set[str]:
-    """Return buildable production targets affected by changed package targets.
-
-    Test sources remain covered by the normal swift-test tier. Mapping a test
-    target to its direct production targets keeps this lane a short module
-    type-check instead of rebuilding and linking every test bundle.
-    """
-    targets: set[str] = set()
-    for name in changed_targets:
-        target = graph["targets"].get(name)
-        if not target:
-            continue
-        if target["kind"] in {"regular", "executable"}:
-            targets.add(name)
-    return targets
+    """Return buildable production targets affected by changed package targets."""
+    return {name for name in changed_targets if (t := graph["targets"].get(name)) and t["kind"] in {"regular", "executable"}}
 
 
 def outputs(result: Route) -> dict[str, str]:
