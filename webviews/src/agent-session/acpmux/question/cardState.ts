@@ -60,6 +60,9 @@ export type CardEffect =
   | { type: "resign" };
 
 const NONE: CardEffect = { type: "none" };
+const RESIGN: CardEffect = { type: "resign" };
+const BEGIN_OTHER: CardEffect = { type: "beginOtherEditing" };
+const EMPTY_IDS: readonly string[] = [];
 
 export function cardState(question: AgentQuestion): CardState {
   return { question, activeItem: 0, highlighted: {}, chosen: {}, otherDrafts: {}, editingOther: false };
@@ -164,16 +167,18 @@ export function updateCard(state: CardState, question: AgentQuestion): CardState
 type Step = { state: CardState; effect: CardEffect };
 
 /// Applies one input; returns the next state and what the renderer should do.
+function withHighlight(state: CardState, itemId: string, row: number): CardState {
+  return { ...state, highlighted: { ...state.highlighted, [itemId]: row } };
+}
+
 export function sendCard(state: CardState, input: CardInput): Step {
   const item = activeItem(state);
-  if (!isPending(state.question) || !item)
-    return { state, effect: input.type === "escape" ? { type: "resign" } : NONE };
+  if (!isPending(state.question) || !item) return { state, effect: input.type === "escape" ? RESIGN : NONE };
   const rows = rowCount(item);
-  const highlight = (row: number): CardState => ({ ...state, highlighted: { ...state.highlighted, [item.id]: row } });
   switch (input.type) {
     case "number": {
       if (input.value < 1 || input.value > rows) return { state, effect: NONE };
-      return choose(highlight(input.value - 1), input.value - 1, item, !item.multiSelect);
+      return choose(withHighlight(state, item.id, input.value - 1), input.value - 1, item, !item.multiSelect);
     }
     case "up":
       return rows ? move(state, item, (highlightedRow(state, item) + rows - 1) % rows) : { state, effect: NONE };
@@ -194,13 +199,13 @@ export function sendCard(state: CardState, input: CardInput): Step {
       return choose(state, highlightedRow(state, item), item, false);
     case "click": {
       if (input.row < 0 || input.row >= rows) return { state, effect: NONE };
-      return choose(highlight(input.row), input.row, item, false);
+      return choose(withHighlight(state, item.id, input.row), input.row, item, false);
     }
     case "doubleClick": {
       // The first click of the pair already chose the row; a multi-select row or Other stays as it is.
       if (input.row < 0 || input.row >= rows || item.multiSelect || isOtherRow(input.row, item))
         return { state, effect: NONE };
-      return choose(highlight(input.row), input.row, item, true);
+      return choose(withHighlight(state, item.id, input.row), input.row, item, true);
     }
     case "confirm": {
       if (state.editingOther) return advance({ ...state, editingOther: false });
@@ -215,12 +220,12 @@ export function sendCard(state: CardState, input: CardInput): Step {
     case "otherText": {
       if (!item.allowsOther) return { state, effect: NONE };
       const next: CardState = { ...state, otherDrafts: { ...state.otherDrafts, [item.id]: input.text } };
-      if (!item.multiSelect && input.text.trim()) return { state: withChosen(next, item, []), effect: NONE };
+      if (!item.multiSelect && input.text.trim()) return { state: withChosen(next, item, EMPTY_IDS), effect: NONE };
       return { state: next, effect: NONE };
     }
     case "escape":
       if (state.editingOther) return { state: { ...state, editingOther: false }, effect: NONE };
-      return { state, effect: { type: "resign" } };
+      return { state, effect: RESIGN };
     case "next": {
       const next = nextUnanswered(state);
       if (next === undefined) return { state, effect: NONE };
@@ -247,19 +252,19 @@ function move(state: CardState, item: Item, row: number): Step {
     highlighted: { ...state.highlighted, [item.id]: row },
   };
   if (item.multiSelect) return { state: next, effect: NONE };
-  if (isOtherRow(row, item)) return { state: withChosen(next, item, []), effect: NONE };
+  if (isOtherRow(row, item)) return { state: withChosen(next, item, EMPTY_IDS), effect: NONE };
   return choose(next, row, item, false);
 }
 
 function choose(state: CardState, row: number, item: Item, shouldAdvance: boolean): Step {
   if (isOtherRow(row, item)) {
     const editing = { ...state, editingOther: true };
-    return { state: item.multiSelect ? editing : withChosen(editing, item, []), effect: { type: "beginOtherEditing" } };
+    return { state: item.multiSelect ? editing : withChosen(editing, item, EMPTY_IDS), effect: BEGIN_OTHER };
   }
   const option = item.options[row]!.id;
   let next: CardState;
   if (item.multiSelect) {
-    const current = state.chosen[item.id] ?? [];
+    const current = state.chosen[item.id] ?? EMPTY_IDS;
     next = withChosen(
       state,
       item,
@@ -276,9 +281,19 @@ function choose(state: CardState, row: number, item: Item, shouldAdvance: boolea
 
 /// Moves to the next unanswered item, or submits when every item is answered.
 function advance(state: CardState): Step {
-  const open = unansweredItems(state);
-  const next = open.find((index) => index > state.activeItem) ?? open[0];
-  if (next !== undefined)
-    return { state: next === state.activeItem ? state : { ...state, activeItem: next }, effect: NONE };
+  const items = state.question.items;
+  let firstOpen: number | undefined;
+  let next: number | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    if (isItemAnswered(state, items[i]!)) continue;
+    if (i > state.activeItem) {
+      next = i;
+      break;
+    }
+    if (firstOpen === undefined) firstOpen = i;
+  }
+  const target = next ?? firstOpen;
+  if (target !== undefined)
+    return { state: target === state.activeItem ? state : { ...state, activeItem: target }, effect: NONE };
   return { state, effect: canSubmit(state) ? { type: "submit", answer: cardAnswer(state) } : NONE };
 }

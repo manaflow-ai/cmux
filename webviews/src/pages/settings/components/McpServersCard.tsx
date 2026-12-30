@@ -24,9 +24,11 @@ const TONES = {
   unknown: "neutral",
 } as const;
 
+const UNDERSCORE_RE = /_/g;
+
 /** The service's name as people say it: `linear` → `Linear`, `my_notes` → `My notes`. */
 export function serverTitle(name: string): string {
-  const words = name.replace(/_/g, " ");
+  const words = name.includes("_") ? name.replace(UNDERSCORE_RE, " ") : name;
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -45,11 +47,12 @@ function Row({
   const title = serverTitle(row.name);
   const confirmTitle = t("settingsWindow.mcpServers.removeTitle", title);
   const offersSignIn = row.kind === "remote" && row.state !== "connected";
-  const details = [
-    row.publisher && row.publisher !== "local" ? row.publisher : t("settingsWindow.mcpServers.onThisMac"),
-    t(`settingsWindow.mcpServers.scope.${row.scope}`),
-    row.state === "connected" && row.tools > 0 ? t("settingsWindow.mcpServers.tools", row.tools) : null,
-  ].filter((part): part is string => !!part);
+  const where = row.publisher && row.publisher !== "local" ? row.publisher : t("settingsWindow.mcpServers.onThisMac");
+  const scopeLabel = t(`settingsWindow.mcpServers.scope.${row.scope}`);
+  const toolsLabel = row.state === "connected" && row.tools > 0 ? t("settingsWindow.mcpServers.tools", row.tools) : "";
+  let details = where || "";
+  if (scopeLabel) details = details ? `${details} · ${scopeLabel}` : scopeLabel;
+  if (toolsLabel) details = details ? `${details} · ${toolsLabel}` : toolsLabel;
   return (
     <div className="row accounts-row" data-mcp-server={row.name} data-mcp-state={state}>
       <div className="row-main">
@@ -57,7 +60,7 @@ function Row({
           <div className="row-title" id={titleId}>
             {title}
           </div>
-          <div className="row-help selectable">{details.join(" · ")}</div>
+          <div className="row-help selectable">{details}</div>
           <div className="row-help selectable font-mono">{row.address}</div>
           {row.state === "failed" && row.problem && (
             <div className="row-error selectable" data-mcp-problem="">
@@ -145,7 +148,15 @@ export function McpServersCard() {
     void refresh();
   }, [refresh]);
   // A sign-in finishes in the browser: read the list again until no row waits.
-  const waiting = state?.servers.some((row) => row.signingIn) ?? false;
+  let waiting = false;
+  if (state) {
+    for (let i = 0; i < state.servers.length; i += 1) {
+      if (state.servers[i]!.signingIn) {
+        waiting = true;
+        break;
+      }
+    }
+  }
   useEffect(() => {
     if (!waiting) return;
     return startVisibleInterval(() => void store.mcpServersState().then(setState), SIGN_IN_POLL_MS);
