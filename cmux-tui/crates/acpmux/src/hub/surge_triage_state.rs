@@ -168,14 +168,13 @@ pub(super) fn recipient_paused(hub: &Hub, session: &Session) -> bool {
 /// immediately will only repeat the refusal (e.g. a race into `watch.read_only`, `session_held`,
 /// `session.closing`, or `transfer.moved`).
 pub(crate) fn is_non_deliverable_error(err: &RpcError) -> bool {
-    if let Some(data) = err.data.as_ref() {
-        if matches!(
+    if let Some(data) = err.data.as_ref()
+        && (matches!(
             data.get("reason").and_then(Value::as_str),
             Some("watch.read_only" | "session_held" | "session.closing")
-        ) || data.get("movedTo").is_some()
-        {
-            return true;
-        }
+        ) || data.get("movedTo").is_some())
+    {
+        return true;
     }
     err.message.starts_with("transfer.moved:")
 }
