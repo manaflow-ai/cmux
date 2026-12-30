@@ -104,12 +104,44 @@ public nonisolated enum StatusStack {
         return a.id < b.id
     }
 
+    /// Every status report source, pre-built so default ``resolve(_:honoring:)`` calls allocate no Set.
+    public static let allSources: Set<StatusReport.Source> = Set(StatusReport.Source.allCases)
+
     /// The winning report's style hint counts only when its source is in
     /// `honoring` (`appearance.statusIndicator.honorStatusStyle`).
     public static func resolve(_ reports: [StatusReport],
-                               honoring: Set<StatusReport.Source> = Set(StatusReport.Source.allCases)) -> StatusSummary {
-        let visible = reports.filter { $0.state.isVisible }.sorted(by: precedes)
-        guard let top = visible.first else { return .idle }
-        return StatusSummary(state: top.state, style: honoring.contains(top.source) ? top.style : nil, reports: visible)
+                               honoring: Set<StatusReport.Source> = allSources) -> StatusSummary {
+        guard !reports.isEmpty else { return .idle }
+        var first: StatusReport?
+        var second: StatusReport?
+        var visible: [StatusReport]?
+        for report in reports where report.state.isVisible {
+            if first == nil {
+                first = report
+            } else if second == nil {
+                second = report
+            } else {
+                if visible == nil {
+                    var array: [StatusReport] = []
+                    array.reserveCapacity(reports.count)
+                    if let first { array.append(first) }
+                    if let second { array.append(second) }
+                    visible = array
+                }
+                visible?.append(report)
+            }
+        }
+        if var many = visible {
+            many.sort(by: precedes)
+            guard let top = many.first else { return .idle }
+            return StatusSummary(state: top.state, style: honoring.contains(top.source) ? top.style : nil, reports: many)
+        }
+        guard let first else { return .idle }
+        if let second {
+            let ordered = precedes(first, second) ? [first, second] : [second, first]
+            let top = precedes(first, second) ? first : second
+            return StatusSummary(state: top.state, style: honoring.contains(top.source) ? top.style : nil, reports: ordered)
+        }
+        return StatusSummary(state: first.state, style: honoring.contains(first.source) ? first.style : nil, reports: [first])
     }
 }
