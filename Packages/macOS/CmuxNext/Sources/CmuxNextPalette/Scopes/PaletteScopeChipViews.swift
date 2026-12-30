@@ -12,7 +12,9 @@ final class PaletteScopeChipsView: NSView {
 
     private var chips: [PaletteScopeChip] = []
     private var style: PaletteScopeChipStyle = .token
+    struct LayoutKey: Equatable { let bounds: NSRect, space2: CGFloat, sizes: [NSSize] }
     private var chipViews: [PaletteScopeChipView] = []
+    private(set) var appliedLayoutKey: LayoutKey?
 
     nonisolated override var isFlipped: Bool { true }
 
@@ -28,7 +30,8 @@ final class PaletteScopeChipsView: NSView {
             addSubview(view)
             return view
         }
-        isHidden = visible.isEmpty
+        if isHidden != visible.isEmpty { isHidden = visible.isEmpty }
+        appliedLayoutKey = nil
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -41,12 +44,17 @@ final class PaletteScopeChipsView: NSView {
 
     override func layout() {
         super.layout()
+        let space2 = Metrics.space2
+        let sizes = chipViews.map { NSSize(width: $0.fittingWidth, height: $0.preferredHeight) }
+        let key = LayoutKey(bounds: bounds, space2: space2, sizes: sizes)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
         var x: CGFloat = 0
-        for view in chipViews {
-            let width = min(view.fittingWidth, max(0, bounds.width - x))
-            let height = view.preferredHeight
-            view.frame = NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height)
-            x += width + Metrics.space2
+        for (view, size) in zip(chipViews, sizes) {
+            let width = min(size.width, max(0, bounds.width - x))
+            let nextFrame = NSRect(x: x, y: (bounds.height - size.height) / 2, width: width, height: size.height)
+            if view.frame != nextFrame { view.frame = nextFrame }
+            x += width + space2
         }
     }
 }
@@ -232,15 +240,18 @@ final class PaletteScopeChipView: NSView {
         let leadingInset = style == .token ? tokenLeadingPadding : 0
         let trailingInset = style == .token ? tokenTrailingPadding : 0
         let iconSize = Self.iconBox
-        icon.frame = NSRect(x: leadingInset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
+        let nextIconFrame = NSRect(x: leadingInset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
+        if icon.frame != nextIconFrame { icon.frame = nextIconFrame }
         let labelHeight = labelMetrics().height
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
-        let labelX = icon.frame.maxX + Metrics.space2
-        label.frame = pixelAligned(NSRect(x: labelX, y: (bounds.height - labelHeight) / 2,
-                                          width: max(0, bounds.width - labelX - trailingInset - ruleSpace), height: labelHeight))
+        let labelX = nextIconFrame.maxX + Metrics.space2
+        let nextLabelFrame = pixelAligned(NSRect(x: labelX, y: (bounds.height - labelHeight) / 2,
+                                                 width: max(0, bounds.width - labelX - trailingInset - ruleSpace), height: labelHeight))
+        if label.frame != nextLabelFrame { label.frame = nextLabelFrame }
         let ruleHeight = Metrics.iconSize
-        rule.frame = NSRect(x: bounds.width - Metrics.dividerThickness, y: (bounds.height - ruleHeight) / 2,
-                            width: Metrics.dividerThickness, height: ruleHeight)
+        let nextRuleFrame = NSRect(x: bounds.width - Metrics.dividerThickness, y: (bounds.height - ruleHeight) / 2,
+                                   width: Metrics.dividerThickness, height: ruleHeight)
+        if rule.frame != nextRuleFrame { rule.frame = nextRuleFrame }
     }
 
     override func viewDidMoveToWindow() {
@@ -273,7 +284,9 @@ final class PaletteKeywordHintView: NSView {
         let font: NSFont?
         let scale: CGFloat
     }
+    struct LayoutKey: Equatable { let bounds: NSRect, inset: CGFloat, labelSize: NSSize, keySize: NSSize, gap: CGFloat }
     private(set) var cachedLabelMetrics: (key: LabelMetricsKey, inset: CGFloat, size: NSSize)?
+    private(set) var appliedLayoutKey: LayoutKey?
     var measureHint: @MainActor (PaletteLabel) -> (width: CGFloat, height: CGFloat, inset: CGFloat) = {
         (PaletteText.fittingWidth($0), PaletteText.height($0), PaletteText.textInset($0))
     }
@@ -331,12 +344,15 @@ final class PaletteKeywordHintView: NSView {
     override func layout() {
         super.layout()
         label.refreshFont()
-        let metrics = labelMetrics()
-        let inset = metrics.inset
-        let labelSize = metrics.size
-        let keySize = keys.intrinsicContentSize
-        label.frame = pixelAligned(NSRect(x: -inset, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
-        keys.frame = pixelAligned(NSRect(x: labelSize.width - inset * 2 + PaletteLayout.hintWordsToKeys, y: (bounds.height - keySize.height) / 2,
-                                         width: keySize.width, height: keySize.height))
+        let metrics = labelMetrics(), inset = metrics.inset, labelSize = metrics.size
+        let keySize = keys.intrinsicContentSize, gap = PaletteLayout.hintWordsToKeys
+        let key = LayoutKey(bounds: bounds, inset: inset, labelSize: labelSize, keySize: keySize, gap: gap)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        let nextLabelFrame = pixelAligned(NSRect(x: -inset, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
+        if label.frame != nextLabelFrame { label.frame = nextLabelFrame }
+        let nextKeysFrame = pixelAligned(NSRect(x: labelSize.width - inset * 2 + gap, y: (bounds.height - keySize.height) / 2,
+                                                width: keySize.width, height: keySize.height))
+        if keys.frame != nextKeysFrame { keys.frame = nextKeysFrame }
     }
 }

@@ -244,10 +244,18 @@ final class SuggestionCardView: NSView {
     private let shadowCaster = CALayer()
     private var casterShadowCache = ShadowPathCache()
     private let borderLayer = CAShapeLayer()
+    private static let shadowClipActions: [String: any CAAction] = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    private static let shadowCasterActions: [String: any CAAction] = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "shadowColor": NSNull()]
+    private static let borderActions: [String: any CAAction] = ["path": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+    private static let ringActions: [String: any CAAction] = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull(), "path": NSNull()]
     private struct RingCutKey: Equatable { let bounds: CGRect, hole: CGRect }
     private struct BorderPathKey: Equatable { let bounds: CGRect, radius: CGFloat, lineWidth: CGFloat, opensUpward: Bool }
+    struct LayoutKey: Equatable { let bounds: NSRect, cardFrame: NSRect, ringFrame: NSRect, ringHole: NSRect, opensUpward: Bool, unified: Bool, radius: CGFloat, lineWidth: CGFloat }
+    struct PaintKey: Equatable { let cardFill: CGColor, shadow: CGColor, cardBorder: CGColor }
     private var ringCutKey: RingCutKey?
     private var borderPathKey: BorderPathKey?
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var appliedPaintKey: PaintKey?
     /// Above the bar: rounded at the top, not the bottom.
     var opensUpward = false { didSet { if opensUpward != oldValue { needsLayout = true } } }
 
@@ -261,12 +269,12 @@ final class SuggestionCardView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         shadowClip.masksToBounds = true
-        shadowClip.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        shadowClip.actions = Self.shadowClipActions
         let elevation = PopupStyle.elevation2
         shadowCaster.shadowOpacity = Float(elevation.alpha)
         shadowCaster.shadowRadius = elevation.layerRadius
         shadowCaster.shadowOffset = elevation.layerOffset()
-        shadowCaster.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "shadowColor": NSNull()]
+        shadowCaster.actions = Self.shadowCasterActions
         shadowClip.addSublayer(shadowCaster)
         layer?.addSublayer(shadowClip)
         card.wantsLayer = true
@@ -277,11 +285,11 @@ final class SuggestionCardView: NSView {
         borderLayer.lineCap = .butt
         borderLayer.lineJoin = .round
         borderLayer.zPosition = 10
-        borderLayer.actions = ["path": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+        borderLayer.actions = Self.borderActions
         card.layer?.addSublayer(borderLayer)
         addSubview(card)
-        ring.cornerCurve = .continuous
-        ringCut.fillRule = .evenOdd
+        ring.cornerCurve = .continuous; ring.actions = Self.ringActions
+        ringCut.fillRule = .evenOdd; ringCut.actions = Self.ringActions
         ring.mask = ringCut
         layer?.addSublayer(ring)
     }
@@ -291,8 +299,11 @@ final class SuggestionCardView: NSView {
 
     override func layout() {
         super.layout()
-        let unified = OmnibarStyle.drawsUnifiedCardBorder
-        let radius = OmnibarStyle.cardCornerRadius
+        let unified = OmnibarStyle.drawsUnifiedCardBorder, radius = OmnibarStyle.cardCornerRadius, lineWidth = Metrics.lineWidth(1)
+        let key = LayoutKey(bounds: bounds, cardFrame: cardFrame, ringFrame: ringFrame, ringHole: ringHole,
+                            opensUpward: opensUpward, unified: unified, radius: radius, lineWidth: lineWidth)
+        if appliedLayoutKey == key { refresh(); return }
+        appliedLayoutKey = key
         if card.frame != cardFrame { card.frame = cardFrame }
         let curve: CALayerCornerCurve = unified ? .circular : .continuous
         if card.layer?.cornerCurve != curve { card.layer?.cornerCurve = curve }
@@ -305,7 +316,8 @@ final class SuggestionCardView: NSView {
         if ring.isHidden != ringFrame.isEmpty { ring.isHidden = ringFrame.isEmpty }
         if ring.frame != ringFrame { ring.frame = ringFrame }
         if ring.cornerRadius != radius { ring.cornerRadius = radius }
-        ring.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] // the top ones: the layer's y points up
+        let ringCorners: CACornerMask = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        if ring.maskedCorners != ringCorners { ring.maskedCorners = ringCorners }
         if ringCut.frame != ring.bounds { ringCut.frame = ring.bounds }
         let offsetHole = ringHole.offsetBy(dx: -ringFrame.minX, dy: -ringFrame.minY)
         let nextRingKey = RingCutKey(bounds: ring.bounds, hole: offsetHole)
@@ -325,7 +337,6 @@ final class SuggestionCardView: NSView {
                 : CGRect(x: bleed, y: bleed, width: cardFrame.width, height: cardFrame.height + 40)
             if shadowCaster.frame != casterFrame { shadowCaster.frame = casterFrame }
             casterShadowCache.update(layer: shadowCaster, active: true, rect: shadowCaster.bounds, cornerRadius: radius)
-            let lineWidth = Metrics.lineWidth(1)
             if borderLayer.frame != card.bounds { borderLayer.frame = card.bounds }
             if borderLayer.lineWidth != lineWidth { borderLayer.lineWidth = lineWidth }
             let nextBorderKey = BorderPathKey(bounds: card.bounds, radius: radius, lineWidth: lineWidth, opensUpward: opensUpward)
@@ -371,10 +382,15 @@ final class SuggestionCardView: NSView {
 
     private func refresh() {
         performWithTheme {
-            card.layer?.backgroundColor = OmnibarStyle.cardFill.cgColor
-            ring.backgroundColor = OmnibarStyle.cardFill.cgColor
-            shadowCaster.shadowColor = Palette.shadow.cgColor
-            borderLayer.strokeColor = OmnibarStyle.cardBorder.cgColor
+            let fillCG = OmnibarStyle.cardFill.cgColor, shadowCG = Palette.shadow.cgColor, borderCG = OmnibarStyle.cardBorder.cgColor
+            let key = PaintKey(cardFill: fillCG, shadow: shadowCG, cardBorder: borderCG)
+            if appliedPaintKey == key, card.layer?.backgroundColor == fillCG, ring.backgroundColor == fillCG,
+               shadowCaster.shadowColor == shadowCG, borderLayer.strokeColor == borderCG { return }
+            appliedPaintKey = key
+            if card.layer?.backgroundColor != fillCG { card.layer?.backgroundColor = fillCG }
+            if ring.backgroundColor != fillCG { ring.backgroundColor = fillCG }
+            if shadowCaster.shadowColor != shadowCG { shadowCaster.shadowColor = shadowCG }
+            if borderLayer.strokeColor != borderCG { borderLayer.strokeColor = borderCG }
         }
     }
 }
