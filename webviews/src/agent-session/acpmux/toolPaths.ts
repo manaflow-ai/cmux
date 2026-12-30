@@ -61,7 +61,9 @@ export function editedPaths(tool: Tool): string[] {
   };
   const input = parseInput(tool.inputSummary);
   if (input) fromInput(input, add);
-  if (!found.length) for (const location of tool.locations ?? []) add(location.path);
+  if (!found.length && tool.locations) {
+    for (let i = 0; i < tool.locations.length; i += 1) add(tool.locations[i]!.path);
+  }
   if (!found.length && tool.inputSummary && !input) {
     // A summary that is not JSON: a cut-off input, or the path itself (`notes.txt`).
     if (JSON_START_RE.test(tool.inputSummary)) fromCutInput(tool.inputSummary, add);
@@ -82,6 +84,7 @@ export function editedPaths(tool: Tool): string[] {
 ///
 /// A `$name` or `${name}` a title shows as written.
 const UNEXPANDED = /\$\{?[A-Za-z_]/;
+const HAS_SPACE_RE = /\s/;
 const EMPTY_MCP_NAMES: ReadonlyMap<string, string> = new Map();
 const WHITESPACE_RUN_RE = /\s+/g;
 
@@ -98,7 +101,6 @@ export function toolLabel(
   if (saysWhatItDid && description) return description;
   const title = readableName(tool.title);
   const fallbackName = readableName(fallback, tool.kind) || "Tool";
-  const paths = editedPaths(tool);
   const command = tool.command?.trim();
   // Without its setup, a leading `cd <folder> &&` included: the opened Shell block names the folder (#20456).
   // Never cut by length: the line it draws on ends in a CSS ellipsis at its right edge.
@@ -131,9 +133,11 @@ export function toolLabel(
       mcpUsing(t, call, running)
     );
   }
+  // Defer editedPaths(tool) past command/bare-shell/MCP early returns so non-file calls skip JSON parsing.
+  const paths = editedPaths(tool);
   // An edit of several files keeps a title that says more than its verb ("Edit 2 files"): naming
   // the first file alone would read as an edit of that one file.
-  if (paths.length > 1 && /\s/.test(title)) return title;
+  if (paths.length > 1 && HAS_SPACE_RE.test(title)) return title;
   // A harness's built-in tool reads as every harness's does (toolNames.ts): Gemini's read_file
   // "src/foo.ts" and opencode's read read "Read src/foo.ts", as Claude Code's Read does.
   const canonical = canonicalCall(title ? tool : { ...tool, title: fallbackName });
@@ -247,7 +251,9 @@ function fromInput(input: Record<string, unknown>, add: (value: unknown) => void
   if (Array.isArray(changes)) {
     for (const change of changes) if (change && typeof change === "object") add((change as { path?: unknown }).path);
   } else if (changes && typeof changes === "object") {
-    for (const path of Object.keys(changes)) add(path);
+    for (const path in changes) {
+      if (Object.hasOwn(changes, path)) add(path);
+    }
   }
   const edits = input.edits;
   if (Array.isArray(edits))

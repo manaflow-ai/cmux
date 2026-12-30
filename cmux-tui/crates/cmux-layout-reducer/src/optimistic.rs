@@ -424,18 +424,26 @@ pub fn split(
     let layout = split_leaf(&screen.layout, target, dir, ratio, leaf, split_id)?;
     let mut columns = Vec::with_capacity(screen.columns.len());
     for column in &screen.columns {
-        if !column.layout.contains(target) {
+        let Some(col_layout) = split_leaf(&column.layout, target, dir, ratio, leaf, split_id)
+        else {
             columns.push(column.clone());
             continue;
-        }
-        let mut column = column.clone();
-        column.layout = split_leaf(&column.layout, target, dir, ratio, leaf, split_id)?;
-        for row in &mut column.rows {
-            if row.layout.contains(target) {
-                row.layout = split_leaf(&row.layout, target, dir, ratio, leaf, split_id)?;
+        };
+        let mut rows = Vec::with_capacity(column.rows.len());
+        for row in &column.rows {
+            if let Some(row_layout) = split_leaf(&row.layout, target, dir, ratio, leaf, split_id) {
+                rows.push(Row { id: row.id, height: row.height, layout: row_layout });
+            } else {
+                rows.push(row.clone());
             }
         }
-        columns.push(column);
+        columns.push(Column {
+            id: column.id,
+            width: column.width,
+            layout: col_layout,
+            dock: column.dock.clone(),
+            rows,
+        });
     }
     Some(Placed { layout, columns, pane_at: after_target(&screen.panes, target) })
 }
@@ -585,18 +593,23 @@ pub fn remove_pane(screen: &Screen, pane: u64) -> Option<Shown> {
             columns.push(column.clone());
             continue;
         }
-        let mut column = column.clone();
-        column.layout = removing(pane, &column.layout)?;
+        let col_layout = removing(pane, &column.layout)?;
         let mut rows = Vec::with_capacity(column.rows.len());
         for row in column.rows.iter().filter(|r| r.layout != alone) {
-            let mut row = row.clone();
             if row.layout.contains(pane) {
-                row.layout = removing(pane, &row.layout)?;
+                let row_layout = removing(pane, &row.layout)?;
+                rows.push(Row { id: row.id, height: row.height, layout: row_layout });
+            } else {
+                rows.push(row.clone());
             }
-            rows.push(row);
         }
-        column.rows = rows;
-        columns.push(column);
+        columns.push(Column {
+            id: column.id,
+            width: column.width,
+            layout: col_layout,
+            dock: column.dock.clone(),
+            rows,
+        });
     }
     Some(Shown { layout, columns })
 }

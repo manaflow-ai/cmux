@@ -13,7 +13,7 @@
 //!
 //! The same region, captured before the op, is what a rejection restores.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::{
     LayoutOpKind, LayoutState, PaneId, TabContent, TabId, Violation, Workspace, WorkspaceId,
@@ -33,7 +33,7 @@ pub(crate) struct Scope {
 pub(crate) struct Before {
     violations: BTreeSet<Violation>,
     /// Region panes and tabs (with their content).
-    panes: BTreeSet<PaneId>,
+    panes: HashSet<PaneId>,
     tabs: BTreeMap<TabId, TabContent>,
     /// Panes and tabs outside the region.
     outside_panes: usize,
@@ -49,8 +49,8 @@ pub(crate) struct Before {
 /// I2/I3 on a region, and the region's panes and tabs.
 struct Region {
     violations: BTreeSet<Violation>,
-    panes: BTreeSet<PaneId>,
-    tabs: BTreeSet<TabId>,
+    panes: HashSet<PaneId>,
+    tabs: HashSet<TabId>,
 }
 
 impl Scope {
@@ -156,7 +156,7 @@ impl Scope {
         tabs: impl IntoIterator<Item = TabId>,
     ) -> Region {
         let mut violations = BTreeSet::new();
-        let mut positions = BTreeMap::<PaneId, usize>::new();
+        let mut positions = HashMap::<PaneId, usize>::new();
         for (_, workspace) in self.workspaces(state) {
             for screen in &workspace.screens {
                 if screen.columns.is_empty() {
@@ -173,54 +173,57 @@ impl Scope {
                         violations.insert(Violation::RowLayout { column: column.id });
                     }
                     for pane in &column.panes {
-                        *positions.entry(*pane).or_default() += 1;
+                        let slot = positions.entry(*pane).or_default();
+                        *slot = slot.saturating_add(1);
                     }
                 }
             }
         }
         // Each pane and tab is looked up once: the maps hold the whole corpus.
-        let mut region_panes = BTreeMap::new();
-        for (pane, count) in &positions {
-            match state.panes.get(pane) {
-                Some(tabs) => {
-                    region_panes.insert(*pane, tabs);
-                }
-                None => {
-                    violations.insert(Violation::LayoutPaneMissing { pane: *pane });
-                }
-            }
-            if *count > 1 {
-                violations.insert(Violation::PanePlacedTwice { pane: *pane });
-            }
-        }
-        for pane in panes {
-            if positions.contains_key(&pane) || region_panes.contains_key(&pane) {
-                continue;
-            }
-            if let Some(tabs) = state.panes.get(&pane) {
-                region_panes.insert(pane, tabs);
-                violations.insert(Violation::PaneOutsideLayout { pane });
-            }
-        }
-        let mut placed = BTreeSet::new();
-        let mut region_tabs = BTreeSet::new();
-        for (pane, tabs) in &region_panes {
+        let mut region_panes: HashSet<PaneId> = HashSet::with_capacity(positions.len());
+        let mut placed: HashSet<TabId> = HashSet::with_capacity(positions.len().saturating_mul(2));
+        let mut region_tabs: HashSet<TabId> =
+            HashSet::with_capacity(positions.len().saturating_mul(2));
+        let mut check_pane_tabs = |pane: PaneId, tabs: &Vec<TabId>, violations: &mut BTreeSet<Violation>| {
             if tabs.is_empty() {
-                violations.insert(Violation::EmptyPane { pane: *pane });
+                violations.insert(Violation::EmptyPane { pane });
             }
-            for tab in *tabs {
+            for tab in tabs {
                 let first = placed.insert(*tab);
                 if !first {
                     violations.insert(Violation::TabPlacedTwice { tab: *tab });
                 }
                 if !state.tabs.contains_key(tab) {
-                    violations.insert(Violation::TabWithoutContent { tab: *tab, pane: *pane });
+                    violations.insert(Violation::TabWithoutContent { tab: *tab, pane });
                 } else if first {
                     region_tabs.insert(*tab);
                 }
             }
+        };
+        for (&pane, &count) in &positions {
+            match state.panes.get(&pane) {
+                Some(tabs) => {
+                    region_panes.insert(pane);
+                    check_pane_tabs(pane, tabs, &mut violations);
+                }
+                None => {
+                    violations.insert(Violation::LayoutPaneMissing { pane });
+                }
+            }
+            if count > 1 {
+                violations.insert(Violation::PanePlacedTwice { pane });
+            }
         }
-        let region_panes = region_panes.into_keys().collect::<BTreeSet<_>>();
+        for pane in panes {
+            if positions.contains_key(&pane) || region_panes.contains(&pane) {
+                continue;
+            }
+            if let Some(tabs) = state.panes.get(&pane) {
+                region_panes.insert(pane);
+                violations.insert(Violation::PaneOutsideLayout { pane });
+                check_pane_tabs(pane, tabs, &mut violations);
+            }
+        }
         for tab in tabs {
             if state.tabs.contains_key(&tab) && region_tabs.insert(tab) && !placed.contains(&tab) {
                 violations.insert(Violation::TabWithoutPane { tab });
@@ -253,8 +256,8 @@ impl Scope {
             .map(|tab| (*tab, state.tabs.get(tab).cloned()))
             .collect();
         Before {
-            outside_panes: state.panes.len() - region.panes.len(),
-            outside_tabs: state.tabs.len() - region.tabs.len(),
+            outside_panes: state.panes.len().saturating_sub(region.panes.len()),
+            outside_tabs: state.tabs.len().saturating_sub(region.tabs.len()),
             tabs,
             panes: region.panes,
             violations: region.violations,
@@ -313,8 +316,8 @@ impl Scope {
             }
         }
         // Outside the region nothing may appear or go.
-        if after.panes.len() - region.panes.len() != before.outside_panes
-            || after.tabs.len() - region.tabs.len() != before.outside_tabs
+        if after.panes.len().saturating_sub(region.panes.len()) != before.outside_panes
+            || after.tabs.len().saturating_sub(region.tabs.len()) != before.outside_tabs
         {
             violations.insert(Violation::ChangedOutsideOp);
         }
@@ -323,13 +326,6 @@ impl Scope {
 
     /// Index the scope's workspaces after an applied op.
     pub(crate) fn reindex(&self, state: &mut LayoutState, before: &Before) {
-        let mut placed = Vec::new();
-        for (_, workspace) in self.workspaces(state) {
-            for pane in workspace.pane_ids() {
-                placed.push((pane, workspace.id));
-            }
-        }
-        // Write only what changed: a reorder changes no entry.
         let index = &mut state.index;
         for pane in before.panes.iter().chain(&self.panes) {
             if !state.panes.contains_key(pane) {
@@ -341,13 +337,22 @@ impl Scope {
                 index.tab_pane.remove(tab);
             }
         }
-        for (pane, workspace) in placed {
-            if index.pane_workspace.get(&pane) != Some(&workspace) {
-                index.pane_workspace.insert(pane, workspace);
-            }
-            for tab in state.panes.get(&pane).into_iter().flatten() {
-                if index.tab_pane.get(tab) != Some(&pane) {
-                    index.tab_pane.insert(*tab, pane);
+        for &ws_id in &self.workspaces {
+            let Some(workspace) = state.workspaces.iter().find(|w| w.id == ws_id) else {
+                continue;
+            };
+            for screen in &workspace.screens {
+                for column in &screen.columns {
+                    for &pane in &column.panes {
+                        if index.pane_workspace.get(&pane) != Some(&ws_id) {
+                            index.pane_workspace.insert(pane, ws_id);
+                        }
+                        for &tab in state.panes.get(&pane).into_iter().flatten() {
+                            if index.tab_pane.get(&tab) != Some(&pane) {
+                                index.tab_pane.insert(tab, pane);
+                            }
+                        }
+                    }
                 }
             }
         }

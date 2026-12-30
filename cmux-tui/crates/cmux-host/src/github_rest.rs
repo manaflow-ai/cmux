@@ -319,8 +319,10 @@ pub fn plan(params: &Value) -> Result<Plan, String> {
                 return Err(invalid("a comment or a request for changes needs its words"));
             }
             let mut body = json!({"event": event, "body": words});
-            if params.get("head").is_some_and(|h| !h.is_null()) {
-                body["commit_id"] = Value::String(commit(params, "head")?);
+            if params.get("head").is_some_and(|h| !h.is_null())
+                && let Some(obj) = body.as_object_mut()
+            {
+                obj.insert("commit_id".into(), Value::String(commit(params, "head")?));
             }
             let path = at(&format!("pulls/{number}/reviews"));
             Ok(Plan { author, ..plan("review.submit", Scope::Review, "POST", path, Some(body)) })
@@ -380,8 +382,8 @@ pub fn gh_args(plan: &Plan) -> Vec<String> {
 
 /// The HTTP status in `gh api`'s error line (`gh: Not Found (HTTP 404)`), if it names one.
 pub fn gh_status(stderr: &str) -> Option<u16> {
-    let at = stderr.rfind("(HTTP ")?;
-    stderr[at + 6..].split(')').next()?.trim().parse().ok()
+    let (_, after) = stderr.rsplit_once("(HTTP ")?;
+    after.split(')').next()?.trim().parse().ok()
 }
 
 /// The end of `body` when it is longer than `tail` (a store that ignored the `Range`).

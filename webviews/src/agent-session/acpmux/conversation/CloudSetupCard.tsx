@@ -69,9 +69,9 @@ export function CloudSetupCard({
           family={family}
           look={look}
           progress={shown}
-          {...(family && onSetUp ? { onBegin: () => onSetUp(action) } : {})}
-          {...(onCancel ? { onCancel } : {})}
-          {...(onApiKey ? { onApiKey } : {})}
+          onBegin={family && onSetUp ? () => onSetUp(action) : undefined}
+          onCancel={onCancel}
+          onApiKey={onApiKey}
         />
       ) : pending ? (
         <output className="acpmux-cloud-start__status" aria-busy="true">

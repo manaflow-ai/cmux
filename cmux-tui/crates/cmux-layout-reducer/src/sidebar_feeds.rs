@@ -11,9 +11,10 @@
 //! `timeIntervalSince1970`); a missing time sorts as `Date.distantPast` does. Localized text,
 //! brand marks and colors stay in Swift: the rules give ids, states and order.
 
+use crate::num::{f64_to_i64_trunc, format_i64_bytes, u64_to_f64, usize_to_i64};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{HashMap, BTreeMap, BTreeSet, HashSet};
 
 /// How long an idle chat with nothing unseen stays in the Priority view (`idleHorizon`).
 pub const IDLE_HORIZON: f64 = 24.0 * 60.0 * 60.0;
@@ -125,18 +126,19 @@ impl Marks {
     }
 
     fn is_read(&self, lane: &Lane) -> bool {
-        self.read.get(&lane.id).is_some_and(|s| *s == stamp(lane))
+        self.read.get(&lane.id).is_some_and(|s| stamp_matches(lane, s))
     }
 
     fn hidden(&self, lane: &Lane, now: f64) -> bool {
-        self.archived.contains(&lane.id) || self.is_snoozed(&lane.id, &stamp(lane), now)
+        self.archived.contains(&lane.id)
+            || self.snoozed.get(&lane.id).is_some_and(|s| now < s.until && stamp_matches(lane, &s.stamp))
     }
 
     /// `place(_:in:)`: the dragged chat, and every chat placed before, take their index in `order`.
     pub fn place(&mut self, id: &str, order: &[String]) {
         for (index, other) in order.iter().enumerate() {
             if other == id || self.placed.contains_key(other) {
-                self.placed.insert(other.clone(), index as i64);
+                self.placed.insert(other.clone(), usize_to_i64(index));
             }
         }
     }
@@ -151,14 +153,39 @@ impl Marks {
     }
 }
 
+/// Zero-allocation check matching `expected == stamp(lane)`.
+fn stamp_matches(lane: &Lane, expected: &str) -> bool {
+    let Some(rest) = expected.strip_prefix(lane.state.raw()) else { return false };
+    let Some(key_str) = rest.strip_prefix('@') else { return false };
+    if let Some(mk) = &lane.mark_key {
+        return key_str == mk;
+    }
+    let mut buf = [0_u8; 24];
+    let ms = lane.since.map_or(0, |s| f64_to_i64_trunc(s * 1000.0));
+    key_str.as_bytes() == format_i64_bytes(ms, &mut buf)
+}
+
 /// A mark's stamp of a lane (`AgentPriorityMarks.stamp`): its state at its notice key, else at
 /// its time in whole milliseconds.
 pub fn stamp(lane: &Lane) -> String {
-    let key = lane
-        .mark_key
-        .clone()
-        .unwrap_or_else(|| lane.since.map_or(0, |s| (s * 1000.0) as i64).to_string());
-    format!("{}@{key}", lane.state.raw())
+    let raw = lane.state.raw();
+    if let Some(mk) = &lane.mark_key {
+        let mut out = String::with_capacity(raw.len().saturating_add(1).saturating_add(mk.len()));
+        out.push_str(raw);
+        out.push('@');
+        out.push_str(mk);
+        return out;
+    }
+    let mut buf = [0_u8; 24];
+    let ms = lane.since.map_or(0, |s| f64_to_i64_trunc(s * 1000.0));
+    let digits = format_i64_bytes(ms, &mut buf);
+    let mut out = String::with_capacity(raw.len().saturating_add(1).saturating_add(digits.len()));
+    out.push_str(raw);
+    out.push('@');
+    if let Ok(d) = std::str::from_utf8(digits) {
+        out.push_str(d);
+    }
+    out
 }
 
 // MARK: - Priority ranking
@@ -244,55 +271,60 @@ pub fn entries(
     machines: &BTreeMap<String, Option<String>>,
     idle_horizon: f64,
 ) -> Vec<PriorityEntry> {
-    let ranked: Vec<(PriorityEntry, u8, Option<f64>)> = lanes
-        .iter()
-        .filter_map(|lane| {
-            let lane_stamp = stamp(lane);
-            if marks.archived.contains(&lane.id) || marks.is_snoozed(&lane.id, &lane_stamp, now) {
-                return None;
-            }
-            let read = marks.read.get(&lane.id) == Some(&lane_stamp);
-            let pinned = marks.pinned.contains(&lane.id);
-            let state = priority_state(lane, read, failing_checks.contains(&lane.id));
-            let kept = pinned || marks.placed.contains_key(&lane.id);
-            if state == PriorityState::Idle
-                && !kept
-                && lane.since.is_some_and(|since| now - since > idle_horizon)
-            {
-                return None;
-            }
-            let entry = PriorityEntry {
-                id: lane.id.clone(),
-                title: lane.title.clone(),
-                project: lane.project.clone(),
-                machine: machines.get(&lane.id).cloned().unwrap_or_else(|| lane.peer.clone()),
-                preview: preview(lane),
-                state,
-                since: (state == PriorityState::Working).then_some(lane.since).flatten(),
-                unread: lane.unread && !read,
-                pinned,
-                harness: lane.harness.clone(),
-            };
-            Some((entry, tier(state), lane.since))
-        })
-        .collect();
-    let mut loose: Vec<&(PriorityEntry, u8, Option<f64>)> =
-        ranked.iter().filter(|row| !marks.placed.contains_key(&row.0.id)).collect();
+    let mut loose: Vec<(PriorityEntry, u8, Option<f64>)> = Vec::with_capacity(lanes.len());
+    let mut placed: Vec<(PriorityEntry, i64)> = Vec::new();
+    for lane in lanes {
+        if marks.archived.contains(&lane.id) {
+            continue;
+        }
+        if marks
+            .snoozed
+            .get(&lane.id)
+            .is_some_and(|s| now < s.until && stamp_matches(lane, &s.stamp))
+        {
+            continue;
+        }
+        let read = marks.read.get(&lane.id).is_some_and(|s| stamp_matches(lane, s));
+        let pinned = marks.pinned.contains(&lane.id);
+        let state = priority_state(lane, read, failing_checks.contains(&lane.id));
+        let place = marks.placed.get(&lane.id).copied();
+        if state == PriorityState::Idle
+            && !pinned
+            && place.is_none()
+            && lane.since.is_some_and(|since| now - since > idle_horizon)
+        {
+            continue;
+        }
+        let entry = PriorityEntry {
+            id: lane.id.clone(),
+            title: lane.title.clone(),
+            project: lane.project.clone(),
+            machine: machines.get(&lane.id).cloned().unwrap_or_else(|| lane.peer.clone()),
+            preview: preview(lane),
+            state,
+            since: (state == PriorityState::Working).then_some(lane.since).flatten(),
+            unread: lane.unread && !read,
+            pinned,
+            harness: lane.harness.clone(),
+        };
+        if let Some(at) = place {
+            placed.push((entry, at));
+        } else {
+            loose.push((entry, tier(state), lane.since));
+        }
+    }
     loose.sort_by(|a, b| {
         a.1.cmp(&b.1)
             .then_with(|| b.0.pinned.cmp(&a.0.pinned))
             .then_with(|| newer_first(a.2, b.2))
             .then_with(|| a.0.id.cmp(&b.0.id))
     });
-    let mut rows: Vec<PriorityEntry> = loose.into_iter().map(|row| row.0.clone()).collect();
-    let mut placed: Vec<(&PriorityEntry, i64)> = ranked
-        .iter()
-        .filter_map(|row| marks.placed.get(&row.0.id).map(|place| (&row.0, *place)))
-        .collect();
+    let mut rows: Vec<PriorityEntry> = Vec::with_capacity(loose.len().saturating_add(placed.len()));
+    rows.extend(loose.into_iter().map(|(entry, _, _)| entry));
     placed.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.id.cmp(&b.0.id)));
     for (entry, place) in placed {
         let at = usize::try_from(place.max(0)).unwrap_or(usize::MAX).min(rows.len());
-        rows.insert(at, entry.clone());
+        rows.insert(at, entry);
     }
     rows
 }
@@ -311,14 +343,13 @@ pub fn next_change(
             if marks.archived.contains(&lane.id) {
                 return None;
             }
-            let lane_stamp = stamp(lane);
             if let Some(snooze) = marks.snoozed.get(&lane.id)
-                && snooze.stamp == lane_stamp
                 && snooze.until > now
+                && stamp_matches(lane, &snooze.stamp)
             {
                 return Some(snooze.until);
             }
-            let read = marks.read.get(&lane.id) == Some(&lane_stamp);
+            let read = marks.read.get(&lane.id).is_some_and(|s| stamp_matches(lane, s));
             let state = priority_state(lane, read, failing_checks.contains(&lane.id));
             if marks.pinned.contains(&lane.id)
                 || marks.placed.contains_key(&lane.id)
@@ -710,7 +741,7 @@ fn machine_lane(
     );
     let since = created.map_or_else(
         || first_seen.get(&format!("{session}#{key}")).copied().unwrap_or(now),
-        |ms| ms as f64 / 1000.0,
+        |ms| u64_to_f64(ms) / 1000.0,
     );
     let title = tab.display_title.trim();
     Lane {
@@ -889,11 +920,19 @@ pub struct Badge {
 
 /// `SidebarPullRequestItem.repository(of:)`: `owner/repo` of a pull request page, else empty.
 pub fn repository(url: &str) -> String {
-    let parts: Vec<&str> = url.split('/').filter(|p| !p.is_empty()).collect();
-    match parts.as_slice() {
-        ["https:", _, owner, repo, "pull", _, ..] => format!("{owner}/{repo}"),
-        _ => String::new(),
+    let mut parts = url.split('/').filter(|p| !p.is_empty());
+    if parts.next() == Some("https:")
+        && parts.next().is_some()
+        && let (Some(owner), Some(repo), Some("pull"), Some(_)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+    {
+        let mut out = String::with_capacity(owner.len().saturating_add(1).saturating_add(repo.len()));
+        out.push_str(owner);
+        out.push('/');
+        out.push_str(repo);
+        return out;
     }
+    String::new()
 }
 
 /// `SidebarSessionTreeFeed.item`: failed checks before a conflict; pending reads as passing.
@@ -924,10 +963,14 @@ pub fn combining(statuses: &[BadgeStatus]) -> Option<(usize, BadgeStatus)> {
 }
 
 /// `SidebarPullRequestBadge.combining(items:)`: the items newest first.
-pub fn combining_items(items: Vec<Item>) -> Option<Badge> {
-    let statuses: Vec<BadgeStatus> = items.iter().filter_map(|i| i.state.badge_status()).collect();
-    let (count, status) = combining(&statuses)?;
-    let mut items = items;
+pub fn combining_items(mut items: Vec<Item>) -> Option<Badge> {
+    let mut count = 0usize;
+    let mut worst: Option<BadgeStatus> = None;
+    for st in items.iter().filter_map(|i| i.state.badge_status()) {
+        count = count.saturating_add(1);
+        worst = Some(worst.map_or(st, |w| w.max(st)));
+    }
+    let status = worst?;
     items.sort_by(|a, b| (&b.created_at, b.number, &b.url).cmp(&(&a.created_at, a.number, &a.url)));
     Some(Badge { count, status, items })
 }
@@ -948,11 +991,18 @@ pub fn asks<'a>(lanes: impl IntoIterator<Item = &'a Lane> + Clone) -> Vec<String
 
 /// `SidebarSessionTreeFeed.badge`: each pull request once.
 pub fn badge(asks: &[String], answers: &BTreeMap<String, PullRequest>) -> Option<Badge> {
-    let mut seen = HashSet::new();
+    badge_str(asks.iter().map(String::as_str), answers)
+}
+
+fn badge_str<'a>(
+    asks: impl IntoIterator<Item = &'a str>,
+    answers: &BTreeMap<String, PullRequest>,
+) -> Option<Badge> {
+    let mut seen: HashSet<&str> = HashSet::new();
     let items: Vec<Item> = asks
-        .iter()
+        .into_iter()
         .filter_map(|ask| answers.get(ask))
-        .filter(|pr| seen.insert(pr.url.clone()))
+        .filter(|pr| seen.insert(pr.url.as_str()))
         .map(item)
         .collect();
     combining_items(items)
@@ -969,18 +1019,22 @@ pub fn checks_failing(lane: &Lane, answers: &BTreeMap<String, PullRequest>, read
 
 /// `SidebarSessionTreeFeed.reaches`: following `parents` up from `start` reaches `target`.
 pub fn reaches(start: &str, target: &str, parents: &BTreeMap<String, String>) -> bool {
+    if start == target {
+        return true;
+    }
+    let Some(mut cur) = parents.get(start).map(String::as_str) else { return false };
     let mut seen = HashSet::new();
-    let mut next = Some(start);
-    while let Some(node) = next {
-        if !seen.insert(node) {
-            break;
-        }
-        if node == target {
+    seen.insert(start);
+    loop {
+        if cur == target {
             return true;
         }
-        next = parents.get(node).map(String::as_str);
+        if !seen.insert(cur) {
+            return false;
+        }
+        let Some(next) = parents.get(cur).map(String::as_str) else { return false };
+        cur = next;
     }
-    false
 }
 
 /// A session on one daemon (`AgentSessionParents.Identity`).
@@ -1040,53 +1094,93 @@ pub struct TreePass {
 /// pull request badge. Workspaces go in model order (Swift walked its dictionaries).
 pub fn tree_pass(inputs: &TreeInputs) -> TreePass {
     let local_host = inputs.local_host.as_deref();
-    let mut sessions: Vec<(&str, Vec<&SessionRef>)> = Vec::new();
+    let mut sessions: Vec<(&str, Vec<&SessionRef>)> = Vec::with_capacity(inputs.chats.len());
+    let mut sessions_idx: HashMap<&str, usize> = HashMap::with_capacity(inputs.chats.len());
     let mut remote: Vec<(&str, Vec<&SessionRef>)> = Vec::new();
-    let mut owner: BTreeMap<(&str, &str), &str> = BTreeMap::new();
-    fn bucket<'a>(list: &mut Vec<(&'a str, Vec<&'a SessionRef>)>, id: &'a str, r: &'a SessionRef) {
-        match list.iter_mut().find(|(held, _)| *held == id) {
-            Some((_, refs)) => refs.push(r),
-            None => list.push((id, vec![r])),
-        }
-    }
+    let mut remote_idx: HashMap<&str, usize> = HashMap::new();
+    let mut owner: HashMap<(&str, &str), &str> = HashMap::with_capacity(inputs.chats.len());
     for chats in &inputs.chats {
         for r in &chats.refs {
             let Some(session) = r.session.as_deref() else { continue };
-            if Some(r.host.as_str()) == local_host {
-                bucket(&mut sessions, &chats.id, r);
+            let (list, idx_map) = if Some(r.host.as_str()) == local_host {
+                (&mut sessions, &mut sessions_idx)
             } else {
-                bucket(&mut remote, &chats.id, r);
+                (&mut remote, &mut remote_idx)
+            };
+            if let Some(&pos) = idx_map.get(chats.id.as_str()) {
+                if let Some((_, refs)) = list.get_mut(pos) {
+                    refs.push(r);
+                }
+            } else {
+                idx_map.insert(&chats.id, list.len());
+                list.push((&chats.id, vec![r]));
             }
             owner.entry((r.host.as_str(), session)).or_insert(&chats.id);
         }
     }
-    let keys = |host: &str| -> Vec<String> {
-        let mut keys = vec![host.to_owned()];
-        if let Some(aliases) = inputs.host_aliases.get(host) {
-            keys.extend(aliases.iter().cloned());
+    let mut recorded_index: HashMap<(&str, &str), &Identity> =
+        HashMap::with_capacity(inputs.recorded_parents.len());
+    for rec in &inputs.recorded_parents {
+        if let Some(session) = rec.child.session.as_deref() {
+            recorded_index.entry((rec.child.host.as_str(), session)).or_insert(&rec.parent);
         }
-        keys
-    };
-    let owning = |host: &str, session: &str| -> Option<String> {
-        keys(host)
-            .iter()
-            .find_map(|key| owner.get(&(key.as_str(), session)).map(|id| (*id).to_owned()))
+    }
+    let owning = |host: &str, session: &str| -> Option<&str> {
+        owner.get(&(host, session)).copied().or_else(|| {
+            inputs
+                .host_aliases
+                .get(host)
+                .and_then(|al| al.iter().find_map(|k| owner.get(&(k.as_str(), session)).copied()))
+        })
     };
     let empty = BTreeMap::new();
     let daemon_links = |host: &str| -> &BTreeMap<String, String> {
-        keys(host).iter().find_map(|key| inputs.remote_parents_by_host.get(key)).unwrap_or(&empty)
+        inputs
+            .remote_parents_by_host
+            .get(host)
+            .or_else(|| {
+                inputs
+                    .host_aliases
+                    .get(host)
+                    .and_then(|al| al.iter().find_map(|k| inputs.remote_parents_by_host.get(k)))
+            })
+            .unwrap_or(&empty)
     };
     let recorded_parent = |host: &str, session: &str| -> Option<&Identity> {
-        keys(host).iter().find_map(|key| {
-            inputs
-                .recorded_parents
-                .iter()
-                .find(|r| r.child.host == *key && r.child.session.as_deref() == Some(session))
-                .map(|r| &r.parent)
+        recorded_index.get(&(host, session)).copied().or_else(|| {
+            inputs.host_aliases.get(host).and_then(|al| {
+                al.iter().find_map(|k| recorded_index.get(&(k.as_str(), session)).copied())
+            })
         })
     };
     let mut pass = TreePass::default();
-    let mut asks_all: BTreeSet<String> = BTreeSet::new();
+    let mut parent_refs: HashMap<&str, &str> = HashMap::with_capacity(inputs.chats.len());
+    let mut reach_seen: HashSet<&str> = HashSet::new();
+    fn reaches_ref<'a>(
+        start: &'a str,
+        target: &str,
+        map: &HashMap<&'a str, &'a str>,
+        seen: &mut HashSet<&'a str>,
+    ) -> bool {
+        if start == target {
+            return true;
+        }
+        let Some(&first) = map.get(start) else { return false };
+        seen.clear();
+        seen.insert(start);
+        let mut cur = first;
+        loop {
+            if cur == target {
+                return true;
+            }
+            if !seen.insert(cur) {
+                return false;
+            }
+            let Some(&next) = map.get(cur) else { return false };
+            cur = next;
+        }
+    }
+    let mut asks_all: HashSet<&str> = HashSet::new();
     for (id, refs) in &remote {
         let parent = refs
             .iter()
@@ -1095,37 +1189,57 @@ pub fn tree_pass(inputs: &TreeInputs) -> TreePass {
                 let parent = daemon_links(&child.host).get(session)?;
                 owning(&child.host, parent)
             })
-            .find(|p| p != id && !reaches(p, id, &pass.parents));
+            .find(|&p| p != *id && !reaches_ref(p, id, &parent_refs, &mut reach_seen));
         if let Some(parent) = parent {
-            pass.parents.insert((*id).to_owned(), parent);
+            parent_refs.insert(id, parent);
+            pass.parents.insert((*id).to_owned(), parent.to_owned());
         }
     }
+    let mut shown: Vec<&Lane> = Vec::new();
+    let mut ws_folders: Vec<&str> = Vec::new();
+    let mut ws_prs: Vec<&str> = Vec::new();
     for (id, refs) in &sessions {
-        let shown: Vec<&Lane> = refs
-            .iter()
-            .filter_map(|r| r.session.as_ref().and_then(|s| inputs.lanes.get(s)))
-            .collect();
+        shown.clear();
+        shown.extend(refs.iter().filter_map(|r| r.session.as_ref().and_then(|s| inputs.lanes.get(s))));
         let parent = shown
             .iter()
             .filter_map(|lane| {
                 let parent = lane.spawned_by.as_deref()?;
-                owner.get(&(local_host?, parent)).map(|p| (*p).to_owned())
+                owner.get(&(local_host?, parent)).copied()
             })
-            .find(|p| p != id && !reaches(p, id, &pass.parents));
+            .find(|&p| p != *id && !reaches_ref(p, id, &parent_refs, &mut reach_seen));
         if let Some(parent) = parent {
-            pass.parents.insert((*id).to_owned(), parent);
+            parent_refs.insert(id, parent);
+            pass.parents.insert((*id).to_owned(), parent.to_owned());
         }
         if let Some(state) = shown.iter().map(|lane| tree_state(lane.state)).max() {
             pass.states.insert((*id).to_owned(), state);
         }
-        let wanted = asks(shown.iter().copied());
-        if let Some(badge) = badge(&wanted, &inputs.pull_requests) {
+        ws_folders.clear();
+        ws_prs.clear();
+        for lane in &shown {
+            if let Some(cwd) = lane.cwd.as_deref() {
+                ws_folders.push(cwd);
+            }
+            for url in &lane.pull_requests {
+                if !ws_prs.contains(&url.as_str()) {
+                    ws_prs.push(url.as_str());
+                }
+            }
+        }
+        ws_folders.sort_unstable();
+        ws_folders.dedup();
+        if !inputs.pull_requests.is_empty()
+            && let Some(badge) =
+                badge_str(ws_folders.iter().copied().chain(ws_prs.iter().copied()), &inputs.pull_requests)
+        {
             pass.pull_requests.insert((*id).to_owned(), badge);
         }
-        asks_all.extend(wanted);
+        asks_all.extend(ws_folders.iter().copied());
+        asks_all.extend(ws_prs.iter().copied());
     }
     for chats in &inputs.chats {
-        if pass.parents.contains_key(&chats.id) {
+        if parent_refs.contains_key(chats.id.as_str()) {
             continue;
         }
         let parent = chats
@@ -1133,23 +1247,26 @@ pub fn tree_pass(inputs: &TreeInputs) -> TreePass {
             .iter()
             .filter_map(|r| {
                 let session = r.session.as_deref()?;
-                let daemon = if Some(r.host.as_str()) == local_host {
-                    inputs.lanes.get(session).and_then(|l| l.spawned_by.clone())
+                let has_daemon = if Some(r.host.as_str()) == local_host {
+                    inputs.lanes.get(session).is_some_and(|l| l.spawned_by.is_some())
                 } else {
-                    daemon_links(&r.host).get(session).cloned()
+                    daemon_links(&r.host).contains_key(session)
                 };
-                if daemon.is_some() {
+                if has_daemon {
                     return None;
                 }
                 let parent = recorded_parent(&r.host, session)?;
                 owning(&parent.host, parent.session.as_deref()?)
             })
-            .find(|p| *p != chats.id && !reaches(p, &chats.id, &pass.parents));
+            .find(|&p| p != chats.id && !reaches_ref(p, &chats.id, &parent_refs, &mut reach_seen));
         if let Some(parent) = parent {
-            pass.parents.insert(chats.id.clone(), parent);
+            parent_refs.insert(&chats.id, parent);
+            pass.parents.insert(chats.id.clone(), parent.to_owned());
         }
     }
-    pass.asks = asks_all.into_iter().collect();
+    let mut asks_sorted: Vec<&str> = asks_all.into_iter().collect();
+    asks_sorted.sort_unstable();
+    pass.asks = asks_sorted.into_iter().map(str::to_owned).collect();
     pass.shows_tree = true;
     pass.reads_pull_requests = true;
     pass
@@ -1428,7 +1545,7 @@ pub fn earlier_spec(
 pub fn pinned_spec(pinned: &[String]) -> WindowSpec {
     WindowSpec {
         window: PINNED_WINDOW.to_owned(),
-        limit: (pinned.len() as i64).max(1),
+        limit: usize_to_i64(pinned.len()).max(1),
         top_level: false,
         exclude: Vec::new(),
         keys: pinned.to_vec(),

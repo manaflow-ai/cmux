@@ -43,8 +43,9 @@ pub struct KeyIndex {
 
 impl KeyIndex {
     pub fn new<'a>(keys: impl IntoIterator<Item = &'a Key>) -> KeyIndex {
-        let mut base = HashMap::new();
-        for (i, key) in keys.into_iter().enumerate() {
+        let iter = keys.into_iter();
+        let mut base = HashMap::with_capacity(iter.size_hint().0);
+        for (i, key) in iter.enumerate() {
             base.insert(key.clone(), i);
         }
         KeyIndex { base, added: HashMap::new(), splices: Vec::new() }
@@ -135,16 +136,24 @@ impl IndexedLayout {
     fn replace_rows(&mut self, range: Range<usize>, new: Vec<Row>, dy: f64) {
         let start = range.start;
         let removed = range.len();
-        let keys: Vec<Key> = new.iter().map(|r| r.key.clone()).collect();
         let count = new.len();
         self.layout.rows.splice(range, new);
+        let after = start.saturating_add(count);
         if dy != 0.0 {
-            for row in self.layout.rows.iter_mut().skip(start + count) {
+            for row in self.layout.rows.iter_mut().skip(after) {
                 row.y += dy;
             }
             self.layout.total_height += dy;
         }
-        self.index.splice(start, removed, &keys, self.layout.rows.iter().map(|r| &r.key));
+        if self.index.splices.len() >= COMPACT_AFTER {
+            self.index = KeyIndex::new(self.layout.rows.iter().map(|r| &r.key));
+        } else {
+            self.index.splices.push(Splice { start, removed, inserted: count });
+            let epoch = self.index.splices.len();
+            for (offset, row) in self.layout.rows.get(start..after).unwrap_or_default().iter().enumerate() {
+                self.index.added.insert(row.key.clone(), (start.saturating_add(offset), epoch));
+            }
+        }
     }
 
     /// `resizeRow`: the row at `position` at `height`, every row after it moved by the difference. False (unchanged)

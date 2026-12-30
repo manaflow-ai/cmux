@@ -6,6 +6,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -758,8 +759,19 @@ def measure_copy(args):
         if args.build:
             dmg, mount = root / "nightly.dmg", root / "mounted"
             mount.mkdir()
-            subprocess.run(["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "600",
-                            "-o", dmg, NIGHTLY_URL.format(build=args.build)], check=True)
+            _fetch_dmg = lambda u, target: subprocess.run(
+                ["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "600", "-o", target, u],
+                check=True,
+            )
+            _cache_helper = Path(__file__).resolve().parent / "nightly_dmg_cache.py"
+            if _cache_helper.is_file():
+                _spec = importlib.util.spec_from_file_location("nightly_dmg_cache", _cache_helper)
+                _mod = importlib.util.module_from_spec(_spec)
+                _spec.loader.exec_module(_mod)
+                _mod.download_cached_dmg(NIGHTLY_URL.format(build=args.build), dmg, fetch=_fetch_dmg,
+                                         log_prefix="workspace-open-nightly")
+            else:
+                _fetch_dmg(NIGHTLY_URL.format(build=args.build), dmg)
             subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg], check=True)
             try:
                 source, = mount.glob("*.app")

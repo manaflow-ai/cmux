@@ -16,36 +16,19 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write as _;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-use super::codec::read_file_bounded;
 use crate::resource::TerminalPublicId;
 
 const MAGIC: &[u8] = b"CMUXHAND1\n";
 const SUFFIX: &str = "handoff";
 const STAGED_SUFFIX: &str = "handoff.new";
-const DOT_SUFFIX: &str = ".handoff";
-const DOT_STAGED_SUFFIX: &str = ".handoff.new";
 /// A file larger than this is not read back (corrupt or foreign).
-const MAX_FILE_BYTES: u64 = (super::OUTPUT_TAIL_BYTES as u64).saturating_mul(2);
+const MAX_FILE_BYTES: u64 = 2 * super::OUTPUT_TAIL_BYTES as u64;
 
 /// One terminal's handed bytes: generation, stream offset of the first byte, bytes.
 pub(super) type Handed = (String, u64, Vec<u8>);
-
-#[derive(Serialize)]
-struct HandoffHeaderRef<'a> {
-    generation: &'a str,
-    start: u64,
-}
-
-#[derive(Deserialize)]
-struct HandoffHeader {
-    generation: String,
-    start: u64,
-}
 
 fn path(directory: &Path, terminal_id: &TerminalPublicId, suffix: &str) -> PathBuf {
     directory.join(format!("{}.{suffix}", terminal_id.as_str()))
@@ -55,7 +38,6 @@ fn path(directory: &Path, terminal_id: &TerminalPublicId, suffix: &str) -> PathB
 /// `start` of `generation`). Written whole beside the file and renamed, so a
 /// reader never sees part of one. No fsync: a handoff is a process exit, not
 /// a crash, and a lost file only costs the hole it closes.
-#[cfg_attr(not(test), allow(dead_code, reason = "used by handoff_tests; runtime calls write_slices"))]
 pub(super) fn write(
     directory: &Path,
     terminal_id: &TerminalPublicId,
@@ -63,30 +45,14 @@ pub(super) fn write(
     start: u64,
     bytes: &[u8],
 ) -> anyhow::Result<()> {
-    write_slices(directory, terminal_id, generation, start, bytes, &[])
-}
-
-/// Zero-copy slice-pair variant for writing directly from `TailRing::as_slices()`.
-pub(super) fn write_slices(
-    directory: &Path,
-    terminal_id: &TerminalPublicId,
-    generation: &str,
-    start: u64,
-    first: &[u8],
-    second: &[u8],
-) -> anyhow::Result<()> {
     let staged = path(directory, terminal_id, STAGED_SUFFIX);
-    let total_bytes = first.len().saturating_add(second.len());
-    let mut content = Vec::with_capacity(
-        MAGIC.len().saturating_add(generation.len()).saturating_add(64).saturating_add(total_bytes),
-    );
-    content.extend_from_slice(MAGIC);
-    serde_json::to_writer(&mut content, &HandoffHeaderRef { generation, start })?;
+    let mut content = MAGIC.to_vec();
+    serde_json::to_writer(
+        &mut content,
+        &serde_json::json!({"generation": generation, "start": start}),
+    )?;
     content.push(b'\n');
-    content.extend_from_slice(first);
-    if !second.is_empty() {
-        content.extend_from_slice(second);
-    }
+    content.extend_from_slice(bytes);
     let mut file = fs::File::create(&staged)?;
     file.write_all(&content)?;
     drop(file);
@@ -95,12 +61,16 @@ pub(super) fn write_slices(
 }
 
 fn read(file: &Path) -> Option<Handed> {
-    let content = read_file_bounded(file, MAX_FILE_BYTES)?;
+    if fs::metadata(file).ok()?.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let content = fs::read(file).ok()?;
     let rest = content.strip_prefix(MAGIC)?;
-    let newline = memchr::memchr(b'\n', rest)?;
-    let header: HandoffHeader = serde_json::from_slice(rest.get(..newline)?).ok()?;
-    let payload = rest.get(newline.saturating_add(1)..)?.to_vec();
-    Some((header.generation, header.start, payload))
+    let newline = rest.iter().position(|byte| *byte == b'\n')?;
+    let header: serde_json::Value = serde_json::from_slice(&rest[..newline]).ok()?;
+    let generation = header.get("generation")?.as_str()?.to_owned();
+    let start = header.get("start")?.as_u64()?;
+    Some((generation, start, rest[newline + 1..].to_vec()))
 }
 
 /// Every handed file in `directory`, read and removed (once, at start). A
@@ -111,11 +81,11 @@ pub(super) fn take_all(directory: &Path) -> HashMap<TerminalPublicId, Handed> {
     for entry in entries.flatten() {
         let file = entry.path();
         let Some(name) = file.file_name().and_then(|name| name.to_str()) else { continue };
-        if name.ends_with(DOT_STAGED_SUFFIX) {
+        if name.ends_with(&format!(".{STAGED_SUFFIX}")) {
             let _ = fs::remove_file(&file);
             continue;
         }
-        let Some(stem) = name.strip_suffix(DOT_SUFFIX) else { continue };
+        let Some(stem) = name.strip_suffix(&format!(".{SUFFIX}")) else { continue };
         let read = read(&file);
         let _ = fs::remove_file(&file);
         if let (Ok(terminal_id), Some(read)) = (TerminalPublicId::parse(stem), read) {

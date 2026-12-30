@@ -172,7 +172,7 @@ fn shrink_or_restore(mux: &Mux, store: &OutputStore, budget: u64) -> u64 {
             if total <= budget {
                 break;
             }
-            let excess = total.saturating_sub(budget);
+            let excess = total - budget;
             let keep = usize::try_from(entry.resident.saturating_sub(excess))
                 .unwrap_or(usize::MAX)
                 .max(MIN_TERMINAL_SCROLLBACK_BYTES);
@@ -206,20 +206,20 @@ fn shrink_or_restore(mux: &Mux, store: &OutputStore, budget: u64) -> u64 {
         return total;
     }
     store.memory_budget.over.store(false, std::sync::atomic::Ordering::Release);
-    if limited.is_empty() || total.saturating_mul(100) >= budget.saturating_mul(RESTORE_BELOW_PERCENT) {
+    if limited.is_empty() || total * 100 >= budget * RESTORE_BELOW_PERCENT {
         return total;
     }
     // Room again: the most recently active terminals get their limit back
     // while the room lasts (a limit only bounds growth).
     entries.sort_by_key_erased(|entry| std::cmp::Reverse(entry.last_output));
-    let mut room = (budget.saturating_mul(RESTORE_BELOW_PERCENT) / 100).saturating_sub(total);
+    let mut room = budget * RESTORE_BELOW_PERCENT / 100 - total;
     for entry in &entries {
         let Some((configured, applied)) = limited.get(&entry.log.terminal_id).copied() else {
             continue;
         };
         let growth = u64::try_from(configured.saturating_sub(applied)).unwrap_or(u64::MAX);
         let restored =
-            if growth <= room { configured } else { applied.saturating_add(usize::try_from(room).unwrap_or(0)) };
+            if growth <= room { configured } else { applied + usize::try_from(room).unwrap_or(0) };
         if entry
             .surface
             .try_with_live_terminal(|terminal| terminal.set_scrollback_max_bytes(restored).is_ok())

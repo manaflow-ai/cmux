@@ -26,15 +26,15 @@
 
 use cmux_tui_util::sort::SliceSortErased as _;
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
-use super::codec::{
-    encode_hex_8, gzip_compress_into, gzip_decompress_into_bounded, hex_8_string,
-    open_create_in_dir, read_exact_at_file,
-};
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+
 use super::{OutputWindow, PersistencePolicy, TerminalLog};
 use crate::resource::TerminalPublicId;
 
@@ -51,22 +51,15 @@ const UNCHANGED_FLUSH_BYTES: usize = 1024 * 1024;
 const MAX_FRAME_RAW_BYTES: u32 = 64 * 1024 * 1024;
 /// Bytes a terminal keeps in memory while its segment writes fail: the
 /// newest are kept for the retry, older ones are dropped (a reported gap).
-const MAX_UNWRITTEN_BYTES: usize = 8 * 1024 * 1024;
-
-struct VerifiedSegment {
-    path: PathBuf,
-    generation: Box<str>,
-    len: u64,
-}
+const MAX_UNWRITTEN_BYTES: usize = SEGMENT_FILE_BYTES as usize;
 
 /// Whether full mode collects bytes (set by the writer from the policy).
 #[derive(Default)]
 pub(crate) struct Segments {
     enabled: AtomicBool,
-    /// Active segment file this daemon last appended to, keyed O(1) by
-    /// `terminal_directory`: avoids `read_dir` + `create_dir_all` + `statx`
-    /// on steady-state appends and makes `forget` O(1).
-    verified: std::sync::Mutex<std::collections::HashMap<PathBuf, VerifiedSegment>>,
+    /// Segment files this daemon last appended to, with the length it left:
+    /// a file of that length ends with a whole frame (no header walk).
+    verified: std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>,
 }
 
 impl Segments {
@@ -82,7 +75,10 @@ impl Segments {
     /// when they are removed.
     pub(crate) fn forget(&self, directory: &Path, terminal_id: &TerminalPublicId) {
         let terminal_directory = terminal_directory(directory, terminal_id);
-        self.verified.lock().unwrap_or_else(PoisonError::into_inner).remove(&terminal_directory);
+        self.verified
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|path, _| path.parent() != Some(terminal_directory.as_path()));
     }
 
     /// Forgets every terminal's segment files (all were removed).
@@ -91,33 +87,12 @@ impl Segments {
     }
 }
 
-fn generation_key_bytes(generation: &str) -> [u8; 16] {
+fn generation_key(generation: &str) -> String {
     // A stable digest (std's hasher may change between Rust releases, and
     // file names must outlive a daemon upgrade).
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(generation.as_bytes());
-    let mut head = [0_u8; 8];
-    if let Some(first8) = digest.get(..8) {
-        head.copy_from_slice(first8);
-    }
-    encode_hex_8(head)
-}
-
-fn legacy_generation_key_bytes(generation: &str) -> [u8; 16] {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    generation.hash(&mut hasher);
-    encode_hex_8(hasher.finish().to_be_bytes())
-}
-
-fn generation_key(generation: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(generation.as_bytes());
-    let mut head = [0_u8; 8];
-    if let Some(first8) = digest.get(..8) {
-        head.copy_from_slice(first8);
-    }
-    hex_8_string(head)
+    digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The key files were named with before the stable digest (std's hasher):
@@ -126,7 +101,7 @@ fn legacy_generation_key(generation: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     generation.hash(&mut hasher);
-    hex_8_string(hasher.finish().to_be_bytes())
+    format!("{:016x}", hasher.finish())
 }
 
 fn terminal_directory(directory: &Path, terminal_id: &TerminalPublicId) -> PathBuf {
@@ -150,16 +125,14 @@ fn parse_file_name(path: &Path) -> Option<(&str, u64, u32)> {
 
 /// The segment files of one generation, oldest first: (first offset, path).
 fn generation_files(terminal_directory: &Path, generation: &str) -> Vec<(u64, PathBuf)> {
-    let cur_key = generation_key_bytes(generation);
-    let leg_key = legacy_generation_key_bytes(generation);
+    let keys = keys_of(generation);
     let Ok(entries) = fs::read_dir(terminal_directory) else { return Vec::new() };
     let mut files = entries
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
             let (file_key, start, n) = parse_file_name(&path)?;
-            let fk = file_key.as_bytes();
-            (fk == cur_key.as_slice() || fk == leg_key.as_slice()).then_some(())?;
+            keys.iter().any(|key| key == file_key).then_some(())?;
             Some(((start, n), path))
         })
         .collect::<Vec<_>>();
@@ -262,7 +235,7 @@ pub(super) fn flush_logs(
             // Only written bytes leave memory: every byte before
             // `unflushed_start` is in a segment file (read_after relies on it).
             state.pending.drain(..bytes.len());
-            state.pending_start = start.saturating_add(bytes.len() as u64);
+            state.pending_start = start + bytes.len() as u64;
             if state.pending.len() >= MAX_FLUSH_FRAME_BYTES {
                 state.dirty = true;
                 flooded = true;
@@ -280,7 +253,7 @@ pub(super) fn flush_logs(
             let excess = state.pending.len().saturating_sub(MAX_UNWRITTEN_BYTES);
             if excess > 0 {
                 state.pending.drain(..excess);
-                state.pending_start = state.pending_start.saturating_add(excess as u64);
+                state.pending_start += excess as u64;
                 eprintln!(
                     "cmux-tui: terminal {} dropped {excess} output bytes that could not be stored",
                     log.terminal_id
@@ -296,28 +269,6 @@ pub(super) fn flush_logs(
     FlushOutcome { failed, flooded }
 }
 
-fn encode_frame(start: u64, bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let raw_len = u32::try_from(bytes.len())?;
-    let mut frame = Vec::with_capacity(
-        FRAME_HEADER_BYTES.saturating_add(bytes.len().min(64 * 1024)),
-    );
-    frame.extend_from_slice(&[0_u8; FRAME_HEADER_BYTES]);
-    gzip_compress_into(bytes, &mut frame)?;
-    let compressed_len = u32::try_from(frame.len().saturating_sub(FRAME_HEADER_BYTES))?;
-    if let Some(hdr) = frame.get_mut(..FRAME_HEADER_BYTES) {
-        if let Some(s) = hdr.get_mut(0..8) {
-            s.copy_from_slice(&start.to_le_bytes());
-        }
-        if let Some(c) = hdr.get_mut(8..12) {
-            c.copy_from_slice(&compressed_len.to_le_bytes());
-        }
-        if let Some(r) = hdr.get_mut(12..16) {
-            r.copy_from_slice(&raw_len.to_le_bytes());
-        }
-    }
-    Ok(frame)
-}
-
 fn append_frame(
     segments: &Segments,
     terminal_directory: &Path,
@@ -325,63 +276,49 @@ fn append_frame(
     start: u64,
     bytes: &[u8],
 ) -> anyhow::Result<()> {
-    let frame = encode_frame(start, bytes)?;
-    let frame_len = frame.len() as u64;
+    fs::create_dir_all(terminal_directory)?;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(bytes)?;
+    let compressed = encoder.finish()?;
     let mut verified = segments.verified.lock().unwrap_or_else(PoisonError::into_inner);
-
-    // Steady-state fast path: reuse the verified active segment file without
-    // `create_dir_all`, `read_dir`, or a separate pre-open `statx`.
-    if let Some(entry) = verified.get_mut(terminal_directory)
-        && entry.generation.as_ref() == generation
-        && entry.len < SEGMENT_FILE_BYTES
-        && let Ok(mut handle) = fs::OpenOptions::new().append(true).open(&entry.path)
-        && handle.metadata().is_ok_and(|meta| meta.len() == entry.len)
-    {
-        handle.write_all(&frame)?;
-        entry.len = entry.len.saturating_add(frame_len);
-        return Ok(());
-    }
-
-    // Cold/fallback path: scan existing files (creating the terminal dir only
-    // if missing), check/truncate cut tails, or start a new segment file.
+    // Append to the newest file while it is small. A file this daemon did
+    // not leave at its current length (an earlier run, a crash) is checked
+    // once: a cut frame at its end is cut off, so the frames written after
+    // it stay readable.
     let newest = generation_files(terminal_directory, generation).pop();
+    // A file that cannot be checked (a stat, open or read error) or that
+    // holds a whole frame that does not decode is left as it is, and the
+    // frame goes to a new file: a read stops at an undecodable frame in its
+    // file, so frames appended after it would never be read.
     let reusable = newest.and_then(|(_, path)| {
         let len = fs::metadata(&path).ok()?.len();
         if len >= SEGMENT_FILE_BYTES {
             return None;
         }
-        let whole = if verified
-            .get(terminal_directory)
-            .is_some_and(|v| v.path == path && v.len == len)
-        {
-            len
-        } else {
-            whole_decodable_frames(&path)?
-        };
+        let whole =
+            if verified.get(&path) == Some(&len) { len } else { whole_decodable_frames(&path)? };
         Some((path, len, whole))
     });
-    let (file, base_len) = match reusable {
+    let file = match reusable {
         Some((path, len, whole)) => {
             if whole < len {
                 fs::OpenOptions::new().write(true).open(&path)?.set_len(whole)?;
             }
-            (path, whole)
+            path
         }
-        None => {
-            let path = new_file_path(terminal_directory, generation, start)
-                .ok_or_else(|| anyhow::anyhow!("no free segment file name at offset {start}"))?;
-            (path, 0)
-        }
+        None => new_file_path(terminal_directory, generation, start)
+            .ok_or_else(|| anyhow::anyhow!("no free segment file name at offset {start}"))?,
     };
-    let mut handle = open_create_in_dir(terminal_directory, || {
-        fs::OpenOptions::new().create(true).append(true).open(&file)
-    })?;
+    let mut frame = Vec::with_capacity(FRAME_HEADER_BYTES + compressed.len());
+    frame.extend_from_slice(&start.to_le_bytes());
+    frame.extend_from_slice(&u32::try_from(compressed.len())?.to_le_bytes());
+    frame.extend_from_slice(&u32::try_from(bytes.len())?.to_le_bytes());
+    frame.extend_from_slice(&compressed);
+    let mut handle = fs::OpenOptions::new().create(true).append(true).open(&file)?;
     handle.write_all(&frame)?;
-    let new_len = base_len.saturating_add(frame_len);
-    verified.insert(
-        terminal_directory.to_path_buf(),
-        VerifiedSegment { path: file, generation: Box::from(generation), len: new_len },
-    );
+    let len = handle.metadata()?.len();
+    verified.retain(|path, _| path.parent() != Some(terminal_directory));
+    verified.insert(file, len);
     Ok(())
 }
 
@@ -390,17 +327,15 @@ fn append_frame(
 fn frames(path: &Path) -> Vec<(u64, Vec<u8>)> {
     let Ok(contents) = fs::read(path) else { return Vec::new() };
     let mut out = Vec::new();
-    let mut at = 0_usize;
+    let mut at = 0;
     use crate::terminal_host_protocol::{wire_u32, wire_u64};
     while contents.len().saturating_sub(at) >= FRAME_HEADER_BYTES {
-        let (Some(start), Some(compressed), Some(raw)) = (
-            wire_u64(&contents, at),
-            wire_u32(&contents, at.saturating_add(8)),
-            wire_u32(&contents, at.saturating_add(12)),
-        ) else {
+        let (Some(start), Some(compressed), Some(raw)) =
+            (wire_u64(&contents, at), wire_u32(&contents, at + 8), wire_u32(&contents, at + 12))
+        else {
             break;
         };
-        let body = at.saturating_add(FRAME_HEADER_BYTES);
+        let body = at + FRAME_HEADER_BYTES;
         let Some(end) = body.checked_add(compressed as usize).filter(|end| *end <= contents.len())
         else {
             break;
@@ -408,10 +343,11 @@ fn frames(path: &Path) -> Vec<(u64, Vec<u8>)> {
         if raw > MAX_FRAME_RAW_BYTES {
             break;
         }
-        let Ok(raw_usize) = usize::try_from(raw) else { break };
-        let mut bytes = Vec::with_capacity(raw_usize);
+        let mut bytes = Vec::with_capacity(raw as usize);
         let Some(frame) = contents.get(body..end) else { break };
-        if !gzip_decompress_into_bounded(frame, raw_usize, &mut bytes) || bytes.len() != raw_usize {
+        if GzDecoder::new(frame).take(u64::from(raw) + 1).read_to_end(&mut bytes).is_err()
+            || bytes.len() != raw as usize
+        {
             break;
         }
         out.push((start, bytes));
@@ -441,26 +377,21 @@ pub(super) fn read_after(
     let files = generation_files(&terminal_directory(directory, terminal_id), generation);
     // (header, file index, place in its file) of every frame past the cursor.
     let mut headers = Vec::new();
-    // Keep already-open handles from header scanning so frame reads avoid a second open+close.
-    let mut open: Vec<Option<fs::File>> = Vec::with_capacity(files.len());
     for (index, (_, path)) in files.iter().enumerate() {
-        let Some((frames, _, file)) = frame_headers_with_file(path) else {
-            open.push(None);
-            continue;
-        };
-        let mut kept_any = false;
-        for (place, header) in frames.into_iter().enumerate() {
-            if header.end > after {
-                headers.push((header, index, place));
-                kept_any = true;
-            }
-        }
-        open.push(kept_any.then_some(file));
+        let Some((frames, _)) = frame_headers(path) else { continue };
+        headers.extend(
+            frames
+                .into_iter()
+                .enumerate()
+                .filter(|(_, header)| header.end > after)
+                .map(|(place, header)| (header, index, place)),
+        );
     }
     headers.sort_by_key_erased(|(header, index, place)| (header.start, *index, *place));
+    // Per file: the open handle, and the first frame that failed to decode
+    // (that frame and the ones after it in the file are not read).
+    let mut open: Vec<Option<fs::File>> = files.iter().map(|_| None).collect();
     let mut broken: Vec<Option<usize>> = vec![None; files.len()];
-    let mut compressed_buf = Vec::new();
-    let mut decoded_buf = Vec::new();
     let mut window: Option<OutputWindow> = None;
     // The end of the stored bytes no frame could give (a body that does not
     // decode, and the frames after it in its file).
@@ -483,19 +414,17 @@ pub(super) fn read_after(
                 break;
             }
         }
-        let decoded_ok = files
+        let Some(bytes) = files
             .get(index)
             .zip(open.get_mut(index))
-            .is_some_and(|((_, path), handle)| {
-                read_frame_into(path, handle, &header, &mut compressed_buf, &mut decoded_buf)
-            });
-        if !decoded_ok {
+            .and_then(|((_, path), handle)| read_frame(path, handle, &header))
+        else {
             if let Some(at) = broken.get_mut(index) {
                 *at = Some(place);
             }
             lost = lost.max(header.end);
             continue;
-        }
+        };
         let start = header.start;
         let window = window.get_or_insert_with(|| OutputWindow {
             start_offset: start.max(after),
@@ -510,11 +439,10 @@ pub(super) fn read_after(
         }
         // Bytes before the window's end (or the cursor) are skipped.
         let skip = usize::try_from(window.next_offset.saturating_sub(start)).unwrap_or(usize::MAX);
-        let piece = decoded_buf.get(skip..).unwrap_or_default();
+        let piece = bytes.get(skip..).unwrap_or_default();
         let take = piece.len().min(room);
         window.bytes.extend_from_slice(piece.get(..take).unwrap_or(piece));
-        let advance = skip.min(decoded_buf.len()).saturating_add(take);
-        window.next_offset = start.saturating_add(advance as u64);
+        window.next_offset = start + (skip.min(bytes.len()) + take) as u64;
         if take < piece.len() {
             window.truncated = true;
             break;
@@ -540,54 +468,25 @@ struct FrameHeader {
     compressed: u64,
 }
 
-/// Threshold below which scanning frame headers from a single `pread64` beats per-frame jumps.
-const INLINE_HEADER_SCAN_MAX_BYTES: u64 = 64 * 1024;
-
-/// The frames of a segment file read from their headers only (single read for small files
-/// `<= 64 KiB`, `pread64` jumps for larger files, no decompression), in file order, the bytes
-/// of whole frames, and the open file handle.
-fn frame_headers_with_file(path: &Path) -> Option<(Vec<FrameHeader>, u64, fs::File)> {
+/// The frames of a segment file read from their headers only (seeks, no
+/// decompression), in file order, and the bytes of whole frames. A cut
+/// frame (a crash during a write) ends the walk.
+fn frame_headers(path: &Path) -> Option<(Vec<FrameHeader>, u64)> {
     use crate::terminal_host_protocol::{wire_u32, wire_u64};
-    let file = fs::File::open(path).ok()?;
+    use std::io::{Seek, SeekFrom};
+    let mut file = fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    let mut frames = Vec::new();
-    if len <= INLINE_HEADER_SCAN_MAX_BYTES {
-        let len_usize = usize::try_from(len).ok()?;
-        let mut buf = vec![0_u8; len_usize];
-        if len_usize > 0 {
-            read_exact_at_file(&file, 0, &mut buf).ok()?;
-        }
-        let mut at = 0_usize;
-        while buf.len().saturating_sub(at) >= FRAME_HEADER_BYTES {
-            let start = wire_u64(&buf, at)?;
-            let compressed_u32 = wire_u32(&buf, at.saturating_add(8))?;
-            let raw = wire_u32(&buf, at.saturating_add(12))?;
-            let body = at.saturating_add(FRAME_HEADER_BYTES);
-            let Some(next) = body.checked_add(compressed_u32 as usize) else { break };
-            if next > buf.len() || raw > MAX_FRAME_RAW_BYTES {
-                break;
-            }
-            let end = start.checked_add(u64::from(raw))?;
-            frames.push(FrameHeader {
-                start,
-                end,
-                raw,
-                body: body as u64,
-                compressed: u64::from(compressed_u32),
-            });
-            at = next;
-        }
-        return Some((frames, at as u64, file));
-    }
     let mut at = 0_u64;
+    let mut frames = Vec::new();
     let mut header = [0_u8; FRAME_HEADER_BYTES];
-    while len.saturating_sub(at) >= FRAME_HEADER_BYTES as u64 {
-        read_exact_at_file(&file, at, &mut header).ok()?;
+    while len - at >= FRAME_HEADER_BYTES as u64 {
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read_exact(&mut header).ok()?;
         let start = wire_u64(&header, 0)?;
         let compressed = u64::from(wire_u32(&header, 8)?);
         let raw = wire_u32(&header, 12)?;
-        let body = at.saturating_add(FRAME_HEADER_BYTES as u64);
-        let Some(next) = body.checked_add(compressed) else { break };
+        let body = at + FRAME_HEADER_BYTES as u64;
+        let next = body + compressed;
         if next > len || raw > MAX_FRAME_RAW_BYTES {
             break;
         }
@@ -595,55 +494,42 @@ fn frame_headers_with_file(path: &Path) -> Option<(Vec<FrameHeader>, u64, fs::Fi
         frames.push(FrameHeader { start, end, raw, body, compressed });
         at = next;
     }
-    Some((frames, at, file))
+    Some((frames, at))
 }
 
-#[cfg(test)]
-fn frame_headers(path: &Path) -> Option<(Vec<FrameHeader>, u64)> {
-    let (frames, whole, _) = frame_headers_with_file(path)?;
-    Some((frames, whole))
-}
-
-/// Reads and decompresses one frame into caller-owned reusable buffers (`pread64`).
-fn read_frame_into(
-    path: &Path,
-    handle: &mut Option<fs::File>,
-    header: &FrameHeader,
-    compressed_buf: &mut Vec<u8>,
-    out_buf: &mut Vec<u8>,
-) -> bool {
+/// One frame's raw bytes (`None` when its body cannot be read or does not
+/// decompress to its raw length). `handle` keeps the file open between
+/// frames.
+fn read_frame(path: &Path, handle: &mut Option<fs::File>, header: &FrameHeader) -> Option<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
     if handle.is_none() {
-        let Ok(file) = fs::File::open(path) else { return false };
-        *handle = Some(file);
+        *handle = Some(fs::File::open(path).ok()?);
     }
-    let Some(file) = handle.as_ref() else { return false };
-    let Ok(comp_len) = usize::try_from(header.compressed) else { return false };
-    let Ok(raw_len) = usize::try_from(header.raw) else { return false };
-    compressed_buf.resize(comp_len, 0);
-    if read_exact_at_file(file, header.body, compressed_buf).is_err() {
-        return false;
-    }
-    gzip_decompress_into_bounded(compressed_buf, raw_len, out_buf) && out_buf.len() == raw_len
+    let file = handle.as_mut()?;
+    file.seek(SeekFrom::Start(header.body)).ok()?;
+    let mut compressed = vec![0_u8; usize::try_from(header.compressed).ok()?];
+    file.read_exact(&mut compressed).ok()?;
+    let mut bytes = Vec::with_capacity(header.raw as usize);
+    GzDecoder::new(compressed.as_slice())
+        .take(u64::from(header.raw) + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() == header.raw as usize).then_some(bytes)
 }
 
 /// The bytes of whole frames of a segment file when every whole frame
 /// decodes to its raw length (a cut frame at the end is not counted), else
 /// `None`: frames appended after an undecodable one would be unreadable.
 fn whole_decodable_frames(path: &Path) -> Option<u64> {
-    let (frames, whole, file) = frame_headers_with_file(path)?;
-    let mut handle = Some(file);
-    let mut compressed_buf = Vec::new();
-    let mut decoded_buf = Vec::new();
-    frames
-        .iter()
-        .all(|header| read_frame_into(path, &mut handle, header, &mut compressed_buf, &mut decoded_buf))
-        .then_some(whole)
+    let (frames, whole) = frame_headers(path)?;
+    let mut handle = None;
+    frames.iter().all(|header| read_frame(path, &mut handle, header).is_some()).then_some(whole)
 }
 
 /// (bytes of whole frames, offset after the last frame) of a segment file,
 /// from its frame headers.
 fn frame_extent(path: &Path, file_start: u64) -> Option<(u64, u64)> {
-    let (frames, whole, _) = frame_headers_with_file(path)?;
+    let (frames, whole) = frame_headers(path)?;
     Some((whole, frames.iter().map(|frame| frame.end).fold(file_start, u64::max)))
 }
 
@@ -656,8 +542,8 @@ pub(super) fn all_stream_ends(
     let Ok(entries) = fs::read_dir(directory) else { return ends };
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_dir = entry.file_type().map_or_else(|_| path.is_dir(), |ft| ft.is_dir());
-        let Some(terminal_id) = is_dir
+        let Some(terminal_id) = path
+            .is_dir()
             .then(|| path.file_name()?.to_str().and_then(|name| TerminalPublicId::parse(name).ok()))
             .flatten()
         else {
@@ -703,7 +589,7 @@ pub(super) fn rebuild(
     let mut total = 0_usize;
     'files: for (_, path) in files.iter().rev() {
         for (_, bytes) in frames(path).into_iter().rev() {
-            total = total.saturating_add(bytes.len());
+            total += bytes.len();
             newest.push(bytes);
             if total >= REBUILD_MAX_RAW_BYTES {
                 break 'files;
@@ -751,7 +637,7 @@ fn delete_oldest(mut files: Vec<(std::time::SystemTime, u64, PathBuf)>, cap: u64
             break;
         }
         if fs::remove_file(&path).is_ok() {
-            total = total.saturating_sub(len);
+            total -= len;
         }
     }
 }
@@ -764,7 +650,7 @@ fn enforce_total_cap(directory: &Path, cap: u64) {
     let Ok(entries) = fs::read_dir(directory) else { return };
     let files = entries
         .flatten()
-        .filter(|entry| entry.file_type().map_or_else(|_| entry.path().is_dir(), |ft| ft.is_dir()))
+        .filter(|entry| entry.path().is_dir())
         .flat_map(|entry| segment_files(&entry.path()))
         .collect::<Vec<_>>();
     delete_oldest(files, cap);
@@ -779,8 +665,7 @@ pub(super) fn remove(directory: &Path, terminal_id: &TerminalPublicId) {
 pub(super) fn remove_all(directory: &Path) {
     let Ok(entries) = fs::read_dir(directory) else { return };
     for entry in entries.flatten() {
-        let is_dir = entry.file_type().map_or_else(|_| entry.path().is_dir(), |ft| ft.is_dir());
-        if is_dir {
+        if entry.path().is_dir() {
             let _ = fs::remove_dir_all(entry.path());
         }
     }

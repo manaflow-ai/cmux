@@ -42,35 +42,32 @@
 //! so an idle session wakes nothing (tails written since their last sync
 //! wake it once more, for that sync).
 
-mod codec;
 mod handoff;
-mod log_state;
 mod memory_budget;
 mod parked_trim;
-mod policy;
-mod privacy;
 mod recovery;
 pub(crate) mod segments;
 pub(crate) mod snapshot;
-mod snapshot_io;
+pub(crate) use recovery::{RecoveryCut, RecoveryRace};
 mod start;
 mod tail;
-mod tail_ring;
 mod writer;
 
-pub(crate) use log_state::{HistoryRows, OutputLogCache, OutputWindow, TerminalLog};
-use log_state::LogState;
-pub(crate) use policy::{PersistenceMode, PersistencePolicy};
-pub(crate) use recovery::{RecoveryCut, RecoveryRace};
-use tail_ring::TailRing;
-
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::Mux;
 use crate::resource::TerminalPublicId;
+
+/// `cmux-next.json` key: `memory`, `snapshot` (default) or `full`.
+pub(crate) const PERSISTENCE_MODE_SETTING: &str = "terminal.persistence.mode";
+/// `cmux-next.json` key: disk cap per terminal in bytes (mode default when unset).
+pub(crate) const PERSISTENCE_MAX_PER_TERMINAL_SETTING: &str =
+    "terminal.persistence.maxBytesPerTerminal";
+/// `cmux-next.json` key: disk cap across terminals in bytes (mode default when unset).
+pub(crate) const PERSISTENCE_MAX_TOTAL_SETTING: &str = "terminal.persistence.maxTotalBytes";
 /// Process override of the mode (tests, and a way out when the settings file
 /// cannot be read). Same values as the setting.
 const PERSISTENCE_MODE_ENV: &str = "CMUX_TUI_TERMINAL_PERSISTENCE";
@@ -137,6 +134,452 @@ const FULL_PENDING_WAKE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const OUTPUT_TAIL_BYTES: usize = 64 * 1024;
 /// Directory beside the registry that holds the store's files.
 pub(crate) const STORE_DIRECTORY: &str = "terminal-output";
+
+/// What the store keeps on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PersistenceMode {
+    Memory,
+    Snapshot,
+    Full,
+}
+
+impl PersistenceMode {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "memory" => Some(Self::Memory),
+            "snapshot" => Some(Self::Snapshot),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Snapshot => "snapshot",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// The effective persistence settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PersistencePolicy {
+    pub(crate) mode: PersistenceMode,
+    /// Full mode: segment bytes per terminal. Snapshot mode: max
+    /// uncompressed replay per snapshot.
+    pub(crate) max_bytes_per_terminal: u64,
+    pub(crate) max_total_bytes: u64,
+    /// Total scrollback RAM
+    /// (`terminal.scrollback.maxTotalMemoryBytes`).
+    pub(crate) memory_total_bytes: u64,
+    /// Parked snapshots' disk budget (`terminal.persistence.parkedMaxTotalBytes`, `parked_trim.rs`).
+    pub(crate) parked_max_total_bytes: u64,
+    /// No parked trim rewrites below this free disk (`terminal.persistence.minFreeDiskBytes`).
+    pub(crate) min_free_disk_bytes: u64,
+}
+
+impl PersistencePolicy {
+    pub(crate) fn resolve(
+        mode: Option<&str>,
+        per_terminal: Option<u64>,
+        total: Option<u64>,
+    ) -> Self {
+        let mode = mode.and_then(PersistenceMode::parse).unwrap_or(PersistenceMode::Snapshot);
+        let (default_per_terminal, default_total) = match mode {
+            PersistenceMode::Memory => (0, 0),
+            PersistenceMode::Snapshot => {
+                (snapshot::MAX_SNAPSHOT_REPLAY_BYTES as u64, SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES)
+            }
+            PersistenceMode::Full => {
+                (FULL_DEFAULT_MAX_PER_TERMINAL_BYTES, FULL_DEFAULT_MAX_TOTAL_BYTES)
+            }
+        };
+        let memory_total_bytes = memory_budget::DEFAULT_MEMORY_TOTAL_BYTES;
+        if mode == PersistenceMode::Memory {
+            return Self {
+                mode,
+                max_bytes_per_terminal: 0,
+                max_total_bytes: 0,
+                memory_total_bytes,
+                parked_max_total_bytes: parked_trim::DEFAULT_PARKED_MAX_TOTAL_BYTES,
+                min_free_disk_bytes: parked_trim::DEFAULT_MIN_FREE_DISK_BYTES,
+            };
+        }
+        let max_total_bytes = total.unwrap_or(default_total).max(MIN_CAP_BYTES);
+        let max_bytes_per_terminal =
+            per_terminal.unwrap_or(default_per_terminal).max(MIN_CAP_BYTES).min(max_total_bytes);
+        Self {
+            mode,
+            max_bytes_per_terminal,
+            max_total_bytes,
+            memory_total_bytes,
+            parked_max_total_bytes: parked_trim::DEFAULT_PARKED_MAX_TOTAL_BYTES,
+            min_free_disk_bytes: parked_trim::DEFAULT_MIN_FREE_DISK_BYTES,
+        }
+    }
+
+    /// The policy from the environment override, else the settings owner.
+    pub(crate) fn current(mux: &Arc<Mux>) -> Self {
+        let env_mode = std::env::var(PERSISTENCE_MODE_ENV).ok();
+        let (mode, per_terminal, total, memory, parked) = mux.with_settings(|state| {
+            let value = |key: &str| {
+                state.get(&cmux_config::Target::Key(key.to_string())).row.and_then(|row| row.value)
+            };
+            (
+                value(PERSISTENCE_MODE_SETTING).and_then(|value| value.as_str().map(str::to_owned)),
+                value(PERSISTENCE_MAX_PER_TERMINAL_SETTING).as_ref().and_then(byte_count),
+                value(PERSISTENCE_MAX_TOTAL_SETTING).as_ref().and_then(byte_count),
+                value(memory_budget::MEMORY_TOTAL_SETTING).as_ref().and_then(byte_count),
+                (
+                    value(parked_trim::PARKED_MAX_TOTAL_SETTING).as_ref().and_then(byte_count),
+                    value(parked_trim::MIN_FREE_DISK_SETTING).as_ref().and_then(byte_count),
+                ),
+            )
+        });
+        let mut policy =
+            Self::resolve(env_mode.as_deref().or(mode.as_deref()), per_terminal, total);
+        let env_memory = std::env::var(memory_budget::MEMORY_TOTAL_ENV)
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok());
+        if let Some(memory) = env_memory.or(memory) {
+            policy.memory_total_bytes = memory;
+        }
+        if let Some(bytes) = parked.0 {
+            policy.parked_max_total_bytes = bytes;
+        }
+        if let Some(bytes) = parked.1 {
+            policy.min_free_disk_bytes = bytes;
+        }
+        policy
+    }
+}
+
+/// A byte count setting: the schema stores a number, possibly fractional.
+fn byte_count(value: &serde_json::Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        let value = value.as_f64()?;
+        // Truncation is the intent: the setting is a whole number of bytes.
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a finite non-negative f64 floors to a whole byte count; `as` saturates"
+        )]
+        (value.is_finite() && value >= 0.0).then(|| value.floor() as u64)
+    })
+}
+
+/// One terminal's place in its output stream and its in-memory tail.
+struct LogState {
+    generation: Arc<str>,
+    /// Stream offset of `tail[0]`.
+    tail_start: u64,
+    tail: VecDeque<u8>,
+    /// Output arrived since the snapshot writer last looked.
+    dirty: bool,
+    /// Content digest of the last snapshot written (or found unchanged).
+    snapshot_digest: Option<u64>,
+    /// When the last snapshot was written (full mode spaces them out).
+    snapshot_at: Option<Instant>,
+    /// Content digest at the last stored segment frame.
+    segment_digest: Option<u64>,
+    last_output: Instant,
+    /// Full mode: bytes not yet in a segment file, from `pending_start`.
+    pending: Vec<u8>,
+    pending_start: u64,
+    /// Last measured primary-screen resident bytes, as in
+    /// [`OutputStore::resident_total`].
+    resident: u64,
+    /// History rows at the last `resident` measurement; `None` before one.
+    measured_rows: Option<u64>,
+    /// History grew past the re-measure step: the writer measures on its
+    /// next wake.
+    measure_due: bool,
+    /// Left the store (`OutputStore::forget`): no measurement adds to the total.
+    forgotten: bool,
+    /// This daemon's stored snapshot offset, generation, size; `None` before one.
+    snapshot_end: Option<u64>,
+    snapshot_generation: Option<Arc<str>>,
+    snapshot_size: Option<(u16, u16)>,
+    /// Snapshot mode: stream offset after the tail's last byte (the
+    /// snapshot's offset if empty).
+    tail_end: Option<u64>,
+    /// Snapshot mode: raw bytes in the tail file.
+    tail_bytes: u64,
+    /// Snapshot mode: content digest at the last stored byte.
+    tail_digest: Option<u64>,
+    /// Snapshot mode: the tail file was written since its last sync.
+    tail_unsynced: bool,
+    /// Next pass snapshots even if unchanged (tail gap, cleared history,
+    /// mode change).
+    force_snapshot: bool,
+    /// Snapshot mode: a flood outran the tail ([`TAIL_FLOOD_MAX_BYTES`] in
+    /// one spacing). Its bytes are dropped; a snapshot, at most once per
+    /// [`TAIL_COMPACT_SPACING`], covers them. Cleared when one reaches the
+    /// stream end.
+    flooded: bool,
+    /// A write failure was reported; cleared on success (one report per
+    /// failing stretch).
+    store_error: bool,
+    /// Snapshot mode backoff: no snapshot before this; delay doubles up to
+    /// [`STORE_RETRY_MAX`] (a full disk mustn't replay every terminal per pass).
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
+    /// Snapshot mode: stream gap count (`OutputStore::stream_gap`); a
+    /// snapshot captured at an older count doesn't clear the request.
+    gaps: u64,
+    /// Needs a recovery cursor: offsets can't describe output written
+    /// with no daemon tap.
+    gap_pending: bool,
+    recovery_epoch: Arc<str>,
+    recovery_cut: Arc<Mutex<Option<Arc<RecoveryCut>>>>,
+    /// Snapshot mode: last captured size and since when; snapshot once it
+    /// holds [`RESIZE_SETTLE`] (not per pass during a divider drag).
+    size_seen: Option<((u16, u16), Instant)>,
+}
+
+impl LogState {
+    /// A log of `generation` whose stream continues at offset `start`.
+    fn new(generation: Arc<str>, start: u64) -> Self {
+        Self {
+            generation,
+            tail_start: start,
+            tail: VecDeque::new(),
+            dirty: false,
+            snapshot_digest: None,
+            snapshot_at: None,
+            segment_digest: None,
+            last_output: Instant::now(),
+            pending: Vec::new(),
+            pending_start: start,
+            resident: 0,
+            measured_rows: None,
+            measure_due: false,
+            forgotten: false,
+            snapshot_end: None,
+            snapshot_generation: None,
+            snapshot_size: None,
+            tail_end: None,
+            tail_bytes: 0,
+            tail_digest: None,
+            tail_unsynced: false,
+            force_snapshot: false,
+            flooded: false,
+            store_error: false,
+            retry_at: None,
+            retry_delay: Duration::ZERO,
+            gaps: 0,
+            gap_pending: false,
+            recovery_epoch: Arc::from(crate::workspace_registry::new_uuid_v4()),
+            recovery_cut: Arc::new(Mutex::new(None)),
+            size_seen: None,
+        }
+    }
+
+    /// Snapshot mode: unwritten bytes can't continue the tail (gap, failed
+    /// write, flood, resize, unknown privacy). Dropped: the next snapshot of
+    /// the live terminal covers them.
+    fn fall_back_to_snapshot(&mut self) {
+        self.pending = Vec::new();
+        self.pending_start = self.next_offset();
+        self.tail_end = None;
+        self.tail_digest = None;
+        self.force_snapshot = true;
+    }
+
+    /// Snapshot mode: when to retry a needed snapshot (drop, new generation,
+    /// resize, tail over cap): after backoff, size settle and compaction
+    /// spacing, no sooner than the flush interval. `None`: none needed.
+    fn snapshot_retry_in(&self) -> Option<Duration> {
+        let new_generation = self.snapshot_generation.as_deref() != Some(&*self.generation);
+        let resized = !new_generation
+            && self.size_seen.is_some_and(|(size, _)| self.snapshot_size != Some(size));
+        if !(self.force_snapshot || new_generation || resized) {
+            // Tail over cap or a flood: compact after the spacing even if the
+            // terminal stays quiet.
+            return (self.tail_bytes >= TAIL_MAX_BYTES || self.flooded).then(|| {
+                TAIL_FLUSH_INTERVAL
+                    .max(self.retry_wait().unwrap_or_default())
+                    .max(self.compaction_wait())
+            });
+        }
+        let settle = self
+            .size_seen
+            .filter(|_| resized)
+            .map_or(Duration::ZERO, |(_, since)| RESIZE_SETTLE.saturating_sub(since.elapsed()));
+        Some(TAIL_FLUSH_INTERVAL.max(self.retry_wait().unwrap_or_default()).max(settle))
+    }
+
+    /// Snapshot-mode flood: drop unwritten bytes (the spaced snapshot covers
+    /// them) and stop keeping new ones.
+    fn start_flood_hold(&mut self) {
+        self.flooded = true;
+        self.pending = Vec::new();
+        self.pending_start = self.next_offset();
+        self.tail_end = None;
+        self.tail_digest = None;
+    }
+
+    /// The time left before a tail-cap compaction may be written.
+    fn compaction_wait(&self) -> Duration {
+        self.snapshot_at
+            .map_or(Duration::ZERO, |at| TAIL_COMPACT_SPACING.saturating_sub(at.elapsed()))
+    }
+
+    /// Record a captured size; true once held [`RESIZE_SETTLE`].
+    fn note_size(&mut self, size: (u16, u16)) -> bool {
+        match self.size_seen {
+            Some((seen, since)) if seen == size => since.elapsed() >= RESIZE_SETTLE,
+            _ => {
+                self.size_seen = Some((size, Instant::now()));
+                false
+            }
+        }
+    }
+
+    /// A write failed: back off the next snapshot; returns the wait.
+    fn store_failed(&mut self) -> Duration {
+        self.retry_delay = (self.retry_delay * 2).clamp(STORE_RETRY_MIN, STORE_RETRY_MAX);
+        self.retry_at = Some(Instant::now() + self.retry_delay);
+        self.retry_delay
+    }
+
+    /// A write went through: the disk takes writes again.
+    fn store_succeeded(&mut self) {
+        self.store_error = false;
+        self.retry_at = None;
+        self.retry_delay = Duration::ZERO;
+    }
+
+    /// The time left before a snapshot may be tried again, if any.
+    fn retry_wait(&self) -> Option<Duration> {
+        self.retry_at
+            .and_then(|at| at.checked_duration_since(Instant::now()))
+            .filter(|left| !left.is_zero())
+    }
+
+    /// Drop the oldest unwritten bytes past `max`, leaving a gap: snapshot
+    /// mode restarts the tail; full-mode reads report it.
+    fn cap_pending(&mut self, max: usize) {
+        if self.pending.len() <= max {
+            return;
+        }
+        // Trim to 3/4 so a flood doesn't shift the buffer every pass.
+        let excess = self.pending.len() - max / 4 * 3;
+        self.pending.drain(..excess);
+        self.pending_start += excess as u64;
+        self.tail_end = None;
+        self.force_snapshot = true;
+    }
+
+    fn next_offset(&self) -> u64 {
+        self.tail_start + self.tail.len() as u64
+    }
+
+    /// The first byte not yet in a segment file (full mode), else the end.
+    fn unflushed_start(&self) -> u64 {
+        if self.pending.is_empty() { self.next_offset() } else { self.pending_start }
+    }
+
+    /// Extend a segment-file window with following memory bytes within
+    /// `budget`; no-op if memory doesn't reach the window's end.
+    fn continue_window(&self, window: &mut OutputWindow, budget: usize) {
+        let room = budget.saturating_sub(window.bytes.len());
+        if room == 0 {
+            return;
+        }
+        let rest = self.memory_window(window.next_offset, room, true);
+        if rest.start_offset != window.next_offset || rest.bytes.is_empty() {
+            return;
+        }
+        window.bytes.extend_from_slice(&rest.bytes);
+        window.next_offset = rest.next_offset;
+        window.truncated = rest.truncated;
+    }
+
+    /// Kept bytes at or after `after`, at most `budget`, from memory.
+    ///
+    /// `full`: unflushed bytes may predate the tail, and the segment files
+    /// keep them once written, so they are served. Snapshot mode keeps only
+    /// the tail: its unflushed bytes before the tail leave memory at the next
+    /// pass, and serving them made the oldest byte of a read depend on the
+    /// writer's timing (FEEDBACK 9b).
+    fn memory_window(&self, after: u64, budget: usize, full: bool) -> OutputWindow {
+        let end = self.next_offset();
+        let from_pending = full
+            && !self.pending.is_empty()
+            && self.pending_start < self.tail_start
+            && self.pending_start + self.pending.len() as u64 == end;
+        let source_start = if from_pending { self.pending_start } else { self.tail_start };
+        let start = after.clamp(source_start, end);
+        let skip = usize::try_from(start - source_start).unwrap_or(usize::MAX);
+        let available = usize::try_from(end - start).unwrap_or(usize::MAX);
+        let take = available.min(budget);
+        let bytes = if from_pending {
+            self.pending.get(skip..skip.saturating_add(take)).unwrap_or_default().to_vec()
+        } else {
+            self.tail.iter().skip(skip).take(take).copied().collect()
+        };
+        OutputWindow {
+            start_offset: start,
+            next_offset: start + take as u64,
+            bytes,
+            truncated: take < available,
+        }
+    }
+}
+
+/// Reader's weak log handle ([`OutputStore::append_cached`]).
+#[derive(Default)]
+pub(crate) struct OutputLogCache(Mutex<std::sync::Weak<TerminalLog>>);
+
+/// One terminal's output log.
+pub(crate) struct TerminalLog {
+    terminal_id: TerminalPublicId,
+    state: Mutex<LogState>,
+}
+
+/// O(1) history size under the parser lock: the scrollback budget's
+/// growth signal (`memory_budget.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HistoryRows {
+    /// Rows in the primary screen's scrollback.
+    pub(crate) rows: u64,
+    /// Rows on the screen (the smallest re-measure step).
+    pub(crate) screen_rows: u64,
+}
+
+impl HistoryRows {
+    /// Re-measure when history moves 1/16 (at least a screen): resident
+    /// bytes known to ~1/16 (Ghostty allocates whole pages), and growth from
+    /// empty to limit costs O(log) measurements.
+    const STEP_DIVISOR: u64 = 16;
+
+    /// `None` on the alternate screen: not primary history (and full-screen
+    /// programs don't grow it), so no measurement.
+    pub(crate) fn of(terminal: &ghostty_vt::Terminal) -> Option<Self> {
+        (terminal.active_screen() != ghostty_vt::Screen::Alternate).then(|| Self {
+            rows: u64::try_from(terminal.scrollback_rows()).unwrap_or(u64::MAX),
+            screen_rows: u64::from(terminal.rows()),
+        })
+    }
+
+    fn moved_past_step(self, measured: Option<u64>) -> bool {
+        let Some(measured) = measured else { return true };
+        let step = (measured / Self::STEP_DIVISOR).max(self.screen_rows).max(1);
+        self.rows.abs_diff(measured) >= step
+    }
+}
+
+/// A window of retained output after a cursor.
+#[derive(Debug)]
+pub(crate) struct OutputWindow {
+    pub(crate) start_offset: u64,
+    pub(crate) next_offset: u64,
+    pub(crate) bytes: Vec<u8>,
+    /// Bytes after `next_offset` exist (the byte budget cut the window).
+    pub(crate) truncated: bool,
+}
 
 /// The store. One per Mux.
 pub(crate) struct OutputStore {
@@ -258,7 +701,7 @@ impl OutputStore {
             && let Some((handed_start, bytes)) = handoff::continuing(handed, generation, start)
         {
             state.tail_start = handed_start;
-            state.tail = TailRing::from_vec(bytes, OUTPUT_TAIL_BYTES);
+            state.tail = bytes.into();
         }
         let log =
             Arc::new(TerminalLog { terminal_id: terminal_id.clone(), state: Mutex::new(state) });
@@ -341,15 +784,20 @@ impl OutputStore {
             state.pending_start = 0;
             state.invalidate_recovery();
         }
-        let dropped = state.tail.push_slice(bytes);
-        state.tail_start = state.tail_start.saturating_add(dropped);
+        let keep = bytes.len().min(OUTPUT_TAIL_BYTES);
+        let skipped = (bytes.len() - keep) as u64;
+        let overflow = (state.tail.len() + keep).saturating_sub(OUTPUT_TAIL_BYTES);
+        let drained = overflow.min(state.tail.len());
+        state.tail.drain(..drained);
+        state.tail_start += overflow as u64 + skipped;
+        state.tail.extend(bytes.get(bytes.len().saturating_sub(keep)..).unwrap_or_default());
         state.last_output = Instant::now();
         if self.tail_enabled() && !self.full.enabled() && state.flooded {
             // A flood the next snapshot covers: no copy into `pending`.
             state.pending_start = state.next_offset();
         } else if self.full.enabled() || self.tail_enabled() {
             if state.pending.is_empty() {
-                state.pending_start = state.next_offset().saturating_sub(bytes.len() as u64);
+                state.pending_start = state.next_offset() - bytes.len() as u64;
             }
             let before = state.pending.len();
             state.pending.extend_from_slice(bytes);
@@ -519,7 +967,7 @@ impl OutputStore {
         if self.tail_enabled() {
             state.fall_back_to_snapshot();
         }
-        state.gaps = state.gaps.saturating_add(1);
+        state.gaps += 1;
         state.invalidate_recovery();
         let wait = state.retry_wait();
         drop(state);
@@ -722,22 +1170,17 @@ impl OutputStore {
             if self.is_private(mux, &log.terminal_id) {
                 continue;
             }
-            let result = {
+            let (generation, start, bytes) = {
                 let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
                 if state.forgotten || state.tail.is_empty() {
                     continue;
                 }
-                let (first, second) = state.tail.as_slices();
-                handoff::write_slices(
-                    directory,
-                    &log.terminal_id,
-                    &state.generation,
-                    state.tail_start,
-                    first,
-                    second,
-                )
+                let bytes: Vec<u8> = state.tail.iter().copied().collect();
+                (state.generation.clone(), state.tail_start, bytes)
             };
-            if let Err(error) = result {
+            if let Err(error) =
+                handoff::write(directory, &log.terminal_id, &generation, start, &bytes)
+            {
                 eprintln!(
                     "cmux-tui: terminal output store: hand over {}: {error:#}",
                     log.terminal_id.as_str()
@@ -790,9 +1233,9 @@ impl OutputStore {
     fn account_resident(&self, previous: u64, current: u64) {
         use std::sync::atomic::Ordering;
         if current >= previous {
-            self.resident_total.fetch_add(current.saturating_sub(previous), Ordering::AcqRel);
+            self.resident_total.fetch_add(current - previous, Ordering::AcqRel);
         } else {
-            let shrunk = previous.saturating_sub(current);
+            let shrunk = previous - current;
             let _ =
                 self.resident_total.fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| {
                     Some(total.saturating_sub(shrunk))
@@ -861,7 +1304,7 @@ impl OutputStore {
     fn tail_written(&self) {
         let mut due = self.tail_sync_due.lock().unwrap_or_else(PoisonError::into_inner);
         if due.is_none() {
-            *due = self.now().checked_add(TAIL_SYNC_INTERVAL);
+            *due = Some(self.now() + TAIL_SYNC_INTERVAL);
         }
     }
 
@@ -904,6 +1347,142 @@ impl OutputStore {
 
     fn cached_policy(&self) -> Option<PersistencePolicy> {
         *self.policy.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Incognito terminal: memory only; deletes its files now.
+    pub(crate) fn mark_private(&self, terminal_id: &TerminalPublicId) {
+        self.public.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
+        if self.private.lock().unwrap_or_else(PoisonError::into_inner).insert(terminal_id.clone()) {
+            self.remove_files(terminal_id);
+        }
+    }
+
+    /// Known normal before its registry row exists; a private mark wins.
+    pub(crate) fn mark_public(&self, terminal_id: &TerminalPublicId) {
+        if !self.private.lock().unwrap_or_else(PoisonError::into_inner).contains(terminal_id) {
+            self.public.lock().unwrap_or_else(PoisonError::into_inner).insert(terminal_id.clone());
+        }
+    }
+
+    fn remove_files(&self, terminal_id: &TerminalPublicId) {
+        if let Some(directory) = self.directory.as_deref() {
+            let _pass = self.lock_pass();
+            snapshot::remove(directory, terminal_id);
+            segments::remove(directory, terminal_id);
+            self.full.forget(directory, terminal_id);
+            tail::remove(directory, terminal_id);
+        }
+    }
+
+    /// Marked private or incognito; unknown counts as private (fail closed).
+    /// Takes the registry lock; see [`Self::is_private_in`].
+    pub(crate) fn is_private(&self, mux: &Mux, terminal_id: &TerminalPublicId) -> bool {
+        self.privacy(mux, terminal_id).unwrap_or(true)
+    }
+
+    /// [`Self::is_private`] for a caller that holds the workspace registry.
+    pub(crate) fn is_private_in(
+        &self,
+        registry: &crate::workspace_registry::WorkspaceRegistry,
+        terminal_id: &TerminalPublicId,
+    ) -> bool {
+        self.privacy_in(registry, terminal_id).unwrap_or(true)
+    }
+
+    /// `None`: the registry could not tell. Takes its lock unless cached.
+    fn privacy(&self, mux: &Mux, terminal_id: &TerminalPublicId) -> Option<bool> {
+        if let Some(known) = self.known_privacy(terminal_id) {
+            return Some(known);
+        }
+        let registry = mux.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+        self.privacy_in(&registry, terminal_id)
+    }
+
+    fn known_privacy(&self, terminal_id: &TerminalPublicId) -> Option<bool> {
+        if self.private.lock().unwrap_or_else(PoisonError::into_inner).contains(terminal_id) {
+            return Some(true);
+        }
+        self.public
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(terminal_id)
+            .then_some(false)
+    }
+
+    fn privacy_in(
+        &self,
+        registry: &crate::workspace_registry::WorkspaceRegistry,
+        terminal_id: &TerminalPublicId,
+    ) -> Option<bool> {
+        if let Some(known) = self.known_privacy(terminal_id) {
+            return Some(known);
+        }
+        match registry.read_state(|connection| {
+            crate::state::store::public_terminal_is_ephemeral(connection, terminal_id.as_str())
+        }) {
+            Ok(Some(true)) => {
+                self.private
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(terminal_id.clone());
+                Some(true)
+            }
+            Ok(Some(false)) => {
+                self.public
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(terminal_id.clone());
+                Some(false)
+            }
+            // No row yet: treated incognito, bytes wait.
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!(
+                    "cmux-tui: could not tell whether terminal {} is incognito; keeping it in memory: {error:#}",
+                    terminal_id.as_str()
+                );
+                None
+            }
+        }
+    }
+
+    /// Not memory mode and not incognito: exit replays, snapshots may persist.
+    pub(crate) fn keeps_screen(&self, mux: &Mux, terminal_id: &TerminalPublicId) -> bool {
+        !self.memory_only() && !self.is_private(mux, terminal_id)
+    }
+
+    /// Drops private logs and their unflushed (full mode) bytes; unplaced
+    /// ones wait, bytes kept. Under the pass lock.
+    fn without_private(&self, mux: &Mux, dirty: Vec<Arc<TerminalLog>>) -> Vec<Arc<TerminalLog>> {
+        let mut unknown = false;
+        let kept = dirty
+            .into_iter()
+            .filter(|log| match self.privacy(mux, &log.terminal_id) {
+                Some(false) => true,
+                Some(true) => {
+                    let mut state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    state.pending = Vec::new();
+                    state.pending_start = state.next_offset();
+                    false
+                }
+                None => {
+                    let mut state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    state.dirty = true;
+                    // Unplaced: bounded (snapshot covers bytes).
+                    if self.tail_enabled() {
+                        state.fall_back_to_snapshot();
+                    } else {
+                        state.cap_pending(TAIL_MAX_UNWRITTEN_BYTES);
+                    }
+                    unknown = true;
+                    false
+                }
+            })
+            .collect();
+        if unknown {
+            self.mark_dirty();
+        }
+        kept
     }
 
     /// `memory` mode: no screen reaches disk, even exit replays or archives.

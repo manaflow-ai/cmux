@@ -980,6 +980,7 @@ pub mod layout_tree;
 #[cfg(test)]
 mod layout_tree_tests;
 pub mod new_placement;
+pub(crate) mod num;
 pub mod optimistic;
 pub mod pane_drop_zones;
 pub mod pane_focus;

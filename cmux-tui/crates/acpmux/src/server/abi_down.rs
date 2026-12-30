@@ -66,6 +66,24 @@ impl Conn {
         self.out.push(line.into_owned());
     }
 
+    /// Enqueues a pre-serialized row notification line for a local raw-text connection,
+    /// preserving durable gating, wire-size accounting, perf-watch accounting, ABI write-down,
+    /// and row-superseding queue semantics (`outbound::Row`).
+    pub(super) fn send_row_line(&self, method: &str, line: String, row: super::outbound::Row) {
+        self.raise_gate();
+        if line.len() > crate::rpc::MAX_MESSAGE_BYTES {
+            crate::wire_size::observe(crate::wire_size::What::Method(method), crate::rpc::OVER_CAP);
+            self.left_out_too_large(Some(method), crate::rpc::OVER_CAP);
+            return;
+        }
+        crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+        if crate::perf_watch::on() {
+            self.perf_bytes(|| method.to_owned(), line.len());
+        }
+        let line = self.written_down_line_for(method, &line).unwrap_or(line);
+        self.out.lock().push_row(line, super::outbound::Lane::Bulk, row);
+    }
+
     /// [`Self::written_down`] of a pre-serialized notification line for `method`, parsed only
     /// when a rule changes that event for this connection's revision.
     pub(super) fn written_down_line_for(&self, method: &str, line: &str) -> Option<String> {
