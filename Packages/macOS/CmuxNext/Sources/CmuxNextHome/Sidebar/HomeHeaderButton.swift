@@ -108,7 +108,8 @@ final class HomeHeaderButton: ClickableButton {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: bounds.size)
+        let cornerRadius = Metrics.buttonCornerRadius(fitting: bounds.size)
+        if let layer, layer.cornerRadius != cornerRadius { layer.cornerRadius = cornerRadius }
         renderSymbol()
     }
 

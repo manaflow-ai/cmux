@@ -59,6 +59,11 @@ public final class DividerGlowBand {
         }
     }
 
+    private static let bandActions: [String: any CAAction] = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull()]
+    private static let coreActions: [String: any CAAction] = [
+        "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "backgroundColor": NSNull(),
+    ]
+
     public init() {
         layer.opacity = 0
         layer.masksToBounds = false
@@ -66,8 +71,8 @@ public final class DividerGlowBand {
         core.cornerRadius = Self.coreThickness / 2
         // No shadow: the light stays inside the line (no bloom over the panes beside it).
         core.shadowOpacity = 0
-        layer.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull()]
-        core.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "backgroundColor": NSNull()]
+        layer.actions = Self.bandActions
+        core.actions = Self.coreActions
     }
 
     /// Places the band along `line` (the divider's drawn line, in the host layer's coordinates),

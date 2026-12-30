@@ -178,10 +178,13 @@ final class SidebarUpdateButton: NSView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius
-        label.font = Self.font(bordered: isBordered)
+        let cornerRadius = Metrics.buttonCornerRadius
+        if let layer, layer.cornerRadius != cornerRadius { layer.cornerRadius = cornerRadius }
+        let font = Self.font(bordered: isBordered)
+        if label.font != font { label.font = font }
         let h = ceil(label.intrinsicContentSize.height)
-        label.frame = NSRect(x: Metrics.space2, y: (bounds.height - h) / 2, width: max(0, bounds.width - 2 * Metrics.space2), height: h)
+        let labelFrame = NSRect(x: Metrics.space2, y: (bounds.height - h) / 2, width: max(0, bounds.width - 2 * Metrics.space2), height: h)
+        if label.frame != labelFrame { label.frame = labelFrame }
     }
 
     /// The fill and text colors of `style` (theme-scoped: call inside

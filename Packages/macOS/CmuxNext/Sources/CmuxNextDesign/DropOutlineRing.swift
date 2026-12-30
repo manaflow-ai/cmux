@@ -45,9 +45,13 @@ public final class DropOutlineRing {
     public private(set) var fillOpacity: CGFloat = 0
     private(set) var appliedTheme: AppliedTheme?
 
+    private static let ringActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull(),
+        "borderColor": NSNull(), "borderWidth": NSNull(),
+    ]
+
     public init() {
-        layer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull(),
-                         "borderColor": NSNull(), "borderWidth": NSNull()]
+        layer.actions = Self.ringActions
         layer.backgroundColor = nil
         layer.opacity = 0
     }

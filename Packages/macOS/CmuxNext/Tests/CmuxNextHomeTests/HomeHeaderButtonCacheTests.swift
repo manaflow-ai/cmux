@@ -1,4 +1,5 @@
 import AppKit
+import os
 import CmuxNextDesign
 @testable import CmuxNextHome
 import Testing
@@ -50,5 +51,33 @@ import Testing
         #expect(specComputes == 2)
         button.isOn = false
         #expect(specComputes == 2)
+    }
+
+    @Test func layoutGuardsCornerRadiusWritesAcrossRepeatedBounds() throws {
+        _ = NSApplication.shared
+        let button = HomeHeaderButton(
+            symbol: "line.3.horizontal.decrease.circle",
+            onSymbol: "line.3.horizontal.decrease.circle.fill",
+            label: "Unread",
+            identifier: "test.header.cornerRadius"
+        )
+        let layer = try #require(button.layer)
+        let writes = OSAllocatedUnfairLock(initialState: 0)
+        let observation = layer.observe(\.cornerRadius, options: [.new]) { _, _ in
+            writes.withLock { $0 += 1 }
+        }
+        defer { observation.invalidate() }
+
+        button.frame = NSRect(x: 0, y: 0, width: 40, height: 32)
+        button.layout()
+        #expect(writes.withLock { $0 } == 1)
+
+        button.layout()
+        button.layout()
+        #expect(writes.withLock { $0 } == 1, "unchanged bounds skip redundant CALayer.cornerRadius writes")
+
+        button.frame = NSRect(x: 0, y: 0, width: 40, height: 10)
+        button.layout()
+        #expect(writes.withLock { $0 } == 2, "resized bounds update CALayer.cornerRadius")
     }
 }

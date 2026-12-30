@@ -27,11 +27,15 @@ import QuartzCore
     var leadingMargin: CGFloat? { followsField ? 0 : nil }
     private var generation = 0
 
+    private static let maskActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(),
+    ]
+
     init(strip: TabStripView) {
         self.strip = strip
         mask.startPoint = CGPoint(x: 0, y: 0.5)
         mask.endPoint = CGPoint(x: 1, y: 0.5)
-        mask.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull()]
+        mask.actions = Self.maskActions
     }
 
     /// Fades the strip's ends only while tabs are hidden beyond them: none
