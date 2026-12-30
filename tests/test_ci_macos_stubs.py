@@ -17,6 +17,7 @@ import re
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -141,6 +142,96 @@ class StubTests(unittest.TestCase):
         stubs._run = FakeTools({"a": (DYLIBS, NM), "c": (DYLIBS.replace("5026.5.4", "4000.0.0"), NM)})
         with self.assertRaises(SystemExit):
             stubs.cmd_generate(self.dir, ["a", "c"])
+
+    def test_imports_and_merged_imports_run_llvm_tools_concurrently(self) -> None:
+        pair_barrier = threading.Barrier(2, timeout=5)
+        base_tools = FakeTools({"a": (DYLIBS, NM), "b": (DYLIBS, "                 (undefined) external _CFRetain (from CoreFoundation)\n")})
+
+        def overlap_single(tool: str, *args: str) -> str:
+            pair_barrier.wait()
+            return base_tools(tool, *args)
+
+        stubs._run = overlap_single
+        libs = stubs.imports("a")
+        self.assertIn("_CFRelease", libs[CF]["symbols"])
+
+        multi_barrier = threading.Barrier(4, timeout=5)
+
+        def overlap_multi(tool: str, *args: str) -> str:
+            multi_barrier.wait()
+            return base_tools(tool, *args)
+
+        stubs._run = overlap_multi
+        merged = stubs.merged_imports(["a", "b"])
+        self.assertIn("_CFRetain", merged[CF]["symbols"])
+        self.assertIn("_CFRelease", merged[CF]["symbols"])
+
+    def test_cmd_sys_crates_scans_multiple_crates_concurrently(self) -> None:
+        barrier = threading.Barrier(2, timeout=5)
+        orig_declared = stubs.declared_externs
+
+        def overlap_declared(src: Path) -> set[str]:
+            barrier.wait()
+            return orig_declared(src)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for leaf, fn in (("objc2-core-wlan-9.9.9", "CWKeychainDeleteWiFiPassword"),
+                             ("objc2-security-foundation-1.2.3", "SFAuthorizationCreate")):
+                src = root / "src" / leaf / "src"
+                src.mkdir(parents=True)
+                (src / "lib.rs").write_text(f'extern "C" {{\n    pub fn {fn}() -> i32;\n}}\n')
+            stub_dir = root / "stubs"
+            stub_dir.mkdir()
+            lock = root / "Cargo.lock"
+            lock.write_text(
+                '[[package]]\nname = "objc2-core-wlan"\nversion = "9.9.9"\n\n'
+                '[[package]]\nname = "objc2-security-foundation"\nversion = "1.2.3"\n'
+            )
+            with mock.patch.dict(os.environ, {"SYS_CRATES_SRC": str(root / "src")}), \
+                 mock.patch.object(stubs, "declared_externs", side_effect=overlap_declared):
+                self.assertEqual(stubs.cmd_sys_crates(stub_dir, lock), 0)
+            self.assertIn("_CWKeychainDeleteWiFiPassword", stubs.read_stub(stub_dir / "CoreWLAN.tbd")[1])
+            self.assertIn("_SFAuthorizationCreate", stubs.read_stub(stub_dir / "SecurityFoundation.tbd")[1])
+
+    def test_crate_source_uses_connection_pool_and_honors_monkeypatch(self) -> None:
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                payload = b'extern "C" { pub fn DemoSym(); }\n'
+                info = tarfile.TarInfo("demo-crate-1.0.0/src/lib.rs")
+                info.size = len(payload)
+                tar.addfile(info, io.BytesIO(payload))
+            archive_bytes = buf.getvalue()
+
+            (root / "s1").mkdir()
+            (root / "s2").mkdir()
+            pool_calls: list[str] = []
+
+            def fake_pool_request(url, timeout, **kwargs):
+                pool_calls.append(url)
+                return 200, archive_bytes, {}
+
+            with mock.patch.dict(os.environ, {"SYS_CRATES_SRC": str(root / "empty")}), \
+                 mock.patch.object(stubs._HTTP_POOL, "request", side_effect=fake_pool_request):
+                out = stubs.crate_source("demo-crate", "1.0.0", root / "s1")
+            self.assertTrue((out / "src" / "lib.rs").is_file())
+            self.assertEqual(len(pool_calls), 1)
+
+            patched_calls: list[str] = []
+
+            def fake_patched_request(url, timeout, **kwargs):
+                patched_calls.append(url)
+                return 200, archive_bytes, {}
+
+            with mock.patch.dict(os.environ, {"SYS_CRATES_SRC": str(root / "empty")}), \
+                 mock.patch.object(stubs.deadline_http, "request", side_effect=fake_patched_request):
+                out2 = stubs.crate_source("demo-crate", "1.0.0", root / "s2")
+            self.assertTrue((out2 / "src" / "lib.rs").is_file())
+            self.assertEqual(len(patched_calls), 1)
 
 
 def macho_object(symbols: list[tuple[int, int]]) -> bytearray:

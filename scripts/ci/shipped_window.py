@@ -9,6 +9,7 @@ publish jobs never lose an entry or overwrite a newer snapshot.
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as datetime_module
 import hashlib
 import json
@@ -23,6 +24,10 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 import deadline_http  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
+_ORIG_DEADLINE_REQUEST = deadline_http.request
 
 
 DEFAULT_PUBLIC_BASE = "https://files.cmux.com"
@@ -51,7 +56,10 @@ def _fetch(url: str) -> bytes | None:
     # deadline_http bounds the whole read by 60 s, where urlopen(timeout=60) bounded each socket wait only.
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-shipped-window/1"})
     try:
-        status, body, _headers = deadline_http.request(request, 60)
+        if deadline_http.request is not _ORIG_DEADLINE_REQUEST:
+            status, body, _headers = deadline_http.request(request, 60)
+        else:
+            status, body, _headers = _HTTP_POOL.request(request, 60)
     except (OSError, ValueError) as error:
         raise LedgerError(f"could not read shipped ledger {url}: {error}") from error
     if status == 404:

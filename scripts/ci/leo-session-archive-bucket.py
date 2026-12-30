@@ -11,7 +11,9 @@ S3 credential (access key = token id, secret = sha256 of the token value) and wr
 to SEAL_PUBKEY, a base64 DER public key whose private half lives only on the fleet controller. Nothing secret is
 printed or written unsealed: the credential goes to openssl's stdin.
 """
+import atexit
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -25,6 +27,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402  (scripts/ci: every call ends by its deadline)
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+
+
+def _http_request(request, timeout):
+    if deadline_http.request is not _ORIG_DEADLINE_REQUEST:
+        return deadline_http.request(request, timeout, raise_errors=True)
+    return _HTTP_POOL.request(request, timeout, raise_errors=True)
 
 BUCKET = "cmux-leo-session-archive"
 TOKEN_NAME = f"{BUCKET}-controller"
@@ -61,7 +73,7 @@ def api(path, method="GET", value=None):
         headers={"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}", "Content-Type": "application/json"},
         method=method)
     try:
-        _, raw, _ = deadline_http.request(request, 30, raise_errors=True)
+        _, raw, _ = _http_request(request, 30)
         body = json.loads(raw)
     except urllib.error.HTTPError as error:
         try:
@@ -93,14 +105,18 @@ def bucket_exists():
 
 
 def assert_private():
-    managed = api(f"r2/buckets/{BUCKET}/domains/managed")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        managed_fut = pool.submit(api, f"r2/buckets/{BUCKET}/domains/managed")
+        custom_fut = pool.submit(api, f"r2/buckets/{BUCKET}/domains/custom")
+        lifecycle_fut = pool.submit(api, f"r2/buckets/{BUCKET}/lifecycle")
+        managed = managed_fut.result()
+        custom = custom_fut.result().get("domains", [])
+        rules = (lifecycle_fut.result() or {}).get("rules", [])
     if managed.get("enabled"):
         api(f"r2/buckets/{BUCKET}/domains/managed", "PUT", {"enabled": False})
         print("r2.dev was on; turned it off")
-    custom = api(f"r2/buckets/{BUCKET}/domains/custom").get("domains", [])
     if custom:
         raise RuntimeError(f"{BUCKET} has {len(custom)} custom domain(s); Leo's archive must have none")
-    rules = (api(f"r2/buckets/{BUCKET}/lifecycle") or {}).get("rules", [])
     keep = [r for r in rules if not r.get("deleteObjectsTransition")]
     if len(keep) != len(rules):
         api(f"r2/buckets/{BUCKET}/lifecycle", "PUT", {"rules": keep})
@@ -110,17 +126,28 @@ def assert_private():
 
 def can_mint():
     """True when the token can read permission groups and tokens, which `create` needs before it writes."""
-    return can("tokens/permission_groups") == "yes" and can("tokens?per_page=1") == "yes"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        groups_fut = pool.submit(can, "tokens/permission_groups")
+        tokens_fut = pool.submit(can, "tokens?per_page=1")
+        return groups_fut.result() == "yes" and tokens_fut.result() == "yes"
 
 
 def check():
-    print(f"bucket list: {can('r2/buckets?per_page=1')}")
-    groups, tokens = can("tokens/permission_groups"), can("tokens?per_page=1")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        buckets_fut = pool.submit(can, "r2/buckets?per_page=1")
+        groups_fut = pool.submit(can, "tokens/permission_groups")
+        tokens_fut = pool.submit(can, "tokens?per_page=1")
+        exists_fut = pool.submit(bucket_exists)
+        buckets = buckets_fut.result()
+        groups = groups_fut.result()
+        tokens = tokens_fut.result()
+        exists = exists_fut.result()
+    print(f"bucket list: {buckets}")
     print(f"token permission groups: {groups}")
     print(f"account tokens: {tokens}")
     if groups != "yes" or tokens != "yes":
         print(f"::warning::{MINT_MISSING}")
-    if bucket_exists():
+    if exists:
         assert_private()
     else:
         print(f"{BUCKET}: absent (a dispatch creates it)")

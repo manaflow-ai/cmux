@@ -39,12 +39,29 @@ Tools: LLVM_BIN (default /usr/lib/llvm-19/bin) for llvm-nm and llvm-objdump.
 """
 from __future__ import annotations
 
+import atexit
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+_CI_DIR = str(Path(__file__).resolve().parent)
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+import deadline_http  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=16)
+atexit.register(_HTTP_POOL.close)
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+
+
+def _http_request(url: str, timeout: float):
+    if deadline_http.request is not _ORIG_DEADLINE_REQUEST:
+        return deadline_http.request(url, timeout, raise_errors=True)
+    return _HTTP_POOL.request(url, timeout, raise_errors=True)
 
 # The sysroot provides these (Zig's libSystem stub, the libiconv install-name stub).
 SYSROOT_DYLIBS = {"/usr/lib/libSystem.B.dylib", "/usr/lib/libiconv.2.dylib"}
@@ -68,15 +85,20 @@ def short_name(install_name: str) -> str:
 
 def imports(binary: str) -> dict[str, dict]:
     """{install name: {"current": v, "compat": v, "symbols": set}} for one Mach-O binary."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        dylibs_fut = pool.submit(_run, _tool("llvm-objdump"), "--macho", "--dylibs-used", binary)
+        nm_fut = pool.submit(_run, _tool("llvm-nm"), "-m", "-u", binary)
+        dylibs_out = dylibs_fut.result()
+        nm_out = nm_fut.result()
     libs: dict[str, dict] = {}
     by_short: dict[str, str] = {}
-    for line in _run(_tool("llvm-objdump"), "--macho", "--dylibs-used", binary).splitlines()[1:]:
+    for line in dylibs_out.splitlines()[1:]:
         match = DYLIB.match(line)
         if match:
             install = match.group(1)
             libs[install] = {"current": match.group(3), "compat": match.group(2), "symbols": set()}
             by_short[short_name(install)] = install
-    for line in _run(_tool("llvm-nm"), "-m", "-u", binary).splitlines():
+    for line in nm_out.splitlines():
         match = FROM.search(line)
         if not match:
             continue
@@ -99,9 +121,14 @@ def merged_imports(binaries: list[str], system: Path | None = None) -> dict[str,
     no stub: the Linux link binds it to libSystem, whichever umbrella framework
     a Mac link bound it to (macOS 15 SDK: CoreServices for log2)."""
     exported_by_system = tbd_symbols(system)
+    if len(binaries) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(binaries))) as pool:
+            per_binary = list(pool.map(imports, binaries))
+    else:
+        per_binary = [imports(binary) for binary in binaries]
     merged: dict[str, dict] = {}
-    for binary in binaries:
-        for install, lib in imports(binary).items():
+    for binary_imports in per_binary:
+        for install, lib in binary_imports.items():
             if install in SYSROOT_DYLIBS:
                 continue
             entry = merged.setdefault(install, {"current": lib["current"], "compat": lib["compat"], "symbols": set()})
@@ -297,9 +324,7 @@ def crate_source(name: str, version: str, scratch: Path) -> Path:
             return root / leaf
     import tarfile
     archive = scratch / f"{leaf}.crate"
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import deadline_http
-    _, body, _ = deadline_http.request(f"https://static.crates.io/crates/{name}/{leaf}.crate", 60, raise_errors=True)
+    _, body, _ = _http_request(f"https://static.crates.io/crates/{name}/{leaf}.crate", 60)
     archive.write_bytes(body)
     with tarfile.open(archive) as tar:
         tar.extractall(scratch, filter="data")
@@ -309,9 +334,26 @@ def crate_source(name: str, version: str, scratch: Path) -> Path:
 def cmd_sys_crates(stub_dir: Path, lock: Path, system: Path | None = None) -> int:
     import tempfile
     exported_by_system = tbd_symbols(system)
+    locked = sorted(locked_versions(lock.read_text()).items())
+    pairs = [(name, version) for name, versions in locked for version in versions]
     rows = []
     with tempfile.TemporaryDirectory() as scratch:
-        for name, versions in sorted(locked_versions(lock.read_text()).items()):
+        scratch_root = Path(scratch)
+
+        def _scan_one(pair: tuple[str, str]) -> tuple[tuple[str, str], set[str]]:
+            name, version = pair
+            folder = scratch_root / f"{name}-{version}"
+            folder.mkdir()
+            declared = declared_externs(crate_source(name, version, folder) / "src") - exported_by_system
+            declared -= NOT_ON_OLDEST_MACOS.keys()
+            return pair, declared
+
+        if len(pairs) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(pairs))) as pool:
+                scanned = dict(pool.map(_scan_one, pairs))
+        else:
+            scanned = dict(_scan_one(pair) for pair in pairs)
+        for name, versions in locked:
             framework = SYS_CRATES[name]
             path = stub_dir / f"{framework}.tbd"
             if not path.exists():  # a framework no Mac binary imports yet: start its stub
@@ -322,8 +364,7 @@ def cmd_sys_crates(stub_dir: Path, lock: Path, system: Path | None = None) -> in
             cur = re.search(r"^current-version:\s+(\S+)", text, re.M).group(1)
             compat = re.search(r"^compatibility-version:\s+(\S+)", text, re.M).group(1)
             for version in versions:
-                declared = declared_externs(crate_source(name, version, Path(scratch)) / "src") - exported_by_system
-                declared -= NOT_ON_OLDEST_MACOS.keys()
+                declared = scanned[(name, version)]
                 added = declared - held
                 held |= declared
                 rows.append(f"{name} {version} {framework} {len(declared)}")

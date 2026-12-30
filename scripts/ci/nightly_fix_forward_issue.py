@@ -20,6 +20,7 @@ ships whatever this script does (exit 0 always).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
@@ -117,17 +118,29 @@ def file(repo: str, report: dict, run_url: str, sha: str) -> int:
         number = open_issue(repo)
         if not report.get("failed"):
             if number:
-                gh("issue", "comment", number, "-R", repo, "--body", f"Lint-class checks pass at `{sha}` ({run_url}).")
-                closed = gh("issue", "close", number, "-R", repo)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    comment_fut = pool.submit(
+                        gh, "issue", "comment", number, "-R", repo, "--body",
+                        f"Lint-class checks pass at `{sha}` ({run_url}).",
+                    )
+                    close_fut = pool.submit(gh, "issue", "close", number, "-R", repo)
+                    comment_fut.result()
+                    closed = close_fut.result()
                 if closed.returncode:
                     raise RuntimeError(closed.stderr.strip()[:300])
                 print(f"nightly fix-forward: closed #{number}, the checks pass at {sha}")
             return 0
         text = body(report, run_url, sha)
         if number:
-            done = gh("issue", "edit", number, "-R", repo, "--body-file", "-", stdin=text)
-            gh("issue", "comment", number, "-R", repo, "--body",
-               f"Still failing at `{sha}` ({run_url}): " + ", ".join(f"`{i.get('check')}`" for i in report["failed"]))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                edit_fut = pool.submit(gh, "issue", "edit", number, "-R", repo, "--body-file", "-", stdin=text)
+                comment_fut = pool.submit(
+                    gh, "issue", "comment", number, "-R", repo, "--body",
+                    f"Still failing at `{sha}` ({run_url}): "
+                    + ", ".join(f"`{i.get('check')}`" for i in report["failed"]),
+                )
+                done = edit_fut.result()
+                comment_fut.result()
         else:
             labels = gh("label", "list", "-R", repo, "--search", LABEL, "--json", "name")
             has_label = labels.returncode == 0 and any(l.get("name") == LABEL for l in json.loads(labels.stdout or "[]"))
