@@ -94,6 +94,14 @@ IGNORED_NAMES = {".DS_Store"}
 SCANNED_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".css", ".html")
 UNSCANNED = re.compile(
     r"(^webviews/(test|bench|dev-server)/)|(^webviews/src/agent-session/acpmux-preview/)|(\.(test|spec|gallery)\.[a-z]+$)")
+# Files under webviews/ that never enter any shipped production web bundle (tests, benches,
+# acpmux-preview, and *.test.*/*.spec.*/*.gallery.*). Kept in routed_inputs/checked_inputs so CI
+# still runs bun test on test edits, but excluded from source_key() so test/bench/gallery-only
+# edits hit the published R2/local web-bundle cache instead of rebuilding all 4 Vite bundles.
+# webviews/dev-server/ stays in source_key() because webviews/reactCompiler.mjs imports
+# ./dev-server/viteCacheDir.mjs.
+NON_BUNDLE_SOURCE = re.compile(
+    r"(^webviews/(test|bench)/)|(^webviews/src/agent-session/acpmux-preview/)|(\.(test|spec|gallery)\.[a-z]+$)")
 SPECIFIER = re.compile(
     r"""(?:\bfrom|\bimport|\bimport\s*\(|@import|@source|\burl\(|\bnew\s+URL\()\s*["'`]?(\.{1,2}/[^"'`)\s]+)""")
 # import.meta.glob("a") and import.meta.glob(["a", "b"], ...), across lines.
@@ -925,6 +933,8 @@ def source_key(root, *, seen_out=None, save=True):
     seen = set()
     highlight = pathspec_matcher([HIGHLIGHT_GLOB])
     for rel in git_files(root, routed_inputs(root)):
+        if NON_BUNDLE_SOURCE.search(rel):
+            continue
         path = os.path.join(abs_root, rel)
         # A tracked file deleted in the worktree is listed but absent.
         try:

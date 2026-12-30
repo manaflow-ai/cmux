@@ -678,7 +678,7 @@ pub(super) fn package(dir: &Path, kind: DirKind) -> Result<Package, String> {
     }
     let fragment = report.catalog.map(std::sync::Arc::new);
     let manifest = report.manifest.ok_or("no manifest")?;
-    let id = manifest["id"].as_str().unwrap_or_default().to_string();
+    let id = manifest.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     let publisher = id.split('/').next().unwrap_or_default();
     let first_party = FIRST_PARTY.contains(&publisher);
     match kind {
@@ -719,7 +719,7 @@ pub(super) fn package(dir: &Path, kind: DirKind) -> Result<Package, String> {
         Source::Bundled
     };
     let package = Package {
-        version: manifest["version"].as_str().unwrap_or_default().to_string(),
+        version: manifest.get("version").and_then(Value::as_str).unwrap_or_default().to_string(),
         id,
         tier,
         source,

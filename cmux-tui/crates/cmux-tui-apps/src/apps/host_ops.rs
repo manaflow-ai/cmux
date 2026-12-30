@@ -144,7 +144,7 @@ impl Supervisor {
             return Err(super::ApiError::new("validation.invalid", "the team event is too large"));
         }
         let servers: Vec<std::sync::Arc<super::servers::ServerProcess>> = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             inner
                 .servers
                 .iter()
@@ -164,7 +164,7 @@ impl Supervisor {
     /// Stops `app`'s server after its socket folder failed a check (cx-wmd8x).
     pub(super) fn stop_for_unsafe_folder(&self, app: &str, reason: &str) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut outs = self.log_locked(&mut inner, app, "error", reason.to_string());
             outs.extend(self.stop_server_locked(
                 &mut inner,
@@ -220,7 +220,7 @@ impl Supervisor {
 
     fn host_link_changed_round(&self) -> usize {
         let servers: Vec<(String, std::sync::Arc<super::servers::ServerProcess>)> = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             inner
                 .servers
                 .iter()
@@ -279,6 +279,10 @@ fn device_name() -> String {
     // SAFETY: gethostname writes at most buf.len() bytes into our buffer.
     let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
     let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-    let name = if ok { String::from_utf8_lossy(&buf[..end]).into_owned() } else { String::new() };
+    let name = if ok {
+        buf.get(..end).map(|slice| String::from_utf8_lossy(slice).into_owned()).unwrap_or_default()
+    } else {
+        String::new()
+    };
     if name.is_empty() || name.chars().any(char::is_control) { "cmux".into() } else { name }
 }

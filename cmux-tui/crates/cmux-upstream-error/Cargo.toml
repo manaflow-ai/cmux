@@ -11,4 +11,7 @@ description = "One reading of an upstream model error (529, 503, 429, retry-afte
 workspace = true
 
 # No dependencies: acpmux, optchat-host and optchat-chief (two workspaces, two lockfiles) all take it.
+[lib]
+doctest = false
+
 [dependencies]

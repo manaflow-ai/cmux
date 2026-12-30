@@ -7,5 +7,8 @@ license.workspace = true
 publish.workspace = true
 description = "The acpmux build id (git short hash, dirty tag, date), in a leaf crate so a new stamp does not recompile acpmux"
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true

@@ -6,6 +6,7 @@ import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterva
 import { imageSize, thumbRatio } from "./imageWork";
 import { videoShapeOf } from "./videoShape";
 
+const NOOP = () => {};
 export const localDraftShape = Symbol("local draft tile shape");
 const VIDEO_EXT_RE = /\.(mov|mp4|m4v)$/i;
 const VIDEO_MIME_RE = /video\/(quicktime|mp4)/;
@@ -56,11 +57,11 @@ export function draftShapeOf(file: File, video: boolean): LocalDraftShape {
     subscribe(paint) {
       if (ratio) {
         displayed = ratio;
-        return () => {};
+        return NOOP;
       }
       if (typeof requestAnimationFrame !== "function") {
         settle(undefined);
-        return () => {};
+        return NOOP;
       }
       paints.add(paint);
       // A video's header read is bounded by its own deadline (videoShape.ts VIDEO_HEADER_WAIT_MS),
@@ -123,7 +124,7 @@ export function draftShapeOf(file: File, video: boolean): LocalDraftShape {
 }
 
 const absent = () => undefined;
-const idle = () => () => {};
+const idle = () => NOOP;
 export function useDraftRatio(shape: LocalDraftShape | undefined): number | undefined {
   return useSyncExternalStore(shape?.subscribe ?? idle, shape?.read ?? absent, absent);
 }

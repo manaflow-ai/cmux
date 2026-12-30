@@ -553,6 +553,21 @@ impl Hub {
         }
     }
 
+    /// Whether `session` is currently cold-archived in metadata or on disk.
+    pub(crate) fn session_is_cold(&self, session: &Session) -> bool {
+        session.read_meta(|m| m.cold.is_some()) || self.store.is_cold(&session.id)
+    }
+
+    /// Wait until `session`'s log is read, skipping cold-archived chats (their log holds no
+    /// turn, queue or agent to restore) so metadata, auth and empty-queue checks never
+    /// decompress a cold archive to disk.
+    pub(crate) async fn session_log_if_warm(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.read_meta(|m| m.cold.is_some()) {
+            return;
+        }
+        self.session_log(session).await;
+    }
+
     /// Whether `session` may be archived now: its `updated_at`, or why not. As a retention pass's
     /// `retainable`, but an idle chat counts as well as a closed one.
     fn coldable(

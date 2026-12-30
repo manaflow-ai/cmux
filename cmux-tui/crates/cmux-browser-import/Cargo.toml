@@ -20,6 +20,9 @@ workspace = true
 default = ["full"]
 full = ["dep:base64", "dep:plist", "dep:rusqlite"]
 
+[lib]
+doctest = false
+
 [dependencies]
 # Each source database is read from a private copy (src/sqlite.rs), like cmux-cookie-sync.
 rusqlite = { workspace = true, features = ["serialize"], optional = true }

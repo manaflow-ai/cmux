@@ -15,6 +15,11 @@
 //! remote entry routes a dial whose FIRST line asks for one to
 //! [`route_first_line`], which serves it raw and closes the dial.
 
+#[path = "fs_watch.rs"]
+mod fs_watch;
+
+pub(super) use fs_watch::client_left;
+
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -131,7 +136,7 @@ pub(super) fn try_handle(
     if !message.contains("\"fs.") {
         return None;
     }
-    frame_command(message)?;
+    let cmd = frame_command(message)?;
     let service = crate::fs_ops::installed();
     // The transport first, then the principal of this frame: a remote client
     // needs a bound peer whose install may keep its streams (a revoke or the
@@ -141,12 +146,16 @@ pub(super) fn try_handle(
         .then(|| mux.frame_principal(client))
         .flatten()
         .map(super::remote_relay::Principal::participant);
-    let reply = answer_line(
-        service,
-        owner.is_some(),
-        owner.as_deref().unwrap_or(super::remote_relay::NO_PRINCIPAL),
-        message,
-    );
+    let reply = if matches!(cmd, "fs.watch" | "fs.unwatch") {
+        fs_watch::handle(client, service, owner.is_some(), writer, message)
+    } else {
+        answer_line(
+            service,
+            owner.is_some(),
+            owner.as_deref().unwrap_or(super::remote_relay::NO_PRINCIPAL),
+            message,
+        )
+    };
     Some(writer.send_control(&reply).is_ok())
 }
 

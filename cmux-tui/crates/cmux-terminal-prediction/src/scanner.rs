@@ -8,11 +8,11 @@
 #[path = "scanner_fast.rs"]
 mod fast;
 
-pub(crate) use fast::count_printable_ascii;
 use fast::{
     ConcealStack, ModeScan, SgrScan, classify_control_sequence, eval_sgr_slice, find_osc_stop,
     find_other_string_stop,
 };
+pub(crate) use fast::{count_printable_ascii, count_row_ground_bytes};
 
 /// The classification of remote output that prediction depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -544,6 +544,35 @@ impl TerminalOutputScanner {
                                         }
                                         let consumed = from_esc.len().saturating_sub(after.len());
                                         pos = found.saturating_add(consumed);
+                                        continue;
+                                    }
+                                } else if from_esc.get(1) == Some(&b']') {
+                                    // Fast-skip complete OSC (`ESC ] ... BEL` or `ESC ] ... ESC \`)
+                                    // without leaving the memchr iterator.
+                                    let payload = from_esc.get(2..).unwrap_or_default();
+                                    if let Some(stop) = find_osc_stop(payload) {
+                                        let hit = payload.get(stop).copied();
+                                        if hit == Some(0x07) {
+                                            pos = found.saturating_add(3).saturating_add(stop);
+                                            continue;
+                                        }
+                                        if hit == Some(0x1B)
+                                            && payload.get(stop.saturating_add(1)) == Some(&b'\\')
+                                        {
+                                            pos = found.saturating_add(4).saturating_add(stop);
+                                            continue;
+                                        }
+                                    }
+                                } else if matches!(from_esc.get(1), Some(b'P' | b'X' | b'^' | b'_'))
+                                {
+                                    // Fast-skip complete non-OSC string (`ESC P/X/^/_ ... ESC \`)
+                                    // in steady-state skim where `touched_the_screen` is already true.
+                                    let payload = from_esc.get(2..).unwrap_or_default();
+                                    if let Some(stop) = find_other_string_stop(payload)
+                                        && payload.get(stop) == Some(&0x1B)
+                                        && payload.get(stop.saturating_add(1)) == Some(&b'\\')
+                                    {
+                                        pos = found.saturating_add(4).saturating_add(stop);
                                         continue;
                                     }
                                 }
