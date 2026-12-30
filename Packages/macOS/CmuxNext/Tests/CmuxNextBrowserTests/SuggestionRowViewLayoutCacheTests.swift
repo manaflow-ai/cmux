@@ -7,7 +7,7 @@ import Testing
 @Suite struct SuggestionRowViewLayoutCacheTests {
     @Test func cachesLayoutKeyAndIconTintAcrossRepeatPasses() {
         _ = NSApplication.shared
-        let suggestion = BrowserSuggestion(kind: .navigate, title: "cmux.com", url: URL(string: "https://cmux.com")!)
+        let suggestion = BrowserSuggestion(kind: .navigate, title: "cmux.com", detail: "cmux.com", url: URL(string: "https://cmux.com")!, score: 1)
         let row = SuggestionRowView(suggestion: suggestion)
         row.frame = NSRect(x: 0, y: 0, width: 420, height: 32)
         row.layout()
