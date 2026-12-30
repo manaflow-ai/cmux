@@ -13,6 +13,7 @@ public final class CommandPaletteInteractionMonitor {
     private let notificationCenter: NotificationCenter
     private let eventSource: any CommandPaletteEventMonitorSource
     private let mainMenuProvider: () -> NSMenu?
+    private let keyWindowProvider: () -> AnyObject?
     private weak var window: AnyObject?
     private var localMouseDownMonitor: Any?
     private var windowObserverTokens: [any NSObjectProtocol] = []
@@ -25,18 +26,21 @@ public final class CommandPaletteInteractionMonitor {
         self.init(
             notificationCenter: .default,
             eventSource: AppKitCommandPaletteEventMonitorSource(),
-            mainMenuProvider: { NSApp.mainMenu }
+            mainMenuProvider: { NSApp.mainMenu },
+            keyWindowProvider: { NSApp.keyWindow }
         )
     }
 
     init(
         notificationCenter: NotificationCenter,
         eventSource: any CommandPaletteEventMonitorSource,
-        mainMenuProvider: @escaping () -> NSMenu? = { NSApp.mainMenu }
+        mainMenuProvider: @escaping () -> NSMenu? = { NSApp.mainMenu },
+        keyWindowProvider: @escaping () -> AnyObject? = { NSApp?.keyWindow }
     ) {
         self.notificationCenter = notificationCenter
         self.eventSource = eventSource
         self.mainMenuProvider = mainMenuProvider
+        self.keyWindowProvider = keyWindowProvider
     }
 
     deinit {
@@ -85,6 +89,8 @@ public final class CommandPaletteInteractionMonitor {
         windowObserverTokens = [
             observe(Self.windowDidBecomeKeyNotification, window: window, dismissal: nil),
             observe(Self.windowDidResignKeyNotification, window: window, dismissal: .windowResignedKey),
+            // Leaving the app while the emoji picker is open posts no second resign-key.
+            observe(NSApplication.didResignActiveNotification, window: nil, dismissal: .windowResignedKey),
             observeMainMenuTracking(),
         ]
     }
@@ -107,7 +113,7 @@ public final class CommandPaletteInteractionMonitor {
 
     private func observe(
         _ name: Notification.Name,
-        window: AnyObject,
+        window: AnyObject?,
         dismissal: CommandPaletteInteractionDismissal?
     ) -> any NSObjectProtocol {
         notificationCenter.addObserver(
@@ -117,6 +123,11 @@ public final class CommandPaletteInteractionMonitor {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // The emoji picker takes key status from the window, but AppKit
+                // still reports the window as the app's key window.
+                if name == Self.windowDidResignKeyNotification,
+                   let window = self.window,
+                   self.keyWindowProvider() === window { return }
                 self.onWindowStateChange?()
                 if let dismissal {
                     self.onDismiss?(dismissal)

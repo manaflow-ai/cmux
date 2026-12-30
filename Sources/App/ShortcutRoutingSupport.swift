@@ -589,6 +589,11 @@ func shouldConsumeShortcutWhileCommandPaletteVisible(
         return false
     }
 
+    // Control-Command-Space opens the macOS Emoji & Symbols picker.
+    if normalizedFlags == [.command, .control], keyCode == 49 {
+        return false
+    }
+
     return true
 }
 

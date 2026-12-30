@@ -134,6 +134,7 @@ struct CommandPaletteInteractionMonitorTests {
         #expect(notificationCenter.addedObservers.map { $0.name } == [
             CommandPaletteInteractionMonitor.windowDidBecomeKeyNotification,
             CommandPaletteInteractionMonitor.windowDidResignKeyNotification,
+            NSApplication.didResignActiveNotification,
             CommandPaletteInteractionMonitor.menuDidBeginTrackingNotification,
         ])
 
@@ -180,6 +181,69 @@ struct CommandPaletteInteractionMonitorTests {
         #expect(
             notificationCenter.removedObserverIDs == notificationCenter.addedObservers.map { $0.token.id }
         )
+    }
+
+    @Test("the emoji picker taking key status keeps the palette open")
+    func emojiPickerKeepsPaletteOpen() {
+        let notificationCenter = RecordingCommandPaletteNotificationCenter()
+        let window = NSObject()
+        var keyWindow: NSObject? = window
+        let monitor = CommandPaletteInteractionMonitor(
+            notificationCenter: notificationCenter,
+            eventSource: RecordingCommandPaletteEventMonitorSource(),
+            keyWindowProvider: { keyWindow }
+        )
+        var dismissals: [CommandPaletteInteractionDismissal] = []
+        monitor.activate(
+            for: window,
+            shouldDismiss: { _ in true },
+            onWindowStateChange: {},
+            onDismiss: { dismissals.append($0) }
+        )
+
+        notificationCenter.send(
+            name: CommandPaletteInteractionMonitor.windowDidResignKeyNotification,
+            object: window
+        )
+        #expect(dismissals.isEmpty)
+
+        keyWindow = nil
+        notificationCenter.send(
+            name: CommandPaletteInteractionMonitor.windowDidResignKeyNotification,
+            object: window
+        )
+        #expect(dismissals == [.windowResignedKey])
+    }
+
+    @Test("leaving the app while the emoji picker is open dismisses the palette")
+    func leavingAppWithEmojiPickerOpenDismisses() {
+        let notificationCenter = RecordingCommandPaletteNotificationCenter()
+        let window = NSObject()
+        let monitor = CommandPaletteInteractionMonitor(
+            notificationCenter: notificationCenter,
+            eventSource: RecordingCommandPaletteEventMonitorSource(),
+            keyWindowProvider: { window }
+        )
+        var dismissals: [CommandPaletteInteractionDismissal] = []
+        monitor.activate(
+            for: window,
+            shouldDismiss: { _ in true },
+            onWindowStateChange: {},
+            onDismiss: { dismissals.append($0) }
+        )
+
+        notificationCenter.send(
+            name: CommandPaletteInteractionMonitor.windowDidResignKeyNotification,
+            object: window
+        )
+        #expect(dismissals.isEmpty)
+
+        // The window already gave up key status, so only the app reports leaving.
+        notificationCenter.send(
+            name: NSApplication.didResignActiveNotification,
+            object: NSObject()
+        )
+        #expect(dismissals == [.windowResignedKey])
     }
 
     @Test("re-activation refreshes callbacks without duplicating monitors")

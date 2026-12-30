@@ -446,7 +446,8 @@ private final class WindowCommandPaletteOverlayController: NSObject {
             return
         }
 
-        guard window.isKeyWindow else {
+        // While the emoji picker is open, only NSApp.keyWindow still names this window.
+        guard window.isKeyWindow || NSApp.keyWindow === window else {
 #if DEBUG
             cmuxDebugLog(
                 "palette.focus.lock keyWindowMissing window={\(debugCommandPaletteWindowSummary(window))} " +
