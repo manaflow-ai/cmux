@@ -468,7 +468,40 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
                 if len(cols) >= 2 and cols[0] == ghostty_sha:
                     pinned = cols[1]
                     break
-        key = f"{ghostty_sha}-{flavor}" + (f"-{pinned[:16]}" if pinned else "")
+        dirty_suffix = ""
+        if ghostty_dir.is_dir():
+            try:
+                gst = subprocess.run(
+                    ["git", "-C", str(ghostty_dir), "status", "--porcelain", "-z"],
+                    capture_output=True,
+                    timeout=15,
+                    check=False,
+                )
+                if gst.returncode == 0 and gst.stdout:
+                    dh = hashlib.sha256()
+                    dh.update(f"head:{ghostty_sha}\0".encode("utf-8"))
+                    tokens = gst.stdout.split(b"\0")
+                    idx = 0
+                    while idx < len(tokens):
+                        rec = tokens[idx]
+                        idx += 1
+                        if not rec or len(rec) < 4:
+                            continue
+                        code = rec[:2].decode("utf-8", errors="replace")
+                        rel = rec[3:].decode("utf-8", errors="replace")
+                        if code[0] in ("R", "C") and idx < len(tokens):
+                            idx += 1
+                        fp = ghostty_dir / rel
+                        if fp.is_symlink():
+                            dh.update(f"D\0{code}\0{rel}\0L:{os.readlink(fp)}\0".encode("utf-8"))
+                        elif fp.is_file():
+                            dh.update(f"D\0{code}\0{rel}\0F:{_sha256_file(fp)}\0".encode("utf-8"))
+                        else:
+                            dh.update(f"D\0{code}\0{rel}\0ABSENT\0".encode("utf-8"))
+                    dirty_suffix = f"-dirty-{dh.hexdigest()[:24]}"
+            except (OSError, subprocess.SubprocessError):
+                pass
+        key = f"{ghostty_sha}-{flavor}" + (f"-{pinned[:16]}" if pinned else "") + dirty_suffix
         return key, ""
 
     if artifact == "acpmux":
@@ -479,8 +512,22 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
             if fp.is_file():
                 h.update(f"{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
                 found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui",
+            status_paths=("cmux-tui", "scripts/cmux-tui-client-pin.txt"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
         if not found_any:
             return None, "missing_acpmux_pin_or_lockfile"
+        archs_opt = (e.get("CMUX_NEXT_ACPMUX_ARCHS") or "").strip()
+        profile_opt = (e.get("CMUX_NEXT_ACPMUX_PROFILE") or "").strip()
+        if archs_opt:
+            h.update(f"archs:{archs_opt}\0".encode("utf-8"))
+        if profile_opt:
+            h.update(f"profile:{profile_opt}\0".encode("utf-8"))
         h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
         return h.hexdigest(), ""
 
@@ -1015,6 +1062,15 @@ def hydrate_artifact(
         if expected_tree_sha and _tree_sha256(tmp_dir) != expected_tree_sha:
             res["reason"] = "tree_sha256_mismatch"
             return res
+        if artifact == "acpmux":
+            acpmux_bin = tmp_dir / "acpmux"
+            if acpmux_bin.is_file() and not acpmux_bin.is_symlink():
+                try:
+                    st_mode = acpmux_bin.stat().st_mode
+                    if not (st_mode & stat.S_IXUSR):
+                        os.chmod(acpmux_bin, st_mode | 0o755)
+                except OSError:
+                    pass
 
         if install_via_build_from:
             builder = repo / "scripts" / "cmux-next" / "build-web-bundles.sh"
