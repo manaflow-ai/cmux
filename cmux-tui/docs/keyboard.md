@@ -69,6 +69,10 @@ These defaults come from `Keys::default`.
 | `Ctrl-b PageUp` | Scroll the active PTY viewport up one page |
 | `Ctrl-b PageDown` | Scroll the active PTY viewport down one page |
 | `Cmd-k` / `Super-k` | Clear retained PTY history and completed visible rows while preserving active input |
+| `Ctrl-b <` | Go back in the active browser tab |
+| `Ctrl-b >` | Go forward in the active browser tab |
+| `Ctrl-b r` | Reload the active browser tab |
+| `Ctrl-b u` | Edit the URL of the active browser tab |
 | `Ctrl-b d` | Quit a local TUI or detach an attached TUI |
 
 Press `Ctrl-b`, release it, then press the suffix. `N` is uppercase and `+` is the plus character (Shift-Equal on a US keyboard). Lowercase `Ctrl-b n` still selects the next screen. Every default Alt action also has a prefix binding, including when `keys.alt_shortcuts` is `false`.
