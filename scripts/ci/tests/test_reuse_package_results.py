@@ -638,5 +638,142 @@ class SwiftSuitePrismCacheTests(unittest.TestCase):
             )
 
 
+    def test_overlay_scope_survives_unrelated_churn_invalidates_scoped_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="rpr-scope-") as td:
+            root = Path(td)
+            repo = root / "repo"
+            (repo / "Packages" / "Shared" / "Alpha" / "Sources").mkdir(parents=True)
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "Packages" / "Shared" / "Alpha" / "Sources" / "a.swift").write_text("let a = 1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "package-test-lane.sh").write_text("#!/bin/sh\n# v1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "unrelated_a.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "tests" / "test_unrelated.py").write_text("y = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                [
+                    "git", "-C", str(repo),
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "init",
+                ],
+                check=True,
+            )
+
+            sock_path = root / "prismd.sock"
+            srv = _FakePrismd(sock_path)
+            self.addCleanup(srv.close)
+            env = {"PRISM_DAEMON_SOCKET": str(sock_path)}
+            fake_tc = lambda _e: ["Darwin", "arm64", "swift 6.0"]
+            fake_key = lambda _r, _p: "pkg-key-alpha"
+            state = root / "state.json"
+
+            # Simulate CI_INFRA_SHA #1: unrelated scripts/ci and tests/ files overlaid.
+            (repo / "scripts" / "ci" / "unrelated_a.py").write_text("x = 2\n", encoding="utf-8")
+            (repo / "tests" / "test_unrelated.py").write_text("y = 2\n", encoding="utf-8")
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/Shared/Alpha", ["SuiteA"], state,
+                    overlay_scope="package-test-lane", env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                [],
+            )
+            self.assertEqual(rpr.prism_suite_record(repo, state, ["SuiteA"], env=env), 1)
+
+            # Simulate CI_INFRA_SHA #2: different unrelated overlay churn MUST still hit!
+            (repo / "scripts" / "ci" / "unrelated_a.py").write_text("x = 3\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "brand_new_unrelated.py").write_text("z = 1\n", encoding="utf-8")
+            (repo / "tests" / "test_unrelated.py").write_text("y = 3\n", encoding="utf-8")
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/Shared/Alpha", ["SuiteA"], state,
+                    overlay_scope="package-test-lane", env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                ["SuiteA"],
+            )
+
+            # Unknown scope fails safe to full overlay (misses because full digest != scoped digest).
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/Shared/Alpha", ["SuiteA"], state,
+                    overlay_scope="unknown-scope", env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                [],
+            )
+
+            # Symlink anywhere under scripts/ci (even outside scope) MUST fail closed.
+            evil_link = repo / "scripts" / "ci" / "unrelated_symlink.sh"
+            os.symlink("/etc/hosts", evil_link)
+            self.assertIsNone(
+                rpr._prism_repo_overlay_digest(
+                    repo, relevant_paths=rpr._prism_scope_relevant_paths("package-test-lane")
+                )
+            )
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/Shared/Alpha", ["SuiteA"], state,
+                    overlay_scope="package-test-lane", env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                [],
+            )
+            evil_link.unlink()
+
+            # Mutating a scoped script MUST invalidate the prismd hit!
+            (repo / "scripts" / "ci" / "package-test-lane.sh").write_text("#!/bin/sh\n# v2\n", encoding="utf-8")
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/Shared/Alpha", ["SuiteA"], state,
+                    overlay_scope="package-test-lane", env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                [],
+            )
+
+            # Package-level apply_with_prism + prism_record_passes also honor overlay_scope.
+            keys_file = root / "keys.json"
+            selected_file = root / "selected.txt"
+            keys_file.write_text(json.dumps({"Alpha": "k1"}), encoding="utf-8")
+            selected_file.write_text("Alpha\n", encoding="utf-8")
+            self.assertEqual(
+                rpr.prism_record_passes(
+                    str(sock_path), {"Alpha": "k1"}, ["Alpha"],
+                    repo=repo, env=env, overlay_scope="package-test-lane",
+                ),
+                1,
+            )
+            (repo / "scripts" / "ci" / "unrelated_a.py").write_text("x = 4\n", encoding="utf-8")
+            reused, prism_reused = rpr.apply_with_prism(
+                selected_file, keys_file, None, repo=repo, overlay_scope="package-test-lane", env=env,
+            )
+            self.assertEqual(reused, ["Alpha"])
+            self.assertEqual(prism_reused, {"Alpha"})
+
+            # Dirty source file outside overlay roots still fails closed.
+            (repo / "Packages" / "Shared" / "Alpha" / "Sources" / "a.swift").write_text("let a = 2\n", encoding="utf-8")
+            self.assertIsNone(
+                rpr._prism_repo_overlay_digest(
+                    repo, relevant_paths=rpr._prism_scope_relevant_paths("package-test-lane")
+                )
+            )
+
+    def test_suite_toolchain_identity_parallel_darwin_preserves_order(self) -> None:
+        responses = {
+            ("swift", "--version"): subprocess.CompletedProcess(["swift", "--version"], 0, "Swift 6.1\n", ""),
+            ("xcodebuild", "-version"): subprocess.CompletedProcess(["xcodebuild", "-version"], 0, "Xcode 16.3\n", ""),
+            ("xcrun", "--show-sdk-build-version"): subprocess.CompletedProcess(["xcrun", "--show-sdk-build-version"], 0, "24E241\n", ""),
+            ("sw_vers", "-productVersion"): subprocess.CompletedProcess(["sw_vers", "-productVersion"], 0, "15.4\n", ""),
+        }
+
+        def fake_run(cmd, **_kwargs):
+            return responses[tuple(cmd)]
+
+        with (
+            mock.patch.object(rpr.platform, "system", return_value="Darwin"),
+            mock.patch.object(rpr.platform, "machine", return_value="arm64"),
+            mock.patch.object(rpr, "run_bounded", side_effect=fake_run),
+        ):
+            ident = rpr._suite_toolchain_identity({})
+        self.assertEqual(ident, ["Darwin", "arm64", "Swift 6.1", "Xcode 16.3", "24E241", "15.4"])
+
+
 if __name__ == "__main__":
     unittest.main()

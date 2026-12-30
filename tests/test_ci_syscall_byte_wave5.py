@@ -1244,6 +1244,58 @@ class NightlyBuildStateWave149Tests(unittest.TestCase):
             self.assertIn("conditional-compilation line around an import", got_cond)
 
 
+class E2eWarmDerivedDataWave151Tests(unittest.TestCase):
+    """Wave 151: e2e_warm_derived_data.py parallel record/replay, overlapped tracked_paths, single CLI scan."""
+
+    @staticmethod
+    def _load():
+        return _load_script("e2e_warm_derived_data_w151", "e2e_warm_derived_data.py")
+
+    def test_parallel_record_replay_and_single_tracked_paths_in_main(self) -> None:
+        warm = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+            (repo / "src").mkdir()
+            # 300 files (> _PARALLEL_CHUNK=256) to exercise multi-chunk parallel record & replay.
+            for i in range(300):
+                (repo / f"src/f{i:03d}.swift").write_text(f"let v{i} = {i}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+                check=True,
+            )
+            (repo / ".ci-source-packages/pkg").mkdir(parents=True)
+            (repo / ".ci-source-packages/pkg/Dep.swift").write_text("let dep = 1\n", encoding="utf-8")
+
+            manifest = Path(tmp) / "manifest.json"
+            tracked_calls = 0
+            real_tracked = warm.tracked_paths
+
+            def spy_tracked(ws: Path):
+                nonlocal tracked_calls
+                tracked_calls += 1
+                return real_tracked(ws)
+
+            with mock.patch.object(warm, "tracked_paths", new=spy_tracked):
+                rc = warm.main(["e2e_warm_derived_data.py", "record", str(repo), str(manifest)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(tracked_calls, 1)  # CLI record no longer scans tracked_paths twice
+            recorded = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertIn("src/f000.swift", recorded)
+            self.assertIn("src/f299.swift", recorded)
+            self.assertIn(".ci-source-packages/pkg/Dep.swift", recorded)
+
+            # Mutate one file, replay should restore 300 unchanged and mark 1 changed, with 1 tracked_paths call.
+            (repo / "src/f000.swift").write_text("let v0 = 999\n", encoding="utf-8")
+            tracked_calls = 0
+            with mock.patch.object(warm, "tracked_paths", new=spy_tracked):
+                restored, changed = warm.replay(repo, recorded)
+            self.assertEqual((restored, changed), (300, 1))
+            self.assertEqual(tracked_calls, 1)
+
+
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
 

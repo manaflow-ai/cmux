@@ -380,5 +380,77 @@ print("Build complete! (0.10 sec)")
             self.assertEqual(seed_log.read_text(encoding="utf-8").splitlines(), ["guard", "seed"])
 
 
+    def test_ui_shell_shoot_build_all_survives_unrelated_ci_infra_overlay_churn(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="uish-scope-") as td:
+            root = Path(td)
+            repo = root / "repo"
+            self._init_swift_repo(repo)
+            (repo / "scripts" / "ci" / "swift-test-debug-info.sh").write_text("#!/bin/sh\n# v1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "unrelated_tool.py").write_text("v = 1\n", encoding="utf-8")
+            (repo / "tests").mkdir(exist_ok=True)
+            (repo / "tests" / "test_unrelated.py").write_text("t = 1\n", encoding="utf-8")
+            _commit(repo, "add helper scripts")
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            build_log = root / "builds.log"
+            out_bin = repo / "Prototypes" / "UiLayerHost" / ".build" / "debug"
+            out_bin.mkdir(parents=True)
+            fake_swift = bin_dir / "swift"
+            fake_swift.write_text(
+                f"#!/usr/bin/env python3\nimport pathlib, sys\n"
+                f"if sys.argv[1:2] == ['--version']: print('Swift version 6.1-fake'); sys.exit(0)\n"
+                f"if '--show-bin-path' in sys.argv: print({str(out_bin)!r}); sys.exit(0)\n"
+                f"with open({str(build_log)!r}, 'a', encoding='utf-8') as f: f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+                f"p = pathlib.Path({str(out_bin)!r}) / 'cmux-ui-layer'\n"
+                f"p.write_text('#!/bin/sh\\nexit 0\\n'); p.chmod(0o755)\n"
+                f"print('Build complete! (0.10 sec)')\n",
+                encoding="utf-8",
+            )
+            fake_swift.chmod(0o755)
+
+            sock_path = root / "prismd.sock"
+            srv = _FakePrismd(sock_path)
+            self.addCleanup(srv.close)
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "HOME": str(root),
+                "PRISM_DAEMON_SOCKET": str(sock_path),
+                "CMUX_UI_SHELL_SKIP_GUARD": "1",
+            }
+
+            # 1. Cold run with CI_INFRA_SHA #1 unrelated overlay -> miss + record.
+            (repo / "scripts" / "ci" / "unrelated_tool.py").write_text("v = 2\n", encoding="utf-8")
+            (repo / "tests" / "test_unrelated.py").write_text("t = 2\n", encoding="utf-8")
+            r1 = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "ui-shell-shoot.sh"), "--build-all"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertEqual(len(build_log.read_text(encoding="utf-8").splitlines()), 1)
+
+            # 2. CI_INFRA_SHA #2 unrelated overlay churn -> MUST HIT prismd!
+            (repo / "scripts" / "ci" / "unrelated_tool.py").write_text("v = 3\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "brand_new_ci_helper.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            (repo / "tests" / "test_unrelated.py").write_text("t = 3\n", encoding="utf-8")
+            r2 = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "ui-shell-shoot.sh"), "--build-all"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertIn("prismd L1 AC hit", r2.stderr)
+            self.assertEqual(len(build_log.read_text(encoding="utf-8").splitlines()), 1)
+
+            # 3. Mutating a scoped script MUST invalidate prismd and rebuild!
+            (repo / "scripts" / "ci" / "swift-test-debug-info.sh").write_text("#!/bin/sh\n# v2\n", encoding="utf-8")
+            r3 = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "ui-shell-shoot.sh"), "--build-all"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+            self.assertNotIn("prismd L1 AC hit", r3.stderr)
+            self.assertEqual(len(build_log.read_text(encoding="utf-8").splitlines()), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

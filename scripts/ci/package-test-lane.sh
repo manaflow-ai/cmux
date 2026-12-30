@@ -286,7 +286,8 @@ reuse_package_results() {
     if [ ! -f "$reused_packages" ]; then
       python3 scripts/ci/reuse_package_results.py --repository "${GITHUB_REPOSITORY:-}" \
         --branch "${CMUX_PACKAGE_REUSE_BRANCH:-}" --current-run-id "${GITHUB_RUN_ID:-0}" \
-        --selected "$selected" --keys "$package_keys" --reused "$reused_packages" --repo . || : > "$reused_packages"
+        --selected "$selected" --keys "$package_keys" --reused "$reused_packages" --repo . \
+        --overlay-scope package-test-lane || : > "$reused_packages"
     fi
     grep -vxF -f "$reused_packages" "$selected" > "$selected.remaining" || true
     mv "$selected.remaining" "$selected"
@@ -300,7 +301,7 @@ record_passed() {
   [ "$#" -gt 0 ] || return 0
   local prism_keys="${PACKAGE_INPUT_KEYS_FILE:-$package_keys}"
   if [ -f "$prism_keys" ] && [ -f scripts/ci/reuse_package_results.py ]; then
-    python3 -I scripts/ci/reuse_package_results.py --keys "$prism_keys" --repo . --record-packages "$@" >/dev/null 2>&1 || true
+    python3 -I scripts/ci/reuse_package_results.py --keys "$prism_keys" --repo . --overlay-scope package-test-lane --record-packages "$@" >/dev/null 2>&1 || true
   fi
   [ -f "$package_keys" ] || return 0
   local directory="$work/passed-packages"
@@ -1139,6 +1140,7 @@ run_suite() {
       --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}" \
       --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}" \
       --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}" \
+      --overlay-scope package-test-lane \
       "${prism_filter_args[@]}" || : > "$suite_prism_hits"
     if [ -s "$suite_prism_hits" ]; then
       local prism_remaining=()

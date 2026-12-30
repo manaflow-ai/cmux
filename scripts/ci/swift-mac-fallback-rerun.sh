@@ -95,6 +95,7 @@ PY
       --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-none}" \
       --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-off}" \
       --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}" \
+      --overlay-scope mac-fallback \
       --suite-check >/dev/null 2>&1 || true
     if [ -s "$fallback_prism_hits" ] && grep -qxF "$fallback_prism_filter" "$fallback_prism_hits"; then
       echo "swift-mac-fallback-rerun: prismd L1 AC hit ($package, $fallback_prism_filter)" >&2

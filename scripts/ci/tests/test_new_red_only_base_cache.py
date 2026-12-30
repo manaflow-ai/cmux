@@ -1321,6 +1321,27 @@ def _run_parallel_main():
     return 0 if ok else 1
 
 
+
+class WorktreeCheckoutAndCleanupTests(unittest.TestCase):
+    def test_new_red_only_and_guards_reached_disable_fsync_and_parallel_cleanup(self) -> None:
+        nro = (CI_DIR / "new_red_only.sh").read_text(encoding="utf-8")
+        self.assertIn("=checkout.workers", nro)
+        self.assertIn("=gc.auto", nro)
+        self.assertIn("=maintenance.auto", nro)
+        self.assertIn("=core.fsync", nro)
+        self.assertIn("fast_remove_worktree", nro)
+        self.assertIn("worktree prune", nro)
+
+        gr = (CI_DIR / "guards_reached.sh").read_text(encoding="utf-8")
+        wt_lines = [ln for ln in gr.splitlines() if "worktree add" in ln and not ln.lstrip().startswith("#")]
+        self.assertTrue(wt_lines)
+        for ln in wt_lines:
+            self.assertIn("checkout.workers=0", ln)
+            self.assertIn("gc.auto=0", ln)
+            self.assertIn("maintenance.auto=false", ln)
+            self.assertIn("core.fsync=none", ln)
+        self.assertIn("worktree prune", gr)
+
 if __name__ == "__main__":
     if (
         unittest.main is unittest.TestProgram

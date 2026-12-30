@@ -299,6 +299,7 @@ PY
       --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-none}" \
       --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-off}" \
       --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}" \
+      --overlay-scope ui-shell-shoot \
       --suite-check >/dev/null 2>&1 || true
     if [ -s "$ui_prism_hits" ] && grep -qxF "$ui_prism_filter" "$ui_prism_hits"; then
       echo "ui-shell-shoot: prismd L1 AC hit (Prototypes/UiLayerHost, $ui_prism_filter)" >&2

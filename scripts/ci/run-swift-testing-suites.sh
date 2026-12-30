@@ -318,6 +318,7 @@ prism_suite_check() {
       --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}" \
       --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}" \
       --suite-sanitize "" \
+      --overlay-scope swift-testing-suites \
       "$@" || : > "$hits_path"
   else
     CMUX_NEXT_TUI_TREE_PATH="$caller_tui_tree_path" \
@@ -328,6 +329,7 @@ prism_suite_check() {
       --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}" \
       --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}" \
       --suite-sanitize "" \
+      --overlay-scope swift-testing-suites \
       "$@" || : > "$hits_path"
   fi
 }

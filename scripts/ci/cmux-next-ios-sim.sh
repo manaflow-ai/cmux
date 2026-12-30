@@ -2407,6 +2407,7 @@ PY
         --repo "$root" --package cmux-next-ios/CmuxMobileKit \
         --state "$kit_prism_state" --hits-out "$kit_prism_hits" \
         --filter "$kit_prism_filter" \
+        --overlay-scope ios-sim \
         --suite-config debug --suite-check >/dev/null 2>&1 || true
       if [[ -s "$kit_prism_hits" ]] && grep -qxF "$kit_prism_filter" "$kit_prism_hits"; then
         kit_prism_hit=1

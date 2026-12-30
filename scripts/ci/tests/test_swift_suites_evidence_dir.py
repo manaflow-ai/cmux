@@ -720,8 +720,20 @@ class PrismSuiteCacheTests(unittest.TestCase):
                 self.assertNotIn("cached via prismd", rx.stdout)
                 self.assertTrue(swift_calls.exists(), f"expected swift to run for {extra_args} {env_ovr}")
 
-            # 4. RFD 0284 ci-stable overlay under scripts/ci/ misses clean key, records overlay key, then hits!
+            # 4a. Unrelated scripts/ci/ overlay churn preserves the scoped prismd hit!
             (repo / "scripts" / "ci" / "overlay-helper.sh").write_text("echo v2\n", encoding="utf-8")
+            if swift_calls.exists():
+                swift_calls.unlink()
+            r_unrelated = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=repo, env=base_env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(r_unrelated.returncode, 0, r_unrelated.stdout)
+            self.assertIn("1 cached via prismd", r_unrelated.stdout)
+            self.assertFalse(swift_calls.exists())
+
+            # 4b. RFD 0284 ci-stable overlay of a scoped script misses clean key, records overlay key, then hits!
+            (repo / "scripts" / "ci" / "swift-test-debug-info.sh").write_text("#!/bin/sh\n# overlay v2\n", encoding="utf-8")
             if swift_calls.exists():
                 swift_calls.unlink()
             r_ovl1 = subprocess.run(
