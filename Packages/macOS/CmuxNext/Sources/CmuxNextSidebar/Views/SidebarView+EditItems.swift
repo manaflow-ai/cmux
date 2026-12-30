@@ -29,8 +29,7 @@ extension SidebarView {
     func layoutEditBar(over list: CGRect) {
         guard let editBar else { return }
         let height = editBar.fittingSize.height, inset = SidebarStyle.horizontalInset
-        let nextFrame = NSRect(x: list.minX + inset, y: list.maxY - height - Metrics.space2,
-                               width: max(0, list.width - inset * 2), height: height)
+        let nextFrame = NSRect(x: list.minX + inset, y: list.maxY - height - Metrics.space2, width: max(0, list.width - inset * 2), height: height)
         if editBar.frame != nextFrame { editBar.frame = nextFrame }
     }
 }
