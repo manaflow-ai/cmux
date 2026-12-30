@@ -482,6 +482,7 @@ pub(super) async fn moved_on(hub: &Hub, target: &str) -> Option<String> {
 }
 
 /// How long a delivery that found no session waits for the hub's book (`moved_on`).
+// timeout: best-effort mesh address book lookup before failing no_session; must not stall refusal
 pub(super) const BOOK_WAIT: Duration = Duration::from_secs(3);
 
 /// Whether `d` settled by handing its message to a sibling daemon its chat moved to
