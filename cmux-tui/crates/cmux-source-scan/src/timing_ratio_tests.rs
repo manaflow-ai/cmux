@@ -519,3 +519,32 @@ fn after() {
         found.iter().map(|f| (f.test.as_str(), f.text.as_str())).collect();
     assert_eq!(named, [("after", "g50 < 500.0")], "the block's binding ends with the block");
 }
+
+#[test]
+fn nextest_filter_tokenizer_escapes_and_globs_hold() {
+    use crate::nextest::{TestId, eval_filter, parse_filter};
+
+    let mk = |name: &str| TestId {
+        name: name.into(),
+        binary_id: Some("demo::bin".into()),
+        binary: Some("bin".into()),
+        package: Some("demo-pkg".into()),
+        kind: Some("lib".into()),
+    };
+
+    let t = mk("alpha::case_1");
+    let f = parse_filter(r"test ( #alpha::case_[0-9] ) & !test(/foo\/bar/)").unwrap();
+    assert_eq!(eval_filter(&f, &t), Some(true));
+
+    let neg = parse_filter("test(#alpha::case_[!0-9])").unwrap();
+    assert_eq!(eval_filter(&neg, &t), Some(false));
+
+    let escaped = parse_filter(r"test(=a\)b\,c)").unwrap();
+    assert_eq!(eval_filter(&escaped, &mk("a)b,c")), Some(true));
+
+    let f_uni = parse_filter("test(#caf?_[0-9])").unwrap();
+    assert_eq!(eval_filter(&f_uni, &mk("café_1")), Some(true));
+
+    assert!(parse_filter("test(=unclosed").is_err());
+    assert!(parse_filter("(test(=a)").is_err());
+}

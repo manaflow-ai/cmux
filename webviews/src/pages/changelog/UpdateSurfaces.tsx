@@ -192,10 +192,39 @@ function PopoverTitle({ id, version, strings }: { id: string; version: string; s
 
 /** `text` cut at each mark, the marks kept as parts of their own, in the order the text has them. */
 function splitAtMarks(text: string, marks: string[]): string[] {
-  return marks.reduce<string[]>(
-    (parts, mark) => parts.flatMap((part) => part.split(mark).flatMap((piece, i) => (i ? [mark, piece] : [piece]))),
-    [text],
-  );
+  let parts: string[] = [text];
+  for (let m = 0; m < marks.length; m += 1) {
+    const mark = marks[m]!;
+    if (!mark) {
+      const chars: string[] = [];
+      for (let pIdx = 0; pIdx < parts.length; pIdx += 1) {
+        const split = parts[pIdx]!.split("");
+        for (let i = 0; i < split.length; i += 1) {
+          if (i > 0) chars.push("");
+          chars.push(split[i]!);
+        }
+      }
+      parts = chars;
+      continue;
+    }
+    const next: string[] = [];
+    for (let pIdx = 0; pIdx < parts.length; pIdx += 1) {
+      const part = parts[pIdx]!;
+      let pos = 0;
+      for (;;) {
+        const found = part.indexOf(mark, pos);
+        if (found < 0) {
+          next.push(pos === 0 ? part : part.slice(pos));
+          break;
+        }
+        next.push(part.slice(pos, found));
+        next.push(mark);
+        pos = found + mark.length;
+      }
+    }
+    parts = next;
+  }
+  return parts;
 }
 
 /** The popover's one heading line, version to version (Leo 2026-11-05: "this is too big"):
@@ -1060,20 +1089,22 @@ const SCROLL_KEYS: Record<string, number | "page" | "-page" | "start" | "end"> =
 function withSpan(data: UpdateHighlights, span: ReleaseNotes[] | undefined, language: string): UpdateHighlights {
   if (!span || span.length === 0) return data;
   const view = mergedView(span.map(withoutGenericEntry), language);
-  const spanned: UpdateHighlightItem[] = [view.hero, ...view.groups.flatMap((group) => group.items)].flatMap((item) =>
-    item
-      ? [
-          {
-            // Its own namespace: a build's "summary-0" is not the host's "summary-0".
-            id: `span:${item.id}`,
-            title: item.title,
-            summary: item.summary || null,
-            category: item.category,
-            pr: item.pr ?? null,
-          },
-        ]
-      : [],
-  );
+  const spanned: UpdateHighlightItem[] = [];
+  const pushSpanned = (item: NonNullable<typeof view.hero>) => {
+    spanned.push({
+      // Its own namespace: a build's "summary-0" is not the host's "summary-0".
+      id: `span:${item.id}`,
+      title: item.title,
+      summary: item.summary || null,
+      category: item.category,
+      pr: item.pr ?? null,
+    });
+  };
+  if (view.hero) pushSpanned(view.hero);
+  for (let g = 0; g < view.groups.length; g += 1) {
+    const items = view.groups[g]!.items;
+    for (let i = 0; i < items.length; i += 1) pushSpanned(items[i]!);
+  }
   // mergedView lists reviewed entries alone: a build of commits only would add nothing.
   for (const build of span) {
     if (hasCuratedChanges(build)) continue;

@@ -106,45 +106,55 @@ pub fn request(cursors: &Cursors, ask: &Ask) -> Value {
 
     // The chat on screen, then the ones the app names, then (in the background) the ones the
     // person opened most recently: each once, at most [`MAX_CHATS`].
-    let mut ids: Vec<(String, Option<u64>)> = Vec::new();
-    let mut push = |id: &str, held: Option<u64>| {
-        if !id.is_empty() && ids.len() < MAX_CHATS && !ids.iter().any(|(known, _)| known == id) {
-            ids.push((id.to_string(), held));
+    let mut ids: Vec<(&str, Option<u64>)> = Vec::with_capacity(
+        usize::from(first.is_some())
+            .saturating_add(ask.chats.len())
+            .saturating_add(recent)
+            .min(MAX_CHATS),
+    );
+    fn push<'a>(ids: &mut Vec<(&'a str, Option<u64>)>, id: &'a str, held: Option<u64>) {
+        if !id.is_empty() && ids.len() < MAX_CHATS && !ids.iter().any(|(known, _)| *known == id) {
+            ids.push((id, held));
         }
-    };
+    }
     if let Some(id) = first {
         let held = ask.chats.iter().find(|(known, _)| known == id).and_then(|(_, seq)| *seq);
-        push(id, held);
+        push(&mut ids, id, held);
     }
     for (id, held) in &ask.chats {
-        push(id, *held);
+        push(&mut ids, id.as_str(), *held);
     }
-    let mut by_recency: Vec<_> = cursors.chats.iter().collect();
-    by_recency.sort_by(|a, b| b.1.opened_at.cmp(&a.1.opened_at).then(a.0.cmp(b.0)));
-    for (id, _) in by_recency.into_iter().take(recent) {
-        push(id, None);
+    if recent > 0 && ids.len() < MAX_CHATS && !cursors.chats.is_empty() {
+        let mut by_recency: Vec<_> = cursors.chats.iter().collect();
+        by_recency.sort_unstable_by(|a, b| b.1.opened_at.cmp(&a.1.opened_at).then(a.0.cmp(b.0)));
+        for (id, _) in by_recency.into_iter().take(recent) {
+            push(&mut ids, id.as_str(), None);
+        }
     }
     let chats: Vec<Value> = ids
         .into_iter()
         .map(|(id, held)| {
             let last_seq =
-                held.or_else(|| cursors.chats.get(&id).map(|cursor| cursor.last_seq)).unwrap_or(0);
-            json!({ "sessionId": id, "lastSeq": last_seq, "first": "screenful" })
+                held.or_else(|| cursors.chats.get(id).map(|cursor| cursor.last_seq)).unwrap_or(0);
+            let mut chat = Map::with_capacity(3);
+            chat.insert("sessionId".into(), Value::String(id.to_owned()));
+            chat.insert("lastSeq".into(), Value::from(last_seq));
+            chat.insert("first".into(), Value::String("screenful".into()));
+            Value::Object(chat)
         })
         .collect();
 
-    let mut args = json!({
-        "v": VERSION,
-        "wake": wake,
-        "budgetBytes": budget,
-        "workspaces": workspaces,
-        "chatList": chat_list,
-        "chats": chats,
-    });
+    let mut args = Map::with_capacity(if ask.chat_kinds.is_empty() { 6 } else { 7 });
+    args.insert("v".into(), Value::from(VERSION));
+    args.insert("wake".into(), Value::String(wake.into()));
+    args.insert("budgetBytes".into(), Value::from(budget));
+    args.insert("workspaces".into(), Value::Object(workspaces));
+    args.insert("chatList".into(), Value::Object(chat_list));
+    args.insert("chats".into(), Value::Array(chats));
     if !ask.chat_kinds.is_empty() {
-        args["chatKinds"] = json!(ask.chat_kinds);
+        args.insert("chatKinds".into(), json!(ask.chat_kinds));
     }
-    args
+    Value::Object(args)
 }
 
 /// What the reply said of the workspace tree.

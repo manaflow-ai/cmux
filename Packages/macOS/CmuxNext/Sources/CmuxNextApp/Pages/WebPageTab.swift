@@ -46,6 +46,8 @@ final class WebPageTab: InternalPageProvider {
     func route(for key: String) -> String? { views.route(for: key) }
     func restore(_ route: String, for key: String) { views.restore(route, for: key) }
     func navigate(_ key: String, to route: String) { views.navigate(key, to: route) }
+    func canHibernateView(for key: String) -> Bool { views.canHibernateView(for: key) }
+    func releaseViewForHibernation(_ key: String) { views.releaseViewForHibernation(key) }
     func tabClosed(_ key: String) { views.tabClosed(key) }
 }
 

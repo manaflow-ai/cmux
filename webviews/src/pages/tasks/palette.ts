@@ -9,6 +9,25 @@ import { fit } from "../../theme/appTheme";
 export const MARK_CONTRAST = 3;
 
 const DEFAULT_BACKGROUND = { dark: "#1d1f21", light: "#ffffff" };
+const ANSI_KEYS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"] as const;
+const ANSI_VARS = [
+  "--tasks-ansi-0",
+  "--tasks-ansi-1",
+  "--tasks-ansi-2",
+  "--tasks-ansi-3",
+  "--tasks-ansi-4",
+  "--tasks-ansi-5",
+  "--tasks-ansi-6",
+  "--tasks-ansi-7",
+  "--tasks-ansi-8",
+  "--tasks-ansi-9",
+  "--tasks-ansi-10",
+  "--tasks-ansi-11",
+  "--tasks-ansi-12",
+  "--tasks-ansi-13",
+  "--tasks-ansi-14",
+  "--tasks-ansi-15",
+] as const;
 
 /** The lifted palette of a terminal theme: index -> hex. */
 export function readablePalette(
@@ -18,9 +37,10 @@ export function readablePalette(
   const on = parseHex(background);
   const out: Record<number, string> = {};
   if (!palette || !on) return out;
+  const targets = [{ on, min: MARK_CONTRAST }];
   for (let index = 0; index < 16; index += 1) {
-    const color = parseHex(palette[String(index)] ?? "");
-    if (color) out[index] = toHex(fit(color, [{ on, min: MARK_CONTRAST }]));
+    const color = parseHex(palette[ANSI_KEYS[index]!] ?? "");
+    if (color) out[index] = toHex(fit(color, targets));
   }
   return out;
 }
@@ -31,9 +51,13 @@ export function followTasksPalette(root: HTMLElement): () => void {
     const theme = hostTerminalTheme();
     const background = theme?.background ?? DEFAULT_BACKGROUND[theme?.type === "light" ? "light" : "dark"];
     const palette = readablePalette(theme?.palette as Record<string, string> | undefined, background);
+    const style = root.style;
     for (let index = 0; index < 16; index += 1) {
-      if (palette[index]) root.style.setProperty(`--tasks-ansi-${index}`, palette[index]);
-      else root.style.removeProperty(`--tasks-ansi-${index}`);
+      const variable = ANSI_VARS[index]!;
+      const next = palette[index] ?? "";
+      if (style.getPropertyValue(variable) === next) continue;
+      if (next) style.setProperty(variable, next);
+      else style.removeProperty(variable);
     }
   });
 }
