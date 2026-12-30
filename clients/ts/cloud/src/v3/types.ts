@@ -12,14 +12,16 @@ export const MAX_V3_ID_LEN = 128
 const V3_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/
 const TRUTHY_ENV = new Set(["1", "true", "yes", "on"])
 
-/** Matches Rust `cmux_acpmux_v3_mux::client_ux::is_valid_client_msg_id` (`[A-Za-z0-9._-]{1,128}`). */
+/** Matches Rust `cmux_acpmux_v3_mux::client_ux::is_valid_client_msg_id` (`[A-Za-z0-9._-]{1,128}`), rejecting path-dot segments. */
 export function isValidV3Id(value: string): boolean {
-  return value.length > 0 && value.length <= MAX_V3_ID_LEN && V3_ID_PATTERN.test(value)
+  if (value.length === 0 || value.length > MAX_V3_ID_LEN) return false
+  if (value === "." || value === ".." || /^\.+$/.test(value)) return false
+  return V3_ID_PATTERN.test(value)
 }
 
 export function assertValidV3Id(value: string, fieldName: string): void {
   if (!isValidV3Id(value)) {
-    throw new RangeError(`invalid ${fieldName}: must match [A-Za-z0-9._-]{1,128}`)
+    throw new RangeError(`invalid ${fieldName}: must match [A-Za-z0-9._-]{1,128} and must not be a dot segment`)
   }
 }
 
@@ -258,6 +260,10 @@ export interface WebSocketLike {
   addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void
   addEventListener(type: "close", listener: (event: { readonly code?: number; readonly reason?: string }) => void): void
   addEventListener(type: "error", listener: (event?: unknown) => void): void
+  removeEventListener?(type: "open", listener: () => void): void
+  removeEventListener?(type: "message", listener: (event: { readonly data: unknown }) => void): void
+  removeEventListener?(type: "close", listener: (event: { readonly code?: number; readonly reason?: string }) => void): void
+  removeEventListener?(type: "error", listener: (event?: unknown) => void): void
   removeEventListener?(type: string, listener: (...args: Array<never>) => void): void
 }
 

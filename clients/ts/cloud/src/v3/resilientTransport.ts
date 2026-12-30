@@ -43,6 +43,7 @@ export const DEFAULT_WS_RECOVERY_MULTIPLIER = 2
 export const DEFAULT_WS_RECOVERY_JITTER_RATIO = 0.25
 export const DEFAULT_SSE_RECONNECT_INITIAL_DELAY_MS = 500
 export const DEFAULT_SSE_RECONNECT_MAX_DELAY_MS = 15_000
+export const DEFAULT_MAX_CATCHUP_PAGES = 32
 
 export interface CloudV3HomeTransportOptions extends CloudV3AuthContext, ResilientTransportGateOptions {
   /** Override WebSocket URL (defaults to `{wsBase}/v1/ws/attach`). */
@@ -67,8 +68,12 @@ export interface CloudV3HomeTransportOptions extends CloudV3AuthContext, Resilie
   readonly wsRecoveryJitterRatio?: number
   /** SSE keepalive watchdog timeout (default `45000 ms`). */
   readonly sseKeepaliveTimeoutMs?: number
+  /** SSE connect/header timeout before HTTP headers arrive (defaults to `sseKeepaliveTimeoutMs`). */
+  readonly sseConnectTimeoutMs?: number
   readonly sseReconnectInitialDelayMs?: number
   readonly sseReconnectMaxDelayMs?: number
+  /** Maximum pages fetched during a single WSS recovery gapless catch-up (default `32`). */
+  readonly maxCatchUpPages?: number
   readonly outbox?: PromptOutboxOptions
   readonly readCursor?: ReadCursorSyncOptions
   readonly onModeChange?: (mode: TransportMode, reason: string) => void
@@ -133,18 +138,25 @@ export class CloudV3HomeTransport {
   private readonly wsRecoveryMultiplier: number
   private readonly wsRecoveryJitterRatio: number
   private readonly sseKeepaliveTimeoutMs?: number
+  private readonly sseConnectTimeoutMs?: number
   private readonly sseReconnectInitialDelayMs: number
   private readonly sseReconnectMaxDelayMs: number
+  private readonly maxCatchUpPages: number
   private readonly random: () => number
   private readonly setTimerFn: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   private readonly clearTimerFn: (handle: ReturnType<typeof setTimeout>) => void
 
   private _mode: TransportMode = "idle"
   private activeWs: WebSocketLike | null = null
+  private detachActiveWsListeners: (() => void) | null = null
   private probeWs: WebSocketLike | null = null
   private activeSse: SseEventStreamHandle | null = null
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null
   private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private connectPromise: Promise<TransportMode> | null = null
+  private wsCatchUpBuffer: Array<HomeTailFrame> | null = null
+  private readonly activeDials = new Set<() => void>()
+  private readonly closeController = new AbortController()
   private recoveryAttempt = 0
   private sseReconnectAttempt = 0
   private closed = false
@@ -169,8 +181,10 @@ export class CloudV3HomeTransport {
     this.wsRecoveryMultiplier = options.wsRecoveryMultiplier ?? DEFAULT_WS_RECOVERY_MULTIPLIER
     this.wsRecoveryJitterRatio = options.wsRecoveryJitterRatio ?? DEFAULT_WS_RECOVERY_JITTER_RATIO
     this.sseKeepaliveTimeoutMs = options.sseKeepaliveTimeoutMs
+    this.sseConnectTimeoutMs = options.sseConnectTimeoutMs
     this.sseReconnectInitialDelayMs = options.sseReconnectInitialDelayMs ?? DEFAULT_SSE_RECONNECT_INITIAL_DELAY_MS
     this.sseReconnectMaxDelayMs = options.sseReconnectMaxDelayMs ?? DEFAULT_SSE_RECONNECT_MAX_DELAY_MS
+    this.maxCatchUpPages = Math.max(1, options.maxCatchUpPages ?? DEFAULT_MAX_CATCHUP_PAGES)
     this.random = options.random ?? (() => Math.random())
     this.setTimerFn = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle))
@@ -203,35 +217,60 @@ export class CloudV3HomeTransport {
   }
 
   /**
-   * Connects to the Home transport.
+   * Connects to the Home transport (single-flight guarded against re-entrant calls).
    * - When `resilientEnabled === false` (default): opens plain WebSocket only (zero fallback/hydration).
    * - When `resilientEnabled === true`: hydrates `/tail` first, attempts WSS upgrade, and falls back
    *   automatically to `GET /v1/homes/{vm_id}/events` (SSE) + `POST /rpc` with WSS recovery probes.
    */
-  async connect(): Promise<TransportMode> {
+  connect(): Promise<TransportMode> {
     if (this.closed) {
-      throw new Error("CloudV3HomeTransport is closed")
+      return Promise.reject(new Error("CloudV3HomeTransport is closed"))
     }
+    if (this.connectPromise) {
+      return this.connectPromise
+    }
+    if (this._mode === "wss" || this._mode === "sse_fallback" || this._mode === "reconnecting") {
+      return Promise.resolve(this._mode)
+    }
+    const run = this.connectInternal().finally(() => {
+      if (this.connectPromise === run) {
+        this.connectPromise = null
+      }
+    })
+    this.connectPromise = run
+    return run
+  }
+
+  private async connectInternal(): Promise<TransportMode> {
     this.setMode("connecting", "connect")
 
     if (!this.resilientEnabled) {
-      const ws = await this.dialWebSocket()
-      if (this.closed) {
-        this.safeCloseWs(ws)
-        return "closed"
+      try {
+        const ws = await this.dialWebSocket()
+        if (this.closed) {
+          this.safeCloseWs(ws)
+          return "closed"
+        }
+        this.attachActiveWs(ws)
+        this.setMode("wss", "plain_ws_connected")
+        return this._mode
+      } catch (err) {
+        if (!this.closed) {
+          this.setMode("idle", "plain_ws_connect_failed")
+        }
+        throw err
       }
-      this.attachActiveWs(ws)
-      this.setMode("wss", "plain_ws_connected")
-      return this._mode
     }
 
     if (this.hydrateOnConnect) {
       try {
-        const page = await this.tail.hydrateTail(this.tailLimit)
+        const page = await this.tail.hydrateTail(this.tailLimit, this.closeController.signal)
+        if (this.closed) return "closed"
         this.options.onTailHydrated?.(page)
       } catch (error) {
+        if (this.closed) return "closed"
         if (error instanceof StaleFencingEpochError) {
-          this.options.onFencingEpochStale?.(error)
+          this.failClosed("stale_fencing_epoch", error, true)
           throw error
         }
         // Tail hydration failure should not block establishing live transport on transient blips.
@@ -255,7 +294,7 @@ export class CloudV3HomeTransport {
     } catch (wsError) {
       if (this.closed) return "closed"
       const reason = wsError instanceof Error ? wsError.message : "wss_handshake_failed"
-      await this.enterSseFallback(reason)
+      await this.enterSseFallbackOrRecover(reason)
       return this._mode
     }
   }
@@ -277,8 +316,19 @@ export class CloudV3HomeTransport {
 
   close(): void {
     if (this.closed) return
+    this.shutdownResources()
+    this.setMode("closed", "closed_locally")
+  }
+
+  private shutdownResources(): void {
     this.closed = true
+    this.wsCatchUpBuffer = null
+    this.closeController.abort(new Error("CloudV3HomeTransport closed"))
     this.clearTimers()
+    for (const cancelDial of Array.from(this.activeDials)) {
+      cancelDial()
+    }
+    this.activeDials.clear()
     this.readCursor.dispose()
     if (this.activeSse) {
       this.activeSse.close()
@@ -288,11 +338,17 @@ export class CloudV3HomeTransport {
       this.safeCloseWs(this.probeWs)
       this.probeWs = null
     }
-    if (this.activeWs) {
-      this.safeCloseWs(this.activeWs)
-      this.activeWs = null
+    this.detachActiveWs(true)
+  }
+
+  private failClosed(reason: string, error: Error, isStaleFencingEpoch: boolean): void {
+    if (this.closed) return
+    this.shutdownResources()
+    if (isStaleFencingEpoch && error instanceof StaleFencingEpochError) {
+      this.options.onFencingEpochStale?.(error)
     }
-    this.setMode("closed", "closed_locally")
+    this.options.onError?.(error)
+    this.setMode("closed", reason)
   }
 
   private setMode(next: TransportMode, reason: string): void {
@@ -322,8 +378,23 @@ export class CloudV3HomeTransport {
     }
   }
 
+  private detachActiveWs(closeSocket: boolean): void {
+    const prev = this.activeWs
+    this.activeWs = null
+    const detach = this.detachActiveWsListeners
+    this.detachActiveWsListeners = null
+    detach?.()
+    if (closeSocket && prev) {
+      this.safeCloseWs(prev)
+    }
+  }
+
   private dialWebSocket(onSocketCreated?: (ws: WebSocketLike) => void): Promise<WebSocketLike> {
     return new Promise((resolve, reject) => {
+      if (this.closed) {
+        reject(new Error("CloudV3HomeTransport is closed"))
+        return
+      }
       let settled = false
       let ws: WebSocketLike
       try {
@@ -334,63 +405,111 @@ export class CloudV3HomeTransport {
       }
       onSocketCreated?.(ws)
 
-      const timer = this.setTimerFn(() => {
-        if (settled) return
-        settled = true
-        this.safeCloseWs(ws)
-        reject(new Error(`WebSocket handshake timed out after ${this.wsHandshakeTimeoutMs}ms`))
-      }, this.wsHandshakeTimeoutMs)
+      if (ws.readyState === WS_OPEN) {
+        resolve(ws)
+        return
+      }
+
+      const onOpen = () => finishOk()
+      const onError = () => finishErr("WebSocket handshake error (possible corporate proxy block)")
+      const onClose = (ev: { readonly code?: number; readonly reason?: string }) =>
+        finishErr(`WebSocket closed before open (code=${ev.code ?? 0})`)
+
+      const cleanup = () => {
+        this.clearTimerFn(timer)
+        this.activeDials.delete(cancelDial)
+        ws.removeEventListener?.("open", onOpen)
+        ws.removeEventListener?.("error", onError)
+        ws.removeEventListener?.("close", onClose)
+      }
 
       const finishOk = () => {
         if (settled) return
         settled = true
-        this.clearTimerFn(timer)
+        cleanup()
         resolve(ws)
       }
 
       const finishErr = (reason: string) => {
         if (settled) return
         settled = true
-        this.clearTimerFn(timer)
+        cleanup()
         this.safeCloseWs(ws)
         reject(new Error(reason))
       }
 
-      if (ws.readyState === WS_OPEN) {
-        finishOk()
-        return
+      const cancelDial = () => {
+        finishErr("CloudV3HomeTransport closed")
       }
 
-      ws.addEventListener("open", () => finishOk())
-      ws.addEventListener("error", () => finishErr("WebSocket handshake error (possible corporate proxy block)"))
-      ws.addEventListener("close", (ev) => finishErr(`WebSocket closed before open (code=${ev.code ?? 0})`))
+      const timer = this.setTimerFn(() => {
+        finishErr(`WebSocket handshake timed out after ${this.wsHandshakeTimeoutMs}ms`)
+      }, this.wsHandshakeTimeoutMs)
+
+      this.activeDials.add(cancelDial)
+
+      ws.addEventListener("open", onOpen)
+      ws.addEventListener("error", onError)
+      ws.addEventListener("close", onClose)
     })
   }
 
-  private attachActiveWs(ws: WebSocketLike): void {
-    if (this.activeWs && this.activeWs !== ws) {
-      this.safeCloseWs(this.activeWs)
+  private handleActiveWsFrame(frame: HomeTailFrame): void {
+    if (this.wsCatchUpBuffer !== null) {
+      this.wsCatchUpBuffer.push(frame)
+      return
     }
+    if (this.tail.ingestLiveFrame(frame)) {
+      this.options.onFrame?.(frame, "wss")
+    }
+  }
+
+  private attachActiveWs(ws: WebSocketLike): void {
+    this.detachActiveWs(this.activeWs !== ws)
     this.activeWs = ws
-    ws.addEventListener("message", (event) => {
+    const onMessage = (event: { readonly data: unknown }) => {
       if (this.closed || this.activeWs !== ws) return
       const frame = parseWsFrame(event.data)
       if (!frame) return
-      if (this.tail.ingestLiveFrame(frame)) {
-        this.options.onFrame?.(frame, "wss")
-      }
-    })
-    ws.addEventListener("close", (event) => {
+      this.handleActiveWsFrame(frame)
+    }
+    const onClose = (event: { readonly code?: number; readonly reason?: string }) => {
       if (this.closed || this.activeWs !== ws) return
-      this.activeWs = null
+      this.wsCatchUpBuffer = null
+      this.detachActiveWs(false)
       if (!this.resilientEnabled) {
         this.setMode("closed", `ws_closed_${event.code ?? 0}`)
         return
       }
-      void this.enterSseFallback(`wss_disconnected_${event.code ?? 0}`).catch((err) => {
-        this.options.onError?.(err instanceof Error ? err : new Error(String(err)))
-      })
-    })
+      void this.enterSseFallbackOrRecover(`wss_disconnected_${event.code ?? 0}`)
+    }
+    ws.addEventListener("message", onMessage)
+    ws.addEventListener("close", onClose)
+    this.detachActiveWsListeners = () => {
+      ws.removeEventListener?.("message", onMessage)
+      ws.removeEventListener?.("close", onClose)
+    }
+  }
+
+  private async enterSseFallbackOrRecover(reason: string): Promise<void> {
+    if (this.closed) return
+    try {
+      await this.enterSseFallback(reason)
+    } catch (err) {
+      if (this.closed) return
+      const error = err instanceof Error ? err : new Error(String(err))
+      if (error instanceof StaleFencingEpochError) {
+        this.failClosed("stale_fencing_epoch", error, true)
+        return
+      }
+      if (error instanceof CloudV3HttpError && !error.retryable) {
+        this.failClosed(`fatal_sse_${error.status}`, error, false)
+        return
+      }
+      this.options.onError?.(error)
+      this.scheduleSseReconnect()
+      this.scheduleWsRecoveryProbe()
+    }
   }
 
   private async enterSseFallback(reason: string): Promise<void> {
@@ -404,6 +523,8 @@ export class CloudV3HomeTransport {
     const stream = await openSseEventStream(this.options, {
       ...(lastSeen > 0 ? { lastEventId: lastSeen } : {}),
       keepaliveTimeoutMs: this.sseKeepaliveTimeoutMs,
+      connectTimeoutMs: this.sseConnectTimeoutMs,
+      signal: this.closeController.signal,
       setTimer: this.setTimerFn,
       clearTimer: this.clearTimerFn,
       onKeepalive: (comment) => this.options.onKeepalive?.(comment),
@@ -416,9 +537,19 @@ export class CloudV3HomeTransport {
       onTruncated: (trunc) => {
         this.options.onTruncated?.(trunc)
         void this.tail
-          .hydrateTail(this.tailLimit)
-          .then((page) => this.options.onTailHydrated?.(page))
-          .catch((err) => this.options.onError?.(err instanceof Error ? err : new Error(String(err))))
+          .hydrateTail(this.tailLimit, this.closeController.signal)
+          .then((page) => {
+            if (!this.closed) this.options.onTailHydrated?.(page)
+          })
+          .catch((err) => {
+            if (this.closed) return
+            const error = err instanceof Error ? err : new Error(String(err))
+            if (error instanceof StaleFencingEpochError) {
+              this.failClosed("stale_fencing_epoch", error, true)
+              return
+            }
+            this.options.onError?.(error)
+          })
       },
       onClose: (info) => {
         if (this.closed || this.activeSse !== stream) return
@@ -432,6 +563,10 @@ export class CloudV3HomeTransport {
     if (this.closed) {
       stream.close()
       return
+    }
+    if (this.sseReconnectTimer !== null) {
+      this.clearTimerFn(this.sseReconnectTimer)
+      this.sseReconnectTimer = null
     }
     this.activeSse = stream
     this.sseReconnectAttempt = 0
@@ -455,26 +590,13 @@ export class CloudV3HomeTransport {
     this.sseReconnectTimer = this.setTimerFn(() => {
       this.sseReconnectTimer = null
       if (this.closed || this._mode === "wss") return
-      void this.enterSseFallback("sse_reconnect").catch((err) => {
-        const error = err instanceof Error ? err : new Error(String(err))
-        if (error instanceof StaleFencingEpochError) {
-          this.options.onFencingEpochStale?.(error)
-          this.setMode("closed", "stale_fencing_epoch")
-          return
-        }
-        if (error instanceof CloudV3HttpError && !error.retryable) {
-          this.options.onError?.(error)
-          this.setMode("closed", `fatal_sse_${error.status}`)
-          return
-        }
-        this.options.onError?.(error)
-        this.scheduleSseReconnect()
-      })
+      void this.enterSseFallbackOrRecover("sse_reconnect")
     }, delayMs)
   }
 
   private scheduleWsRecoveryProbe(): void {
-    if (this.closed || !this.resilientEnabled || this._mode !== "sse_fallback") return
+    if (this.closed || !this.resilientEnabled) return
+    if (this._mode !== "sse_fallback" && this._mode !== "reconnecting") return
     if (this.recoveryTimer !== null) return
     const delayMs = computeBackoffWithJitter(
       this.recoveryAttempt,
@@ -491,12 +613,13 @@ export class CloudV3HomeTransport {
   }
 
   private async runWsRecoveryProbe(): Promise<void> {
-    if (this.closed || this._mode !== "sse_fallback") return
+    if (this.closed) return
+    if (this._mode !== "sse_fallback" && this._mode !== "reconnecting") return
     try {
       const ws = await this.dialWebSocket((candidate) => {
         this.probeWs = candidate
       })
-      if (this.closed || this._mode !== "sse_fallback") {
+      if (this.closed || (this._mode !== "sse_fallback" && this._mode !== "reconnecting")) {
         this.safeCloseWs(ws)
         if (this.probeWs === ws) this.probeWs = null
         return
@@ -509,35 +632,76 @@ export class CloudV3HomeTransport {
         this.clearTimerFn(this.sseReconnectTimer)
         this.sseReconnectTimer = null
       }
-      this.attachActiveWs(ws)
-      this.setMode("wss", "wss_recovery_succeeded")
+      // Close SSE and sample lastSeq BEFORE attaching WS so early WS frames cannot skip catch-up.
       oldSse?.close()
       const lastSeq = this.tail.getLastSeenSeq()
       if (lastSeq > 0) {
-        void this.tail
-          .fetchTail({ afterSeq: lastSeq, limit: this.tailLimit })
-          .then((page) => {
-            if (this.closed) return
-            if (page.truncated) {
-              return this.tail.hydrateTail(this.tailLimit).then((hydrated) => {
-                this.options.onTailHydrated?.(hydrated)
-              })
-            }
-            for (const frame of page.frames) {
-              if (this.tail.ingestLiveFrame(frame)) {
-                this.options.onFrame?.(frame, "wss")
-              }
-            }
-            return undefined
-          })
-          .catch((err) => this.options.onError?.(err instanceof Error ? err : new Error(String(err))))
+        this.wsCatchUpBuffer = []
+      }
+      this.attachActiveWs(ws)
+      this.setMode("wss", "wss_recovery_succeeded")
+      if (lastSeq > 0) {
+        void this.runSwitchoverCatchUp(ws, lastSeq)
       }
       void this.outbox.flush().catch((err) => this.options.onError?.(err instanceof Error ? err : new Error(String(err))))
     } catch {
       this.probeWs = null
-      if (this.closed || this._mode !== "sse_fallback") return
+      if (this.closed) return
+      if (this._mode !== "sse_fallback" && this._mode !== "reconnecting") return
       this.recoveryAttempt += 1
       this.scheduleWsRecoveryProbe()
+    }
+  }
+
+  private async runSwitchoverCatchUp(ws: WebSocketLike, startAfterSeq: number): Promise<void> {
+    try {
+      let cursor = startAfterSeq
+      for (let pageIdx = 0; pageIdx < this.maxCatchUpPages; pageIdx += 1) {
+        if (this.closed || this.activeWs !== ws) return
+        const page = await this.tail.catchUpAfter(
+          cursor,
+          this.tailLimit,
+          this.closeController.signal,
+          (frame) => {
+            if (!this.closed && this.activeWs === ws) {
+              this.options.onFrame?.(frame, "wss")
+            }
+          }
+        )
+        if (this.closed || this.activeWs !== ws) return
+        if (page.truncated) {
+          const hydrated = await this.tail.hydrateTail(this.tailLimit, this.closeController.signal)
+          if (!this.closed && this.activeWs === ws) {
+            this.options.onTailHydrated?.(hydrated)
+          }
+          break
+        }
+        if (!page.has_more_after || page.next_after_seq === null || page.next_after_seq <= cursor) {
+          break
+        }
+        cursor = page.next_after_seq
+      }
+    } catch (err) {
+      if (!this.closed && this.activeWs === ws) {
+        const error = err instanceof Error ? err : new Error(String(err))
+        if (error instanceof StaleFencingEpochError) {
+          this.failClosed("stale_fencing_epoch", error, true)
+          return
+        }
+        this.options.onError?.(error)
+      }
+    } finally {
+      if (!this.closed && this.activeWs === ws && this.wsCatchUpBuffer !== null) {
+        const buffered = this.wsCatchUpBuffer
+        this.wsCatchUpBuffer = null
+        buffered.sort((a, b) => a.seq - b.seq)
+        for (const frame of buffered) {
+          if (this.closed || this.activeWs !== ws) break
+          if (this.tail.ingestLiveFrame(frame)) {
+            this.options.onFrame?.(frame, "wss")
+          }
+        }
+      }
     }
   }
 }

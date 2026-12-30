@@ -90,11 +90,16 @@ export interface WebStorageLike {
   setItem(key: string, value: string): void
 }
 
-/** Browser/WKWebView `localStorage`-compatible outbox persistence with corrupt-data safety. */
+export interface WebStorageOutboxStorageOptions {
+  readonly onStorageError?: (error: Error) => void
+}
+
+/** Browser/WKWebView `localStorage`-compatible outbox persistence with corrupt-data & quota safety. */
 export class WebStorageOutboxStorage implements OutboxStorage {
   constructor(
     private readonly storage: WebStorageLike,
-    private readonly key: string
+    private readonly key: string,
+    private readonly options?: WebStorageOutboxStorageOptions
   ) {}
 
   load(): readonly OutboxEntry[] {
@@ -104,14 +109,27 @@ export class WebStorageOutboxStorage implements OutboxStorage {
       const parsed: unknown = JSON.parse(raw)
       if (!Array.isArray(parsed)) return []
       return parsed.filter(isValidOutboxEntry)
-    } catch {
+    } catch (error) {
+      this.options?.onStorageError?.(error instanceof Error ? error : new Error(String(error)))
       return []
     }
   }
 
   save(entries: readonly OutboxEntry[]): void {
-    this.storage.setItem(this.key, JSON.stringify(entries))
+    try {
+      this.storage.setItem(this.key, JSON.stringify(entries))
+    } catch (error) {
+      this.options?.onStorageError?.(error instanceof Error ? error : new Error(String(error)))
+    }
   }
+}
+
+function isPermanentOutboxRejectionStatus(status: number): boolean {
+  // Keep auth-refreshable (401, 403) and retryable (408, 429, 5xx) errors in the outbox.
+  // Dead-letter deterministic non-retryable 4xx payload/endpoint errors (400, 404, 413, 422, ...).
+  if (status < 400 || status >= 500) return false
+  if (status === 401 || status === 403 || status === 408 || status === 409 || status === 429) return false
+  return true
 }
 
 function isValidOutboxEntry(value: unknown): value is OutboxEntry {
@@ -142,6 +160,8 @@ export interface PromptOutboxOptions {
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   readonly onConflict?: (error: IdempotencyConflictError) => void
   readonly onStaleFencingEpoch?: (error: StaleFencingEpochError) => void
+  readonly onDeadLetter?: (entry: OutboxEntry, error: CloudV3HttpError) => void
+  readonly onStorageError?: (error: Error) => void
 }
 
 export interface OutboxFlushItem {
@@ -184,6 +204,7 @@ export class PromptOutbox {
   private readonly random: () => number
   private readonly sleepFn: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly entries = new Map<string, OutboxEntry>()
+  private readonly inFlightByMsgId = new Map<string, Promise<PromptRpcResponse>>()
   private inFlightFlush: Promise<readonly OutboxFlushItem[]> | null = null
 
   constructor(
@@ -195,7 +216,7 @@ export class PromptOutbox {
     this.baseUrl = normalizeBaseUrl(ctx.baseUrl)
     this.doFetch = ctx.fetch ?? fetch
     this.storage = options.storage ?? new MemoryOutboxStorage()
-    this.maxEntries = options.maxEntries ?? DEFAULT_OUTBOX_MAX_ENTRIES
+    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_OUTBOX_MAX_ENTRIES)
     this.maxAttempts = options.maxAttempts ?? DEFAULT_OUTBOX_MAX_ATTEMPTS
     this.baseRetryDelayMs = options.baseRetryDelayMs ?? DEFAULT_OUTBOX_BASE_DELAY_MS
     this.maxRetryDelayMs = options.maxRetryDelayMs ?? DEFAULT_OUTBOX_MAX_DELAY_MS
@@ -205,8 +226,22 @@ export class PromptOutbox {
     this.random = options.random ?? (() => Math.random())
     this.sleepFn = options.sleep ?? defaultSleep
 
-    for (const entry of this.storage.load()) {
+    let loaded: readonly OutboxEntry[] = []
+    try {
+      loaded = this.storage.load()
+    } catch (error) {
+      this.options.onStorageError?.(error instanceof Error ? error : new Error(String(error)))
+    }
+    let truncatedOnLoad = false
+    for (const entry of loaded) {
+      if (this.entries.size >= this.maxEntries && !this.entries.has(entry.clientMsgId)) {
+        truncatedOnLoad = true
+        break
+      }
       this.entries.set(entry.clientMsgId, entry)
+    }
+    if (truncatedOnLoad) {
+      this.persist()
     }
   }
 
@@ -267,8 +302,22 @@ export class PromptOutbox {
     return this.dispatchWithRetry(entry.clientMsgId, signal)
   }
 
-  /** Dispatches a single persisted entry by `clientMsgId` with bounded exponential backoff retries. */
-  async dispatchWithRetry(clientMsgId: string, signal?: AbortSignal): Promise<PromptRpcResponse> {
+  /** Dispatches a single persisted entry by `clientMsgId` with per-ID single-flight & bounded retries. */
+  dispatchWithRetry(clientMsgId: string, signal?: AbortSignal): Promise<PromptRpcResponse> {
+    const existing = this.inFlightByMsgId.get(clientMsgId)
+    if (existing) {
+      return existing
+    }
+    const run = this.dispatchWithRetryInternal(clientMsgId, signal).finally(() => {
+      if (this.inFlightByMsgId.get(clientMsgId) === run) {
+        this.inFlightByMsgId.delete(clientMsgId)
+      }
+    })
+    this.inFlightByMsgId.set(clientMsgId, run)
+    return run
+  }
+
+  private async dispatchWithRetryInternal(clientMsgId: string, signal?: AbortSignal): Promise<PromptRpcResponse> {
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       const current = this.entries.get(clientMsgId)
       if (!current) {
@@ -278,6 +327,12 @@ export class PromptOutbox {
         return await this.sendOnce(current, signal)
       } catch (error) {
         if (error instanceof IdempotencyConflictError || error instanceof StaleFencingEpochError) {
+          throw error
+        }
+        if (error instanceof CloudV3HttpError && isPermanentOutboxRejectionStatus(error.status)) {
+          this.entries.delete(clientMsgId)
+          this.persist()
+          this.options.onDeadLetter?.(current, error)
           throw error
         }
         const retryable = error instanceof CloudV3HttpError ? error.retryable : !(signal?.aborted ?? false)
@@ -345,7 +400,7 @@ export class PromptOutbox {
     const tenantToken = await this.ctx.token()
     const epoch = this.ctx.fencingEpoch()
     const headers = await buildV3Headers(this.ctx, {
-      bearerOverride: this.ctx.rpcBearerToken ?? this.ctx.token,
+      bearerOverride: this.ctx.rpcBearerToken ?? (() => tenantToken),
       fencingEpochOverride: epoch,
       extra: {
         "content-type": "application/json",
@@ -440,6 +495,10 @@ export class PromptOutbox {
   }
 
   private persist(): void {
-    this.storage.save(Array.from(this.entries.values()))
+    try {
+      this.storage.save(Array.from(this.entries.values()))
+    } catch (error) {
+      this.options.onStorageError?.(error instanceof Error ? error : new Error(String(error)))
+    }
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { ReadCursorSync, StaleFencingEpochError } from "../src/index.ts"
+import { CloudV3HttpError, ReadCursorSync, StaleFencingEpochError } from "../src/index.ts"
 
 function createManualClock() {
   let nextId = 1
@@ -204,5 +204,141 @@ describe("Cloud v3 ReadCursorSync (multi-device monotonic read-cursor)", () => {
     expect(sync.getSyncedSeq("default")).toBe(80)
     expect(methods).toEqual(["GET", "POST"])
     sync.dispose()
+  })
+
+  it("re-arms retry timer when a newer markRead() arrives while an older flush() is in flight and fails", async () => {
+    const clock = createManualClock()
+    const sentSeqs: Array<number> = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let callNum = 0
+
+    const sync = new ReadCursorSync(
+      {
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: "tenant-1",
+        token: () => "tok-1",
+        fencingEpoch: () => 3,
+        fetch: (async (_url: string, init?: RequestInit) => {
+          callNum += 1
+          const body = JSON.parse(String(init?.body ?? "{}")) as { last_read_seq: number }
+          sentSeqs.push(body.last_read_seq)
+          if (callNum === 1) {
+            await firstGate
+            return new Response(JSON.stringify({ error: "service_unavailable" }), { status: 503 })
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              vm_id: "home-01",
+              session_id: "default",
+              last_read_seq: body.last_read_seq,
+              previous_seq: 0,
+              advanced: true,
+              updated_at_unix_ms: 200
+            }),
+            { status: 200 }
+          )
+        }) as unknown as typeof fetch
+      },
+      {
+        debounceMs: 100,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer
+      }
+    )
+
+    // Start flushing seq 10.
+    expect(sync.markRead(10)).toBe(true)
+    const firstFlush = sync.flush()
+
+    // While seq 10 is in flight, user advances to seq 20 and its debounce timer fires into the in-flight flush.
+    expect(sync.markRead(20)).toBe(true)
+    expect(clock.pendingCount()).toBe(1)
+    clock.runAll()
+    expect(clock.pendingCount()).toBe(0)
+
+    // First flush (seq 10) fails with 503 -> retry timer MUST be re-armed for seq 20!
+    releaseFirst()
+    await expect(firstFlush).rejects.toBeInstanceOf(CloudV3HttpError)
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve()
+    }
+    expect(clock.pendingCount()).toBe(1)
+
+    // Firing the re-armed timer sends seq 20 and succeeds!
+    clock.runAll()
+    for (let i = 0; i < 8; i += 1) {
+      await Promise.resolve()
+    }
+    expect(sentSeqs).toEqual([10, 20])
+    expect(sync.getLastReadSeq()).toBe(20)
+    expect(sync.getSyncedSeq()).toBe(20)
+    sync.dispose()
+  })
+
+  it("guards fetchCursor() against null/malformed entries and rejects non-safe-int server last_read_seq", async () => {
+    const sync1 = new ReadCursorSync({
+      baseUrl: "https://mux.test",
+      vmId: "home-01",
+      tenantId: "tenant-1",
+      token: () => "tok-1",
+      fencingEpoch: () => 2,
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            vm_id: "home-01",
+            session_id: "default",
+            last_read_seq: 12,
+            updated_at_unix_ms: 100,
+            cursors: [
+              null,
+              "corrupt",
+              { session_id: "..", last_read_seq: 99 },
+              { session_id: "bad-seq", last_read_seq: -5 },
+              { session_id: "float-seq", last_read_seq: 3.14 },
+              { session_id: "good-thread", last_read_seq: 27, updated_at_unix_ms: 101 }
+            ]
+          }),
+          { status: 200 }
+        )) as unknown as typeof fetch
+    })
+
+    const res = await sync1.fetchCursor()
+    expect(res.cursors).toEqual([{ session_id: "good-thread", last_read_seq: 27, updated_at_unix_ms: 101 }])
+    expect(sync1.getLastReadSeq("default")).toBe(12)
+    expect(sync1.getLastReadSeq("good-thread")).toBe(27)
+    sync1.dispose()
+
+    // Malformed top-level last_read_seq on GET and PUT must reject with 502 CloudV3HttpError without corrupting state.
+    const sync2 = new ReadCursorSync({
+      baseUrl: "https://mux.test",
+      vmId: "home-01",
+      tenantId: "tenant-1",
+      token: () => "tok-1",
+      fencingEpoch: () => 2,
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            vm_id: "home-01",
+            session_id: "default",
+            last_read_seq: -3,
+            updated_at_unix_ms: 100
+          }),
+          { status: 200 }
+        )) as unknown as typeof fetch
+    })
+
+    await expect(sync2.fetchCursor()).rejects.toBeInstanceOf(CloudV3HttpError)
+    expect(sync2.markRead(5)).toBe(true)
+    await expect(sync2.flush()).rejects.toBeInstanceOf(CloudV3HttpError)
+    expect(sync2.getLastReadSeq("default")).toBe(5)
+    expect(sync2.getSyncedSeq("default")).toBe(0)
+    sync2.dispose()
   })
 })

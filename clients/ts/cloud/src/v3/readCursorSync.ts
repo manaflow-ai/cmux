@@ -15,12 +15,25 @@ import {
   extractErrorCode,
   isFencingEpochErrorBody,
   isRetryableHttpStatus,
+  isValidV3Id,
   normalizeBaseUrl,
   StaleFencingEpochError,
   type CloudV3AuthContext
 } from "./types.ts"
 
 export const DEFAULT_READ_CURSOR_DEBOUNCE_MS = 250
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+}
+
+function parseServerCursorSeq(value: unknown, fallback: number, body: unknown): number {
+  if (value === undefined) return fallback
+  if (!isNonNegativeSafeInt(value)) {
+    throw new CloudV3HttpError(502, "invalid_read_cursor_response", body, true)
+  }
+  return value
+}
 
 export interface ReadCursorRecord {
   readonly session_id: string
@@ -205,6 +218,7 @@ export class ReadCursorSync {
 
     const targetSeq = state.lastReadSeq
     const epochToSend = Math.max(state.pendingEpoch, activeEpoch)
+    let shouldReschedule = false
     const run = this.sendCursorUpdate(sessionId, targetSeq, epochToSend, signal)
       .then((reply) => {
         const merged = Math.max(state.lastReadSeq, reply.last_read_seq)
@@ -213,13 +227,30 @@ export class ReadCursorSync {
           state.lastReadSeq = merged
           this.options.onCursorChange?.(sessionId, merged)
         }
-        if (!this.disposed && state.lastReadSeq > state.syncedSeq) {
-          this.scheduleFlush(sessionId, state)
+        if (!this.disposed && state.lastReadSeq > state.syncedSeq && state.timer === null) {
+          shouldReschedule = true
         }
         return reply
       })
+      .catch((error: unknown) => {
+        if (
+          !(error instanceof StaleFencingEpochError) &&
+          !this.disposed &&
+          state.lastReadSeq > targetSeq &&
+          state.lastReadSeq > state.syncedSeq &&
+          state.timer === null
+        ) {
+          shouldReschedule = true
+        }
+        throw error
+      })
       .finally(() => {
-        state.inFlight = null
+        if (state.inFlight === run) {
+          state.inFlight = null
+        }
+        if (shouldReschedule && !this.disposed && state.lastReadSeq > state.syncedSeq && state.timer === null) {
+          this.scheduleFlush(sessionId, state)
+        }
       })
 
     state.inFlight = run
@@ -265,24 +296,48 @@ export class ReadCursorSync {
       )
     }
 
-    const rec = (body && typeof body === "object" ? body : {}) as Record<string, unknown>
-    const cursors = Array.isArray(rec.cursors)
-      ? (rec.cursors as Array<ReadCursorRecord>)
-      : []
+    if (!body || typeof body !== "object") {
+      throw new CloudV3HttpError(502, "invalid_read_cursor_response", body, true)
+    }
+    const rec = body as Record<string, unknown>
+    let replySessionId = sessionId
+    if (rec.session_id !== undefined) {
+      if (typeof rec.session_id !== "string" || !isValidV3Id(rec.session_id)) {
+        throw new CloudV3HttpError(502, "invalid_read_cursor_response", body, true)
+      }
+      replySessionId = rec.session_id
+    }
+    const lastReadSeq = parseServerCursorSeq(rec.last_read_seq, 0, body)
+    const cursors: Array<ReadCursorRecord> = []
+    if (Array.isArray(rec.cursors)) {
+      for (const rawItem of rec.cursors) {
+        if (!rawItem || typeof rawItem !== "object") continue
+        const item = rawItem as Record<string, unknown>
+        if (
+          typeof item.session_id === "string" &&
+          isValidV3Id(item.session_id) &&
+          isNonNegativeSafeInt(item.last_read_seq)
+        ) {
+          cursors.push({
+            session_id: item.session_id,
+            last_read_seq: item.last_read_seq,
+            updated_at_unix_ms: isNonNegativeSafeInt(item.updated_at_unix_ms) ? item.updated_at_unix_ms : 0
+          })
+        }
+      }
+    }
     const reply: ReadCursorGetResponse = {
       ok: true,
       vm_id: typeof rec.vm_id === "string" ? rec.vm_id : this.ctx.vmId,
-      session_id: typeof rec.session_id === "string" ? rec.session_id : sessionId,
-      last_read_seq: typeof rec.last_read_seq === "number" ? rec.last_read_seq : 0,
-      updated_at_unix_ms: typeof rec.updated_at_unix_ms === "number" ? rec.updated_at_unix_ms : 0,
+      session_id: replySessionId,
+      last_read_seq: lastReadSeq,
+      updated_at_unix_ms: isNonNegativeSafeInt(rec.updated_at_unix_ms) ? rec.updated_at_unix_ms : 0,
       cursors
     }
 
     this.applyRemoteCursor(reply.last_read_seq, epoch, reply.session_id)
     for (const item of cursors) {
-      if (typeof item.session_id === "string" && typeof item.last_read_seq === "number") {
-        this.applyRemoteCursor(item.last_read_seq, epoch, item.session_id)
-      }
+      this.applyRemoteCursor(item.last_read_seq, epoch, item.session_id)
     }
     return reply
   }
@@ -373,14 +428,15 @@ export class ReadCursorSync {
       )
     }
     const rec = (body && typeof body === "object" ? body : {}) as Record<string, unknown>
+    const serverSeq = parseServerCursorSeq(rec.last_read_seq, lastReadSeq, body)
     return {
       ok: true,
       vm_id: typeof rec.vm_id === "string" ? rec.vm_id : this.ctx.vmId,
-      session_id: typeof rec.session_id === "string" ? rec.session_id : sessionId,
-      last_read_seq: typeof rec.last_read_seq === "number" ? rec.last_read_seq : lastReadSeq,
-      previous_seq: typeof rec.previous_seq === "number" ? rec.previous_seq : 0,
+      session_id: typeof rec.session_id === "string" && isValidV3Id(rec.session_id) ? rec.session_id : sessionId,
+      last_read_seq: serverSeq,
+      previous_seq: isNonNegativeSafeInt(rec.previous_seq) ? rec.previous_seq : 0,
       advanced: Boolean(rec.advanced),
-      updated_at_unix_ms: typeof rec.updated_at_unix_ms === "number" ? rec.updated_at_unix_ms : 0
+      updated_at_unix_ms: isNonNegativeSafeInt(rec.updated_at_unix_ms) ? rec.updated_at_unix_ms : 0
     }
   }
 }

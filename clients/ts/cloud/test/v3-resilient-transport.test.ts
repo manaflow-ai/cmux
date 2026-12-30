@@ -2,12 +2,20 @@ import { describe, expect, it } from "bun:test"
 import {
   CLOUD_V3_RESILIENT_TRANSPORT_ENV,
   CloudV3FeatureDisabledError,
+  CloudV3HttpError,
   computeBackoffWithJitter,
   createCloudClient,
   createCloudV3HomeTransport,
   isCloudV3ResilientTransportEnabled,
+  isValidV3Id,
+  openSseEventStream,
+  SseBufferOverflowError,
+  SseStreamParser,
+  SseStreamTimeoutError,
+  StaleFencingEpochError,
   type HomeTailFrame,
   type HomeTailPage,
+  type SseRawEvent,
   type SseTruncatedEvent,
   type TransportMode,
   type WebSocketLike
@@ -30,6 +38,19 @@ class FakeWebSocket implements WebSocketLike {
       this.listeners.set(type, set)
     }
     set.add(listener as unknown as (...args: Array<unknown>) => void)
+  }
+
+  removeEventListener(type: string, listener: (...args: Array<never>) => void): void {
+    this.listeners.get(type)?.delete(listener as unknown as (...args: Array<unknown>) => void)
+  }
+
+  listenerCount(type?: string): number {
+    if (type !== undefined) {
+      return this.listeners.get(type)?.size ?? 0
+    }
+    let total = 0
+    for (const set of this.listeners.values()) total += set.size
+    return total
   }
 
   send(data: string | Uint8Array): void {
@@ -551,6 +572,476 @@ describe("Cloud v3 corporate-proxy WSS -> SSE + POST fallback & backoff recovery
     expect(lastEventIds).toEqual([undefined, "5"])
     expect(staleErrors).toHaveLength(1)
     expect(transport.mode).toBe("closed")
+    expect(timers.scheduled.filter((t) => t.active)).toHaveLength(0)
     transport.close()
+  })
+
+  it("recovers from active WSS disconnect during transient SSE outage instead of wedging in wss mode", async () => {
+    const timers = createManualTimers()
+    const sockets: Array<FakeWebSocket> = []
+    const errors: Array<Error> = []
+    const received: Array<{ seq: number; source: "wss" | "sse" }> = []
+    let sseCalls = 0
+    const sseStreams: Array<ControlledSseStream> = []
+
+    const transport = createCloudV3HomeTransport({
+      baseUrl: "https://mux.outage.test",
+      vmId: "home-outage",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 2,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 300,
+      wsRecoveryInitialDelayMs: 10_000,
+      random: () => 0.5,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        sockets.push(ws)
+        if (sockets.length === 1) {
+          queueMicrotask(() => ws.emitOpen())
+        } else {
+          queueMicrotask(() => ws.emitError(new Error("still down")))
+        }
+        return ws
+      },
+      fetch: (async (url: string) => {
+        if (url.includes("/events")) {
+          sseCalls += 1
+          if (sseCalls === 1) {
+            return new Response(JSON.stringify({ error: "service_unavailable" }), { status: 503 })
+          }
+          const sse = createControlledSseStream()
+          sseStreams.push(sse)
+          return sse.response
+        }
+        return new Response("not found", { status: 404 })
+      }) as unknown as typeof fetch,
+      onError: (err) => errors.push(err),
+      onFrame: (frame, source) => received.push({ seq: frame.seq, source })
+    })
+
+    // Single-flight connect() guard: concurrent connect() calls only dial 1 socket.
+    const [m1, m2] = await Promise.all([transport.connect(), transport.connect()])
+    expect(m1).toBe("wss")
+    expect(m2).toBe("wss")
+    expect(sockets).toHaveLength(1)
+
+    // Active WSS drops while SSE endpoint is transiently returning 503.
+    sockets[0]!.emitClose(1006, "network_drop")
+    await flushMicrotasks(10)
+
+    // Must NOT stay wedged in "wss" with zero timers!
+    expect(transport.mode).toBe("reconnecting")
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toBeInstanceOf(CloudV3HttpError)
+    const sseRetryTimer = timers.scheduled.find((t) => t.active && t.ms === 300)
+    const wsProbeTimer = timers.scheduled.find((t) => t.active && t.ms === 10_000)
+    expect(sseRetryTimer).toBeDefined()
+    expect(wsProbeTimer).toBeDefined()
+
+    // SSE reconnect succeeds once outage clears.
+    sseRetryTimer!.active = false
+    sseRetryTimer!.fn()
+    await flushMicrotasks(10)
+
+    expect(transport.mode).toBe("sse_fallback")
+    sseStreams[0]!.push('id: 4\nevent: frame\ndata: {"seq":4,"ts_unix_ms":400,"event":"chat.delta","payload":{"ok":true}}\n\n')
+    await flushMicrotasks()
+    expect(received).toEqual([{ seq: 4, source: "sse" }])
+
+    transport.close()
+    expect(timers.scheduled.filter((t) => t.active)).toHaveLength(0)
+  })
+
+  it("handles initial connect() SSE transient failure and fails closed on WSS->SSE 409 stale_fencing_epoch", async () => {
+    // 1. Initial connect: WSS blocked + SSE 503 -> transitions to reconnecting with timers (never wedged in connecting).
+    const timers1 = createManualTimers()
+    const errs1: Array<Error> = []
+    const t1 = createCloudV3HomeTransport({
+      baseUrl: "https://mux.outage.test",
+      vmId: "home-init-outage",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseReconnectInitialDelayMs: 250,
+      wsRecoveryInitialDelayMs: 5_000,
+      random: () => 0.5,
+      setTimer: timers1.setTimer,
+      clearTimer: timers1.clearTimer,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        queueMicrotask(() => ws.emitError(new Error("403")))
+        return ws
+      },
+      fetch: (async () => new Response(JSON.stringify({ error: "bad_gateway" }), { status: 502 })) as unknown as typeof fetch,
+      onError: (err) => errs1.push(err)
+    })
+
+    const mode1 = await t1.connect()
+    expect(mode1).toBe("reconnecting")
+    expect(errs1).toHaveLength(1)
+    expect(timers1.scheduled.some((t) => t.active && t.ms === 250)).toBe(true)
+    expect(timers1.scheduled.some((t) => t.active && t.ms === 5_000)).toBe(true)
+    t1.close()
+    expect(timers1.scheduled.filter((t) => t.active)).toHaveLength(0)
+
+    // 2. Active WSS drop -> SSE 409 stale_fencing_epoch -> fails closed with zero timers.
+    const timers2 = createManualTimers()
+    const stale2: Array<StaleFencingEpochError> = []
+    const errs2: Array<Error> = []
+    let ws2!: FakeWebSocket
+    const t2 = createCloudV3HomeTransport({
+      baseUrl: "https://mux.outage.test",
+      vmId: "home-stale-drop",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 3,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      setTimer: timers2.setTimer,
+      clearTimer: timers2.clearTimer,
+      createWebSocket: () => {
+        ws2 = new FakeWebSocket()
+        queueMicrotask(() => ws2.emitOpen())
+        return ws2
+      },
+      fetch: (async () =>
+        new Response(JSON.stringify({ error: "stale_fencing_epoch" }), { status: 409 })) as unknown as typeof fetch,
+      onFencingEpochStale: (err) => stale2.push(err),
+      onError: (err) => errs2.push(err)
+    })
+
+    expect(await t2.connect()).toBe("wss")
+    ws2.emitClose(1006, "dropped")
+    await flushMicrotasks(10)
+
+    expect(t2.mode).toBe("closed")
+    expect(stale2).toHaveLength(1)
+    expect(errs2).toHaveLength(1)
+    expect(timers2.scheduled.filter((t) => t.active)).toHaveLength(0)
+  })
+
+  it("performs gapless multi-page catch-up on WSS recovery and buffers early WS frames without drops", async () => {
+    const timers = createManualTimers()
+    const sseStreams: Array<ControlledSseStream> = []
+    const afterSeqQueries: Array<string | null> = []
+    const received: Array<{ seq: number; source: "wss" | "sse" }> = []
+    let wsAttempts = 0
+    let releasePage1!: () => void
+    const page1Gate = new Promise<void>((resolve) => {
+      releasePage1 = resolve
+    })
+    const sockets: Array<FakeWebSocket> = []
+
+    const transport = createCloudV3HomeTransport({
+      baseUrl: "https://mux.catchup.test",
+      vmId: "home-catchup",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      tailLimit: 2,
+      wsRecoveryInitialDelayMs: 1_000,
+      random: () => 0.5,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      createWebSocket: () => {
+        wsAttempts += 1
+        const ws = new FakeWebSocket()
+        sockets.push(ws)
+        if (wsAttempts === 1) {
+          queueMicrotask(() => ws.emitError(new Error("blocked")))
+        } else {
+          queueMicrotask(() => ws.emitOpen())
+        }
+        return ws
+      },
+      fetch: (async (url: string) => {
+        if (url.includes("/events")) {
+          const sse = createControlledSseStream()
+          sseStreams.push(sse)
+          return sse.response
+        }
+        if (url.includes("/tail")) {
+          const parsed = new URL(url)
+          const afterSeq = parsed.searchParams.get("after_seq")
+          afterSeqQueries.push(afterSeq)
+          if (afterSeq === "12") {
+            await page1Gate
+            const page1: HomeTailPage = {
+              ok: true,
+              vm_id: "home-catchup",
+              frames: [
+                { seq: 13, ts_unix_ms: 1300, event: "chat.delta", payload: { text: "13" } },
+                { seq: 14, ts_unix_ms: 1400, event: "chat.delta", payload: { text: "14" } }
+              ],
+              oldest_seq: 1,
+              newest_seq: 16,
+              next_after_seq: 14,
+              next_before_seq: 13,
+              has_more_before: true,
+              has_more_after: true,
+              truncated: false,
+              buffer_bytes: 256
+            }
+            return new Response(JSON.stringify(page1), { status: 200 })
+          }
+          if (afterSeq === "14") {
+            const page2: HomeTailPage = {
+              ok: true,
+              vm_id: "home-catchup",
+              frames: [
+                { seq: 15, ts_unix_ms: 1500, event: "chat.delta", payload: { text: "15" } },
+                { seq: 16, ts_unix_ms: 1600, event: "chat.delta", payload: { text: "16" } }
+              ],
+              oldest_seq: 1,
+              newest_seq: 16,
+              next_after_seq: 16,
+              next_before_seq: 15,
+              has_more_before: true,
+              has_more_after: false,
+              truncated: false,
+              buffer_bytes: 256
+            }
+            return new Response(JSON.stringify(page2), { status: 200 })
+          }
+        }
+        return new Response("not found", { status: 404 })
+      }) as unknown as typeof fetch,
+      onFrame: (frame, source) => received.push({ seq: frame.seq, source })
+    })
+
+    expect(await transport.connect()).toBe("sse_fallback")
+    sseStreams[0]!.push('id: 12\nevent: frame\ndata: {"seq":12,"ts_unix_ms":1200,"event":"chat.delta","payload":{"text":"12"}}\n\n')
+    await flushMicrotasks()
+    expect(transport.lastSeenSeq).toBe(12)
+
+    // Trigger WSS recovery probe -> WS opens and immediately pushes early frames 16 (dup) and 17 BEFORE catch-up resolves.
+    const probeTimer = timers.scheduled.find((t) => t.active && t.ms === 1_000)
+    expect(probeTimer).toBeDefined()
+    probeTimer!.active = false
+    probeTimer!.fn()
+    await flushMicrotasks(6)
+
+    expect(transport.mode).toBe("wss")
+    const recoveredWs = sockets[1]!
+    recoveredWs.emitMessage(JSON.stringify({ seq: 17, ts_unix_ms: 1700, event: "chat.delta", payload: { text: "17" } }))
+    recoveredWs.emitMessage(JSON.stringify({ seq: 16, ts_unix_ms: 1600, event: "chat.delta", payload: { text: "16-dup" } }))
+    // Early WS frames must stay buffered until catch-up finishes so lastSeenSeq doesn't jump ahead!
+    expect(transport.lastSeenSeq).toBe(12)
+
+    releasePage1()
+    await flushMicrotasks(14)
+
+    expect(afterSeqQueries).toEqual(["12", "14"])
+    expect(received).toEqual([
+      { seq: 12, source: "sse" },
+      { seq: 13, source: "wss" },
+      { seq: 14, source: "wss" },
+      { seq: 15, source: "wss" },
+      { seq: 16, source: "wss" },
+      { seq: 17, source: "wss" }
+    ])
+    expect(transport.lastSeenSeq).toBe(17)
+    transport.close()
+  })
+
+  it("cleans up WS listeners, handshake timers, and in-flight SSE header fetches immediately on close() and times out blackholed SSE headers", async () => {
+    // 1. close() during hanging WS handshake cancels timer, closes socket, and removes all WS listeners.
+    const timers1 = createManualTimers()
+    let pendingWs!: FakeWebSocket
+    const t1 = createCloudV3HomeTransport({
+      baseUrl: "https://mux.leak.test",
+      vmId: "home-leak-1",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      wsHandshakeTimeoutMs: 3_000,
+      setTimer: timers1.setTimer,
+      clearTimer: timers1.clearTimer,
+      createWebSocket: () => {
+        pendingWs = new FakeWebSocket()
+        return pendingWs
+      }
+    })
+
+    const connectP1 = t1.connect()
+    await flushMicrotasks()
+    expect(pendingWs.listenerCount()).toBe(3) // open, error, close
+    expect(timers1.scheduled.filter((t) => t.active)).toHaveLength(1)
+
+    t1.close()
+    expect(await connectP1).toBe("closed")
+    expect(pendingWs.listenerCount()).toBe(0)
+    expect(pendingWs.closedWith).not.toBeNull()
+    expect(timers1.scheduled.filter((t) => t.active)).toHaveLength(0)
+
+    // 2. Active WS listeners are removed cleanly on close().
+    let activeWs!: FakeWebSocket
+    const t2 = createCloudV3HomeTransport({
+      baseUrl: "https://mux.leak.test",
+      vmId: "home-leak-2",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      createWebSocket: () => {
+        activeWs = new FakeWebSocket()
+        queueMicrotask(() => activeWs.emitOpen())
+        return activeWs
+      }
+    })
+    expect(await t2.connect()).toBe("wss")
+    expect(activeWs.listenerCount("open")).toBe(0)
+    expect(activeWs.listenerCount("error")).toBe(0)
+    expect(activeWs.listenerCount("message")).toBe(1)
+    expect(activeWs.listenerCount("close")).toBe(1)
+    t2.close()
+    expect(activeWs.listenerCount()).toBe(0)
+
+    // 3. close() during in-flight SSE header fetch immediately aborts fetch signal and clears header watchdog.
+    const timers3 = createManualTimers()
+    let sseFetchSignal: AbortSignal | undefined
+    const t3 = createCloudV3HomeTransport({
+      baseUrl: "https://mux.leak.test",
+      vmId: "home-leak-3",
+      tenantId: "tenant-1",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      resilientTransportEnabled: true,
+      hydrateOnConnect: false,
+      sseConnectTimeoutMs: 5_000,
+      setTimer: timers3.setTimer,
+      clearTimer: timers3.clearTimer,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket()
+        queueMicrotask(() => ws.emitError(new Error("403")))
+        return ws
+      },
+      fetch: ((_url: string, init?: RequestInit) => {
+        sseFetchSignal = init?.signal ?? undefined
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+        })
+      }) as unknown as typeof fetch
+    })
+
+    const connectP3 = t3.connect()
+    await flushMicrotasks(8)
+    expect(sseFetchSignal).toBeDefined()
+    expect(sseFetchSignal!.aborted).toBe(false)
+    expect(timers3.scheduled.some((t) => t.active && t.ms === 5_000)).toBe(true)
+
+    t3.close()
+    expect(await connectP3).toBe("closed")
+    expect(sseFetchSignal!.aborted).toBe(true)
+    expect(timers3.scheduled.filter((t) => t.active)).toHaveLength(0)
+
+    // 4. Blackholed SSE header fetch trips connectTimeoutMs watchdog (SseStreamTimeoutError) and never hangs forever.
+    const timers4 = createManualTimers()
+    const sseOpenP = openSseEventStream(
+      {
+        baseUrl: "https://mux.leak.test",
+        vmId: "home-leak-4",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 1,
+        fetch: ((_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")), { once: true })
+          })) as unknown as typeof fetch
+      },
+      {
+        connectTimeoutMs: 1_200,
+        setTimer: timers4.setTimer,
+        clearTimer: timers4.clearTimer,
+        onFrame: () => {}
+      }
+    )
+    await flushMicrotasks()
+    const connectWatchdog = timers4.scheduled.find((t) => t.active && t.ms === 1_200)
+    expect(connectWatchdog).toBeDefined()
+    connectWatchdog!.active = false
+    connectWatchdog!.fn()
+    await expect(sseOpenP).rejects.toBeInstanceOf(SseStreamTimeoutError)
+    expect(timers4.scheduled.filter((t) => t.active)).toHaveLength(0)
+  })
+})
+
+describe("Cloud v3 security & SSE parser hardening", () => {
+  it("rejects path-dot segments ('.', '..', '...') in isValidV3Id and transport constructors", () => {
+    expect(isValidV3Id(".")).toBe(false)
+    expect(isValidV3Id("..")).toBe(false)
+    expect(isValidV3Id("...")).toBe(false)
+    expect(isValidV3Id("home-01.v3")).toBe(true)
+    expect(isValidV3Id("a..b")).toBe(true)
+
+    expect(() =>
+      createCloudV3HomeTransport({
+        baseUrl: "https://mux.test",
+        vmId: "..",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 1
+      })
+    ).toThrow(RangeError)
+
+    expect(() =>
+      createCloudV3HomeTransport({
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: ".",
+        token: () => "tok",
+        fencingEpoch: () => 1
+      })
+    ).toThrow(RangeError)
+  })
+
+  it("does not dispatch unterminated SSE events on EOF without blank line and enforces maxBufferBytes", () => {
+    const events: Array<SseRawEvent> = []
+    const parser = new SseStreamParser({
+      maxBufferBytes: 64,
+      onEvent: (ev) => events.push(ev)
+    })
+
+    // Complete event terminated by blank line IS dispatched.
+    parser.feed('event: frame\ndata: {"seq":1}\n\n')
+    expect(events).toHaveLength(1)
+
+    // Unterminated trailing event (no blank line before EOF) MUST NOT be dispatched on flush().
+    parser.feed('event: frame\ndata: {"seq":2}\n')
+    parser.flush()
+    expect(events).toHaveLength(1)
+
+    // Bare-CR terminated blank line (\r\r) held at chunk boundary IS dispatched on flush().
+    parser.feed('data: {"seq":3}\r\r')
+    parser.flush()
+    expect(events).toHaveLength(2)
+    expect(events[1]!.data).toBe('{"seq":3}')
+
+    // Newline-free stream exceeding maxBufferBytes throws SseBufferOverflowError.
+    const bounded = new SseStreamParser({
+      maxBufferBytes: 32,
+      onEvent: () => {}
+    })
+    bounded.feed("data: 1234567890")
+    expect(() => bounded.feed("12345678901234567890")).toThrow(SseBufferOverflowError)
+
+    // Multi-line unterminated data exceeding maxBufferBytes throws SseBufferOverflowError.
+    const boundedMulti = new SseStreamParser({
+      maxBufferBytes: 20,
+      onEvent: () => {}
+    })
+    boundedMulti.feed("data: 1234567890\n")
+    expect(() => boundedMulti.feed("data: 1234567890\n")).toThrow(SseBufferOverflowError)
   })
 })

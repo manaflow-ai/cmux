@@ -1,12 +1,15 @@
 import { describe, expect, it } from "bun:test"
 import {
   canonicalJsonStringify,
+  CloudV3HttpError,
   computeIdempotencyRequestHash,
   IdempotencyConflictError,
+  MemoryOutboxStorage,
   PromptOutbox,
   sha256Hex,
   StaleFencingEpochError,
   WebStorageOutboxStorage,
+  type OutboxEntry,
   type WebStorageLike
 } from "../src/index.ts"
 
@@ -278,5 +281,174 @@ describe("Cloud v3 PromptOutbox (idempotent prompt retry & 409 fail-closed)", ()
     )
     expect(calls).toBe(1)
     expect(staleEvents).toHaveLength(1)
+  })
+
+  it("dead-letters deterministic 4xx payload errors (400/404/413/422) while retaining 401 for auth refresh", async () => {
+    const deadLettered: Array<{ id: string; status: number }> = []
+    let nextStatus = 422
+    let fetchCalls = 0
+    const rawStorage = createMockWebStorage()
+    const storage = new WebStorageOutboxStorage(rawStorage, "cmux:v3:outbox:4xx")
+
+    const outbox = new PromptOutbox(
+      {
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 2,
+        fetch: (async () => {
+          fetchCalls += 1
+          return new Response(JSON.stringify({ error: `err_${nextStatus}` }), { status: nextStatus })
+        }) as unknown as typeof fetch
+      },
+      {
+        storage,
+        maxAttempts: 4,
+        sleep: async () => {},
+        onDeadLetter: (entry, err) => deadLettered.push({ id: entry.clientMsgId, status: err.status })
+      }
+    )
+
+    for (const status of [400, 404, 413, 422]) {
+      nextStatus = status
+      await expect(outbox.send({ clientMsgId: `bad-${status}`, prompt: "bad payload" })).rejects.toBeInstanceOf(
+        CloudV3HttpError
+      )
+    }
+    expect(fetchCalls).toBe(4) // Zero retries on permanent 4xx!
+    expect(deadLettered).toEqual([
+      { id: "bad-400", status: 400 },
+      { id: "bad-404", status: 404 },
+      { id: "bad-413", status: 413 },
+      { id: "bad-422", status: 422 }
+    ])
+    expect(outbox.pending()).toHaveLength(0)
+    expect(storage.load()).toHaveLength(0)
+
+    // 401 Unauthorized is NOT dead-lettered (retained in outbox so caller can refresh token and flush).
+    nextStatus = 401
+    await expect(outbox.send({ clientMsgId: "auth-401", prompt: "needs refresh" })).rejects.toBeInstanceOf(
+      CloudV3HttpError
+    )
+    expect(fetchCalls).toBe(5)
+    expect(outbox.pending().map((e) => e.clientMsgId)).toEqual(["auth-401"])
+  })
+
+  it("enforces per-clientMsgId single-flight lock so concurrent send() and flush() never double-dispatch", async () => {
+    let postCount = 0
+    let tokenCalls = 0
+    let releaseRpc!: () => void
+    const rpcGate = new Promise<void>((resolve) => {
+      releaseRpc = resolve
+    })
+
+    const outbox = new PromptOutbox({
+      baseUrl: "https://mux.test",
+      vmId: "home-01",
+      tenantId: "tenant-1",
+      token: () => {
+        tokenCalls += 1
+        return "tok-once"
+      },
+      fencingEpoch: () => 2,
+      fetch: (async () => {
+        postCount += 1
+        await rpcGate
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            vm_id: "home-01",
+            chunks: [{ ok: true }],
+            idempotent_replay: false,
+            woke_from_disk: false,
+            woke_from_frozen: false
+          }),
+          { status: 200 }
+        )
+      }) as unknown as typeof fetch
+    })
+
+    const pSend1 = outbox.send({ clientMsgId: "sf-msg-1", prompt: "hello" })
+    const pSend2 = outbox.send({ clientMsgId: "sf-msg-1", prompt: "hello" })
+    const pFlush = outbox.flush()
+    releaseRpc()
+
+    const [r1, r2, flushRes] = await Promise.all([pSend1, pSend2, pFlush])
+    expect(postCount).toBe(1)
+    expect(tokenCalls).toBe(1) // ctx.token() called strictly once per sendOnce().
+    expect(r1.ok).toBe(true)
+    expect(r2.ok).toBe(true)
+    expect(flushRes).toHaveLength(1)
+    expect(flushRes[0]!.ok).toBe(true)
+    expect(outbox.pending()).toHaveLength(0)
+  })
+
+  it("survives WebStorage QuotaExceededError after 200 OK and clamps loaded storage entries to maxEntries", async () => {
+    const storageErrors: Array<Error> = []
+    const quotaStorage: WebStorageLike = {
+      getItem: () => null,
+      setItem: () => {
+        const err = new Error("QuotaExceededError")
+        err.name = "QuotaExceededError"
+        throw err
+      }
+    }
+
+    const outbox = new PromptOutbox(
+      {
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 1,
+        fetch: (async () =>
+          new Response(
+            JSON.stringify({
+              ok: true,
+              vm_id: "home-01",
+              chunks: [{ text: "saved" }],
+              idempotent_replay: false,
+              woke_from_disk: false,
+              woke_from_frozen: false
+            }),
+            { status: 200 }
+          )) as unknown as typeof fetch
+      },
+      {
+        storage: new WebStorageOutboxStorage(quotaStorage, "cmux:v3:quota", {
+          onStorageError: (err) => storageErrors.push(err)
+        })
+      }
+    )
+
+    const reply = await outbox.send({ clientMsgId: "quota-msg-1", prompt: "hello" })
+    expect(reply.ok).toBe(true)
+    expect(outbox.pending()).toHaveLength(0)
+    expect(storageErrors.length).toBeGreaterThanOrEqual(1)
+
+    // Pre-populated storage exceeding maxEntries is clamped to maxEntries on load.
+    const mem = new MemoryOutboxStorage()
+    const seed: Array<OutboxEntry> = [1, 2, 3, 4].map((n) => ({
+      clientMsgId: `seed-${n}`,
+      requestHash: computeIdempotencyRequestHash({ method: "acpmux.chat.send", prompt: `p-${n}` }),
+      method: "acpmux.chat.send",
+      prompt: `p-${n}`,
+      createdAtMs: n,
+      attempts: 0
+    }))
+    mem.save(seed)
+
+    const clampedOutbox = new PromptOutbox(
+      {
+        baseUrl: "https://mux.test",
+        vmId: "home-01",
+        tenantId: "tenant-1",
+        token: () => "tok",
+        fencingEpoch: () => 1
+      },
+      { storage: mem, maxEntries: 2 }
+    )
+    expect(clampedOutbox.pending().map((e) => e.clientMsgId)).toEqual(["seed-1", "seed-2"])
   })
 })

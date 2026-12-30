@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
+  CloudV3HttpError,
   StaleFencingEpochError,
   TailReplayClient,
   type HomeTailFrame,
@@ -226,5 +227,248 @@ describe("Cloud v3 TailReplayClient (slow-Wi-Fi tail-first replay)", () => {
     })
 
     await expect(client.hydrateTail(10)).rejects.toBeInstanceOf(StaleFencingEpochError)
+  })
+
+  it("never advances lastDeliveredSeq to page.newest_seq during loadOlder() or partial catchUpAfter()", async () => {
+    const requestedAfterSeqs: Array<string | null> = []
+    const client = new TailReplayClient({
+      baseUrl: "https://mux.test",
+      vmId: "home-cursor",
+      tenantId: "tenant-alpha",
+      token: () => "tok",
+      fencingEpoch: () => 2,
+      fetch: (async (url: string) => {
+        const parsed = new URL(url)
+        const beforeSeq = parsed.searchParams.get("before_seq")
+        const afterSeq = parsed.searchParams.get("after_seq")
+        if (beforeSeq === "8") {
+          // Server head has moved ahead to 25 while scrolling backward.
+          const older: HomeTailPage = {
+            ok: true,
+            vm_id: "home-cursor",
+            frames: makeFrames(5, 7),
+            oldest_seq: 1,
+            newest_seq: 25,
+            next_after_seq: 25,
+            next_before_seq: 5,
+            has_more_before: true,
+            has_more_after: false,
+            truncated: false,
+            buffer_bytes: 512
+          }
+          return new Response(JSON.stringify(older), { status: 200 })
+        }
+        if (afterSeq !== null) {
+          requestedAfterSeqs.push(afterSeq)
+          if (afterSeq === "10") {
+            const partial: HomeTailPage = {
+              ok: true,
+              vm_id: "home-cursor",
+              frames: makeFrames(11, 12),
+              oldest_seq: 1,
+              newest_seq: 25,
+              next_after_seq: 12,
+              next_before_seq: 11,
+              has_more_before: true,
+              has_more_after: true,
+              truncated: false,
+              buffer_bytes: 512
+            }
+            return new Response(JSON.stringify(partial), { status: 200 })
+          }
+          const rest: HomeTailPage = {
+            ok: true,
+            vm_id: "home-cursor",
+            frames: makeFrames(13, 14),
+            oldest_seq: 1,
+            newest_seq: 14,
+            next_after_seq: 14,
+            next_before_seq: 13,
+            has_more_before: true,
+            has_more_after: false,
+            truncated: false,
+            buffer_bytes: 512
+          }
+          return new Response(JSON.stringify(rest), { status: 200 })
+        }
+        const initial: HomeTailPage = {
+          ok: true,
+          vm_id: "home-cursor",
+          frames: makeFrames(8, 10),
+          oldest_seq: 1,
+          newest_seq: 10,
+          next_after_seq: 10,
+          next_before_seq: 8,
+          has_more_before: true,
+          has_more_after: false,
+          truncated: false,
+          buffer_bytes: 256
+        }
+        return new Response(JSON.stringify(initial), { status: 200 })
+      }) as unknown as typeof fetch
+    })
+
+    await client.hydrateTail(3)
+    expect(client.getLastSeenSeq()).toBe(10)
+
+    // Scrolling backward sees server newest_seq=25, but lastDeliveredSeq must stay 10!
+    await client.loadOlder(3)
+    expect(client.getLastSeenSeq()).toBe(10)
+    expect(client.getState().serverNewestSeq).toBe(25)
+
+    // Partial catch-up delivers 11..12 with has_more_after=true and newest_seq=25 -> must advance only to 12!
+    await client.catchUpAfter(undefined, 2)
+    expect(client.getLastSeenSeq()).toBe(12)
+    expect(client.getState().hasMoreAfter).toBe(true)
+
+    // Next default catchUpAfter() resumes at 12, NOT 25!
+    await client.catchUpAfter(undefined, 2)
+    expect(requestedAfterSeqs).toEqual(["10", "12"])
+    expect(client.getLastSeenSeq()).toBe(14)
+  })
+
+  it("clears sortedFrames on empty hydrateTail(), preserves concurrent live frames, and ignores stale loadOlder() across generations", async () => {
+    let releaseHydrate2!: () => void
+    const hydrate2Gate = new Promise<void>((resolve) => {
+      releaseHydrate2 = resolve
+    })
+    let releaseStaleOlder!: () => void
+    const staleOlderGate = new Promise<void>((resolve) => {
+      releaseStaleOlder = resolve
+    })
+    let hydrateCall = 0
+
+    const client = new TailReplayClient({
+      baseUrl: "https://mux.test",
+      vmId: "home-gen",
+      tenantId: "tenant-alpha",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      fetch: (async (url: string) => {
+        const parsed = new URL(url)
+        if (parsed.searchParams.get("before_seq") === "8") {
+          await staleOlderGate
+          const stalePage: HomeTailPage = {
+            ok: true,
+            vm_id: "home-gen",
+            frames: makeFrames(1, 7),
+            oldest_seq: 1,
+            newest_seq: 10,
+            next_after_seq: 10,
+            next_before_seq: 1,
+            has_more_before: true,
+            has_more_after: false,
+            truncated: false,
+            buffer_bytes: 512
+          }
+          return new Response(JSON.stringify(stalePage), { status: 200 })
+        }
+        hydrateCall += 1
+        if (hydrateCall === 1) {
+          const p1: HomeTailPage = {
+            ok: true,
+            vm_id: "home-gen",
+            frames: makeFrames(8, 10),
+            oldest_seq: 1,
+            newest_seq: 10,
+            next_after_seq: 10,
+            next_before_seq: 8,
+            has_more_before: true,
+            has_more_after: false,
+            truncated: false,
+            buffer_bytes: 256
+          }
+          return new Response(JSON.stringify(p1), { status: 200 })
+        }
+        if (hydrateCall === 2) {
+          await hydrate2Gate
+          const p2: HomeTailPage = {
+            ok: true,
+            vm_id: "home-gen",
+            frames: makeFrames(8, 10),
+            oldest_seq: 8,
+            newest_seq: 10,
+            next_after_seq: 10,
+            next_before_seq: null,
+            has_more_before: false,
+            has_more_after: false,
+            truncated: false,
+            buffer_bytes: 256
+          }
+          return new Response(JSON.stringify(p2), { status: 200 })
+        }
+        // Call 3: empty tail page.
+        const empty: HomeTailPage = {
+          ok: true,
+          vm_id: "home-gen",
+          frames: [],
+          oldest_seq: 0,
+          newest_seq: 0,
+          next_after_seq: null,
+          next_before_seq: null,
+          has_more_before: false,
+          has_more_after: false,
+          truncated: false,
+          buffer_bytes: 0
+        }
+        return new Response(JSON.stringify(empty), { status: 200 })
+      }) as unknown as typeof fetch
+    })
+
+    await client.hydrateTail(3)
+    expect(client.getState().frames.map((f) => f.seq)).toEqual([8, 9, 10])
+
+    // Start loadOlder() in generation 1, then start hydrateTail() and receive live frame 11 while hydrateTail() is in flight!
+    const olderPromise = client.loadOlder(7)
+    const hydrate2Promise = client.hydrateTail(3)
+    expect(client.ingestLiveFrame(makeFrames(11, 11)[0]!)).toBe(true)
+
+    releaseHydrate2()
+    await hydrate2Promise
+    // Live frame 11 (> page.newest_seq 10) must be preserved and lastDeliveredSeq must not regress!
+    expect(client.getState().frames.map((f) => f.seq)).toEqual([8, 9, 10, 11])
+    expect(client.getLastSeenSeq()).toBe(11)
+    expect(client.getState().hasMoreBefore).toBe(false)
+
+    // Now release the stale loadOlder() from generation 1 -> MUST be ignored!
+    releaseStaleOlder()
+    expect(await olderPromise).toBeNull()
+    expect(client.getState().frames.map((f) => f.seq)).toEqual([8, 9, 10, 11])
+    expect(client.getState().hasMoreBefore).toBe(false)
+    expect(client.getState().nextBeforeSeq).toBeNull()
+
+    // Empty hydrateTail() MUST clear sortedFrames (no stale frames) while never regressing lastDeliveredSeq.
+    await client.hydrateTail(3)
+    expect(client.getState().frames).toEqual([])
+    expect(client.getLastSeenSeq()).toBe(11)
+  })
+
+  it("rejects malformed numeric pagination fields in parseTailPage()", async () => {
+    const client = new TailReplayClient({
+      baseUrl: "https://mux.test",
+      vmId: "home-bad",
+      tenantId: "tenant-alpha",
+      token: () => "tok",
+      fencingEpoch: () => 1,
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            vm_id: "home-bad",
+            frames: [],
+            oldest_seq: -1,
+            newest_seq: 10,
+            next_after_seq: null,
+            next_before_seq: 1.5,
+            has_more_before: false,
+            has_more_after: false,
+            truncated: false,
+            buffer_bytes: 0
+          }),
+          { status: 200 }
+        )) as unknown as typeof fetch
+    })
+
+    await expect(client.hydrateTail(5)).rejects.toBeInstanceOf(CloudV3HttpError)
   })
 })

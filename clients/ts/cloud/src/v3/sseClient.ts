@@ -23,6 +23,15 @@ import {
 } from "./types.ts"
 
 export const DEFAULT_SSE_KEEPALIVE_TIMEOUT_MS = 45_000
+export const DEFAULT_SSE_MAX_BUFFER_BYTES = 2 * 1024 * 1024 // 2 MiB
+
+export class SseBufferOverflowError extends Error {
+  readonly retryable = true
+  constructor(maxBytes: number) {
+    super(`SSE stream buffer exceeded maximum size of ${maxBytes} bytes`)
+    this.name = "SseBufferOverflowError"
+  }
+}
 
 export interface SseRawEvent {
   readonly id?: string
@@ -34,21 +43,43 @@ export interface SseRawEvent {
 export interface SseParserHandlers {
   readonly onEvent: (event: SseRawEvent) => void
   readonly onComment?: (comment: string) => void
+  readonly maxBufferBytes?: number
 }
 
 /** Incremental RFC 8895 Server-Sent Events parser resilient to arbitrary chunk boundaries. */
 export class SseStreamParser {
+  private readonly maxBufferBytes: number
   private buffer = ""
   private eventType = ""
   private dataLines: Array<string> = []
   private eventId: string | undefined
   private hasEventId = false
   private retryMs: number | undefined
+  private pendingEventBytes = 0
 
-  constructor(private readonly handlers: SseParserHandlers) {}
+  constructor(private readonly handlers: SseParserHandlers) {
+    const maxBytes = handlers.maxBufferBytes ?? DEFAULT_SSE_MAX_BUFFER_BYTES
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+      throw new RangeError("invalid maxBufferBytes: must be a positive safe integer")
+    }
+    this.maxBufferBytes = maxBytes
+  }
 
   feed(chunk: string): void {
     if (chunk.length === 0) return
+    // Guard against unbounded newline-free chunks before concatenating.
+    if (this.buffer.length + chunk.length > this.maxBufferBytes) {
+      const firstLf = chunk.indexOf("\n")
+      const firstCr = chunk.indexOf("\r")
+      const firstBreak =
+        firstLf === -1 ? firstCr : firstCr === -1 ? firstLf : Math.min(firstLf, firstCr)
+      const firstLineLen = firstBreak === -1 ? this.buffer.length + chunk.length : this.buffer.length + firstBreak
+      if (firstLineLen > this.maxBufferBytes) {
+        this.resetPendingState()
+        throw new SseBufferOverflowError(this.maxBufferBytes)
+      }
+    }
+
     this.buffer += chunk
     let start = 0
     while (start < this.buffer.length) {
@@ -70,21 +101,43 @@ export class SseStreamParser {
         break
       }
       const line = this.buffer.slice(start, nl)
+      if (line.length > this.maxBufferBytes) {
+        this.resetPendingState()
+        throw new SseBufferOverflowError(this.maxBufferBytes)
+      }
       this.processLine(line)
       start = nl + step
     }
     if (start > 0) {
       this.buffer = this.buffer.slice(start)
     }
+    if (this.buffer.length + this.pendingEventBytes > this.maxBufferBytes) {
+      this.resetPendingState()
+      throw new SseBufferOverflowError(this.maxBufferBytes)
+    }
   }
 
+  /**
+   * Finalizes parser state at EOF. Per RFC 8895, an unterminated trailing event without a
+   * terminating blank line is discarded and MUST NOT be dispatched.
+   */
   flush(): void {
-    if (this.buffer.length > 0) {
-      const line = this.buffer.endsWith("\r") ? this.buffer.slice(0, -1) : this.buffer
+    // Only a bare trailing `\r` held for CRLF lookahead represents an already-received empty line.
+    if (this.buffer === "\r") {
       this.buffer = ""
-      this.processLine(line)
+      this.processLine("")
     }
-    this.dispatchIfPending()
+    this.resetPendingState()
+  }
+
+  private resetPendingState(): void {
+    this.buffer = ""
+    this.eventType = ""
+    this.dataLines = []
+    this.eventId = undefined
+    this.hasEventId = false
+    this.retryMs = undefined
+    this.pendingEventBytes = 0
   }
 
   private processLine(line: string): void {
@@ -109,6 +162,11 @@ export class SseStreamParser {
         break
       case "data":
         this.dataLines.push(value)
+        this.pendingEventBytes += value.length + 1
+        if (this.pendingEventBytes > this.maxBufferBytes) {
+          this.resetPendingState()
+          throw new SseBufferOverflowError(this.maxBufferBytes)
+        }
         break
       case "id":
         if (!value.includes("\0")) {
@@ -137,8 +195,10 @@ export class SseStreamParser {
     const retryMs = this.retryMs
     this.eventType = ""
     this.dataLines = []
+    this.eventId = undefined
     this.hasEventId = false
     this.retryMs = undefined
+    this.pendingEventBytes = 0
     if (data.length === 0 && event === "message" && id === undefined) {
       return
     }
@@ -156,6 +216,12 @@ export interface SseConnectOptions {
   readonly lastEventId?: number
   /** Liveness timeout reset on every frame or `: keepalive` comment (0 disables watchdog). */
   readonly keepaliveTimeoutMs?: number
+  /** Timeout for initial HTTP response headers before streaming starts (defaults to `keepaliveTimeoutMs`). */
+  readonly connectTimeoutMs?: number
+  /** Maximum buffered bytes for an incomplete line/event (defaults to `DEFAULT_SSE_MAX_BUFFER_BYTES`). */
+  readonly maxBufferBytes?: number
+  /** Optional external abort signal; aborting cancels in-flight header fetch and active stream. */
+  readonly signal?: AbortSignal
   readonly onOpen?: () => void
   readonly onFrame: (frame: HomeTailFrame) => void
   readonly onTruncated?: (event: SseTruncatedEvent) => void
@@ -230,6 +296,13 @@ export async function openSseEventStream(
     assertNonNegativeSafeInt(options.lastEventId, "lastEventId")
   }
 
+  const externalSignal = options.signal
+  if (externalSignal?.aborted) {
+    throw externalSignal.reason instanceof Error
+      ? externalSignal.reason
+      : new Error("SSE event stream aborted before connect")
+  }
+
   const baseUrl = normalizeBaseUrl(ctx.baseUrl)
   const doFetch = ctx.fetch ?? fetch
   const epoch = ctx.fencingEpoch()
@@ -242,16 +315,86 @@ export async function openSseEventStream(
   }
 
   const headers = await buildV3Headers(ctx, { fencingEpochOverride: epoch, extra })
+  if (externalSignal?.aborted) {
+    throw externalSignal.reason instanceof Error
+      ? externalSignal.reason
+      : new Error("SSE event stream aborted before connect")
+  }
+
   const controller = new AbortController()
+  const keepaliveTimeoutMs = options.keepaliveTimeoutMs ?? DEFAULT_SSE_KEEPALIVE_TIMEOUT_MS
+  const connectTimeoutMs = options.connectTimeoutMs ?? keepaliveTimeoutMs
+  const setTimerFn = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
+  const clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle))
   const url = `${baseUrl}/v1/homes/${encodeURIComponent(ctx.vmId)}/events`
 
-  const res = await doFetch(url, {
-    method: "GET",
-    headers,
-    signal: controller.signal
-  })
+  let connectWatchdog: ReturnType<typeof setTimeout> | null = null
+  let connectTimedOutError: SseStreamTimeoutError | undefined
+  let closeImpl: (() => void) | null = null
+
+  const clearConnectWatchdog = () => {
+    if (connectWatchdog !== null) {
+      clearTimerFn(connectWatchdog)
+      connectWatchdog = null
+    }
+  }
+
+  const onExternalAbort = () => {
+    if (closeImpl) {
+      closeImpl()
+    } else {
+      clearConnectWatchdog()
+      controller.abort(externalSignal?.reason)
+    }
+  }
+
+  const detachExternalSignal = () => {
+    externalSignal?.removeEventListener("abort", onExternalAbort)
+  }
+
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true })
+
+  if (connectTimeoutMs > 0) {
+    connectWatchdog = setTimerFn(() => {
+      connectWatchdog = null
+      connectTimedOutError = new SseStreamTimeoutError(connectTimeoutMs)
+      controller.abort(connectTimedOutError)
+    }, connectTimeoutMs)
+  }
+
+  let res: Response
+  try {
+    res = await doFetch(url, {
+      method: "GET",
+      headers,
+      signal: controller.signal
+    })
+  } catch (error) {
+    clearConnectWatchdog()
+    detachExternalSignal()
+    if (connectTimedOutError) {
+      throw connectTimedOutError
+    }
+    throw error
+  }
+  clearConnectWatchdog()
+
+  if (connectTimedOutError) {
+    detachExternalSignal()
+    controller.abort(connectTimedOutError)
+    throw connectTimedOutError
+  }
+
+  if (externalSignal?.aborted) {
+    detachExternalSignal()
+    controller.abort(externalSignal.reason)
+    throw externalSignal.reason instanceof Error
+      ? externalSignal.reason
+      : new Error("SSE event stream aborted")
+  }
 
   if (!res.ok) {
+    detachExternalSignal()
     const body: unknown = await res.json().catch(() => undefined)
     if (res.status === 409 || isFencingEpochErrorBody(body)) {
       throw new StaleFencingEpochError(epoch, body)
@@ -266,6 +409,7 @@ export async function openSseEventStream(
 
   const contentType = res.headers.get("content-type") ?? ""
   if (contentType.length > 0 && !contentType.toLowerCase().includes("text/event-stream")) {
+    detachExternalSignal()
     controller.abort()
     throw new CloudV3HttpError(502, "unexpected_sse_content_type", { contentType }, true)
   }
@@ -274,9 +418,6 @@ export async function openSseEventStream(
   let lastEventId = options.lastEventId
   let watchdog: ReturnType<typeof setTimeout> | null = null
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null
-  const keepaliveTimeoutMs = options.keepaliveTimeoutMs ?? DEFAULT_SSE_KEEPALIVE_TIMEOUT_MS
-  const setTimerFn = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
-  const clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle))
   let timedOutError: SseStreamTimeoutError | undefined
 
   const clearWatchdog = () => {
@@ -298,6 +439,7 @@ export async function openSseEventStream(
   }
 
   const parser = new SseStreamParser({
+    maxBufferBytes: options.maxBufferBytes,
     onComment: (comment) => {
       resetWatchdog()
       options.onKeepalive?.(comment)
@@ -323,9 +465,11 @@ export async function openSseEventStream(
     if (closed) return
     closed = true
     clearWatchdog()
+    detachExternalSignal()
     controller.abort()
     void activeReader?.cancel().catch(() => undefined)
   }
+  closeImpl = close
 
   options.onOpen?.()
   resetWatchdog()
@@ -333,6 +477,7 @@ export async function openSseEventStream(
   const body = res.body
   if (!body) {
     clearWatchdog()
+    detachExternalSignal()
     closed = true
     queueMicrotask(() => options.onClose?.({ clean: false, error: new Error("empty SSE response body"), lastEventId }))
     return {
@@ -360,7 +505,7 @@ export async function openSseEventStream(
           parser.feed(decoder.decode(value, { stream: true }))
         }
       }
-      if (!timedOutError) {
+      if (!timedOutError && !closed) {
         parser.feed(decoder.decode())
         parser.flush()
       }
@@ -375,6 +520,7 @@ export async function openSseEventStream(
         closeErr = timedOutError
       }
       clearWatchdog()
+      detachExternalSignal()
       const wasLocallyClosed = closed && !timedOutError
       closed = true
       activeReader = null
