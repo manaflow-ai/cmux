@@ -41,6 +41,7 @@ final class HistoryTopPage: InternalPageProvider {
         return page.contentView
     }
 
+    func canHibernateView(for key: String) -> Bool { true }
     func tabClosed(_ key: String) { pages.removeValue(forKey: key)?.close() }
 }
 
@@ -73,6 +74,7 @@ final class BookmarksTopPage: InternalPageProvider {
         return page.contentView
     }
 
+    func canHibernateView(for key: String) -> Bool { true }
     func tabClosed(_ key: String) { pages.removeValue(forKey: key)?.close() }
 }
 

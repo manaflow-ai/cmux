@@ -1346,6 +1346,11 @@ function CommandItem({
 function CopyOutput({ text }: { text: string }) {
   const t = useT();
   const [copiedText, setCopiedText] = useState<string | null>(null);
+  const [trackedText, setTrackedText] = useState(text);
+  if (trackedText !== text) {
+    setTrackedText(text);
+    if (copiedText !== null) setCopiedText(null);
+  }
   const copied = copiedText === text;
   const mounted = useRef(true);
   const requestSeq = useRef(0);

@@ -20,6 +20,7 @@ nonisolated extension InternalPageID {
 @MainActor
 final class KeybindingsPageService: InternalPageProvider {
     private unowned let services: AppServices
+    private var pages: [String: PageWebView] = [:]
 
     init(services: AppServices) {
         self.services = services
@@ -43,6 +44,13 @@ final class KeybindingsPageService: InternalPageProvider {
         let routes = [PageRoute(prefix: "cmux.keybindings.", provider: provider)]
         guard let page = PageWebView(descriptor: .keybindings, routes: routes) else { return NSView() }
         provider.pageWindow = { [weak page] in page?.window }
+        pages.updateValue(page, forKey: key)?.close()
         return page
+    }
+
+    func canHibernateView(for key: String) -> Bool { true }
+
+    func tabClosed(_ key: String) {
+        pages.removeValue(forKey: key)?.close()
     }
 }

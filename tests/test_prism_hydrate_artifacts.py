@@ -928,5 +928,106 @@ class PrismHydrateArtifactsTests(unittest.TestCase):
             self.assertEqual(hy2.returncode, 0, hy2.stdout + hy2.stderr)
             self.assertIn("Summary: 4/4 hydrated (100%), early_cutoff=4, restored=0 B", hy2.stdout)
 
+    def test_build_cmux_tui_client_hydrates_from_prism_cas_without_cargo(self) -> None:
+        real_art = Path("/opt/cmux/prism/prism-artifact")
+        real_prismd = Path("/opt/cmux/prism/prismd")
+        if not (real_art.is_file() and real_prismd.is_file()):
+            self.skipTest("real prism-artifact/prismd not installed on host")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "scripts" / "dev").mkdir(parents=True)
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "cmux-tui").mkdir(parents=True)
+
+            shutil.copy2(HYDRATE_PY, repo / "scripts" / "dev" / "prism-hydrate-artifacts.py")
+            shutil.copy2(REPO_ROOT / "scripts" / "cmux-next" / "build-cmux-tui-client.sh", repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh")
+            os.chmod(repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh", 0o755)
+
+            tree_key = "a" * 40
+            fake_pin = repo / "scripts" / "cmux-next" / "pin-cmux-tui.sh"
+            fake_pin.write_text(
+                f"""#!/usr/bin/env bash
+set -euo pipefail
+case "${{1:-}}" in
+  key) echo "{tree_key}" ;;
+  local-build) [[ -x "${{2:-}}" && -x "$(dirname "${{2:-}}")/cmux-tui-host" ]] ;;
+  *) exit 2 ;;
+esac
+""",
+                encoding="utf-8",
+            )
+            os.chmod(fake_pin, 0o755)
+
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@e.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+
+            cas_dir = base / "cas"
+            ac_dir = base / "ac"
+            cas_dir.mkdir(); ac_dir.mkdir()
+            sock = base / "prismd.sock"
+            proc = subprocess.Popen(
+                [str(real_prismd), "serve", str(cas_dir), "--read-only", "--socket", str(sock), "--ac-cache-dir", str(ac_dir), "--ac-cache-mb", "16"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
+            for _ in range(50):
+                if sock.exists(): break
+                time.sleep(0.05)
+
+            # Match build-cmux-tui-client.sh profile_key for clean native env
+            import hashlib
+            profile_key = hashlib.sha256(json.dumps({"overrides": {}, "schema": 2}, sort_keys=True).encode()).hexdigest()
+            client_key = f"client-{tree_key}-{profile_key}"
+
+            src_dir = base / "client-src"
+            src_dir.mkdir()
+            (src_dir / "cmux-tui").write_bytes(b"#!/bin/sh\necho cmux-tui-prism-ok\n")
+            (src_dir / "cmux-tui-host").write_bytes(b"#!/bin/sh\necho cmux-tui-host-prism-ok\n")
+            os.chmod(src_dir / "cmux-tui", 0o755)
+            os.chmod(src_dir / "cmux-tui-host", 0o755)
+
+            prism_env = {
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+            pub = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", "cmux-tui", "--repo", str(repo), "--key", client_key, "--src", str(src_dir), "--json"],
+                env={**os.environ, **prism_env}, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pub.returncode, 0, pub.stdout + pub.stderr)
+            self.assertTrue(json.loads(pub.stdout)["stored"])
+
+            # Run build-cmux-tui-client.sh on a dev Mac env (NO CI, NO cargo!) -> hydrates from Prism CAS!
+            minimal_bin = base / "minimal-bin"
+            minimal_bin.mkdir()
+            for tool in ("bash", "dirname", "python3", "git", "grep", "rm", "mkdir", "mv", "cat"):
+                found = shutil.which(tool)
+                if found:
+                    os.symlink(found, minimal_bin / tool)
+            run_env = {"PATH": str(minimal_bin), "HOME": str(base), **prism_env}
+            r = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh"), "--print-path"],
+                cwd=str(repo), env=run_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("from Prism CAS", r.stderr)
+            bin_out = Path(r.stdout.strip())
+            self.assertTrue(bin_out.is_file() and os.access(bin_out, os.X_OK))
+            self.assertTrue((bin_out.parent / "cmux-tui-host").is_file())
+
+            # With CMUX_TUI_CLIENT_NO_PRISM_CACHE=1 and clean out dir, build_allowed refuses cleanly
+            shutil.rmtree(bin_out.parent)
+            r_off = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh"), "--print-path"],
+                cwd=str(repo), env={**run_env, "CMUX_TUI_CLIENT_NO_PRISM_CACHE": "1"}, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(r_off.returncode, 0)
+
 if __name__ == "__main__":
     unittest.main()
