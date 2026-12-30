@@ -117,10 +117,14 @@ export function ReplayScreen({
   const scrub = useRef<HTMLInputElement>(null);
   const [second, setSecond] = useState(0);
   const [forkSeq, setForkSeq] = useState<number | undefined>();
+  const [trackedSource, setTrackedSource] = useState(() => ({ sessionId, load }));
+  if (trackedSource.sessionId !== sessionId || trackedSource.load !== load) {
+    setTrackedSource({ sessionId, load });
+    if (loaded !== "loading") setLoaded("loading");
+  }
 
   useEffect(() => {
     let live = true;
-    setLoaded("loading");
     void load().then(
       (events) => {
         if (!live) return;

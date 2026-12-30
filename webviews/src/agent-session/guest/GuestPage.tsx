@@ -14,10 +14,20 @@
 // customize their name potentially if they wanted to"); anyone else types a name as before. The
 // redeem's `role` decides the composer: `talk` (a signed-in guest on a talk link) may send.
 import "./guest.css";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AvatarContext } from "../../pages/home-channels/avatars";
 import { useAutoRetry } from "../acpmux/autoRetry";
 import { useQuietConnect, useLasting } from "../../ui/lasting";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useT } from "../acpmux/i18n";
 import type { AcpmuxSnapshot } from "../acpmux/model";
 import type { GuestFeed } from "./GuestTranscript";
@@ -386,8 +396,29 @@ export function JoinAsPage({
   const [typed, setTyped] = useState(account.name);
   const field = useRef<HTMLInputElement>(null);
   // Edit name asked for the field: the caret goes there (a field open from the start takes none).
-  useEffect(() => {
-    if (editing && !editingAtStart) field.current?.focus();
+  useLayoutEffect(() => {
+    if (!editing || editingAtStart) return;
+    const input = field.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusField = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      return true;
+    };
+    if (focusField()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusField();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [editing, editingAtStart]);
   const edit = () => setEditing(true);
   const { joining, error, stillTrying, join } = useJoin(onJoin);
