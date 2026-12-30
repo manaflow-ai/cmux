@@ -184,12 +184,7 @@ export function collectFoldedBackgroundId(closed: Set<string>, row: AcpmuxRow, e
   // Inline there is no line to open: a running or quiet turn's reply stays hidden whatever `expanded`
   // holds, and any other turn's reply draws, as a silent one that ended with something to say has no
   // line left to open to it.
-  const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
-  const hides = inline
-    ? foldsBackground(row) && (row.background.running || row.background.quiet === true)
-    : foldsBackground(row) && !expanded.has(row.id);
-  if (hides) closed.add(row.background.id);
-  else closed.delete(row.background.id);
+  collectFoldedBackgroundIdWithInline(closed, row, expanded, backgroundTurnsInline(experimentArm(backgroundTurnLook)));
 }
 
 /// `rows` with each background turn's line and rows as they draw: a folding line stands alone

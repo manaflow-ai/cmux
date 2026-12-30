@@ -231,7 +231,7 @@ export function SubagentTranscript({
   const lastRun = tail?.type === "run" ? tail.id : undefined;
   const loadOlder = onLoadOlder;
   const runHandlers = useStableHandlers({
-    toggleRun: (run: Extract<TranscriptBlock, { type: "run" }>, isOpen: boolean) => {
+    onToggleRun: (run: Extract<TranscriptBlock, { type: "run" }>, isOpen: boolean) => {
       const runRows = run.rows;
       const without = (set: ReadonlySet<string>) => {
         if (set.size === 0) return set;
@@ -515,7 +515,7 @@ export function SubagentTranscript({
         if (block.type === "row")
           return <TranscriptRow key={block.row.id} row={block.row} version={block.row.version} />;
         const isOpen = isRunBlockOpen(block, opened, shut, look, lastRun);
-        return <RunLine key={block.id} run={block} open={isOpen} onToggle={runHandlers.toggleRun} />;
+        return <RunLine key={block.id} run={block} open={isOpen} onToggle={runHandlers.onToggleRun} />;
       })}
       {last !== undefined && <div ref={bottom} className="acpmux-bg__sentinel" aria-hidden="true" />}
       {/* A spinner of its own only while nothing else shows the agent works: a running call carries its

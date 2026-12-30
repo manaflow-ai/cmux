@@ -49,6 +49,7 @@ function motionOn(): boolean {
 const MATRIX_RE = /^matrix(?:3d)?\((.+)\)$/;
 const EMPTY_SECTION_SET: ReadonlySet<SessionInfoSectionId> = new Set();
 const EMPTY_SECTIONS: readonly SessionInfoSectionId[] = [];
+const REORDER_HANDLER_KEYS = ["start", "step"] as const;
 
 function nthCsvNumber(raw: string, target: number): number {
   let start = 0;
@@ -440,38 +441,41 @@ export function SessionInfoSectionList({
     };
   }, [dragging]);
 
-  const reorderHandlers = useStableHandlers({
-    start: (id: SessionInfoSectionId, event: Parameters<Reorder["start"]>[1]) => {
-      if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
-      const node = slot(id);
-      if (!node) return;
-      event.preventDefault();
-      slides.current?.get(id)?.cancel();
-      const scroller = node.closest<HTMLElement>(".acpmux-session-info__body");
-      drag.current = {
-        id,
-        startY: event.clientY,
-        y: event.clientY,
-        grabTop: node.offsetTop,
-        startScroll: scroller?.scrollTop ?? 0,
-        scroller,
-        before: shown,
-      };
-      setDraft(shown);
-      setDragging(id);
+  const { start: reorderStart, step: reorderStep } = useStableHandlers(
+    {
+      start: (id: SessionInfoSectionId, event: Parameters<Reorder["start"]>[1]) => {
+        if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
+        const node = slot(id);
+        if (!node) return;
+        event.preventDefault();
+        slides.current?.get(id)?.cancel();
+        const scroller = node.closest<HTMLElement>(".acpmux-session-info__body");
+        drag.current = {
+          id,
+          startY: event.clientY,
+          y: event.clientY,
+          grabTop: node.offsetTop,
+          startScroll: scroller?.scrollTop ?? 0,
+          scroller,
+          before: shown,
+        };
+        setDraft(shown);
+        setDragging(id);
+      },
+      step: (id: SessionInfoSectionId, by: -1 | 1) => {
+        const at = shown.indexOf(id);
+        const to = at + by;
+        // A pointer drag owns the order until it drops or Escape puts it back.
+        if (drag.current || at < 0 || to < 0 || to >= shown.length) return;
+        focus.current = id;
+        setSectionOrder(moveTo(shown, id, to), saved);
+      },
     },
-    step: (id: SessionInfoSectionId, by: -1 | 1) => {
-      const at = shown.indexOf(id);
-      const to = at + by;
-      // A pointer drag owns the order until it drops or Escape puts it back.
-      if (drag.current || at < 0 || to < 0 || to >= shown.length) return;
-      focus.current = id;
-      setSectionOrder(moveTo(shown, id, to), saved);
-    },
-  });
+    REORDER_HANDLER_KEYS,
+  );
   const reorder: Reorder = useMemo(
-    () => ({ dragging, start: reorderHandlers.start, step: reorderHandlers.step }),
-    [dragging, reorderHandlers],
+    () => ({ dragging, start: reorderStart, step: reorderStep }),
+    [dragging, reorderStart, reorderStep],
   );
 
   return (
