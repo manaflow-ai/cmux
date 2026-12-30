@@ -736,16 +736,23 @@ function EnvironmentPickerRows({
     checkedRow !== undefined && !isLocalId(checkedRow) && (positions.has(checkedRow) || checkedRow.startsWith(SAVED))
       ? checkedRow
       : undefined;
-  const main = card
-    ? [...cardActions, ...continueOn].map((action) => action.value)
-    : [
-        ...ordered.filter(isLocal).map((environment) => environment.id),
-        ...autoRows,
-        ...(pickedOther ? [pickedOther] : []),
-        ...(move ? [move.value] : []),
-        ...(cloudRow ? [cloudRow] : []),
-        ...(devicesMenu ? [devicesMenu.value] : []),
-      ];
+  const orderedLocalIds: string[] = [];
+  for (let i = 0; i < ordered.length; i += 1) {
+    const environment = ordered[i]!;
+    if (isLocal(environment)) orderedLocalIds.push(environment.id);
+  }
+  const main: string[] = [];
+  if (card) {
+    for (let i = 0; i < cardActions.length; i += 1) main.push(cardActions[i]!.value);
+    for (let i = 0; i < continueOn.length; i += 1) main.push(continueOn[i]!.value);
+  } else {
+    for (let i = 0; i < orderedLocalIds.length; i += 1) main.push(orderedLocalIds[i]!);
+    for (let i = 0; i < autoRows.length; i += 1) main.push(autoRows[i]!);
+    if (pickedOther) main.push(pickedOther);
+    if (move) main.push(move.value);
+    if (cloudRow) main.push(cloudRow);
+    if (devicesMenu) main.push(devicesMenu.value);
+  }
   // Machines acpmux cannot reach for long sit behind the Unavailable row (Leo, 2026-11-09:
   // "drop retired and unreachable machines from the list, or group them at the bottom").
   const unavailableRow = (value: string) => {
@@ -766,15 +773,19 @@ function EnvironmentPickerRows({
       toggle: UNAVAILABLE,
       expanded: showUnavailable,
     });
+  const shownLocalIds: string[] = [];
+  const shownRemoteIds: string[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const environment = shown[i]!;
+    if (isLocal(environment)) shownLocalIds.push(environment.id);
+    else shownRemoteIds.push(environment.id);
+  }
   // Machines…: every machine, This Mac first, and New Tab's saved environments, as the search keeps them.
-  const machinesGrouped = grouped(
-    [
-      ...shown.filter(isLocal).map((environment) => environment.id),
-      ...savedShown.map((environment) => SAVED + environment.id),
-      ...shown.filter((environment) => !isLocal(environment)).map((environment) => environment.id),
-    ],
-    [],
-  );
+  const machineRows: string[] = [];
+  for (let i = 0; i < shownLocalIds.length; i += 1) machineRows.push(shownLocalIds[i]!);
+  for (let i = 0; i < savedShown.length; i += 1) machineRows.push(SAVED + savedShown[i]!.id);
+  for (let i = 0; i < shownRemoteIds.length; i += 1) machineRows.push(shownRemoteIds[i]!);
+  const machinesGrouped = grouped(machineRows, []);
   // Where: This Mac, Auto, Cloud, Other devices (checked for any other machine or saved
   // environment). The cloud toggle: This Mac and Cloud. A Cloud machine pick is Cloud's.
   const checkedKind = ordered.find((environment) => environment.id === checkedRow)?.kind;
@@ -786,28 +797,37 @@ function EnvironmentPickerRows({
     checkedRow?.startsWith(SAVED) === true &&
     saved?.environments.find((environment) => SAVED + environment.id === checkedRow)?.kind === "local";
   const anotherPicked = checkedRow !== undefined && !isLocalId(checkedRow) && !cloudChecked && !savedLocal;
-  const where = [
-    ...ordered.filter(isLocal).map((environment) => environment.id),
-    ...autoRows,
-    ...(cloudRow ? [cloudRow] : []),
-    ...(devicesMenu ? [devicesMenu.value] : []),
-  ];
+  const where: string[] = [];
+  for (let i = 0; i < orderedLocalIds.length; i += 1) where.push(orderedLocalIds[i]!);
+  for (let i = 0; i < autoRows.length; i += 1) where.push(autoRows[i]!);
+  if (cloudRow) where.push(cloudRow);
+  if (devicesMenu) where.push(devicesMenu.value);
   // Which machine: connected first, then dialing (drawn the same), then greyed; no Cloud row;
   // Add Machine… last. Saved environments stay behind Machines….
-  const readyFirst = (items: Environment[]) => [
-    ...items.filter(environmentReady),
-    ...items.filter((environment) => !environmentReady(environment) && environmentPickable(environment, groupedAt)),
-    ...items.filter((environment) => !environmentPickable(environment, groupedAt)),
-  ];
-  const choicesGrouped = grouped(
-    [
-      ...(includeLocal ? shown.filter(isLocal).map((environment) => environment.id) : []),
-      ...readyFirst(
-        shown.filter((environment) => !isLocal(environment) && !(ownOnly && environment.kind === "cloud")),
-      ).map((environment) => environment.id),
-    ],
-    addMachine && words.length === 0 ? [addMachine.value] : [],
-  );
+  const readyFirst = (items: Environment[]) => {
+    const ready: Environment[] = [];
+    const dialing: Environment[] = [];
+    const greyed: Environment[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const environment = items[i]!;
+      if (environmentReady(environment)) ready.push(environment);
+      else if (environmentPickable(environment, groupedAt)) dialing.push(environment);
+      else greyed.push(environment);
+    }
+    return [...ready, ...dialing, ...greyed];
+  };
+  const choiceCandidates: Environment[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const environment = shown[i]!;
+    if (!isLocal(environment) && !(ownOnly && environment.kind === "cloud")) choiceCandidates.push(environment);
+  }
+  const choiceRows: string[] = [];
+  if (includeLocal) {
+    for (let i = 0; i < shownLocalIds.length; i += 1) choiceRows.push(shownLocalIds[i]!);
+  }
+  const rankedChoices = readyFirst(choiceCandidates);
+  for (let i = 0; i < rankedChoices.length; i += 1) choiceRows.push(rankedChoices[i]!.id);
+  const choicesGrouped = grouped(choiceRows, addMachine && words.length === 0 ? [addMachine.value] : []);
   // Other devices' list: ready first, the rest greyed with their state (long-down ones under
   // Unavailable), as its own search keeps them; Add Machine… last.
   // With no search, agent machines sit behind their row, whose list opens to the side.
@@ -873,11 +893,7 @@ function EnvironmentPickerRows({
           ? machines
           : listRows === "where" || listRows === "run"
             ? listRows === "run"
-              ? [
-                  ...ordered.filter(isLocal).map((environment) => environment.id),
-                  ...autoRows,
-                  ...(cloudRow ? [cloudRow] : []),
-                ]
+              ? [...orderedLocalIds, ...autoRows, ...(cloudRow ? [cloudRow] : [])]
               : where
             : main;
   // Rows as they settle while open (rowPresence.ts): it opens with final rows, and rows the data

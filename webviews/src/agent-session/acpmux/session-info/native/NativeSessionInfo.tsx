@@ -89,6 +89,7 @@ import {
 import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
 type Summary = Parameters<typeof environmentSection>[0]["summary"];
@@ -255,15 +256,16 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const environmentEditor = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
   const cloudSession = props.cloudRepositoryAvailable && machineNow.kind === "cloud" ? summary?.sessionId : undefined;
   const cloud = useCloudRepositories(cloudSession, shown);
-  const activeStops = useMemo(
-    () => [
-      ...props.processes.filter((process) => process.state === "running").map((process) => `process:${process.id}`),
-      ...props.workflows
-        .filter((workflow) => workflow.state === "running" || workflow.state === "pending")
-        .map((workflow) => `workflow:${workflow.id}`),
-    ],
-    [props.processes, props.workflows],
-  );
+  const activeStops = useMemo(() => {
+    const ids: string[] = [];
+    for (const process of props.processes) {
+      if (process.state === "running") ids.push(`process:${process.id}`);
+    }
+    for (const workflow of props.workflows) {
+      if (workflow.state === "running" || workflow.state === "pending") ids.push(`workflow:${workflow.id}`);
+    }
+    return ids;
+  }, [props.processes, props.workflows]);
   const stops = useNativeOperations(activeStops);
   // Each stopped subagent's Resume as it goes, as the page's own rows keep it (ResumeControl.tsx).
   const resumes = useResumeRuns();
@@ -271,7 +273,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const sourceFiles = useNativeSourceFiles(props.onOpenSourceFile, t);
   const [localReveal, setLocalReveal] = useState<NativeSessionInfoModel["reveal"]>();
   // The person's choices inside the sections (the page's components keep these in their own state).
-  const [openLists, setOpenLists] = useState<ReadonlySet<string>>(new Set());
+  const [openLists, setOpenLists] = useState<ReadonlySet<string>>(EMPTY_STRING_SET);
 
   // A connector still connecting says so only once that has lasted the shared bound (connectors.ts).
   const connectorsPendingShown = useConnectionQuiet(
@@ -332,15 +334,18 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     ((!local &&
       sessionInfoLists(props.processes, props.transcriptTasks, props.listed).tasks.some((task) => task.toolCallId)) ||
       (props.made?.scheduled?.length ?? 0) > 0);
-  const calls = useMemo(
-    () =>
-      showsCalls
-        ? new Set(
-            props.rows.flatMap((row) => (row.items ?? []).flatMap((item) => (item.tool?.id ? [item.tool.id] : []))),
-          )
-        : undefined,
-    [showsCalls, props.rows],
-  );
+  const calls = useMemo(() => {
+    if (!showsCalls) return undefined;
+    const ids = new Set<string>();
+    for (const row of props.rows) {
+      const items = row.items;
+      if (!items) continue;
+      for (const item of items) {
+        if (item.tool?.id) ids.add(item.tool.id);
+      }
+    }
+    return ids;
+  }, [showsCalls, props.rows]);
   const { reconnecting, reconnect } = useMcpReconnect(onReconnectMcp);
   // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
   // A Cloud v2 chat's machine is the bridge's word (cloudV2.ts `cloudV2Machine`): its size and whether it is awake.

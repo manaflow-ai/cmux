@@ -29,11 +29,15 @@ function failureCode(error: unknown): string | undefined {
 
 function say(t: Translate, text: RepoRecoveryText): string {
   if ("literal" in text) return text.literal;
-  const values = text.values
-    ? Object.fromEntries(
-        Object.entries(text.values).map(([name, value]) => [name, typeof value === "string" ? value : say(t, value)]),
-      )
-    : undefined;
+  let values: Record<string, string> | undefined;
+  if (text.values) {
+    values = Object.create(null) as Record<string, string>;
+    for (const name in text.values) {
+      if (!Object.hasOwn(text.values, name)) continue;
+      const value = text.values[name]!;
+      values[name] = typeof value === "string" ? value : say(t, value);
+    }
+  }
   return t(text.key, values);
 }
 
