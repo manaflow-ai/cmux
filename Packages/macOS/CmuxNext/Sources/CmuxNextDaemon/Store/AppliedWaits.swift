@@ -26,22 +26,35 @@ import Foundation
     /// Echoes whose event needed a resync, oldest first, with that event's sequence (nil: it had none, so the
     /// next snapshot covers it).
     private(set) var held: [(transaction: ClientTransactionID, sequence: UInt64?)] = []
+    private var heldTransactions: Set<ClientTransactionID> = []
 
     /// Holds `transaction`'s echo, carried by the event at `sequence` that the store could not apply.
     mutating func hold(_ transaction: ClientTransactionID, at sequence: UInt64?) {
-        guard !held.contains(where: { $0.transaction == transaction }) else { return }
+        guard heldTransactions.insert(transaction).inserted else { return }
         held.append((transaction, sequence))
-        if held.count > Self.heldLimit { held.removeFirst(held.count - Self.heldLimit) }
+        while held.count > Self.heldLimit {
+            let dropped = held.removeFirst()
+            heldTransactions.remove(dropped.transaction)
+        }
     }
 
     /// Takes the held echoes whose result the records now hold: the store applied every event up to the echo's own
     /// (`appliedSequence`, which a resync advances to its snapshot's barrier), or, for an echo without a sequence, a
     /// snapshot was just applied (`snapshot`).
     mutating func takeCovered(appliedSequence: UInt64, snapshot: Bool) -> [ClientTransactionID] {
-        guard !held.isEmpty else { return [] }
-        let covered = held.filter { $0.sequence.map { appliedSequence >= $0 } ?? snapshot }.map(\.transaction)
-        guard !covered.isEmpty else { return [] }
-        held.removeAll { covered.contains($0.transaction) }
+        guard held.contains(where: { $0.sequence.map { appliedSequence >= $0 } ?? snapshot }) else { return [] }
+        var covered: [ClientTransactionID] = []
+        var remaining: [(transaction: ClientTransactionID, sequence: UInt64?)] = []
+        remaining.reserveCapacity(held.count)
+        for entry in held {
+            if entry.sequence.map({ appliedSequence >= $0 }) ?? snapshot {
+                covered.append(entry.transaction)
+                heldTransactions.remove(entry.transaction)
+            } else {
+                remaining.append(entry)
+            }
+        }
+        held = remaining
         return covered
     }
 
@@ -53,8 +66,18 @@ import Foundation
 
     /// Takes the waiters `isDue` picks, in the order they were added.
     mutating func take(where isDue: (Waiter) -> Bool) -> [Waiter] {
-        let due = waiters.filter(isDue)
-        if !due.isEmpty { waiters.removeAll(where: isDue) }
+        guard !waiters.isEmpty else { return [] }
+        var due: [Waiter] = []
+        var remaining: [Waiter] = []
+        remaining.reserveCapacity(waiters.count)
+        for waiter in waiters {
+            if isDue(waiter) {
+                due.append(waiter)
+            } else {
+                remaining.append(waiter)
+            }
+        }
+        if !due.isEmpty { waiters = remaining }
         return due
     }
 }

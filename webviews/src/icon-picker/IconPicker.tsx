@@ -82,6 +82,7 @@ export function IconPicker({
   const [viewport] = useState(() => {
     const view = new GridViewport(DEFAULT_CELL);
     view.onWidth = (width) => store.setWidth(width - GRID_PADDING * 2);
+    view.getLayout = () => store.getSnapshot().layout;
     return view;
   });
   const searchRef = useRef<HTMLInputElement>(null);
@@ -172,7 +173,7 @@ export function IconPicker({
     switch (action.kind) {
       case "move":
         store.move(action.move, PAGE_ROWS);
-        viewport.reveal(store.getSnapshot().layout, store.getSnapshot().active);
+        viewport.reveal(() => store.getSnapshot().layout, store.getSnapshot().active);
         return;
       case "pick":
         return pick(store.activeCell());

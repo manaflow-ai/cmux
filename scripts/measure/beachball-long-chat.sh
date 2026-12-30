@@ -35,6 +35,13 @@
 # Accessibility: a step's own processes hold neither, so keypress-to-paint reads "blocked: no-echo"); on a Mac whose
 # launcher lacks them the arm runs directly and measures everything but the keys.
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 if [[ "${1:-}" == --granted ]]; then
   # One arm under the grants (screen-stream-eval.sh granted-step= calls this): its arguments, one a line.
   cd "$(dirname "$0")/../.." || exit 3
@@ -137,7 +144,7 @@ for arm in ${arms[@]+"${arms[@]}"}; do
         url="https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$arm.dmg"
       fi
       name="$(basename "$url" .dmg)"
-      curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A beachball-long-chat/1 -o "$work/dl/$name.dmg" "$url" \
+      measure_download_nightly_dmg "$url" "$work/dl/$name.dmg" "beachball-long-chat/1" "BEACHBALL" \
         || { echo "BEACHBALL $arm download failed ($url)"; exit 3; }
       facts "BEACHBALL arm $arm $url $(du -h "$work/dl/$name.dmg" | cut -f1)"
       sources+=("$work/dl/$name.dmg") ;;

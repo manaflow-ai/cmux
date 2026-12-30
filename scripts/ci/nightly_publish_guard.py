@@ -36,6 +36,7 @@ whose shelf was red (feat-cmux-next's shelf runs failed 2026-11-23 19:39-20:02Z)
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -48,7 +49,11 @@ import urllib.request
 from typing import Callable, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deadline_http  # noqa: E402
 import gh_pages  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # check-nightly-webviews's name: in nightly.yml and in the jobs a recovered build's run lists.
@@ -121,7 +126,7 @@ def run_jobs(repo: str, run_id: str) -> list:
         raise ValueError(f"no run id ('{run_id}')")
     # One bounded page per call (scripts/ci/gh_pages.py): the gh quota wrapper refuses gh api's paginating flag.
     def fetch(url: str) -> dict:
-        out = subprocess.run(["gh", "api", url], capture_output=True, text=True, timeout=120)
+        out = run_bounded(["gh", "api", url], capture_output=True, text=True, timeout=120)
         if out.returncode != 0:
             raise RuntimeError(out.stderr.strip().replace("\n", " ") or f"gh exited {out.returncode}")
         return {"jobs": json.loads(out.stdout)["jobs"]}
@@ -152,21 +157,34 @@ def parse_pairs(text: str) -> list[dict]:
 
 def decide(pairs: list[dict], contains: Callable[[str], Optional[bool]], sha: str) -> tuple[bool, str, list[str]]:
     """(skip, reason, warnings). contains(commit) says whether commit is in sha's history (None: unknown)."""
+    bad_cache: dict[str, Optional[bool]] = {}
+    unique_bads = list(dict.fromkeys(pair["bad"] for pair in pairs))
+    if len(unique_bads) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(unique_bads))) as pool:
+            futs = {commit: pool.submit(contains, commit) for commit in unique_bads}
+            for commit in unique_bads:
+                bad_cache[commit] = futs[commit].result()
+    fix_cache: dict[str, Optional[bool]] = {}
     warnings = []
     for pair in pairs:
-        has_bad = contains(pair["bad"])
+        bad = pair["bad"]
+        has_bad = bad_cache[bad] if bad in bad_cache else contains(bad)
+        bad_cache[bad] = has_bad
         if has_bad is None:
-            warnings.append(f"could not tell whether {sha} contains {pair['bad']}; not held for it")
+            warnings.append(f"could not tell whether {sha} contains {bad}; not held for it")
             continue
         if not has_bad:
             continue
-        has_fix = contains(pair["fix"])
+        fix = pair["fix"]
+        if fix not in fix_cache:
+            fix_cache[fix] = contains(fix)
+        has_fix = fix_cache[fix]
         if has_fix is None:
-            warnings.append(f"{sha} contains {pair['bad']}, and whether it has the fix {pair['fix']} is unknown; not held for it")
+            warnings.append(f"{sha} contains {bad}, and whether it has the fix {fix} is unknown; not held for it")
             continue
         if not has_fix:
             note = f" ({pair['note']})" if pair["note"] else ""
-            return True, f"{sha} contains known-bad {pair['bad'][:12]} without its fix {pair['fix'][:12]}{note}", warnings
+            return True, f"{sha} contains known-bad {bad[:12]} without its fix {fix[:12]}{note}", warnings
     return False, f"{sha} holds no listed bad commit without its fix", warnings
 
 
@@ -215,7 +233,7 @@ def read_list(repo: str, ref: str, path: str) -> str:
     local = local_list(repo, ref, path)
     if local is not None:
         return local
-    out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
+    out = run_bounded(["gh", "api", "-H", "Accept: application/vnd.github.raw",
                           f"repos/{repo}/contents/{path}?ref={ref}"], capture_output=True, text=True, timeout=60)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip().replace("\n", " ") or f"gh exited {out.returncode}")
@@ -228,13 +246,13 @@ def build_commit(repo: str, build: str) -> str:
     base = os.environ.get("NOTES_BASE", "")
     if base:
         try:
-            with urllib.request.urlopen(f"{base}/{build}.json", timeout=30) as response:  # noqa: S310  (our feed)
-                notes = json.loads(response.read())
+            _, raw, _ = _HTTP_POOL.request(f"{base}/{build}.json", 30.0, follow_redirects=True, raise_errors=True)
+            notes = json.loads(raw)
             if str(notes.get("build")) == build and SHA.match(str(notes.get("head", ""))):
                 return notes["head"]
         except Exception:  # noqa: BLE001  (falls back to the run)
             pass
-    out = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{build[:-2]}", "--jq",
+    out = run_bounded(["gh", "api", f"repos/{repo}/actions/runs/{build[:-2]}", "--jq",
                           '"\\(.head_sha) \\(.head_branch) \\(.path)"'], capture_output=True, text=True, timeout=60)
     parts = out.stdout.split() if out.returncode == 0 else []
     if len(parts) == 3 and SHA.match(parts[0]) and parts[1] == "nightly-next" and parts[2] == ".github/workflows/nightly.yml":
@@ -255,11 +273,11 @@ def local_history(commits: list[str]) -> Optional[str]:
         if not path or not os.path.isdir(path):
             continue
         try:
-            shallow = subprocess.run(["git", "-C", path, "rev-parse", "--is-shallow-repository"],
+            shallow = run_bounded(["git", "-C", path, "rev-parse", "--is-shallow-repository"],
                                      capture_output=True, text=True, timeout=30)
             if shallow.returncode != 0 or shallow.stdout.strip() != "false":
                 continue
-            present = subprocess.run(["git", "-C", path, "cat-file", "--batch-check"],
+            present = run_bounded(["git", "-C", path, "cat-file", "--batch-check"],
                                      input="".join(f"{c}^{{commit}}\n" for c in sorted(set(commits))),
                                      capture_output=True, text=True, timeout=30)
         except (subprocess.SubprocessError, OSError):
@@ -285,8 +303,8 @@ class Ancestry:
             return
         holder = tempfile.mkdtemp(prefix="nightly-known-bad-")
         try:
-            subprocess.run(["git", "init", "-q", "--bare", holder], check=True, capture_output=True, timeout=30)
-            subprocess.run(["git", "-C", holder, "-c", "protocol.version=2", "fetch", "-q", "--no-tags", "--filter=tree:0",
+            run_bounded(["git", "init", "-q", "--bare", holder], check=True, capture_output=True, timeout=30)
+            run_bounded(["git", "-C", holder, "-c", "protocol.version=2", "fetch", "-q", "--no-tags", "--filter=tree:0",
                             url, sha, *sorted(set(commits))], check=True, capture_output=True, timeout=GIT_SECONDS)
             self.dir, self.owned = holder, True
         except (subprocess.SubprocessError, OSError):
@@ -296,11 +314,11 @@ class Ancestry:
         if commit == self.sha:
             return True
         if self.dir:
-            rc = subprocess.run(["git", "-C", self.dir, "merge-base", "--is-ancestor", commit, self.sha],
+            rc = run_bounded(["git", "-C", self.dir, "merge-base", "--is-ancestor", commit, self.sha],
                                 capture_output=True, timeout=60).returncode
             if rc in (0, 1):
                 return rc == 0
-        out = subprocess.run(["gh", "api", f"repos/{self.repo}/compare/{commit}...{self.sha}", "--jq", ".status"],
+        out = run_bounded(["gh", "api", f"repos/{self.repo}/compare/{commit}...{self.sha}", "--jq", ".status"],
                              capture_output=True, text=True, timeout=120)
         status = out.stdout.strip() if out.returncode == 0 else ""
         return {"ahead": True, "identical": True, "behind": False, "diverged": False}.get(status)
@@ -311,19 +329,39 @@ class Ancestry:
 
 
 def known_bad(args: argparse.Namespace) -> tuple[bool, str, list[str]]:
-    try:
-        text = open(args.list_file, encoding="utf-8").read() if args.list_file else read_list(args.repo, args.list_ref, LIST_PATH)
-        pairs = parse_pairs(text)
-    except Exception as error:  # noqa: BLE001
-        return False, "the known-bad list is unreadable; published unchecked", [f"known-bad list unreadable: {error}"]
-    if not pairs:
-        return False, "the known-bad list is empty", []
+    need_build = not SHA.match(args.sha or "")
     sha = args.sha
-    if not SHA.match(sha or ""):
+    build_err: Exception | None = None
+    if not args.list_file and need_build:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            list_fut = pool.submit(read_list, args.repo, args.list_ref, LIST_PATH)
+            build_fut = pool.submit(build_commit, args.repo, args.build or "")
+            try:
+                text = list_fut.result()
+                pairs = parse_pairs(text)
+            except Exception as error:  # noqa: BLE001
+                return False, "the known-bad list is unreadable; published unchecked", [f"known-bad list unreadable: {error}"]
+            if not pairs:
+                return False, "the known-bad list is empty", []
+            try:
+                sha = build_fut.result()
+            except Exception as error:  # noqa: BLE001
+                build_err = error
+    else:
         try:
-            sha = build_commit(args.repo, args.build or "")
+            text = open(args.list_file, encoding="utf-8").read() if args.list_file else read_list(args.repo, args.list_ref, LIST_PATH)
+            pairs = parse_pairs(text)
         except Exception as error:  # noqa: BLE001
-            return False, "the build's commit is unreadable; published unchecked", [str(error)]
+            return False, "the known-bad list is unreadable; published unchecked", [f"known-bad list unreadable: {error}"]
+        if not pairs:
+            return False, "the known-bad list is empty", []
+        if need_build:
+            try:
+                sha = build_commit(args.repo, args.build or "")
+            except Exception as error:  # noqa: BLE001
+                build_err = error
+    if build_err is not None:
+        return False, "the build's commit is unreadable; published unchecked", [str(build_err)]
     ancestry = Ancestry(args.repo, sha, [c for pair in pairs for c in (pair["bad"], pair["fix"])])
     try:
         return decide(pairs, ancestry, sha)

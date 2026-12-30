@@ -3341,7 +3341,7 @@ async fn dispatch_method(
             }
             // `settled`: the chat's settled view first, read before any log wait; a restart's
             // queue then comes from it (`settled_attach.rs`, cmuxterm-hq#9655).
-            let settled = settled_attach::saved(hub, &s, &params);
+            let settled = settled_attach::saved(hub, &s, &params).await;
             let answered_settled = settled.as_ref().is_some_and(|(_, view)| view.is_some());
             // A restart reads the chat logs after its ready line: the queue, turn and status
             // shown here come from this chat's (`hub/log_load.rs`). A chat opened on screen
@@ -3362,9 +3362,7 @@ async fn dispatch_method(
             let settled_key = match settled {
                 Some((_, Some(view))) => {
                     let key = view.key.clone();
-                    if let Some(mut reply) =
-                        crate::qos::off_worker(|| settled_attach::reply(hub, conn, &s, view))?
-                    {
+                    if let Some(mut reply) = settled_attach::reply(hub, conn, &s, view).await? {
                         time_breakdown_gate::apply(&mut reply, &params, conn);
                         return Ok(reply);
                     }
@@ -3393,25 +3391,20 @@ async fn dispatch_method(
                 .omitting_superseded(params.get("maxBytes").is_some_and(|b| !b.is_null()))
                 .cutting_tool_output(events::tool_output_max(&params))
                 .joining_chunks(events::joins_chunks(&params));
-            let read = || {
-                hub.events_page(
-                    &s.id,
-                    after.unwrap_or(0),
-                    before,
-                    limit,
-                    max_bytes,
-                    newest,
-                    &page_filter,
-                )
-            };
-            // The page and its turn's prompt (`turn_opener.rs`) read the log from disk: off the
-            // runtime's workers, so a hello never waits behind them (`qos::off_worker`).
-            let (page, opener) = crate::qos::off_worker(|| {
-                let page = if hidden { read() } else { crate::qos::on_screen(read) }?;
-                let opener = turn_opener::turn_opener(hub, &s.id, &page);
-                anyhow::Ok((page, opener))
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
+            // Run on the blocking pool so a slow read or saturated pool never detaches a runtime
+            // worker core (`block_in_place`).
+            let (page, opener) = settled_attach::read_attach_page(
+                hub,
+                s.id.clone(),
+                after.unwrap_or(0),
+                before,
+                limit,
+                max_bytes,
+                newest,
+                page_filter,
+                hidden,
+            )
+            .await?;
             // The newest page holds to the log's end, whether it was asked with no beforeSeq or
             // with one past the end (the app's tail-first attach sends a sentinel): the records
             // after its newest are of kinds it did not ask for. A page of older records, or a

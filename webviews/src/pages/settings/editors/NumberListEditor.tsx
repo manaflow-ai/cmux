@@ -7,16 +7,33 @@ import { Icon } from "../icons";
 import { t } from "../strings";
 import type { EditorProps } from "./types";
 
+const EMPTY_NUMBERS: readonly number[] = [];
+
+function numericItems(value: unknown): readonly number[] {
+  if (!Array.isArray(value) || value.length === 0) return EMPTY_NUMBERS;
+  for (let i = 0; i < value.length; i += 1) {
+    if (typeof value[i] !== "number") {
+      const out: number[] = [];
+      for (let j = 0; j < value.length; j += 1) {
+        if (typeof value[j] === "number") out.push(value[j] as number);
+      }
+      return out;
+    }
+  }
+  return value as readonly number[];
+}
+
 /** Number tokens (editor.rulers): Return or comma adds a number in the row's range, Backspace in an
  * empty field removes the last one. The list keeps the user's order and drops repeats. */
 export function NumberListEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
-  const numbers = Array.isArray(value) ? value.filter((item): item is number => typeof item === "number") : [];
+  const numbers = numericItems(value);
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
   const write = (next: number[]) => void store.set(row.key, next);
   const add = () => {
-    const text = draft.trim().replace(/,$/, "");
+    const trimmed = draft.trim();
+    const text = trimmed.endsWith(",") ? trimmed.slice(0, -1) : trimmed;
     if (text === "") return;
     const parsed = parseNumber(text, row.range);
     const inRange =

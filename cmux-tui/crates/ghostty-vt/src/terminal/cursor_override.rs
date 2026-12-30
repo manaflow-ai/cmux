@@ -100,7 +100,10 @@ impl CursorOverrideTracker {
         match byte {
             b'0'..=b'9' if !csi.space => {
                 csi.digits = true;
-                csi.value = csi.value.saturating_mul(10).saturating_add((byte - b'0') as u16);
+                csi.value = csi
+                    .value
+                    .saturating_mul(10)
+                    .saturating_add(u16::from(byte.saturating_sub(b'0')));
                 CursorTrackState::Csi(std::mem::take(csi))
             }
             0x30..=0x3f => {

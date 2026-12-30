@@ -36,6 +36,8 @@ nonisolated struct HomeClipboardEntry: Hashable, Sendable, Identifiable {
 nonisolated struct HomeClipboardLog: Sendable, Equatable {
     /// Newest first.
     private(set) var entries: [HomeClipboardEntry] = []
+    /// Total bytes across `entries`, maintained incrementally.
+    private(set) var totalBytes = 0
     /// The last `changeCount` read (kept or skipped).
     private(set) var lastChangeCount: Int?
     let capacity: Int
@@ -87,8 +89,25 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
         guard needsRead(changeCount: changeCount) else { return false }
         lastChangeCount = changeCount
         guard let content else { return false }
-        entries.removeAll { $0.content == content }
-        entries.insert(HomeClipboardEntry(id: changeCount, content: content), at: 0)
+        let entry = HomeClipboardEntry(id: changeCount, content: content)
+        if let existing = entries.firstIndex(where: { $0.content == content }) {
+            let oldBytes: Int
+            if existing == 0 {
+                oldBytes = entries.first?.content.byteCount ?? 0
+                entries[0] = entry
+            } else {
+                oldBytes = entries.remove(at: existing).content.byteCount
+                entries.insert(entry, at: 0)
+            }
+            let delta = content.byteCount - oldBytes
+            if delta != 0 {
+                totalBytes += delta
+                if delta > 0 { trim() }
+            }
+            return true
+        }
+        entries.insert(entry, at: 0)
+        totalBytes += content.byteCount
         trim()
         return true
     }
@@ -99,15 +118,17 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
     /// Forgets everything (the setting turned off).
     mutating func clear() {
         entries.removeAll()
+        totalBytes = 0
         lastChangeCount = nil
     }
 
     private mutating func trim() {
-        if entries.count > capacity { entries.removeLast(entries.count - capacity) }
-        var total = entries.reduce(0) { $0 + $1.content.byteCount }
+        while entries.count > capacity {
+            totalBytes -= entries.removeLast().content.byteCount
+        }
         // The newest entry always stays, even over the total (a large picture just copied).
-        while total > maxTotalBytes, entries.count > 1 {
-            total -= entries.removeLast().content.byteCount
+        while totalBytes > maxTotalBytes, entries.count > 1 {
+            totalBytes -= entries.removeLast().content.byteCount
         }
     }
 }

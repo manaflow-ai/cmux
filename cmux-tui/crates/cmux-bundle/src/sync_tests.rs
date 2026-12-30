@@ -105,3 +105,19 @@ fn records_round_trip_and_reject_truncation() {
     );
     assert!(decode_records(&body[..38]).is_err());
 }
+
+#[test]
+fn malformed_trailing_record_stores_nothing() {
+    let key = PairKey::derive(&[8; 32]);
+    let file = data(200_000, 77);
+    let mut tx = MemStore::default();
+    let s = Sender::new(&key, Kind::Attachment, &file, &mut tx).unwrap();
+    let r = Receiver::on_offer(&key, &s.offer()).unwrap();
+    let mut rx = MemStore::default();
+    let mut msgs = s.on_want(&r.want(&rx), &tx, BATCH_BYTES).unwrap();
+    assert!(!msgs.is_empty());
+    // Truncate the last byte so trailing record framing is malformed after valid leading records.
+    msgs[0].pop();
+    assert!(r.on_chunks(&msgs[0], &mut rx).is_err());
+    assert!(rx.is_empty(), "malformed batch must not partially populate store");
+}

@@ -22,8 +22,8 @@ base64.workspace = true
 cmux-agent-customize.workspace = true
 cmux-app-host.workspace = true
 cmux-app-manifest.workspace = true
-cmux-config.workspace = true
-cmux-egress.workspace = true
+cmux-config = { path = "../cmux-config", default-features = false, features = ["watch"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
 cmux-embed.workspace = true
 cmux-feed-core.workspace = true
 cmux-json.workspace = true
@@ -31,13 +31,13 @@ cmux-layout-reducer.workspace = true
 cmux-link.workspace = true
 cmux-process.workspace = true
 cmux-pty.workspace = true
-cmux-signed-envelope.workspace = true
-cmux-terminal-host-protocol.workspace = true
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false }
+cmux-terminal-host-protocol = { path = "../cmux-terminal-host-protocol", default-features = false }
 cmux-terminal-iface.workspace = true
 cmux-transport-rewrite.workspace = true
-cmux-tui-cloud-conversations.workspace = true
+cmux-tui-cloud-conversations = { path = "../cmux-tui-cloud-conversations", default-features = false }
 cmux-tui-platform.workspace = true
-cmux-tui-util.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 flate2.workspace = true
 getrandom.workspace = true
@@ -58,9 +58,9 @@ time.workspace = true
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
-cmux-egress = { workspace = true, features = ["capture"] }
-cmux-tui-cloud-conversations = { workspace = true, features = ["test-support"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
+cmux-tui-cloud-conversations = { path = "../cmux-tui-cloud-conversations", default-features = false, features = ["test-support"] }
 cmux-tui-platform = { workspace = true, features = ["test-support"] }
-cmux-tui-util = { workspace = true, features = ["test-support"] }
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false, features = ["test-support"] }
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
 ring.workspace = true

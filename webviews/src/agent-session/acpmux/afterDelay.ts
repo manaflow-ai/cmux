@@ -152,6 +152,7 @@ export function useLinkDownSaid(down: boolean, since?: number, ms: number = link
 /// like seeing the flicker flash of the Queued blah blah blah something"). 200 ms is past the gap
 /// between a turn's end and the queue's drain, and under what reads as a lag after a send.
 export const TRANSIENT_SHOW_MS = 200;
+const NOOP = () => {};
 
 type Settled = {
   scope: unknown;
@@ -182,7 +183,7 @@ class SettledHolder {
     for (let i = 0; i < keys.length; i += 1) {
       const key = keys[i]!;
       if (this.value.ids.has(key)) continue;
-      next ??= new Set(this.value.ids);
+      if (next === undefined) next = new Set(this.value.ids);
       next.add(key);
     }
     if (!next) return false;
@@ -249,7 +250,7 @@ export function useSettledItems<T>(
     if (pending.length === 0) return undefined;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe = () => {};
+    let unsubscribe = NOOP;
     const step = (now = Date.now()) => {
       if (disposed || timer !== undefined || isPageHidden()) return;
       const ready: string[] = [];

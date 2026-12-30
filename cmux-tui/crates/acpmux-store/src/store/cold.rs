@@ -236,7 +236,7 @@ fn copy_hashed(from: &mut dyn Read, to: &mut dyn Write, hash: &mut Sha256) -> Re
         let read = buf.get(..n).unwrap_or_default();
         hash.update(read);
         to.write_all(read)?;
-        copied += n as u64;
+        copied = copied.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
     }
 }
 
@@ -370,10 +370,10 @@ impl LocalStore {
             }
             let mut reader = BufReader::new(part);
             let mut line = Vec::new();
-            let mut copied = 0;
+            let mut copied = 0u64;
             while reader.read_until(b'\n', &mut line)? > 0 {
                 hash.update(&line);
-                copied += line.len() as u64;
+                copied = copied.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
                 let session_dir = self.dir(id);
                 if super::text_index::wanted(&line)
                     && let blob_offload::ParsedLine::Ok(record) =
@@ -470,10 +470,10 @@ impl LocalStore {
             }
             let mut reader = BufReader::new(part);
             let mut line = Vec::new();
-            let mut copied = 0;
+            let mut copied = 0u64;
             while reader.read_until(b'\n', &mut line)? > 0 {
                 hash.update(&line);
-                copied += line.len() as u64;
+                copied = copied.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
                 if super::text_index::wanted(&line) {
                     encoder.write_all(&line)?;
                     if !line.ends_with(b"\n") {
@@ -558,7 +558,7 @@ impl LocalStore {
         })?;
         let started = std::time::Instant::now();
         let bytes = cmux_session_cloud::fetch::fetch_file(&stub, &cloud)?;
-        tracing::info!(session = %id, bytes, ms = started.elapsed().as_millis() as u64, "fetched a chat's archive from cloud history");
+        tracing::info!(session = %id, bytes, ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "fetched a chat's archive from cloud history");
         Ok(())
     }
 
@@ -757,7 +757,7 @@ impl LocalStore {
                 entry.name
             );
             hashes.push(hex(&hash.finalize()));
-            staged.stats.bytes_before += entry.len;
+            staged.stats.bytes_before = staged.stats.bytes_before.saturating_add(entry.len);
         }
         serde_json::to_writer(&mut encoder, &Trailer { sha256: hashes.clone() })?;
         encoder.write_all(b"\n")?;
@@ -930,7 +930,7 @@ impl LocalStore {
         tracing::info!(
             session = %id,
             bytes = header.files.iter().map(|e| e.len).sum::<u64>(),
-            ms = started.elapsed().as_millis() as u64,
+            ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "rehydrated a cold-archived chat"
         );
         Ok(true)

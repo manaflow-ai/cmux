@@ -129,7 +129,8 @@ let stored: SlotMap | undefined;
 
 /** The debug key, read once per page (set it in the web inspector and reload, as `cmux.experiments`). */
 function storedSlots(): SlotMap {
-  return (stored ??= readStoredSlots());
+  if (stored === undefined) stored = readStoredSlots();
+  return stored;
 }
 
 function readStoredSlots(): SlotMap {
