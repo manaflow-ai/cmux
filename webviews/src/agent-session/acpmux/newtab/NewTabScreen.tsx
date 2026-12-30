@@ -1689,9 +1689,11 @@ export function NewTabScreen(props: Props) {
   // `drawn`), so an adopted spare's first frame has its sign-in line. Only `targetAuth` holds a send.
   const targetAuthText = authText(drawnAuth, t);
   const signedOut = authBlocksSend(drawnAuth) || healthUnsignedDrawn;
-  useEffect(() => {
-    setSignInAsked(false);
-  }, [localHarness, signedOut]);
+  const [trackedSignIn, setTrackedSignIn] = useState(() => ({ localHarness, signedOut }));
+  if (trackedSignIn.localHarness !== localHarness || trackedSignIn.signedOut !== signedOut) {
+    setTrackedSignIn({ localHarness, signedOut });
+    if (signInAsked) setSignInAsked(false);
+  }
   useEffect(() => {
     if (!signedOut) return;
     let last = 0;

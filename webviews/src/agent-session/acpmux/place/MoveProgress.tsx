@@ -115,8 +115,12 @@ export function MoveProgress({
   const running = move.state === "moving";
   const clock = useNow(running, fixedNow);
   const [gone, setGone] = useState(false);
+  const [trackedMove, setTrackedMove] = useState(() => ({ state: move.state, startedMs: move.startedMs, linger }));
+  if (trackedMove.state !== move.state || trackedMove.startedMs !== move.startedMs || trackedMove.linger !== linger) {
+    setTrackedMove({ state: move.state, startedMs: move.startedMs, linger });
+    if (gone) setGone(false);
+  }
   useEffect(() => {
-    setGone(false);
     if (move.state !== "live" || !Number.isFinite(linger)) return;
     const start = Date.now();
     const dueAt = start + linger;

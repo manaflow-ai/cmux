@@ -4,6 +4,7 @@
 // as owner events and never move the selection or the scroll (the origin rule).
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,6 +25,7 @@ import { SplitEdge } from "../../ui/SplitEdge";
 import { VirtualList } from "../../ui/VirtualList";
 import { ConnectionChip } from "../../ui/ConnectionChip";
 import { useConnectionQuiet } from "../../ui/lasting";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import {
   agentName,
@@ -145,16 +147,40 @@ function NewTaskField({ store, strings, request }: { store: TasksStore; strings:
   const [title, setTitle] = useState("");
   const [sent, setSent] = useState<string | undefined>();
   const outcome = sent ? store.createOutcome(sent) : undefined;
-  useEffect(() => {
-    if (store.takeNewTaskRequest()) input.current?.focus();
+  useLayoutEffect(() => {
+    if (!store.takeNewTaskRequest()) return;
+    const field = input.current;
+    if (!field) return;
+    const doc = field.ownerDocument;
+    const focusField = () => {
+      if (isPageHidden(doc)) return false;
+      field.focus();
+      return true;
+    };
+    if (focusField()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusField();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [request, store]);
   const settled = outcome?.state === "done" || outcome?.state === "refused" ? outcome.state : undefined;
-  useEffect(() => {
-    if (!settled) return;
-    // Done: the next task starts empty. Refused: the text stays for the person to fix.
-    if (settled === "done") setTitle("");
-    setSent(undefined);
-  }, [settled]);
+  const [trackedSettled, setTrackedSettled] = useState(settled);
+  if (trackedSettled !== settled) {
+    setTrackedSettled(settled);
+    if (settled) {
+      // Done: the next task starts empty. Refused: the text stays for the person to fix.
+      if (settled === "done" && title !== "") setTitle("");
+      if (sent !== undefined) setSent(undefined);
+    }
+  }
   const unsentKey = outcome?.state === "unsent" ? outcome.key : undefined;
   const busy = outcome?.state === "sending" || unsentKey !== undefined;
   return (

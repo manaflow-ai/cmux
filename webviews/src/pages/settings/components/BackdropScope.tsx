@@ -19,9 +19,14 @@ export function useWorkspaceBackground(id: string | null) {
   const store = useStore();
   const [background, setBackground] = useState<WorkspaceBackground | null>(null);
   const [read, setRead] = useState(id === null);
+  const [tracked, setTracked] = useState(() => ({ store, id }));
+  if (tracked.store !== store || tracked.id !== id) {
+    setTracked({ store, id });
+    if (background !== null) setBackground(null);
+    const nextRead = id === null;
+    if (read !== nextRead) setRead(nextRead);
+  }
   useEffect(() => {
-    setBackground(null);
-    setRead(id === null);
     if (!id) return;
     let live = true;
     const read = () =>
