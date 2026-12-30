@@ -228,6 +228,12 @@ const fn has_zero_byte(x: u64) -> u64 {
     x.wrapping_sub(0x0101_0101_0101_0101) & !x & SWAR_HIGH
 }
 
+/// Non-zero with bit 7 set in every lane whose byte is strictly below `0x20`.
+#[inline(always)]
+const fn has_ctrl_byte(w: u64) -> u64 {
+    !(w | (w | SWAR_HIGH).wrapping_sub(0x2020_2020_2020_2020)) & SWAR_HIGH
+}
+
 #[inline(always)]
 const fn non_printable_ascii_mask(w: u64) -> u64 {
     let hi = w & SWAR_HIGH;
@@ -237,22 +243,42 @@ const fn non_printable_ascii_mask(w: u64) -> u64 {
     hi | del | ctrl
 }
 
+/// Non-zero with bit 7 set in every lane whose byte is `< 0x20` or `== 0x7F` (row ground stop).
+#[inline(always)]
+const fn row_stop_mask(w: u64) -> u64 {
+    has_ctrl_byte(w) | has_zero_byte(w ^ 0x7F7F_7F7F_7F7F_7F7F)
+}
+
 /// Length of the leading contiguous run of printable ASCII bytes (`0x20..=0x7E`).
 #[inline]
 pub(crate) fn count_printable_ascii(bytes: &[u8]) -> usize {
     let mut offset = 0usize;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
-            let mask = non_printable_ascii_mask(u64::from_le_bytes(arr));
-            if mask != 0 {
-                let idx = usize::try_from(mask.trailing_zeros() >> 3).unwrap_or(0);
+    let (chunks16, rem16) = bytes.as_chunks::<16>();
+    for chunk in chunks16 {
+        let Some((&a0, rest8)) = chunk.split_first_chunk::<8>() else { continue };
+        let Some(&a1) = rest8.first_chunk::<8>() else { continue };
+        let m0 = non_printable_ascii_mask(u64::from_le_bytes(a0));
+        let m1 = non_printable_ascii_mask(u64::from_le_bytes(a1));
+        if (m0 | m1) != 0 {
+            if m0 != 0 {
+                let idx = usize::try_from(m0.trailing_zeros() >> 3).unwrap_or(0);
                 return offset.saturating_add(idx);
             }
+            let idx = usize::try_from(m1.trailing_zeros() >> 3).unwrap_or(0);
+            return offset.saturating_add(8).saturating_add(idx);
+        }
+        offset = offset.saturating_add(16);
+    }
+    let (chunks8, rem8) = rem16.as_chunks::<8>();
+    for &arr in chunks8 {
+        let mask = non_printable_ascii_mask(u64::from_le_bytes(arr));
+        if mask != 0 {
+            let idx = usize::try_from(mask.trailing_zeros() >> 3).unwrap_or(0);
+            return offset.saturating_add(idx);
         }
         offset = offset.saturating_add(8);
     }
-    for &byte in chunks.remainder() {
+    for &byte in rem8 {
         if !(0x20..=0x7E).contains(&byte) {
             break;
         }
@@ -261,18 +287,65 @@ pub(crate) fn count_printable_ascii(bytes: &[u8]) -> usize {
     offset
 }
 
+/// Length of the leading contiguous run of bytes in `0x20..=0x7E | 0x80..=0xFF` (not `< 0x20` or `0x7F`).
+#[inline]
+pub(crate) fn count_row_ground_bytes(bytes: &[u8]) -> usize {
+    let mut offset = 0usize;
+    let (chunks8, rem8) = bytes.as_chunks::<8>();
+    for &arr in chunks8 {
+        let mask = row_stop_mask(u64::from_le_bytes(arr));
+        if mask != 0 {
+            let idx = usize::try_from(mask.trailing_zeros() >> 3).unwrap_or(0);
+            return offset.saturating_add(idx);
+        }
+        offset = offset.saturating_add(8);
+    }
+    for &byte in rem8 {
+        if byte < 0x20 || byte == 0x7F {
+            break;
+        }
+        offset = offset.saturating_add(1);
+    }
+    offset
+}
+
+#[inline(always)]
+const fn osc_stop_mask(w: u64) -> u64 {
+    has_zero_byte(w ^ 0x0707_0707_0707_0707)
+        | has_zero_byte(w ^ 0x1818_1818_1818_1818)
+        | has_zero_byte(w ^ 0x1A1A_1A1A_1A1A_1A1A)
+        | has_zero_byte(w ^ 0x1B1B_1B1B_1B1B_1B1B)
+}
+
 /// Index of the first byte that ends or aborts an OSC payload (`BEL`, `CAN`, `SUB`, `ESC`).
 #[inline]
 pub(super) fn find_osc_stop(bytes: &[u8]) -> Option<usize> {
     let mut offset = 0usize;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
-            let w = u64::from_le_bytes(arr);
-            let mask = has_zero_byte(w ^ 0x0707_0707_0707_0707)
-                | has_zero_byte(w ^ 0x1818_1818_1818_1818)
-                | has_zero_byte(w ^ 0x1A1A_1A1A_1A1A_1A1A)
-                | has_zero_byte(w ^ 0x1B1B_1B1B_1B1B_1B1B);
+    let (chunks16, rem16) = bytes.as_chunks::<16>();
+    for chunk in chunks16 {
+        let Some((&a0, rest8)) = chunk.split_first_chunk::<8>() else { continue };
+        let Some(&a1) = rest8.first_chunk::<8>() else { continue };
+        let w0 = u64::from_le_bytes(a0);
+        let w1 = u64::from_le_bytes(a1);
+        if (has_ctrl_byte(w0) | has_ctrl_byte(w1)) != 0 {
+            let m0 = osc_stop_mask(w0);
+            if m0 != 0 {
+                let idx = usize::try_from(m0.trailing_zeros() >> 3).unwrap_or(0);
+                return Some(offset.saturating_add(idx));
+            }
+            let m1 = osc_stop_mask(w1);
+            if m1 != 0 {
+                let idx = usize::try_from(m1.trailing_zeros() >> 3).unwrap_or(0);
+                return Some(offset.saturating_add(8).saturating_add(idx));
+            }
+        }
+        offset = offset.saturating_add(16);
+    }
+    let (chunks8, rem8) = rem16.as_chunks::<8>();
+    for &arr in chunks8 {
+        let w = u64::from_le_bytes(arr);
+        if has_ctrl_byte(w) != 0 {
+            let mask = osc_stop_mask(w);
             if mask != 0 {
                 let idx = usize::try_from(mask.trailing_zeros() >> 3).unwrap_or(0);
                 return Some(offset.saturating_add(idx));
@@ -280,7 +353,7 @@ pub(super) fn find_osc_stop(bytes: &[u8]) -> Option<usize> {
         }
         offset = offset.saturating_add(8);
     }
-    for &byte in chunks.remainder() {
+    for &byte in rem8 {
         if matches!(byte, 0x07 | 0x18 | 0x1A | 0x1B) {
             return Some(offset);
         }
@@ -289,18 +362,45 @@ pub(super) fn find_osc_stop(bytes: &[u8]) -> Option<usize> {
     None
 }
 
+#[inline(always)]
+const fn other_string_stop_mask(w: u64) -> u64 {
+    has_zero_byte(w ^ 0x1818_1818_1818_1818)
+        | has_zero_byte(w ^ 0x1A1A_1A1A_1A1A_1A1A)
+        | has_zero_byte(w ^ 0x1B1B_1B1B_1B1B_1B1B)
+        | (w & SWAR_HIGH)
+}
+
 /// Index of the first byte that may end or abort a non-OSC string (`CAN`, `SUB`, `ESC`, or high byte).
 #[inline]
 pub(super) fn find_other_string_stop(bytes: &[u8]) -> Option<usize> {
     let mut offset = 0usize;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
-            let w = u64::from_le_bytes(arr);
-            let mask = has_zero_byte(w ^ 0x1818_1818_1818_1818)
-                | has_zero_byte(w ^ 0x1A1A_1A1A_1A1A_1A1A)
-                | has_zero_byte(w ^ 0x1B1B_1B1B_1B1B_1B1B)
-                | (w & SWAR_HIGH);
+    let (chunks16, rem16) = bytes.as_chunks::<16>();
+    for chunk in chunks16 {
+        let Some((&a0, rest8)) = chunk.split_first_chunk::<8>() else { continue };
+        let Some(&a1) = rest8.first_chunk::<8>() else { continue };
+        let w0 = u64::from_le_bytes(a0);
+        let w1 = u64::from_le_bytes(a1);
+        let f0 = (w0 & SWAR_HIGH) | has_ctrl_byte(w0);
+        let f1 = (w1 & SWAR_HIGH) | has_ctrl_byte(w1);
+        if (f0 | f1) != 0 {
+            let m0 = other_string_stop_mask(w0);
+            if m0 != 0 {
+                let idx = usize::try_from(m0.trailing_zeros() >> 3).unwrap_or(0);
+                return Some(offset.saturating_add(idx));
+            }
+            let m1 = other_string_stop_mask(w1);
+            if m1 != 0 {
+                let idx = usize::try_from(m1.trailing_zeros() >> 3).unwrap_or(0);
+                return Some(offset.saturating_add(8).saturating_add(idx));
+            }
+        }
+        offset = offset.saturating_add(16);
+    }
+    let (chunks8, rem8) = rem16.as_chunks::<8>();
+    for &arr in chunks8 {
+        let w = u64::from_le_bytes(arr);
+        if ((w & SWAR_HIGH) | has_ctrl_byte(w)) != 0 {
+            let mask = other_string_stop_mask(w);
             if mask != 0 {
                 let idx = usize::try_from(mask.trailing_zeros() >> 3).unwrap_or(0);
                 return Some(offset.saturating_add(idx));
@@ -308,7 +408,7 @@ pub(super) fn find_other_string_stop(bytes: &[u8]) -> Option<usize> {
         }
         offset = offset.saturating_add(8);
     }
-    for &byte in chunks.remainder() {
+    for &byte in rem8 {
         if matches!(byte, 0x18 | 0x1A | 0x1B | 0x80..=0xFF) {
             return Some(offset);
         }

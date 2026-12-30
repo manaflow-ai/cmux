@@ -263,7 +263,7 @@ impl Supervisor {
                 format!("{unknown} is not a provider family"),
             ));
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if inventory_watch && !inner.sinks.contains_key(&client) {
             return Err(ApiError::new(
                 "apps.provider.unknown",
@@ -421,7 +421,7 @@ impl Supervisor {
     /// The provider's connection refused the event (closed or full).
     pub(super) fn provider_send_failed(&self, request_id: u64) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(call) = inner.provider_calls.remove(&request_id) else { return };
             self.timers.cancel(call.timer);
             self.finish_locked(&mut inner, &call, Ending::Gone)
@@ -445,7 +445,7 @@ impl Supervisor {
             .collect();
         let mut outs = Vec::new();
         for id in ids {
-            let call = inner.provider_calls.remove(&id).expect("listed");
+            let Some(call) = inner.provider_calls.remove(&id) else { continue };
             self.timers.cancel(call.timer);
             if let Target::Host { host, generation, .. } = &call.target
                 && let Some(host) =
@@ -507,17 +507,22 @@ impl Supervisor {
         ok: bool,
         body: Value,
     ) -> Result<Value, ApiError> {
-        let mut inner = self.inner.lock().unwrap();
-        match inner.provider_calls.get(&request_id) {
-            Some(call) if call.client == client => {}
-            _ => {
-                return Err(ApiError::new(
-                    "apps.provider.unknown",
-                    "no such provider request on this connection",
-                ));
-            }
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let std::collections::hash_map::Entry::Occupied(entry) =
+            inner.provider_calls.entry(request_id)
+        else {
+            return Err(ApiError::new(
+                "apps.provider.unknown",
+                "no such provider request on this connection",
+            ));
+        };
+        if entry.get().client != client {
+            return Err(ApiError::new(
+                "apps.provider.unknown",
+                "no such provider request on this connection",
+            ));
         }
-        let call = inner.provider_calls.remove(&request_id).expect("checked");
+        let call = entry.remove();
         self.timers.cancel(call.timer);
         let body = match (ok, body.is_object()) {
             (true, true) => body,
@@ -541,7 +546,7 @@ impl Supervisor {
 
     pub(super) fn provider_timeout(&self, request_id: u64) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(call) = inner.provider_calls.remove(&request_id) else { return };
             let mut outs = self.finish_locked(&mut inner, &call, Ending::Timeout);
             outs.push(Out::Client(
@@ -565,7 +570,7 @@ impl Supervisor {
             .collect();
         let mut outs = Vec::new();
         for id in gone {
-            let call = inner.provider_calls.remove(&id).expect("listed");
+            let Some(call) = inner.provider_calls.remove(&id) else { continue };
             self.timers.cancel(call.timer);
             outs.extend(self.finish_locked(inner, &call, Ending::Gone));
         }

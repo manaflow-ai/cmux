@@ -109,7 +109,7 @@ fn parse(args: &[String]) -> Res<Opts> {
     };
     let mut i = 0;
     while let Some(arg) = args.get(i) {
-        let v = args.get(i + 1).cloned().unwrap_or_default();
+        let v = args.get(i.saturating_add(1)).cloned().unwrap_or_default();
         match arg.as_str() {
             "--folder" => {
                 let (n, p) = v.split_once('=').ctx("--folder NAME=PATH")?;
@@ -156,7 +156,7 @@ fn parse(args: &[String]) -> Res<Opts> {
             }
             other => return Err(format!("unknown flag {other}")),
         }
-        i += 2;
+        i = i.saturating_add(2);
     }
     // A folder that is not there walks as empty, and an empty corpus measures every candidate
     // as equal to the best: the climb then "drops" every step and NOW reads green on no data
@@ -454,35 +454,35 @@ fn prefetch(args: &[String]) -> Res<bool> {
 fn neighbors(p: &Params) -> Vec<(&'static str, String)> {
     let f = |x: f64| format!("{x}");
     vec![
-        ("cdc_avg", (p.cdc_avg * 2).min(1 << 20).to_string()),
-        ("cdc_avg", (p.cdc_avg / 2).max(4096).to_string()),
+        ("cdc_avg", p.cdc_avg.saturating_mul(2).min(1 << 20).to_string()),
+        ("cdc_avg", (p.cdc_avg >> 1).max(4096).to_string()),
         ("entropy_store_bits", f(((p.entropy_store_bits + 0.1) * 10.0).round() / 10.0)),
         ("entropy_store_bits", f(((p.entropy_store_bits - 0.1) * 10.0).round() / 10.0)),
         ("keep_ratio", f(((p.keep_ratio + 0.01) * 100.0).round().min(100.0) / 100.0)),
         ("keep_ratio", f(((p.keep_ratio - 0.01) * 100.0).round() / 100.0)),
         ("cpu_headroom", f((p.cpu_headroom * 1.5 * 100.0).round() / 100.0)),
         ("cpu_headroom", f((p.cpu_headroom / 1.5 * 100.0).round() / 100.0)),
-        ("streams", (p.streams + 2).min(64).to_string()),
+        ("streams", p.streams.saturating_add(2).min(64).to_string()),
         ("streams", p.streams.saturating_sub(2).max(1).to_string()),
-        ("max_streams", (p.max_streams + 4).min(64).to_string()),
+        ("max_streams", p.max_streams.saturating_add(4).min(64).to_string()),
         ("max_streams", p.max_streams.saturating_sub(4).max(p.streams).to_string()),
         ("dictionaries", (!p.dictionaries).to_string()),
-        ("dict_max_chunk", (p.dict_max_chunk * 2).min(256 << 10).to_string()),
-        ("dict_max_chunk", (p.dict_max_chunk / 2).max(1024).to_string()),
-        ("dict_bytes", (p.dict_bytes * 2).min(1 << 20).to_string()),
-        ("dict_bytes", (p.dict_bytes / 2).max(8192).to_string()),
+        ("dict_max_chunk", p.dict_max_chunk.saturating_mul(2).min(256 << 10).to_string()),
+        ("dict_max_chunk", (p.dict_max_chunk >> 1).max(1024).to_string()),
+        ("dict_bytes", p.dict_bytes.saturating_mul(2).min(1 << 20).to_string()),
+        ("dict_bytes", (p.dict_bytes >> 1).max(8192).to_string()),
         ("dict_max_bandwidth", f(p.dict_max_bandwidth * 2.0)),
         ("dict_max_bandwidth", f(p.dict_max_bandwidth / 2.0)),
-        ("max_level", (p.max_level - 3).max(p.min_level).to_string()),
-        ("max_level", (p.max_level + 3).min(19).to_string()),
-        ("min_level", (p.min_level + 1).min(p.max_level).to_string()),
-        ("entropy_sample", (p.entropy_sample * 2).min(64 << 10).to_string()),
-        ("entropy_sample", (p.entropy_sample / 2).max(1024).to_string()),
+        ("max_level", p.max_level.saturating_sub(3).max(p.min_level).to_string()),
+        ("max_level", p.max_level.saturating_add(3).min(19).to_string()),
+        ("min_level", p.min_level.saturating_add(1).min(p.max_level).to_string()),
+        ("entropy_sample", p.entropy_sample.saturating_mul(2).min(64 << 10).to_string()),
+        ("entropy_sample", (p.entropy_sample >> 1).max(1024).to_string()),
     ]
 }
 
 fn geomean(v: impl Iterator<Item = f64>) -> f64 {
-    let (s, n) = v.fold((0.0, 0usize), |(s, n), x| (s + x.max(1e-9).ln(), n + 1));
+    let (s, n) = v.fold((0.0, 0usize), |(s, n), x| (s + x.max(1e-9).ln(), n.saturating_add(1)));
     if n == 0 { 1.0 } else { (s / n as f64).exp() }
 }
 
@@ -516,12 +516,16 @@ fn climb(args: &[String]) -> Res<bool> {
     let mut base = measure(&o, &best, true);
     for _ in 0..o.steps {
         let ns = neighbors(&best);
-        let Some((key, value)) =
-            (step as usize).checked_rem(ns.len()).and_then(|k| ns.get(k)).cloned()
+        let Some((key, value)) = u64::try_from(ns.len())
+            .ok()
+            .and_then(|len| step.checked_rem(len))
+            .and_then(|k| usize::try_from(k).ok())
+            .and_then(|k| ns.get(k))
+            .cloned()
         else {
             break;
         };
-        step += 1;
+        step = step.saturating_add(1);
         let mut cand = best.clone();
         if cand.set(key, &value).is_err() || cand == best {
             continue;
@@ -564,7 +568,7 @@ fn climb(args: &[String]) -> Res<bool> {
         if keep {
             best = cand;
             base = rows;
-            kept += 1;
+            kept = kept.saturating_add(1);
         }
         let mut s = String::new();
         for (k, v) in best.pairs() {
@@ -599,15 +603,18 @@ fn now_utc() -> String {
         .map_or(0, |d| d.as_secs());
     let (d, s) = (secs / 86400, secs % 86400);
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-    let z = d as i64 + 719_468;
+    let z = i64::try_from(d).unwrap_or(0).saturating_add(719_468);
     let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe =
+        doe.saturating_sub(doe / 1460).saturating_add(doe / 36524).saturating_sub(doe / 146_096)
+            / 365;
+    let doy = doe
+        .saturating_sub(yoe.saturating_mul(365).saturating_add(yoe / 4).saturating_sub(yoe / 100));
+    let mp = doy.saturating_mul(5).saturating_add(2) / 153;
+    let day = doy.saturating_sub(mp.saturating_mul(153).saturating_add(2) / 5).saturating_add(1);
+    let month = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let year = yoe.saturating_add(era.saturating_mul(400)).saturating_add(i64::from(month <= 2));
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}Z", s / 3600, s % 3600 / 60)
 }
 
@@ -638,13 +645,13 @@ fn install_timer(args: &[String]) -> Res<bool> {
     let mut every = "2h".to_string();
     let mut i = 0;
     while let Some(arg) = args.get(i) {
-        let v = args.get(i + 1).cloned().unwrap_or_default();
+        let v = args.get(i.saturating_add(1)).cloned().unwrap_or_default();
         match arg.as_str() {
             "--folders-file" => folders = Some(v),
             "--every" => every = v,
             other => return Err(format!("unknown flag {other}")),
         }
-        i += 2;
+        i = i.saturating_add(2);
     }
     let folders = std::fs::canonicalize(folders.ctx("--folders-file FILE")?).ctx("folders file")?;
     let home = PathBuf::from(std::env::var("HOME").ctx("HOME")?);

@@ -8,6 +8,9 @@ license.workspace = true
 publish.workspace = true
 description = "cmux NEXT's action catalog: every action descriptor (id, title in every app language, CLI name, shortcut, arguments, surfaces, menu placements), the default key bindings and the palette tables, and the C ABI the macOS app reads them through"
 
+[lib]
+doctest = false
+
 [dependencies]
 serde_json.workspace = true
 zstd.workspace = true

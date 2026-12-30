@@ -24,12 +24,22 @@ export function setUndoCall(next: UndoCall) {
 export const MAX_UNDO_STATES = 128;
 
 const IDLE: UndoState = { phase: "idle" };
+const CHECKING: UndoState = { phase: "checking" };
+const UNDOING: UndoState = { phase: "undoing" };
+const FAILED: UndoState = { phase: "failed" };
 const states = new Map<string, UndoState>();
 const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
   if (listenersSnapshot === null) {
     listenersSnapshot = Array.from(listeners);
   }
@@ -41,8 +51,7 @@ const subscribeUndo = (listener: () => void) => {
   listeners.add(listener);
   listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
-    listenersSnapshot = null;
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 };
 
@@ -84,12 +93,12 @@ export function useUndoState(key: string): UndoState {
 
 /// The Undo click: asks the host what it would do (no write), then waits for the confirmation.
 export async function checkUndo(key: string, files: readonly EditedFile[]) {
-  set(key, { phase: "checking" });
+  set(key, CHECKING);
   try {
     const dryRun = readUndoReply(await call(undoFiles(files), false));
     set(key, { phase: "confirm", dryRun, summary: undoSummary(files, dryRun) });
   } catch {
-    set(key, { phase: "failed" });
+    set(key, FAILED);
   }
 }
 
@@ -103,14 +112,14 @@ export async function applyUndo(key: string, files: readonly EditedFile[]) {
     const status = state.dryRun.get(file.path);
     if (status === "wouldRevert" || status === "wouldTrash") chosen.push(file);
   }
-  set(key, { phase: "undoing" });
+  set(key, UNDOING);
   try {
     const answer = readUndoReply(await call(undoFiles(chosen), true));
     const result = new Map(state.dryRun);
     for (const [path, status] of answer) result.set(path, status);
     set(key, { phase: "done", result });
   } catch {
-    set(key, { phase: "failed" });
+    set(key, FAILED);
   }
 }
 

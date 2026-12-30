@@ -22,14 +22,30 @@ const MAX_TEXT = 600;
 
 const clip = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text);
 
+function fastTrim(text: string | undefined): string {
+  if (!text) return "";
+  const len = text.length;
+  const first = text.charCodeAt(0);
+  const last = text.charCodeAt(len - 1);
+  if (first > 32 && first < 127 && last > 32 && last < 127) return text;
+  return text.trim();
+}
+
 export function askContext(
   item: NeedsYouItem,
   open: { sessionId?: string; rows: readonly AcpmuxRow[] },
   sessions: readonly AcpmuxSessionEntry[],
 ): AskContext {
   if (item.sessionId === open.sessionId) return { turns: turnsBefore(open.rows, item.turnId), partial: false };
-  const session = sessions.find((each) => each.sessionId === item.sessionId);
-  const latest = (session?.lastMessage ?? session?.preview)?.trim();
+  let session: AcpmuxSessionEntry | undefined;
+  for (let index = 0; index < sessions.length; index += 1) {
+    const each = sessions[index]!;
+    if (each.sessionId === item.sessionId) {
+      session = each;
+      break;
+    }
+  }
+  const latest = fastTrim(session?.lastMessage ?? session?.preview);
   return {
     turns: latest ? [{ id: `latest:${item.sessionId}`, who: "agent", text: clip(latest) }] : [],
     partial: true,
@@ -43,16 +59,18 @@ export function turnsBefore(rows: readonly AcpmuxRow[], turnId?: string): Contex
   let end = rows.length;
   if (turnId) {
     let last = rows.length - 1;
-    while (last >= 0 && rows[last]!.turnId !== turnId) last--;
+    while (last >= 0 && rows[last]!.turnId !== turnId) last -= 1;
     if (last >= 0) end = last + 1;
   }
   const turns: ContextTurn[] = [];
-  for (let index = end - 1; index >= 0 && turns.length < CONTEXT_TURNS; index--) {
+  for (let index = end - 1; index >= 0 && turns.length < CONTEXT_TURNS; index -= 1) {
     const row = rows[index]!;
-    const text = row.text?.trim();
-    if (!text || row.incoming) continue;
-    if (row.kind === "user") turns.push({ id: row.id, who: "person", text: clip(text) });
-    else if (row.kind === "assistant") turns.push({ id: row.id, who: "agent", text: clip(text) });
+    if (row.incoming) continue;
+    const kind = row.kind;
+    if (kind !== "user" && kind !== "assistant") continue;
+    const text = fastTrim(row.text);
+    if (!text) continue;
+    turns.push({ id: row.id, who: kind === "user" ? "person" : "agent", text: clip(text) });
   }
   return turns.reverse();
 }
