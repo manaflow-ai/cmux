@@ -50,6 +50,8 @@ const KINDS: Record<NeedsYouKind, StringKey> = {
   tab: "needsYou.kind.tab",
 };
 
+const EMPTY_SENT_SET: ReadonlySet<string> = new Set();
+
 export function HomeInbox({
   items,
   sessions,
@@ -67,7 +69,7 @@ export function HomeInbox({
 }) {
   const t = useT();
   // Asks answered here, hidden until acpmux's change takes them off the list.
-  const [sent, setSent] = useState<ReadonlySet<string>>(() => new Set());
+  const [sent, setSent] = useState<ReadonlySet<string>>(EMPTY_SENT_SET);
   let shown: readonly NeedsYouItem[];
   if (sent.size === 0) {
     shown = items;
@@ -100,10 +102,21 @@ export function HomeInbox({
   // draws no row.
   const answer = useStableCallback((item: NeedsYouItem, choice: NeedsYouAnswer) => actions.answer(item, choice));
   const open = useStableCallback((item: NeedsYouItem) => actions.open(item));
-  const onAnswered = useCallback((id: string) => setSent((before) => new Set(before).add(id)), []);
+  const onAnswered = useCallback(
+    (id: string) =>
+      setSent((before) => {
+        if (before.has(id)) return before;
+        const next = new Set(before);
+        next.add(id);
+        return next;
+      }),
+    [],
+  );
   const onRefused = useCallback(
     (id: string) =>
       setSent((before) => {
+        if (!before.has(id)) return before;
+        if (before.size === 1) return EMPTY_SENT_SET;
         const next = new Set(before);
         next.delete(id);
         return next;
@@ -158,6 +171,7 @@ function groups(
   t: ReturnType<typeof useT>,
 ): [string, NeedsYouItem[]][] {
   const folders = new Map<string, NeedsYouItem[]>();
+  const out: [string, NeedsYouItem[]][] = [];
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]!;
     const folder = projectLabel(byId.get(item.sessionId)?.cwd, t);
@@ -165,10 +179,11 @@ function groups(
     if (!list) {
       list = [];
       folders.set(folder, list);
+      out.push([folder, list]);
     }
     list.push(item);
   }
-  return [...folders];
+  return out;
 }
 
 /// One ask. Its own component, drawn again only when its props change: its item by value, the rest
@@ -307,7 +322,21 @@ const InboxRow = memo(function InboxRow({
       {answers.length > 0 && (
         <fieldset
           className="acpmux-home-inbox-answers"
-          aria-label={[ask, item.detail, chat].filter(Boolean).join(", ")}
+          aria-label={
+            ask
+              ? item.detail
+                ? chat
+                  ? `${ask}, ${item.detail}, ${chat}`
+                  : `${ask}, ${item.detail}`
+                : chat
+                  ? `${ask}, ${chat}`
+                  : ask
+              : item.detail
+                ? chat
+                  ? `${item.detail}, ${chat}`
+                  : item.detail
+                : chat || ""
+          }
         >
           {allow && (
             <PermissionActionButton
