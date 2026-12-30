@@ -640,3 +640,63 @@ fn wave38c_ids_spool_and_upload_parity() {
         assert_eq!(classify(200, body), ref_200);
     }
 }
+
+#[test]
+fn hash_prefixed_and_machine_cache_match_full_hash_for_empty_and_utf8() {
+    let id = Identity::from_parts(SALT, SECRET);
+    for (prefix, value) in [
+        ("", ""),
+        ("session:", ""),
+        ("session:", "abc-123"),
+        ("host:", "café-🚀.local"),
+        ("repo:", "github.com/org/日本語"),
+    ] {
+        assert_eq!(id.hash_prefixed(prefix, value), id.hash(&format!("{prefix}{value}")));
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("spool");
+    let cfg = tmp.path().join("config.json");
+    let sharer = Sharer::new(dir.clone(), cfg, Some("  My-Host.Local  ".into()));
+    let facts = TurnFacts { session_id: "s-utf8-✓", harness: "claude", ..TurnFacts::default() };
+    assert!(sharer.record_turn_at(&facts, 1_700_000_000_000));
+    assert!(sharer.record_turn_at(&facts, 1_700_000_001_000));
+    let expected_machine = sharer.identity().unwrap().hash("host:my-host.local");
+    let text = std::fs::read_to_string(dir.join(spool::day_file(1_700_000_000_000))).unwrap();
+    let written: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(written.len(), 3);
+    assert_eq!(written[0]["ev"]["machine"], expected_machine);
+    assert_eq!(written[1]["ev"]["machine"], expected_machine);
+    assert_eq!(written[2]["ev"]["machine"], expected_machine);
+}
+
+#[test]
+fn spool_day_file_and_next_batch_boundaries() {
+    assert_eq!(spool::day_file(0), "1970-01-01.jsonl");
+    // 2000-02-29 00:00:00 UTC (leap century)
+    assert_eq!(spool::day_file(951_782_400_000), "2000-02-29.jsonl");
+    // 2024-02-29 23:59:59.999 UTC (leap day)
+    assert_eq!(spool::day_file(1_709_251_199_999), "2024-02-29.jsonl");
+    // 2100-03-01 00:00:00 UTC (non-leap century)
+    assert_eq!(spool::day_file(4_107_542_400_000), "2100-03-01.jsonl");
+    // 9999-12-31 23:59:59.999 UTC (last ms on stack fast path)
+    assert_eq!(spool::day_file(253_402_300_799_999), "9999-12-31.jsonl");
+    // 10000-01-01 00:00:00.000 UTC (chrono fallback)
+    assert_eq!(spool::day_file(253_402_300_800_000), "+10000-01-01.jsonl");
+
+    assert!(spool::is_day_file("2024-02-29.jsonl"));
+    assert!(!spool::is_day_file("2023-02-29.jsonl"));
+    assert!(!spool::is_day_file(""));
+    assert!(!spool::is_day_file("2024-02-2é.jsonl"));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    assert!(next_batch(dir, "inst", &upload::Cursor::new(), 10, 4096).is_none());
+    std::fs::write(dir.join("2024-02-29.jsonl"), b"not-json\n").unwrap();
+    let batch = next_batch(dir, "inst", &upload::Cursor::new(), 10, 4096).unwrap();
+    assert_eq!(batch.records, 0);
+    assert_eq!(batch.body, br#"{"install":"inst","records":[]}"#);
+    assert_eq!(batch.cursor.get("2024-02-29.jsonl"), Some(&9));
+    // Polling again at EOF returns None.
+    assert!(next_batch(dir, "inst", &batch.cursor, 10, 4096).is_none());
+}

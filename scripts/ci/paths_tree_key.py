@@ -95,12 +95,63 @@ def pathspec(pattern: str) -> str | None:
 def object_id(commit: str, path: str, cwd: str | None = None) -> str:
     """`mode type oid` of PATH at COMMIT (`git ls-tree`), or `absent`."""
     done = subprocess.run(["git", "ls-tree", "--full-tree", commit, "--", path], capture_output=True, text=True,
-                          check=True, cwd=cwd)
+                          check=True, cwd=cwd, timeout=60)
     for row in done.stdout.splitlines():
         meta, _, name = row.partition("\t")
         if name == path:
             return meta
     return "absent"
+
+
+_ORIG_OBJECT_ID = object_id
+
+
+def object_ids(commit: str, paths: list[str], cwd: str | None = None) -> dict[str, str]:
+    """Resolve `mode type oid` for many PATHS at COMMIT in one `git ls-tree` call."""
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    if object_id is not _ORIG_OBJECT_ID or len(unique) == 1:
+        return {p: object_id(commit, p, cwd) for p in unique}
+    done = subprocess.run(
+        ["git", "-c", "core.quotePath=false", "ls-tree", "--full-tree", "-z", commit, "--", *unique],
+        capture_output=True, text=True, check=True, cwd=cwd, timeout=60,
+    )
+    found: dict[str, str] = {}
+    for row in done.stdout.split("\0"):
+        if not row:
+            continue
+        meta, sep, name = row.partition("\t")
+        if sep:
+            found[name] = meta
+    return {p: found.get(p, "absent") for p in unique}
+
+
+def _show_blobs(commit: str, paths: list[str], cwd: str | None = None) -> dict[str, str]:
+    """Read required blobs at COMMIT in one `git cat-file --batch` fork."""
+    if len(paths) == 1:
+        out = subprocess.run(["git", "show", f"{commit}:{paths[0]}"], capture_output=True, text=True,
+                             check=True, cwd=cwd, timeout=60).stdout
+        return {paths[0]: out}
+    payload = "".join(f"{commit}:{p}\n" for p in paths).encode("utf-8")
+    proc = subprocess.run(["git", "cat-file", "--batch"], input=payload, capture_output=True,
+                          check=True, cwd=cwd, timeout=60)
+    data = proc.stdout
+    out: dict[str, str] = {}
+    pos = 0
+    for p in paths:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "--batch"])
+        header = data[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        parts = header.rsplit(" ", 2)
+        if len(parts) != 3 or parts[1] != "blob" or not parts[2].isdigit():
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "--batch"])
+        size = int(parts[2])
+        out[p] = data[pos : pos + size].decode("utf-8", errors="replace")
+        pos += size + 1
+    return out
 
 
 def also_paths(text: str) -> list[str] | None:
@@ -155,10 +206,10 @@ def parse_shard(text: str) -> tuple[int, int]:
 def key(workflow: str, job: str, commit: str = "HEAD", cwd: str | None = None,
         also_file: str | None = None, vitest_root: str | None = None, vitest_shard: str | None = None) -> str | None:
     try:
-        text = subprocess.run(["git", "show", f"{commit}:{workflow}"], capture_output=True, text=True, check=True,
-                              cwd=cwd).stdout
-        also_text = subprocess.run(["git", "show", f"{commit}:{also_file}"], capture_output=True, text=True,
-                                   check=True, cwd=cwd).stdout if also_file else ""
+        want = [workflow, also_file] if also_file else [workflow]
+        blobs = _show_blobs(commit, want, cwd)
+        text = blobs[workflow]
+        also_text = blobs[also_file] if also_file else ""
     except (subprocess.CalledProcessError, OSError):
         return None
     patterns = pull_request_paths(text)
@@ -193,8 +244,9 @@ def key(workflow: str, job: str, commit: str = "HEAD", cwd: str | None = None,
                 digest.update(f"{path}\0{meta}\n".encode())
         return digest.hexdigest()
     try:
+        oids = object_ids(commit, keyed, cwd)
         for path in keyed:
-            digest.update(f"{path}\0{object_id(commit, path, cwd)}\n".encode())
+            digest.update(f"{path}\0{oids[path]}\n".encode())
     except (subprocess.CalledProcessError, OSError):
         return None
     return digest.hexdigest()

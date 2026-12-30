@@ -116,7 +116,7 @@ impl Gate {
                     );
                 };
                 let info = self.driver.call("tab.info", &json!({"targetId": target}))?;
-                let url = info["url"].as_str().unwrap_or("");
+                let url = info.get("url").and_then(Value::as_str).unwrap_or("");
                 if let Some(reason) = url_refusal(url) {
                     return refuse(format!("cookies.clear: {url} is blocked: {reason}"));
                 }

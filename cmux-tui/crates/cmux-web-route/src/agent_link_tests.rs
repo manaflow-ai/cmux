@@ -134,3 +134,24 @@ fn single_pass_query_handles_duplicates_hints_and_all_web_url_fields() -> Result
     assert_eq!(find(&url), Some(Ok(full)));
     Ok(())
 }
+
+#[test]
+fn decode_and_query_handle_utf8_percent_escapes_truncated_and_empty_inputs() -> Result<(), String> {
+    assert_eq!(find(""), None);
+    // Truncated percent escape & invalid hex fail cleanly without panicking.
+    let truncated = "https://cmux.com/deeplink/agent?harness=claude&session=abc%2";
+    assert!(matches!(find(truncated), Some(Err(_))));
+    let bad_hex = "https://cmux.com/deeplink/agent?harness=claude&session=abc%ZZ";
+    assert!(matches!(find(bad_hex), Some(Err(_))));
+    // Valid percent-encoded uppercase/lowercase hex + duplicate/invalid hints.
+    let encoded = "https://cmux.com/deeplink/agent?harness=claude&session=s%3a1%3A2&host=bad%20host&name=ok-1&name=dup";
+    let parsed = find(encoded).ok_or("expected link")??;
+    assert_eq!(parsed.harness, "claude");
+    assert_eq!(parsed.session, "s:1:2");
+    assert_eq!(parsed.host, None);
+    assert_eq!(parsed.name, None);
+    // Invalid UTF-8 byte sequence (%FF) is rejected cleanly.
+    let bad_utf8 = "https://cmux.com/deeplink/agent?harness=claude&session=%FF";
+    assert!(matches!(find(bad_utf8), Some(Err(_))));
+    Ok(())
+}

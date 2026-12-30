@@ -125,25 +125,64 @@ pub fn scrub(text: &str, prefix: bool) -> String {
     out.into_owned()
 }
 
+#[inline]
+fn is_invisible_scalar(n: u32) -> bool {
+    matches!(
+        n,
+        0x061c
+            | 0x180e
+            | 0x200b..=0x200f
+            | 0x202a..=0x202e
+            | 0x2060..=0x2064
+            | 0x2066..=0x2069
+            | 0xfeff
+    )
+}
+
 pub fn visible(text: &str) -> String {
+    const HEX: [u8; 16] = *b"0123456789ABCDEF";
     if text.is_ascii() {
         return text.to_owned();
     }
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    let mut out: Option<String> = None;
+    let mut start = 0usize;
+    for (idx, c) in text.char_indices() {
         let n = u32::from(c);
-        if matches!(
-            n,
-            0x061c | 0x180e | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064
-                | 0x2066..=0x2069 | 0xfeff
-        ) {
-            use std::fmt::Write;
-            let _ = write!(out, "<U+{n:04X}>");
-        } else {
-            out.push(c);
+        if !is_invisible_scalar(n) {
+            continue;
+        }
+        let buf = out.get_or_insert_with(|| String::with_capacity(text.len() + 16));
+        if start < idx
+            && let Some(clean) = text.get(start..idx)
+        {
+            buf.push_str(clean);
+        }
+        let tag = [
+            b'<',
+            b'U',
+            b'+',
+            HEX.get(((n >> 12) & 0xf) as usize).copied().unwrap_or(b'0'),
+            HEX.get(((n >> 8) & 0xf) as usize).copied().unwrap_or(b'0'),
+            HEX.get(((n >> 4) & 0xf) as usize).copied().unwrap_or(b'0'),
+            HEX.get((n & 0xf) as usize).copied().unwrap_or(b'0'),
+            b'>',
+        ];
+        if let Ok(s) = std::str::from_utf8(&tag) {
+            buf.push_str(s);
+        }
+        start = idx + c.len_utf8();
+    }
+    match out {
+        None => text.to_owned(),
+        Some(mut buf) => {
+            if start < text.len()
+                && let Some(tail) = text.get(start..)
+            {
+                buf.push_str(tail);
+            }
+            buf
         }
     }
-    out
 }
 
 fn compact_json(value: &Value) -> String {
@@ -152,23 +191,48 @@ fn compact_json(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
-fn shell_quoted(word: &str) -> String {
+fn push_shell_quoted(out: &mut String, word: &str) {
     let plain = !word.is_empty()
-        && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c));
-    if plain { word.to_owned() } else { format!("'{}'", word.replace('\'', "'\\''")) }
+        && word.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'_' | b'.' | b'/' | b'=' | b':' | b',' | b'+' | b'@' | b'%')
+        });
+    if plain {
+        out.push_str(word);
+        return;
+    }
+    out.push('\'');
+    let mut start = 0usize;
+    for (idx, &b) in word.as_bytes().iter().enumerate() {
+        if b == b'\'' {
+            if let Some(chunk) = word.get(start..idx) {
+                out.push_str(chunk);
+            }
+            out.push_str("'\\''");
+            start = idx + 1;
+        }
+    }
+    if let Some(tail) = word.get(start..) {
+        out.push_str(tail);
+    }
+    out.push('\'');
 }
 
 pub fn shown_command(value: Option<&Value>) -> Option<String> {
     let value = value?;
     match value {
         Value::String(text) => Some(text.clone()),
-        Value::Array(parts) if parts.iter().all(Value::is_string) => Some(
-            parts
-                .iter()
-                .map(|part| shell_quoted(part.as_str().unwrap_or_default()))
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
+        Value::Array(parts) if parts.iter().all(Value::is_string) => {
+            let cap: usize = parts.iter().map(|p| p.as_str().map_or(0, str::len) + 1).sum();
+            let mut out = String::with_capacity(cap);
+            for (i, part) in parts.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                push_shell_quoted(&mut out, part.as_str().unwrap_or_default());
+            }
+            Some(out)
+        }
         _ => Some(compact_json(value)),
     }
 }
@@ -246,13 +310,20 @@ fn option_id(offered: &[Value], kinds: &[&str]) -> Option<String> {
     if !offered.iter().all(Value::is_object) {
         return None;
     }
-    for kind in kinds {
-        let matches: Vec<&Map<String, Value>> = offered
-            .iter()
-            .filter_map(Value::as_object)
-            .filter(|option| option.get("kind").and_then(Value::as_str) == Some(kind))
-            .collect();
-        if let [matched] = matches.as_slice()
+    for &kind in kinds {
+        let mut unique: Option<&Map<String, Value>> = None;
+        let mut multiple = false;
+        for option in offered.iter().filter_map(Value::as_object) {
+            if option.get("kind").and_then(Value::as_str) == Some(kind) {
+                if unique.is_some() {
+                    multiple = true;
+                    break;
+                }
+                unique = Some(option);
+            }
+        }
+        if !multiple
+            && let Some(matched) = unique
             && let Some(id) = matched.get("optionId").and_then(Value::as_str)
         {
             return Some(id.to_owned());
@@ -315,21 +386,39 @@ pub fn is_tool_permission(request: &Map<String, Value>) -> bool {
 pub fn summary(request: &Map<String, Value>) -> String {
     let Some(call) = request_tool(request) else { return String::new() };
     let input = call.get("rawInput").and_then(Value::as_object);
-    let mut lines = Vec::new();
-    if let Some(title) = call.get("title").and_then(Value::as_str) {
-        let line = visible(&scrub(title, false)).trim().to_owned();
-        if !line.is_empty() {
-            lines.push(line);
+    let title_line = call.get("title").and_then(Value::as_str).and_then(|title| {
+        let s = visible(&scrub(title, false));
+        let t = s.trim();
+        if t.is_empty() {
+            None
+        } else if t.len() == s.len() {
+            Some(s)
+        } else {
+            Some(t.to_owned())
+        }
+    });
+    let cmd_line = input.and_then(|input| shown_command(input.get("command"))).and_then(|cmd| {
+        let s = visible(&scrub(&cmd, false));
+        let t = s.trim();
+        if t.is_empty() {
+            None
+        } else if t.len() == s.len() {
+            Some(s)
+        } else {
+            Some(t.to_owned())
+        }
+    });
+    match (title_line, cmd_line) {
+        (None, None) => String::new(),
+        (Some(a), None) | (None, Some(a)) => cut(&a, 300),
+        (Some(a), Some(b)) if a == b => cut(&a, 300),
+        (Some(mut a), Some(b)) => {
+            a.reserve(1 + b.len());
+            a.push('\n');
+            a.push_str(&b);
+            cut(&a, 300)
         }
     }
-    if let Some(command) = input.and_then(|input| shown_command(input.get("command"))) {
-        let line = visible(&scrub(&command, false)).trim().to_owned();
-        if !line.is_empty() {
-            lines.push(line);
-        }
-    }
-    lines.dedup();
-    cut(&lines.join("\n"), 300)
 }
 
 pub fn read(request: &Value) -> Option<Value> {

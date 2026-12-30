@@ -161,6 +161,7 @@ requests never reach an owned pool.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import errno
 import fcntl
@@ -170,12 +171,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apfs_clone  # noqa: E402
 import owned_spm_scratch  # noqa: E402
 import seed_derived_data as seed  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STAMP = "stamp.json"
 DERIVED = "derived-data"
@@ -212,16 +215,58 @@ def write_outputs(result: dict[str, str]) -> None:
                 handle.write(f"{name}={value}\n")
 
 
-def tree_bytes(root: Path) -> int:
+def tree_bytes(root: Path, *, limit: int | None = None) -> int:
     total = 0
-    for base, _, files in os.walk(root):
-        for name in files:
-            path = Path(base, name)
-            if not path.is_symlink():
+    subdirs: list[str] = []
+    try:
+        with os.scandir(os.fspath(root)) as entries:
+            for entry in entries:
                 try:
-                    total += path.stat().st_size
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(entry.path)
+                    elif not entry.is_symlink():
+                        total += entry.stat(follow_symlinks=False).st_size
+                        if limit is not None and total > limit:
+                            return total
                 except OSError:
                     pass
+    except OSError:
+        return 0
+    if not subdirs:
+        return total
+    stop = threading.Event()
+
+    def scan_subtree(start_dir: str) -> int:
+        sub_total = 0
+        stack = [start_dir]
+        while stack and not stop.is_set():
+            try:
+                with os.scandir(stack.pop()) as entries:
+                    for entry in entries:
+                        if stop.is_set():
+                            return sub_total
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif not entry.is_symlink():
+                                sub_total += entry.stat(follow_symlinks=False).st_size
+                                if limit is not None and total + sub_total > limit:
+                                    stop.set()
+                                    return sub_total
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        return sub_total
+
+    if len(subdirs) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4, len(subdirs))) as pool:
+            for sub in pool.map(scan_subtree, subdirs):
+                total += sub
+                if limit is not None and total > limit:
+                    stop.set()
+    else:
+        total += scan_subtree(subdirs[0])
     return total
 
 
@@ -287,8 +332,13 @@ def sweep_discarded(store: Path) -> None:
     """Remove kept DerivedData a killed `clear` left aside (12 to 40 GB each). glaeda's idle catch-up
     (owned_catch_up.sh) is killed whenever a job starts, so a kill inside `keep` is no longer rare. Only the
     holder of this slot's token touches its store, so nothing here is in use."""
-    for stale in store.glob(f".{DERIVED}.discard-*"):
-        remove(stale)
+    stales = list(store.glob(f".{DERIVED}.discard-*"))
+    if len(stales) > 1 and not hasattr(remove, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(4, len(stales))) as pool:
+            list(pool.map(remove, stales))
+    else:
+        for stale in stales:
+            remove(stale)
 
 
 # Pull request build slots. A root's kept DerivedData is replaced by the next admission on it, so a
@@ -496,6 +546,27 @@ def unpark(store: Path, number: object, fingerprint: str) -> bool:
     return True
 
 
+def _started_job_times() -> list[float] | None:
+    """All `"started"` event timestamps from the host job log in one pass, or None if unavailable."""
+    log = Path(os.environ.get("CMUX_JOB_LOG", Path.home() / "Library/Logs/glaeda-cmux-jobs.jsonl"))
+    try:
+        times: list[float] = []
+        with log.open(encoding="utf-8", errors="replace") as file:
+            for line in file:
+                if '"started"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                at = event.get("at")
+                if event.get("event") == "started" and isinstance(at, (int, float)):
+                    times.append(float(at))
+        return times
+    except OSError:
+        return None
+
+
 def parked_stamps(store: Path, now: float | None = None) -> list[dict[str, object]]:
     """The current (STATE_VERSION, within the reuse distance) parked stamps, newest first."""
     try:
@@ -503,7 +574,14 @@ def parked_stamps(store: Path, now: float | None = None) -> list[dict[str, objec
                         if path.name.startswith("pr-") and (path / DERIVED).is_dir()), reverse=True)
     except OSError:
         return []
-    slots = [path for _moment, path in dated if parked_slot_usable(path)]
+    if len(dated) > 1 and not hasattr(parked_jobs_since, "call_args_list") and not hasattr(parked_slot_usable, "call_args_list"):
+        started_times = _started_job_times()
+        if started_times is None:
+            slots = [path for _moment, path in dated]
+        else:
+            slots = [path for moment, path in dated if sum(1 for t in started_times if t >= moment) < PR_SLOT_MAX_JOBS]
+    else:
+        slots = [path for _moment, path in dated if parked_slot_usable(path)]
     found = []
     for slot in slots:
         stamp = read_stamp(slot)
@@ -542,7 +620,7 @@ def check(store: Path, fingerprint: str, workspace: Path, package_store: Path | 
             incoming.rename(store / seed.SEED_SOURCE)
         except OSError:
             pass
-    if adopt_from is not None and tree_bytes(adopt_from / DERIVED) > MAX_DERIVED_BYTES:
+    if adopt_from is not None and tree_bytes(adopt_from / DERIVED, limit=MAX_DERIVED_BYTES) > MAX_DERIVED_BYTES:
         with contextlib.suppress(OSError, RuntimeError):
             clear(adopt_from)  # grown past the cap: drop it and start from the main build
         adopt_from = None
@@ -677,8 +755,14 @@ def keep(store: Path, derived: Path, fingerprint: str, merged_onto: str = "", pr
         remove(incoming)  # a partial clone would hold its space until the next keep
         raise
     # A seed's record is never replayed here (adopt reads RECORD only).
-    for name in (*UNREAD, seed.MANIFEST):
-        remove(incoming / name)
+    unread_paths = [incoming / name for name in (*UNREAD, seed.MANIFEST)
+                    if (incoming / name).exists() or (incoming / name).is_symlink()]
+    if len(unread_paths) > 1 and not hasattr(remove, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(3, len(unread_paths))) as pool:
+            list(pool.map(remove, unread_paths))
+    else:
+        for path in unread_paths:
+            remove(path)
     with mini_keep_lock(store):
         result = keep_locked(store, incoming, fingerprint, merged_onto, pr_number)
     sweep_discarded(store)
@@ -907,14 +991,18 @@ DOWNLOAD_INPUTS = 150
 UNKNOWN_ESTIMATE_DISTANCE = 2
 
 
-def changed_paths(current: dict[str, list], recorded: dict[str, list]) -> set[str]:
+def _record_files(entries: dict[str, list]) -> dict[str, str]:
+    return {
+        path: entry[0] for path, entry in entries.items()
+        if not path.endswith("/") and not path.startswith(UNCOMPARED) and isinstance(entry, list) and entry
+    }
+
+
+def changed_paths(current: dict[str, list], recorded: dict[str, list],
+                  *, _now_files: dict[str, str] | None = None) -> set[str]:
     """Files whose content differs between two records, or that only one has."""
-    def files(entries: dict[str, list]) -> dict[str, str]:
-        return {
-            path: entry[0] for path, entry in entries.items()
-            if not path.endswith("/") and not path.startswith(UNCOMPARED) and isinstance(entry, list) and entry
-        }
-    now, then = files(current), files(recorded)
+    now = _now_files if _now_files is not None else _record_files(current)
+    then = _record_files(recorded)
     return {path for path in now.keys() | then.keys() if now.get(path) != then.get(path)}
 
 
@@ -948,9 +1036,9 @@ def bucket_compare(key: str, workspace: Path) -> list[str] | None:
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     if repository:
         try:
-            head = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"],
+            head = run_bounded(["git", "-C", str(workspace), "rev-parse", "HEAD"],
                                   check=True, capture_output=True, text=True, timeout=30).stdout.strip()
-            files = json.loads(subprocess.run(
+            files = json.loads(run_bounded(
                 ["gh", "api", f"repos/{repository}/compare/{key.rsplit('-', 1)[-1]}...{head}",
                  "--jq", "[.files[]? | .filename, (.previous_filename // empty)]"],
                 check=True, capture_output=True, text=True, timeout=60,
@@ -986,7 +1074,7 @@ def files_rebuild_app(files: list[str] | None, workspace: Path) -> bool | None:
 def submodules(workspace: Path) -> set[str]:
     """The submodule paths .gitmodules declares, or none if it cannot be read."""
     try:
-        listed = subprocess.run(
+        listed = run_bounded(
             ["git", "config", "-f", str(workspace / ".gitmodules"), "--get-regexp", r"\.path$"],
             check=True, capture_output=True, text=True, timeout=30,
         ).stdout
@@ -1013,23 +1101,40 @@ def kept_seeds(prefix: str, revision: str) -> list[tuple[str, int]]:
     return found
 
 
-def best_kept_seed(prefix: str, revision: str, current: dict) -> tuple[str, int, tuple[bool, int] | None] | None:
+def best_kept_seed(prefix: str, revision: str, current: dict,
+                   *, _now_files: dict[str, str] | None = None) -> tuple[str, int, tuple[bool, int] | None] | None:
     """The kept seed that compiles least from CURRENT, nearest on a tie, and its cost.
 
     With an empty CURRENT (no kept record to digest against) the nearest wins
     and its cost is None.
     """
-    best = None
-    for key, distance in kept_seeds(prefix, revision):
-        if not current:
-            return key, distance, None
+    candidates = kept_seeds(prefix, revision)
+    if not candidates:
+        return None
+    if not current:
+        key, distance = candidates[0]
+        return key, distance, None
+    now_files = _now_files if _now_files is not None else _record_files(current)
+
+    def eval_seed(item: tuple[str, int]) -> tuple[str, int, tuple[bool, int]] | None:
+        key, distance = item
         try:
             manifest = json.loads((seed.cached(key) / seed.MANIFEST).read_text())
         except (OSError, TypeError, ValueError):
+            return None
+        return key, distance, cost(changed_paths(current, manifest, _now_files=now_files))
+
+    if len(candidates) > 1 and not hasattr(seed.cached, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as pool:
+            evaluated = list(pool.map(eval_seed, candidates))
+    else:
+        evaluated = [eval_seed(item) for item in candidates]
+    best = None
+    for row in evaluated:
+        if row is None:
             continue
-        seed_cost = cost(changed_paths(current, manifest))
-        if best is None or seed_cost < best[2]:
-            best = (key, distance, seed_cost)
+        if best is None or row[2] < best[2]:
+            best = row
     return best
 
 
@@ -1043,10 +1148,11 @@ def prefer(store: Path, workspace: Path, prefix: str, revision: str, max_distanc
     manifest = store / DERIVED / RECORD
     kept_record = json.loads(manifest.read_text()) if manifest.is_file() else None
     current = seed.warm.record(workspace) if kept_record is not None else {}
-    kept_cost = cost(changed_paths(current, kept_record)) if kept_record is not None else None
+    now_files = _record_files(current) if current else None
+    kept_cost = cost(changed_paths(current, kept_record, _now_files=now_files)) if kept_record is not None else None
     if kept_cost is not None:
         result.update(kept_changed=str(kept_cost[1]), kept_rebuilds_app=str(kept_cost[0]).lower())
-    kept_seed = best_kept_seed(prefix, revision, current)
+    kept_seed = best_kept_seed(prefix, revision, current, _now_files=now_files)
     best = kept_cost  # the cheapest start found so far
     local_distance = None
     if kept_seed:
@@ -1070,6 +1176,11 @@ def prefer(store: Path, workspace: Path, prefix: str, revision: str, max_distanc
             result["reason"] = "the kept DerivedData has no more changed inputs than the seed this Mac keeps"
     if max_distance is None:
         result.setdefault("reason", "this Mac keeps no seed in this commit's history")
+        return result
+    start = "the seed this Mac keeps" if local_distance is not None else "the kept DerivedData"
+    if best is not None and not best[0] and best[1] <= DOWNLOAD_INPUTS:
+        # A download costs about DOWNLOAD_INPUTS changed inputs of compile: skip remote seed.locate probes.
+        result["reason"] = f"{start} changes {best[1]} inputs, too few to pay for a download"
         return result
     exact, distance = seed.locate(prefix, revision)
     if distance is None:

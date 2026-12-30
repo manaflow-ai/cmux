@@ -30,6 +30,9 @@ interface PendingWrite {
 }
 
 export const DEFAULT_MAX_FRAME_PAYLOAD = 64 * 1024;
+const NOOP = () => {};
+const EMPTY_OPTIONS: ByteStreamOptions = {};
+const RESOLVED_VOID: Promise<void> = Promise.resolve();
 
 export class ByteStream {
   readonly id: number;
@@ -43,6 +46,7 @@ export class ByteStream {
   private readonly writes: (PendingWrite | undefined)[] = [];
   private writeHead = 0;
   private readonly dataListeners = new Set<(chunk: Uint8Array) => void>();
+  private dataListenersSnapshot: ((chunk: Uint8Array) => void)[] | null = null;
   private readonly buffered: Uint8Array[] = [];
   private readonly endListeners = new Set<(error: ProtocolError | null) => void>();
   private localEndRequested = false;
@@ -52,7 +56,7 @@ export class ByteStream {
   private endedNotified = false;
   private readonly drainWaiters: Array<() => void> = [];
 
-  constructor(host: ByteStreamHost, id: number, op: string, options: ByteStreamOptions = {}) {
+  constructor(host: ByteStreamHost, id: number, op: string, options: ByteStreamOptions = EMPTY_OPTIONS) {
     this.host = host;
     this.id = id;
     this.op = op;
@@ -79,7 +83,7 @@ export class ByteStream {
     if (this.localEndRequested) {
       return Promise.reject(new ProtocolError(ProtocolErrorCode.streamAborted, "write after end"));
     }
-    if (data.byteLength === 0) return Promise.resolve();
+    if (data.byteLength === 0) return RESOLVED_VOID;
     return new Promise<void>((resolve, reject) => {
       this.writes.push({ data, offset: 0, resolve, reject });
       this.pump();
@@ -93,7 +97,7 @@ export class ByteStream {
       this.localEndRequested = true;
       this.pump();
     }
-    if (this.localEnded) return Promise.resolve();
+    if (this.localEnded) return RESOLVED_VOID;
     return new Promise<void>((resolve) => this.drainWaiters.push(resolve));
   }
 
@@ -118,11 +122,15 @@ export class ByteStream {
    */
   onData(cb: (chunk: Uint8Array) => void): () => void {
     this.dataListeners.add(cb);
+    this.dataListenersSnapshot = null;
     if (this.buffered.length > 0) {
-      for (const chunk of this.buffered.splice(0)) this.dispatch(chunk);
+      const queued = this.buffered.splice(0);
+      for (let i = 0; i < queued.length; i += 1) this.dispatch(queued[i]!);
       this.maybeFinish();
     }
-    return () => this.dataListeners.delete(cb);
+    return () => {
+      if (this.dataListeners.delete(cb)) this.dataListenersSnapshot = null;
+    };
   }
 
   /** Fires once when both directions finished (null) or the stream failed. */
@@ -130,7 +138,7 @@ export class ByteStream {
     if (this.endedNotified) {
       const failure = this.failure;
       queueMicrotask(() => cb(failure));
-      return () => {};
+      return NOOP;
     }
     this.endListeners.add(cb);
     return () => this.endListeners.delete(cb);
@@ -167,11 +175,18 @@ export class ByteStream {
   }
 
   private dispatch(chunk: Uint8Array): void {
-    if (this.dataListeners.size === 1) {
-      const only = this.dataListeners.values().next().value!;
-      only(chunk);
-    } else if (this.dataListeners.size > 1) {
-      for (const cb of Array.from(this.dataListeners)) cb(chunk);
+    const size = this.dataListeners.size;
+    if (size === 1) {
+      for (const cb of this.dataListeners) {
+        cb(chunk);
+        break;
+      }
+    } else if (size > 1) {
+      if (this.dataListenersSnapshot === null) {
+        this.dataListenersSnapshot = Array.from(this.dataListeners);
+      }
+      const snapshot = this.dataListenersSnapshot;
+      for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(chunk);
     }
     if (this.window && !this.failure) this.grant(chunk.byteLength);
   }
@@ -195,7 +210,10 @@ export class ByteStream {
     for (let i = 0; i < pendingWrites.length; i += 1) {
       pendingWrites[i]?.reject(error);
     }
-    for (const waiter of this.drainWaiters.splice(0)) waiter();
+    if (this.drainWaiters.length > 0) {
+      const waiters = this.drainWaiters.splice(0);
+      for (let i = 0; i < waiters.length; i += 1) waiters[i]!();
+    }
     this.notifyEnd();
   }
 
@@ -224,7 +242,10 @@ export class ByteStream {
     if (this.localEndRequested && !this.localEnded && this.writeHead === this.writes.length && !this.failure) {
       this.localEnded = true;
       this.host.sendEnd(this.id);
-      for (const waiter of this.drainWaiters.splice(0)) waiter();
+      if (this.drainWaiters.length > 0) {
+        const waiters = this.drainWaiters.splice(0);
+        for (let i = 0; i < waiters.length; i += 1) waiters[i]!();
+      }
       this.maybeFinish();
     }
   }
@@ -242,6 +263,7 @@ export class ByteStream {
       singleListener === undefined && this.endListeners.size > 1 ? Array.from(this.endListeners) : undefined;
     this.endListeners.clear();
     this.dataListeners.clear();
+    this.dataListenersSnapshot = null;
     this.buffered.length = 0;
     if (singleListener) singleListener(this.failure);
     else if (listeners) for (let i = 0; i < listeners.length; i += 1) listeners[i]!(this.failure);

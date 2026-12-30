@@ -77,8 +77,12 @@ impl Words {
 
 /// A closed row's title and detail line (`daemonClosedText`). A page tab (a diff, Settings) is
 /// named by its page and has no address to show: its `url` is the `about:blank` placeholder.
-pub fn text(item: &ClosedItem, words: &Words) -> (String, Option<String>) {
-    let tab = reading::shown_tab(item);
+#[inline]
+fn text_with_tab(
+    item: &ClosedItem,
+    tab: Option<&crate::item::Tab>,
+    words: &Words,
+) -> (String, Option<String>) {
     let page = tab
         .and_then(|tab| tab.page.as_deref())
         .map(|page| words.pages.get(page).map_or(page, String::as_str));
@@ -105,6 +109,10 @@ pub fn text(item: &ClosedItem, words: &Words) -> (String, Option<String>) {
     };
     let detail = if page.is_none() { url.or(cwd).map(str::to_owned) } else { None };
     (title, detail)
+}
+
+pub fn text(item: &ClosedItem, words: &Words) -> (String, Option<String>) {
+    text_with_tab(item, reading::shown_tab(item), words)
 }
 
 /// A closed row's payload (`CmuxNextHistory.ClosedItem`).
@@ -160,10 +168,14 @@ pub fn closed_rows(machines: &[Machine], limit: Option<usize>, words: &Words) ->
             }
         }
     }
-    shown.sort_by_key(|entry| std::cmp::Reverse(entry.item.closed_at_ms));
+    // Unstable sort keyed by `(Reverse(closed_at_ms), machine, item)` preserves exact stable
+    // input order while avoiding the O(N) merge-sort scratch buffer allocation.
+    shown.sort_unstable_by_key(|entry| {
+        (std::cmp::Reverse(entry.item.closed_at_ms), entry.at.machine, entry.at.item)
+    });
 
     let max_rows = limit.unwrap_or(shown.len());
-    let mut seen_pages: HashSet<(&str, &str)> = HashSet::new();
+    let mut seen_pages: Option<HashSet<(&str, &str)>> = None;
     let mut rows = Vec::with_capacity(max_rows.min(shown.len()));
     for entry in &shown {
         if rows.len() >= max_rows {
@@ -171,13 +183,15 @@ pub fn closed_rows(machines: &[Machine], limit: Option<usize>, words: &Words) ->
         }
         let item = entry.item;
         let machine_str = entry.machine.machine.as_str();
-        if let Some(key) = listing::page_key(item, machine_str)
-            && !seen_pages.insert(key)
-        {
-            continue;
+        if let Some(key) = listing::page_key(item, machine_str) {
+            let set =
+                seen_pages.get_or_insert_with(|| HashSet::with_capacity(max_rows.min(shown.len())));
+            if !set.insert(key) {
+                continue;
+            }
         }
         let tab = reading::shown_tab(item);
-        let (title, detail) = text(item, words);
+        let (title, detail) = text_with_tab(item, tab, words);
         let machine = machine_str.to_owned();
         let url = match tab {
             Some(tab) if tab.page.is_none() => {
@@ -194,12 +208,12 @@ pub fn closed_rows(machines: &[Machine], limit: Option<usize>, words: &Words) ->
             is_available: true,
             closed: ClosedPayload {
                 id: history_id(&item.id),
-                kind: reading::closed_kind(item),
+                kind: reading::closed_kind_with_tab(item, tab),
                 title,
                 machine,
                 cwd: tab.and_then(|tab| tab.cwd.clone()),
                 url,
-                agent_session: reading::closed_agent_session(item),
+                agent_session: reading::closed_agent_session_with_tab(item, tab),
             },
             at: entry.at,
         });

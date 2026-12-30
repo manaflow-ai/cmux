@@ -14,6 +14,7 @@ Usage: gh-merge-green --revert OWNER/REPO#NUMBER [--checkout PATH] [--no-merge]
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -87,11 +88,16 @@ def main(argv: list[str] | None = None) -> int:
     repo, number = match.group(1), int(match.group(2))
     branch = f"revert/pr-{number}"
     try:
-        pr = gh_json(["pr", "view", str(number), "--repo", repo, "--json", "number,state,title,baseRefName,mergeCommit,body"])
-        if pr.get("state") != "MERGED" or not (pr.get("mergeCommit") or {}).get("oid"):
-            raise RevertError(f"#{number} is not merged ({pr.get('state')}); nothing to revert")
-        base, merged = pr["baseRefName"], pr["mergeCommit"]["oid"]
-        existing = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "number"]) or []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            pr_fut = pool.submit(gh_json, ["pr", "view", str(number), "--repo", repo, "--json",
+                                           "number,state,title,baseRefName,mergeCommit,body"])
+            existing_fut = pool.submit(gh_json, ["pr", "list", "--repo", repo, "--head", branch,
+                                                 "--state", "open", "--json", "number"])
+            pr = pr_fut.result()
+            if pr.get("state") != "MERGED" or not (pr.get("mergeCommit") or {}).get("oid"):
+                raise RevertError(f"#{number} is not merged ({pr.get('state')}); nothing to revert")
+            base, merged = pr["baseRefName"], pr["mergeCommit"]["oid"]
+            existing = existing_fut.result() or []
         if existing:
             revert_number = existing[0]["number"]
             print(f"revert: #{revert_number} already reverts #{number}; landing it", file=sys.stderr)

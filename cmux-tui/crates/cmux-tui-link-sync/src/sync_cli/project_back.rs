@@ -318,8 +318,10 @@ pub fn detach_command(args: &[String]) -> anyhow::Result<Value> {
     let found = detach_record(candidates.into_iter(), name.as_deref())
         .with_context(|| format!("selecting the projection of {} at {at}", folder.display()))?;
     let mut line = json!({"cmd": "projection.detach", "name": found.name});
-    if let Some(chat) = chat {
-        line["chat"] = Value::String(chat);
+    if let Some(chat) = chat
+        && let Some(obj) = line.as_object_mut()
+    {
+        obj.insert("chat".into(), Value::String(chat));
     }
     match dial_answer(&socket, &line)? {
         Ok(answer) => {
@@ -334,20 +336,28 @@ pub fn detach_command(args: &[String]) -> anyhow::Result<Value> {
 fn detached_answer(answer: &Value, stopped: anyhow::Result<bool>) -> Value {
     // Cleanup can fail after the machine detached successfully. Keep that state in the answer
     // so a caller can retry cleanup without treating the retained edits as still mounted.
-    let mut answer = json!({"ok": true, "detached": true, "mark": field(answer, "/data/mark"),
-                           "was_mounted": field(answer, "/data/was_mounted")});
+    let mark = field(answer, "/data/mark");
+    let was_mounted = field(answer, "/data/was_mounted");
     match stopped {
-        Ok(stopped) => answer["server_stopped"] = Value::Bool(stopped),
-        Err(error) => {
-            answer["ok"] = Value::Bool(false);
-            answer["server_stopped"] = Value::Bool(false);
-            answer["error_code"] = Value::String("projection.stop_failed".into());
-            answer["error"] = Value::String(format!(
+        Ok(stopped) => json!({
+            "ok": true,
+            "detached": true,
+            "mark": mark,
+            "was_mounted": was_mounted,
+            "server_stopped": stopped,
+        }),
+        Err(error) => json!({
+            "ok": false,
+            "detached": true,
+            "mark": mark,
+            "was_mounted": was_mounted,
+            "server_stopped": false,
+            "error_code": "projection.stop_failed",
+            "error": format!(
                 "the folder detached, but its server could not be stopped: {error:#}"
-            ));
-        }
+            ),
+        }),
     }
-    answer
 }
 
 /// Bring Back of the projected folder `found` (module docs). `keep`: leave the projection on the

@@ -22,7 +22,8 @@ pub trait BlobStore: Send + Sync {
 /// The tree blob a root names: `cmux-sync-tree 1`, then one hash per line (cmux-platform README, "Sync blob store").
 pub fn tree_bytes(hashes: &[String]) -> Vec<u8> {
     const HEADER: &[u8] = b"cmux-sync-tree 1\n";
-    let capacity = HEADER.len() + hashes.iter().map(|h| h.len() + 1).sum::<usize>();
+    let capacity =
+        hashes.iter().fold(HEADER.len(), |acc, h| acc.saturating_add(h.len()).saturating_add(1));
     let mut out = Vec::with_capacity(capacity);
     out.extend_from_slice(HEADER);
     for hash in hashes {
@@ -103,6 +104,7 @@ mod http_store {
 
     impl HttpStore {
         pub fn new(origin: &str, credential: &str) -> anyhow::Result<Self> {
+            #[allow(deprecated)]
             let _ = rustls::crypto::ring::default_provider().install_default();
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)

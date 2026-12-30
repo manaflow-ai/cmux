@@ -131,7 +131,7 @@ def zstd_cache_dir() -> Path | None:
         if not val or val.lower() in ("0", "off", "false", "none"):
             return None
         return Path(val)
-    shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+    shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip() or os.environ.get("CMUX_CI_CACHE_DIR", "").strip()
     if shared:
         return Path(shared) / "tool-packs-zstd"
     if sys.platform == "darwin":

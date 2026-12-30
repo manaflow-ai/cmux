@@ -113,24 +113,29 @@ impl Peer {
     /// it is up, then every [`ADVERTISE_INTERVAL`]. Returns when they are
     /// next due.
     pub(crate) fn advertise_due(&mut self, now: Instant) -> (bool, Instant) {
-        let due = self.advertised_at.is_none_or(|at| now >= at + ADVERTISE_INTERVAL);
+        let due = self
+            .advertised_at
+            .is_none_or(|at| at.checked_add(ADVERTISE_INTERVAL).is_some_and(|t| now >= t));
         if due {
             self.advertised_at = Some(now);
         }
         let at = self.advertised_at.unwrap_or(now);
-        (due, at + ADVERTISE_INTERVAL)
+        (due, at.checked_add(ADVERTISE_INTERVAL).unwrap_or(at))
     }
 
     /// Whether a dial waits on this peer's handshake and the last initiation
     /// is [`HANDSHAKE_RESEND`] old: the driver then sends a new one.
     pub(crate) fn resend_due(&mut self, now: Instant) -> bool {
         if self.tunn.time_since_last_handshake().is_some()
-            || self.waiting.is_none_or(|since| now >= since + WAIT_WINDOW)
+            || self
+                .waiting
+                .is_none_or(|since| since.checked_add(WAIT_WINDOW).is_some_and(|t| now >= t))
         {
             self.waiting = None;
             return false;
         }
-        self.initiated.is_none_or(|sent| now >= sent + HANDSHAKE_RESEND)
+        self.initiated
+            .is_none_or(|sent| sent.checked_add(HANDSHAKE_RESEND).is_some_and(|t| now >= t))
     }
 }
 
@@ -334,7 +339,7 @@ impl PeerTable {
     fn allocate_index(&mut self) -> u32 {
         loop {
             let index = self.next_index;
-            self.next_index = (self.next_index + 1) & INDEX_MASK;
+            self.next_index = self.next_index.wrapping_add(1) & INDEX_MASK;
             if !self.by_index.contains_key(&index) {
                 return index;
             }

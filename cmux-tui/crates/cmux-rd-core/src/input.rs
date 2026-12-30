@@ -129,7 +129,7 @@ impl InputSender {
     /// Takes the window at queue position `start` and counts one send for each event.
     fn window(&mut self, start: usize) -> InputPacket {
         let len = self.window_len(start);
-        let first_seq = self.base.wrapping_add(start as u32);
+        let first_seq = self.base.wrapping_add(u32::try_from(start).unwrap_or(u32::MAX));
         let events = self
             .queue
             .iter_mut()
@@ -147,14 +147,14 @@ impl InputSender {
     /// How many events from queue position `start` fit one packet (at least one).
     fn window_len(&self, start: usize) -> usize {
         let mut bytes = INPUT_PACKET_PREFIX_LEN;
-        let mut n = 0;
+        let mut n = 0usize;
         for out in self.queue.iter().skip(start).take(MAX_EVENTS_PER_PACKET) {
             let len = out.event.encoded_len();
-            if n > 0 && bytes + len > MAX_PACKET_PAYLOAD {
+            if n > 0 && bytes.saturating_add(len) > MAX_PACKET_PAYLOAD {
                 break;
             }
-            bytes += len;
-            n += 1;
+            bytes = bytes.saturating_add(len);
+            n = n.saturating_add(1);
         }
         n
     }
@@ -224,7 +224,7 @@ impl InputApplier {
     /// Accepts a packet and returns the events to inject now, in order.
     pub fn accept(&mut self, packet: &InputPacket, now_us: u64) -> Vec<InputEvent> {
         for (i, event) in packet.events.iter().enumerate() {
-            let seq = packet.first_seq.wrapping_add(i as u32);
+            let seq = packet.first_seq.wrapping_add(u32::try_from(i).unwrap_or(u32::MAX));
             if seq_at_or_before(self.next, seq) && self.held.len() < self.max_held {
                 self.held.entry(seq).or_insert_with(|| event.clone());
             }
@@ -240,7 +240,7 @@ impl InputApplier {
         let Some(n) = u32::try_from(packet.events.len()).ok().filter(|n| *n > 0) else {
             return;
         };
-        let last = packet.first_seq.wrapping_add(n - 1);
+        let last = packet.first_seq.wrapping_add(n.saturating_sub(1));
         if seq_at_or_before(self.next, last) {
             self.next = last.wrapping_add(1);
         }
