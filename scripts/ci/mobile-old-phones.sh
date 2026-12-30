@@ -88,7 +88,15 @@ cleanup() {
     fresh_token 2>/dev/null || true
     for d in "${devices[@]}"; do api_delete "$d"; done
   fi
-  for t in "$work"/phone-*; do [[ -d "$t" ]] && git -C "$repo" worktree remove --force "$t" 2>/dev/null || true; done
+  local pruned=0
+  for t in "$work"/phone-*; do
+    if [[ -d "$t" ]]; then
+      find "$t" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+      rm -rf -- "$t" 2>/dev/null || true
+      pruned=1
+    fi
+  done
+  [[ "$pruned" -eq 0 ]] || git -C "$repo" worktree prune 2>/dev/null || true
   rm -rf "$work/token" "$work/token.new" "$work/refresh" "$work/state"* "$work/tui"*
 }
 trap cleanup EXIT
@@ -118,12 +126,16 @@ for p in "${phones[@]}"; do
     depth=()
     [[ "$(git -C "$repo" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
     git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$repo" fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} origin "$sha"
-    git -C "$repo" worktree add -q --detach "$work/phone-$sha" "$sha"
+    git -C "$repo" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add -q --detach "$work/phone-$sha" "$sha"
     src="$work/phone-$sha"
   fi
   (cd "$src/cmux-next-ios/rust" && CARGO_TARGET_DIR=$target cargo build --release -q -p cmux-mobile-host --bin cmux-mobile-dial)
   cp "$target/release/cmux-mobile-dial" "$cache/dial-$sha"
-  [[ "$src" != "$work/phone-$sha" ]] || git -C "$repo" worktree remove --force "$src"
+  if [[ "$src" == "$work/phone-$sha" ]]; then
+    find "$src" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+    rm -rf -- "$src" 2>/dev/null || true
+    git -C "$repo" worktree prune 2>/dev/null || true
+  fi
 done
 
 status=0

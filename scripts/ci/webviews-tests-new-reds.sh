@@ -18,7 +18,11 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 work="$(mktemp -d)"
 base_tree="$work/base"
 cleanup() {
-  if [ -d "$base_tree" ]; then git worktree remove --force "$base_tree" > /dev/null 2>&1 || true; fi
+  if [ -d "$base_tree" ]; then
+    find "$base_tree" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+    rm -rf -- "$base_tree" 2>/dev/null || true
+    git worktree prune > /dev/null 2>&1 || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -70,7 +74,7 @@ while read -r file; do
 done < <(python3 "$here/webviews_test_results.py" --failed-files "$work/head.json")
 
 echo "::group::the red files again on the base ($base_ref)"
-if [ -s "$work/files" ] && git -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add -q --detach "$base_tree" "$base_ref" > /dev/null &&
+if [ -s "$work/files" ] && git -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add -q --detach "$base_tree" "$base_ref" > /dev/null &&
   (cd "$base_tree/$prefix" && bun install --frozen-lockfile &&
     # The base's own Playwright WebKit: a change that bumps Playwright would leave the base's
     # browser tests red on a missing executable, and every head browser red would match them.

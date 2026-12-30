@@ -999,7 +999,10 @@ cleanup() {
   if [[ -n "$xcodegen_dir" ]]; then rm -rf "$xcodegen_dir" || true; fi
   # listperf's base worktree (its build is under $work, which the next step's checkout clears).
   if [[ -n "${base_src:-}" ]]; then
-    git -C "$root" worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
+    if [[ -d "$base_src" ]]; then
+      find "$base_src" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+      rm -rf -- "$base_src" 2>/dev/null || true
+    fi
     git -C "$root" worktree prune >/dev/null 2>&1 || true
   fi
   # pair-e2e's Mac app build (its DerivedData, app included), reload.sh's
@@ -2034,12 +2037,16 @@ build_base_app() {
   # checkout cleared its folder, and every later `worktree add` here fails "is a missing but already
   # registered worktree" (a cloud Mac's step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
   # registration, and anything left at the path, before adding it again.
-  git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
+  if [[ -d "$base_src" ]]; then
+    find "$base_src" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+    rm -rf -- "$base_src" 2>/dev/null || true
+  fi
   git worktree prune >/dev/null 2>&1 || true
-  GIT_CONFIG_COUNT=3 \
+  GIT_CONFIG_COUNT=4 \
     GIT_CONFIG_KEY_0=checkout.workers GIT_CONFIG_VALUE_0=0 \
     GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 \
     GIT_CONFIG_KEY_2=maintenance.auto GIT_CONFIG_VALUE_2=false \
+    GIT_CONFIG_KEY_3=core.fsync GIT_CONFIG_VALUE_3=none \
     git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then

@@ -97,12 +97,16 @@ hooks() {
 pr_scoped() {
   local check=scripts/tests/test_pr_scoped_webviews_checks.py base="$out/pr-scoped-base"
   python3 scripts/ci/unittest_results.py "$check" "$out/pr-scoped-head.json" && return 0
-  git -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --detach "$base" HEAD^1 &&
+  git -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add --detach "$base" HEAD^1 &&
     ln -s "$root/webviews/node_modules" "$base/webviews/node_modules" || return 1
   if [ -f "$base/$check" ]; then
     python3 scripts/ci/unittest_results.py "$base/$check" "$out/pr-scoped-base.json" || true
   fi
-  git worktree remove --force "$base" > /dev/null 2>&1 || true
+  if [ -d "$base" ]; then
+    find "$base" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+    rm -rf -- "$base" 2>/dev/null || true
+  fi
+  git worktree prune > /dev/null 2>&1 || true
   python3 scripts/ci/guards_new_reds.py --label "PR-scoped webview rule" "$out/pr-scoped-head.json" "$out/pr-scoped-base.json"
 }
 source_rules() {
