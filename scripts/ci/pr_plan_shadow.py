@@ -29,6 +29,7 @@ Tests: tests/test_ci_pr_plan_shadow.py.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import subprocess
@@ -207,30 +208,47 @@ def compare(count: int, ref: str, repo: str, workflows: Path = WORKFLOWS, read=g
     log = subprocess.run(["git", "log", "--first-parent", f"-{count}", "--format=%H %s", ref], capture_output=True,
                          text=True, check=True, cwd=ROOT).stdout.splitlines()
     outside = own_starts(workflows)
-    heads, agree, missed, extra, rows = 0, 0, Counter(), Counter(), []
+    outside_names = set(outside)
+    entries: list[tuple[int, list[str]]] = []
     for line in log:
         commit, _, subject = line.partition(" ")
         number = re.search(r"\(#(\d+)\)$", subject)
         files = changed_files(commit)
         if not number or files is None:
             continue
+        entries.append((int(number.group(1)), files))
+
+    def _check_entry(entry: tuple[int, list[str]]) -> tuple[int, dict] | None:
+        pr_num, files = entry
         try:
-            pr = read(f"repos/{repo}/pulls/{number.group(1)}")
+            pr = read(f"repos/{repo}/pulls/{pr_num}")
             head, labeled = pr["head"]["sha"], bool(pr.get("labels"))
         except (OSError, KeyError, TypeError, ValueError):
-            continue
-        ran = started_at_head(repo, head, set(outside), read)
+            return None
+        ran = started_at_head(repo, head, outside_names, read)
         if ran is None:
-            continue
+            return None
         actions = LANDED_HEAD_ACTIONS + (("labeled",) if labeled else ())
         planned = {name for name, config in outside.items() if any(starts(config, files, a) for a in actions)}
-        result = agreement(planned, ran)
+        return pr_num, agreement(planned, ran)
+
+    if len(entries) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(entries))) as pool:
+            checked = list(pool.map(_check_entry, entries))
+    else:
+        checked = [_check_entry(entry) for entry in entries]
+
+    heads, agree, missed, extra, rows = 0, 0, Counter(), Counter(), []
+    for item in checked:
+        if item is None:
+            continue
+        pr_num, result = item
         heads += 1
         agree += result["agree"]
         missed.update(result["missed"])
         extra.update(result["extra"])
         if not result["agree"]:
-            rows.append({"pr": int(number.group(1)), **{k: result[k] for k in ("missed", "extra")}})
+            rows.append({"pr": pr_num, **{k: result[k] for k in ("missed", "extra")}})
     return {"heads": heads, "agree": agree, "missed_heads": sum(1 for r in rows if r["missed"]),
             "extra_heads": sum(1 for r in rows if r["extra"]), "missed": missed.most_common(),
             "extra": extra.most_common(), "disagreements": rows}

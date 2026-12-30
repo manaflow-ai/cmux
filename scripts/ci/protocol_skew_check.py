@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import json
 import re
 import subprocess
@@ -104,7 +105,16 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], check=check, capture_output=True, text=True)
 
 
+_SHOW_CACHE: dict[tuple[str, str], str | None] | None = None
+
+
 def show(ref: str, path: str) -> str | None:
+    if _SHOW_CACHE is not None:
+        key = (ref, path)
+        if key not in _SHOW_CACHE:
+            done = git("show", f"{ref}:{path}", check=False)
+            _SHOW_CACHE[key] = done.stdout if done.returncode == 0 else None
+        return _SHOW_CACHE[key]
     done = git("show", f"{ref}:{path}", check=False)
     return done.stdout if done.returncode == 0 else None
 
@@ -187,16 +197,30 @@ def shipped_builds(feed_url: str, notes_url: str | None = None) -> list[tuple[in
     feed = fetch(feed_url)
     if feed is None:
         return None
-    builds: list[tuple[int, str | None]] = []
+    raw_items: list[tuple[int, str, str | None]] = []
     for item in re.findall(r"<item>.*?</item>", feed, re.S):
         version = re.search(r"<sparkle:version>\s*(\d+)\s*</sparkle:version>", item)
         if not version:
             continue
         commit = SOURCE_COMMIT.search(item)
-        sha = commit.group(1) if commit else None
-        if sha is None and notes_url:
-            sha = notes_head(notes_url, version.group(1))
-        builds.append((int(version.group(1)), sha))
+        raw_items.append((int(version.group(1)), version.group(1), commit.group(1) if commit else None))
+    need_notes: list[str] = []
+    if notes_url:
+        for _, v_str, sha in raw_items:
+            if sha is None and v_str not in need_notes:
+                need_notes.append(v_str)
+    resolved_notes: dict[str, str | None] = {}
+    if len(need_notes) > 1 and notes_url:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(need_notes))) as pool:
+            futs = {v_str: pool.submit(notes_head, notes_url, v_str) for v_str in need_notes}
+            for v_str in need_notes:
+                resolved_notes[v_str] = futs[v_str].result()
+    elif need_notes and notes_url:
+        resolved_notes[need_notes[0]] = notes_head(notes_url, need_notes[0])
+    builds: list[tuple[int, str | None]] = [
+        (v_int, sha if sha is not None else resolved_notes.get(v_str))
+        for v_int, v_str, sha in raw_items
+    ]
     out: list[tuple[int, str | None]] = []
     seen: set[str] = set()
     for build, sha in sorted(builds, key=lambda b: b[0], reverse=True):
@@ -383,18 +407,23 @@ def gates(path: str, text: str) -> list[tuple[int, str]]:
     return out
 
 
-def allowlist(ref: str) -> dict[str, int]:
-    text = show(ref, GATES_ALLOWLIST)
+def _parse_allowlist(text: str | None) -> dict[str, int]:
     if not text:
         return {}
     return {path: int(entry["count"]) for path, entry in json.loads(text).get("gates", {}).items()}
+
+
+def allowlist(ref: str) -> dict[str, int]:
+    return _parse_allowlist(show(ref, GATES_ALLOWLIST))
 
 
 def judge_gates(base: str, head: str) -> list[str]:
     """Rule 5 over the files BASE...HEAD touches, and the files whose allowlist entry it changes."""
     changed = [p for p in git("diff", "--name-only", "--no-renames", f"{base}...{head}").stdout.splitlines()
                if GATE_PATHS.search(p)]
-    allowed, before = allowlist(head), allowlist(base)
+    head_allow_text = show(head, GATES_ALLOWLIST)
+    base_allow_text = show(base, GATES_ALLOWLIST)
+    allowed, before = _parse_allowlist(head_allow_text), _parse_allowlist(base_allow_text)
     paths = sorted(set(changed) | {p for p in set(allowed) | set(before) if allowed.get(p) != before.get(p)})
     top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or "."
     head_sha = git("rev-parse", f"{head}^{{commit}}").stdout.strip()
@@ -413,10 +442,10 @@ def judge_gates(base: str, head: str) -> list[str]:
         elif len(found) < limit:
             fail.append(f"{path}: {GATES_ALLOWLIST} allows {limit} version gate(s), {len(found)} left; lower it "
                         f"to {len(found)} (the allowlist only shrinks)")
-    if show(base, GATES_ALLOWLIST) is not None and show(head, GATES_ALLOWLIST) is None:
+    if base_allow_text is not None and head_allow_text is None:
         fail.append(f"{GATES_ALLOWLIST}: removed; it is the ratchet's list and only shrinks (RFD 0246 rule 2)")
     # The pull request that adds the list has nothing to shrink from; its counts are still judged per file above.
-    elif show(base, GATES_ALLOWLIST) is not None and sum(allowed.values()) > sum(before.values()):
+    elif base_allow_text is not None and sum(allowed.values()) > sum(before.values()):
         fail.append(f"{GATES_ALLOWLIST}: allows {sum(allowed.values())} version gates, the base {sum(before.values())}; "
                     f"the allowlist only shrinks (RFD 0246 rule 2)")
     return fail
@@ -450,58 +479,69 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stable-feed", default=STABLE_FEED, help="'' skips the stable builds")
     parser.add_argument("--stable-notes", default=STABLE_NOTES, help="notes/{build}.json URL: a stable item's commit")
     args = parser.parse_args(argv)
+    global _SHOW_CACHE
     _SHAS.clear()
-    if args.channel_base:
-        args.base = channel_commit(args.channel_base)
-        if not args.base or not reachable(args.base):
-            print(f"protocol skew: the channel's commit could not be read ({args.base or args.channel_base})")
-            return 2
-    olds = [(args.base, "base")] + [(sha, f"old {sha[:11]}") for sha in args.old]
-    seen = {sha for sha, _ in olds}
-    # A shipped build the gate cannot judge (its commit unknown or not fetchable). Before a channel moves that is a
-    # refusal, not a pass: the hold must not mean "judged every build but the ones it could not find" (RFD 0247: a
-    # missing cell is red). A PR's gate only notes it: one unfetchable NIGHTLY must not red every pull request.
-    unjudged: list[str] = []
-    for name, feed, notes in (("nightly", args.nightly_feed, None), ("stable", args.stable_feed, args.stable_notes)):
-        if not feed:
-            continue
-        builds = shipped_builds(feed, notes)
-        if not builds:
-            print(f"protocol skew: no {name} build could be read from {feed}")
-        for build, sha in builds or []:
-            if sha is None:
-                unjudged.append(f"{name} build {build}: its commit could not be resolved (no sourceCommit, no "
-                                f"notes head), so it was not judged")
-                continue
-            if sha in seen:
-                continue
-            seen.add(sha)
-            if reachable(sha):
-                olds.append((sha, f"{name} {sha[:11]}"))
-            else:
-                unjudged.append(f"{name} {sha[:11]}: build {build}'s commit was not reachable, so it was not judged")
-    failures: list[str] = []
-    for ref, label in olds:
-        fail, warn = judge_relay(args.head, ref, label)
-        # A skew the base already has against this build is not this change's: it fails the base and every PR
-        # alike, and only a change on that old side (or it aging out of the feed) clears it.
-        on_base = set(judge_relay(args.base, ref, label)[0]) if ref != args.base else set()
-        failures += [line for line in fail if line not in on_base]
-        for line in warn + [f"{line} (already on the base)" for line in fail if line in on_base]:
-            print(f"::warning::protocol skew: {line}")
-    failures += judge_decoders(args.base, args.head)
-    failures += judge_equality(args.base, args.head)
-    if args.channel_base:
-        failures += unjudged
-    else:
-        for line in unjudged:
-            print(f"protocol skew: {line}")
-    failures += judge_gates(args.base, args.head)
-    for line in failures:
-        print(f"::error::protocol skew: {line}")
-    judged = ", ".join(label for _, label in olds)
-    print(f"protocol skew: {len(failures)} refusal(s) against {judged}")
-    return 1 if failures else 0
+    _SHOW_CACHE = {}
+    try:
+        if args.channel_base:
+            args.base = channel_commit(args.channel_base)
+            if not args.base or not reachable(args.base):
+                print(f"protocol skew: the channel's commit could not be read ({args.base or args.channel_base})")
+                return 2
+        olds = [(args.base, "base")] + [(sha, f"old {sha[:11]}") for sha in args.old]
+        seen = {sha for sha, _ in olds}
+        # A shipped build the gate cannot judge (its commit unknown or not fetchable). Before a channel moves that is a
+        # refusal, not a pass: the hold must not mean "judged every build but the ones it could not find" (RFD 0247: a
+        # missing cell is red). A PR's gate only notes it: one unfetchable NIGHTLY must not red every pull request.
+        unjudged: list[str] = []
+        feed_specs = [
+            spec for spec in (("nightly", args.nightly_feed, None), ("stable", args.stable_feed, args.stable_notes))
+            if spec[1]
+        ]
+        if len(feed_specs) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(feed_specs)) as pool:
+                feed_results = list(pool.map(lambda s: shipped_builds(s[1], s[2]), feed_specs))
+        else:
+            feed_results = [shipped_builds(s[1], s[2]) for s in feed_specs]
+        for (name, feed, _notes), builds in zip(feed_specs, feed_results):
+            if not builds:
+                print(f"protocol skew: no {name} build could be read from {feed}")
+            for build, sha in builds or []:
+                if sha is None:
+                    unjudged.append(f"{name} build {build}: its commit could not be resolved (no sourceCommit, no "
+                                    f"notes head), so it was not judged")
+                    continue
+                if sha in seen:
+                    continue
+                seen.add(sha)
+                if reachable(sha):
+                    olds.append((sha, f"{name} {sha[:11]}"))
+                else:
+                    unjudged.append(f"{name} {sha[:11]}: build {build}'s commit was not reachable, so it was not judged")
+        failures: list[str] = []
+        for ref, label in olds:
+            fail, warn = judge_relay(args.head, ref, label)
+            # A skew the base already has against this build is not this change's: it fails the base and every PR
+            # alike, and only a change on that old side (or it aging out of the feed) clears it.
+            on_base = set(judge_relay(args.base, ref, label)[0]) if ref != args.base else set()
+            failures += [line for line in fail if line not in on_base]
+            for line in warn + [f"{line} (already on the base)" for line in fail if line in on_base]:
+                print(f"::warning::protocol skew: {line}")
+        failures += judge_decoders(args.base, args.head)
+        failures += judge_equality(args.base, args.head)
+        if args.channel_base:
+            failures += unjudged
+        else:
+            for line in unjudged:
+                print(f"protocol skew: {line}")
+        failures += judge_gates(args.base, args.head)
+        for line in failures:
+            print(f"::error::protocol skew: {line}")
+        judged = ", ".join(label for _, label in olds)
+        print(f"protocol skew: {len(failures)} refusal(s) against {judged}")
+        return 1 if failures else 0
+    finally:
+        _SHOW_CACHE = None
 
 
 if __name__ == "__main__":

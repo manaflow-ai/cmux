@@ -53,6 +53,7 @@ the far lane.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import subprocess
 import sys
@@ -209,27 +210,58 @@ def decide(
     if event_name == "workflow_dispatch":
         return [pool for pool, _ in unique], [f"{pool}: dispatched; building." for pool, _ in unique]
     try:
-        seeds = Seeds(api, repository)
-        history = ancestors()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            seeds_fut = pool.submit(Seeds, api, repository)
+            history_fut = pool.submit(ancestors)
+            seeds = seeds_fut.result()
+            history = history_fut.result()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError,
             json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
         return [pool for pool, _ in unique], [f"Could not list seeds ({error}); building every pool."]
+    fp_cache: dict[tuple[str, str], str] = {}
+    tier_cache: dict[str, str] = {}
+
+    def _pair_fingerprints(seed_rev: str, xcode_app: str) -> tuple[str, str]:
+        head_key = ("HEAD", xcode_app)
+        seed_key = (seed_rev, xcode_app)
+        need_head = head_key not in fp_cache
+        need_seed = seed_key not in fp_cache
+        if need_head and need_seed:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                head_fut = pool.submit(fingerprint_of, "HEAD", xcode_app)
+                seed_fut = pool.submit(fingerprint_of, seed_rev, xcode_app)
+                fp_cache[head_key] = head_fut.result()
+                fp_cache[seed_key] = seed_fut.result()
+        else:
+            if need_head:
+                fp_cache[head_key] = fingerprint_of("HEAD", xcode_app)
+            if need_seed:
+                fp_cache[seed_key] = fingerprint_of(seed_rev, xcode_app)
+        return fp_cache[head_key], fp_cache[seed_key]
+
+    def _cached_tier(cover: str) -> str:
+        if cover not in tier_cache:
+            tier_cache[cover] = tier_of(cover)
+        return tier_cache[cover]
+
     build, reasons = [], []
     for pool, xcode in unique:
         try:
             seed = seeds.nearest(pool, history)
             if seed is None:
                 reason, needed = f"no seeded ancestor within {ANCESTOR_LIMIT} commits; building.", True
-            elif fingerprint_of("HEAD", xcode) == fingerprint_of(seed, xcode):
-                reason, needed = f"build inputs equal those of {seed}, which has its seed; skipping.", False
             else:
-                reason, needed = f"build inputs differ from {seed}, its nearest seed; building.", True
+                head_fp, seed_fp = _pair_fingerprints(seed, xcode)
+                if head_fp == seed_fp:
+                    reason, needed = f"build inputs equal those of {seed}, which has its seed; skipping.", False
+                else:
+                    reason, needed = f"build inputs differ from {seed}, its nearest seed; building.", True
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError,
                 json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
             reason, needed = f"could not find its nearest seed ({error}); building.", True
         if needed:
             build.append(pool)
-            reason += " " + lane_reason(seeds, pool, history, tier_of, far)
+            reason += " " + lane_reason(seeds, pool, history, _cached_tier, far)
         reasons.append(f"{pool}: {reason}")
     return build, reasons
 
