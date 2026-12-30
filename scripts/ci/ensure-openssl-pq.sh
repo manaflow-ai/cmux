@@ -25,6 +25,7 @@ OPENSSL_URL="https://github.com/openssl/openssl/releases/download/openssl-${OPEN
 OPENSSL_CONFIGURE_FLAGS="${CMUX_OPENSSL_CONFIGURE_FLAGS:---libdir=lib no-shared no-tests no-docs}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+openssl_prism="$script_dir/openssl_pq_prism_cache.py"
 scratch=()
 cleanup_scratch() {
   local d
@@ -355,6 +356,45 @@ promote_into_cache() { # SRC_DIR CACHE_DIR
   fi
 }
 
+restore_from_prism() { # CACHE_DIR
+  local target="$1" base_url ns key work stage t0
+  [[ -f "$openssl_prism" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  base_url="$(resolve_r2_url)"
+  ns="$(r2_namespace)"
+  key="$(cache_key)"
+  t0="$(date +%s)"
+  work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/openssl-prism-restore.XXXXXX")"
+  scratch+=("$work")
+  stage="$work/bundle"
+  if python3 -I "$openssl_prism" restore \
+      --namespace "$ns" --key "$key" --version "$OPENSSL_VERSION" --src-sha256 "$OPENSSL_SHA256" \
+      --dest "$stage" --url "$base_url" >/dev/null 2>&1; then
+    if has_exact_openssl_pq "$stage/bin/openssl"; then
+      promote_into_cache "$stage" "$target"
+      if [[ -x "$target/bin/openssl" ]] && has_ml_dsa "$target/bin/openssl"; then
+        rm -rf "$work"
+        echo "ensure-openssl-pq: restored $ns/$key from prism-cas in $(( $(date +%s) - t0 )) s"
+        return 0
+      fi
+    fi
+  fi
+  rm -rf "$work"
+  return 1
+}
+
+store_to_prism() { # CACHE_DIR
+  local src="$1" base_url ns key
+  [[ -f "$openssl_prism" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  base_url="$(resolve_r2_url)"
+  ns="$(r2_namespace)"
+  key="$(cache_key)"
+  python3 -I "$openssl_prism" store \
+    --namespace "$ns" --key "$key" --version "$OPENSSL_VERSION" --src-sha256 "$OPENSSL_SHA256" \
+    --src "$src" --url "$base_url" >/dev/null 2>&1 || true
+}
+
 restore_from_r2() { # CACHE_DIR
   local target="$1" base_url ns key work ext archive extract_dir verify_err t0
   base_url="$(resolve_r2_url)"
@@ -549,10 +589,15 @@ if [[ -z "$found" ]]; then
   cache="$(resolve_cache_dir)"
   found="$cache/bin/openssl"
   if ! { [[ -x "$found" ]] && has_ml_dsa "$found"; }; then
-    if ! restore_from_r2 "$cache"; then
-      build_from_source "$cache"
-      if can_upload_r2; then
-        upload_to_r2 "$found" || echo "ensure-openssl-pq: R2 cache upload failed (non-fatal)" >&2
+    if ! restore_from_prism "$cache"; then
+      if restore_from_r2 "$cache"; then
+        store_to_prism "$cache"
+      else
+        build_from_source "$cache"
+        store_to_prism "$cache"
+        if can_upload_r2; then
+          upload_to_r2 "$found" || echo "ensure-openssl-pq: R2 cache upload failed (non-fatal)" >&2
+        fi
       fi
     fi
   fi

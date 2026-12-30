@@ -10,18 +10,20 @@ passes when
 
   1. the app stays up SECONDS (default 30) after launch, with no crash report
      and no recorded uncaught exception (run.exception), and
-  2. the app rendered Home's first-run view: the release control socket's
-     snapshot.get shows a visible window with Home's page tab (`home-dock`,
-     HomeDock.page: the Chief conversation, whose empty state is the first-run
-     panel) selected, and the launch marks the app streams to
-     CMUX_NEXT_LAUNCH_MARKS_FD (LaunchMarkSink) include
-     first_window_frame_committed. While the first-run Bring your history page
-     covers Home, the tab has no selection: the mark
-     first_run.history_import_shown stands in, so this path proves the frame
-     and that the page opened, not Home's first-run view behind it.
-     A fresh launch now opens the first agent chat in its own workspace
-     (#48416) and writes no such mark: an agent chat tab selected on a
-     visible window's stage passes with the frame mark too.
+  2. within --startup-timeout the app shows what cmux#86725 gives a fresh
+     profile ("open setup over a workspace on a fresh install"; "A fresh
+     profile opens one workspace in its saved work style"): a visible window on
+     a workspace that is not Home, whose focused pane has a new chat tab (kind
+     `conversation`) selected, with the launch marks (the app streams them to
+     CMUX_NEXT_LAUNCH_MARKS_FD, LaunchMarkSink) first_window_frame_committed
+     and agent_pane.newtab_painted (the tab's page drew its New Tab screen), and
+  3. that chat's composer works, in the same time: Insert Photo puts a picture
+     into it and chat.composer.get reads the picture back from the page. The
+     tab's kind alone would pass an empty or broken page. And
+  4. Home opens from there: home.show selects Home's page tab (`home-dock`) and
+     the app marks home.first_page (Home's first page is drawn), in at most
+     HOME_OPEN_SECONDS. The run goes on from Home.
+  The seeded arm (below) checks 1 and 2.
 
 The app keeps its defaults in the account's preferences whatever HOME says
 (cfprefsd), so the run holds a per-bundle lock, sets the domain aside
@@ -65,7 +67,7 @@ keeps the evidence: report.json (verdict, launch marks, snapshot), the app's
 output, its crash files (run.exception, the .ips) and a screenshot when the
 runner may take one (evidence only, never the verdict).
 
-Exit 0: passed. 1: the app crashed, exited or never rendered Home (in either
+Exit 0: passed. 1: the app crashed, exited or never showed what 2 to 4 ask (in either
 arm; report.json's `arm` names the one the report describes). 2: usage.
 3: the smoke could not run (no app, no GUI session, a signing keychain still
 present). A publish gate treats anything but 0 as a failure: a build that was
@@ -85,10 +87,12 @@ import select
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -143,13 +147,20 @@ def self_responsible(argv: list) -> list:
     return [sys.executable, "-I", "-S", "-c", SELF_RESPONSIBLE_EXEC, *argv]
 # A caller whose ready state is not Home (scripts/cmux-next/idle_cpu.py: any visible window) sets this to
 # ready(snapshot) -> bool; it replaces only the Home-tab check, never the first_window_frame_committed mark.
-# None (the nightly smoke): home_rendered, Home's tab selected or covered by the first-run page.
+# None (the nightly smoke): FirstSession, the first workspace with a working composer, then Home.
 READY = None
 RENDER_MARK = "first_window_frame_committed"
 HOME_PAGE = "home-dock"
 # The app marks this when it opens the first-run Bring your history page over Home. That page is not
 # in the topology, so Home's tab has no selection while it shows.
 FIRST_RUN_MARK = "first_run.history_import_shown"
+# What a fresh launch opens since cmux#86725: a workspace with a new chat tab of this kind. The page reports the
+# mark once its New Tab screen is drawn, and also when it can only say an error, so FirstSession uses the composer too.
+CHAT_KIND = "conversation"
+CHAT_MARK = "agent_pane.newtab_painted"
+# Home's first page is drawn (HomeHostView). Home's tab can be selected before that.
+HOME_MARK = "home.first_page"
+HOME_OPEN_SECONDS = 45.0
 
 
 # The arms: EMPTY is a first install (the module doc's launch). SEEDED is a home where a person imported a
@@ -686,23 +697,28 @@ def snapshot(socket_path: Path, timeout: float = 5.0, request: int = 1) -> dict 
     return result
 
 
-def control_call(socket_path: Path, method: str, timeout: float, request: int) -> object:
-    """One control-socket call's result, None while it does not answer or answers an error."""
+def control_reply(socket_path: Path, method: str, params: dict, timeout: float, request: int) -> dict:
+    """One control-socket call's whole reply; {"error": why} when it does not answer."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
             sock.connect(str(socket_path))
-            sock.sendall(json.dumps({"id": request, "method": method, "params": {}}).encode() + b"\n")
+            sock.sendall(json.dumps({"id": request, "method": method, "params": params}).encode() + b"\n")
             buffer = b""
             while b"\n" not in buffer:
                 chunk = sock.recv(1 << 20)
                 if not chunk:
-                    return None
+                    return {"error": "the app closed the connection"}
                 buffer += chunk
         reply = json.loads(buffer.split(b"\n", 1)[0])
-    except (OSError, ValueError):
-        return None
-    return reply.get("result") if isinstance(reply, dict) else None
+    except (OSError, ValueError) as error:
+        return {"error": f"{type(error).__name__}: {error}"}
+    return reply if isinstance(reply, dict) else {"error": "the reply is no object"}
+
+
+def control_call(socket_path: Path, method: str, timeout: float, request: int) -> object:
+    """One control-socket call's result, None while it does not answer or answers an error."""
+    return control_reply(socket_path, method, {}, timeout, request).get("result")
 
 
 def app_daemons(app: Path) -> tuple[list[str], list[str]]:
@@ -835,8 +851,12 @@ def new_tab_action(app: Path, socket_path: Path, env: dict[str, str], baseline: 
     return "created" if after - before else "no_new_id"
 
 
-def computer_use_at_end(app: Path, env: dict[str, str]) -> dict:
+def computer_use_at_end(app: Path, env: dict[str, str], gate: Path | None = None) -> dict:
     """The bundled CLI reaches its own daemon by bundle identity. Keep only its status fields in the report."""
+    if why := screenshot_refusal(gate or UNATTENDED_CAPTURE):
+        # `status` starts the worker, the app's Screen Sharing helper, from this fresh HOME: a new executable path
+        # every run, so macOS asks for Screen Recording again on a screen nobody answers. Not started there.
+        return {"state": "skipped", "reason": f"the worker is not started: {why}"}
     cli = app / "Contents" / "Resources" / "bin" / "cmux"
     try:
         # Its caller retries for 30 s and a final worker endpoint request can take another 10 s.
@@ -971,6 +991,94 @@ def home_rendered(snap: dict | None, marks: dict[str, float]) -> bool:
         return False
     return (bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
             or bool(first_chat_tab(snap)))
+
+
+def first_workspace_chat(snap: dict | None) -> dict | None:
+    """The new chat tab a fresh launch opens (cmux#86725), or None: a visible window shows a workspace that is not
+    Home, and the window's focused pane, in that workspace, has a tab of CHAT_KIND selected."""
+    topology = (snap or {}).get("topology") or {}
+    for window in topology.get("windows") or []:
+        if not isinstance(window, dict) or not window.get("visible") or not window.get("workspace"):
+            continue
+        for workspace in topology.get("workspaces") or []:
+            if not isinstance(workspace, dict) or window["workspace"] not in (workspace.get("id"), workspace.get("key")):
+                continue
+            panes = [pane for screen in workspace.get("screens") or [] for pane in (screen or {}).get("panes") or []
+                     if isinstance(pane, dict)]
+            tabs = [(pane, tab) for pane in panes for tab in pane.get("tabs") or [] if isinstance(tab, dict)]
+            if any(tab.get("page") == HOME_PAGE for _, tab in tabs):
+                continue
+            for pane, tab in tabs:
+                if (pane.get("id") == window.get("focused_pane") and tab.get("id") == pane.get("selected_tab")
+                        and tab.get("kind") == CHAT_KIND):
+                    return tab
+    return None
+
+
+def first_workspace_shown(snap: dict | None, marks: dict[str, float]) -> bool:
+    """The first window committed a frame, it shows the first workspace's chat tab, and that tab's page is drawn."""
+    return RENDER_MARK in marks and CHAT_MARK in marks and first_workspace_chat(snap) is not None
+
+
+def made_up_picture(size: int = 32) -> bytes:
+    """A one-colour PNG, SIZE pixels wide and high."""
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    rows = b"".join(b"\0" + b"\x40\x80\xc0" * size for _ in range(size))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class FirstSession:
+    """What the first arm asks of a fresh launch, in this order: the first workspace (first_workspace_shown), its
+    composer, then Home. Each `look` goes as far as the app lets it and never waits."""
+
+    PICTURE = "cmux-smoke-picture.png"
+
+    def __init__(self, socket_path: Path):
+        self.socket_path = socket_path
+        self.picture = socket_path.parent / self.PICTURE
+        self.chat: dict | None = None       # the first workspace's chat tab
+        self.composer: dict | None = None   # what the composer held once the picture was in it
+        self.inserted = False
+        self.home_asked: float | None = None
+        self.home_at: float | None = None
+        self.problem: str | None = None     # why the last step did not go on
+
+    def ready(self, snap: dict | None, marks: dict[str, float]) -> bool:
+        """The first workspace is shown and its composer took the picture."""
+        if not self.inserted:
+            if not first_workspace_shown(snap, marks):
+                return False
+            self.chat = first_workspace_chat(snap)
+            if not self.picture.exists():
+                self.picture.write_bytes(made_up_picture())
+            if not self.act("insertPhoto", {"path": str(self.picture)}):
+                return False
+            self.inserted = True
+        reply = control_reply(self.socket_path, "chat.composer.get", {}, 5.0, 11)
+        held = reply.get("result") if isinstance(reply.get("result"), dict) else {}
+        chips = [chip for chip in held.get("attachments") or [] if isinstance(chip, dict)]
+        if any(chip.get("name") == self.PICTURE and (chip.get("bytes") or 0) > 0 for chip in chips):
+            self.composer, self.problem = held, None
+            return True
+        self.problem = f"its composer does not hold the picture: {json.dumps(reply)[:300]}"
+        return False
+
+    def open_home(self, elapsed: float) -> None:
+        if self.act("home.show", {}):
+            self.home_asked = elapsed
+
+    def home_shown(self, snap: dict | None, marks: dict[str, float]) -> bool:
+        return home_tab(snap) is not None and HOME_MARK in marks
+
+    def act(self, action: str, args: dict) -> bool:
+        reply = control_reply(self.socket_path, "action.run", {"action": action, "focus": True, "args": args}, 10.0, 10)
+        result = reply.get("result")
+        done = not reply.get("error") and reply.get("ok") is not False and not (
+            isinstance(result, dict) and result.get("ran") is False)
+        self.problem = None if done else f"{action} did not run: {json.dumps(reply)[:300]}"
+        return done
 
 
 def host_load() -> float | None:
@@ -1210,8 +1318,63 @@ def not_of_launch(path: Path, pid: int, app: Path, earlier: frozenset[int], star
             + ("" if own is None else " and not this launch's files"))
 
 
+_TERMINAL_HOST_RE = re.compile(r"(?:^|\s)__terminal-host(?:\s|$)")
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _read_proc_cmdline(proc_entry_path: str) -> str:
+    try:
+        with open(f"{proc_entry_path}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    if raw:
+        return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+    try:
+        with open(f"{proc_entry_path}/comm", "rb") as fh:
+            comm = fh.read().strip()
+        if comm:
+            return "[" + comm.decode("utf-8", errors="replace") + "]"
+    except OSError:
+        pass
+    return ""
+
+
+def _user_processes_proc() -> list[tuple[int, str]] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    uid = os.getuid()
+    me = os.getpid()
+    found: list[tuple[int, str]] = []
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == me:
+                    continue
+                try:
+                    if entry.stat(follow_symlinks=False).st_uid != uid:
+                        continue
+                except OSError:
+                    continue
+                args = _read_proc_cmdline(entry.path)
+                found.append((pid, args))
+    except OSError:
+        return None
+    return found
+
+
 def user_processes() -> list[tuple[int, str]]:
     """(pid, command line) of this user's other processes."""
+    proc_list = _user_processes_proc()
+    if proc_list is not None:
+        return proc_list
     try:
         out = run_bounded(["ps", "-ww", "-o", "pid=", "-o", "args=", "-U", str(os.getuid())],
                              capture_output=True, text=True, timeout=30).stdout
@@ -1233,30 +1396,63 @@ HOST_RECORDS = ("h/Library/Application Support/cmux-next/tags/*/tui/terminal-hos
                 "h/Library/Application Support/cmux/tags/*/tui/terminal-hosts-*/*.json")
 
 
+def _terminal_host_pids_proc(candidates: list[int], uid: int) -> list[int] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN
+            or not os.path.isdir("/proc")):
+        return None
+    pids: list[int] = []
+    for pid in candidates:
+        pdir = f"/proc/{pid}"
+        try:
+            if os.stat(pdir).st_uid != uid:
+                continue
+        except OSError:
+            continue
+        args = _read_proc_cmdline(pdir)
+        if _TERMINAL_HOST_RE.search(args):
+            pids.append(pid)
+    return pids
+
+
 def terminal_host_pids(root: Path) -> list[int]:
     """The terminal hosts this run's app started, by the host_pid their records under ROOT name. A host's command
     line is `cmux-tui __terminal-host ...`, which never names the root, so pids_under misses it, and it outlives
     the app on purpose (cmux#36625: 17 of them ran for days on a CI Mac). A recorded pid counts only while it
     still runs as a __terminal-host of this user, so a reused pid is never stopped."""
-    pids = []
+    candidates: list[int] = []
+    seen: set[int] = set()
+    me = os.getpid()
     for record in sorted(r for pattern in HOST_RECORDS for r in root.glob(pattern)):
         try:
             pid = json.loads(record.read_text()).get("host_pid")
         except (OSError, ValueError, AttributeError):
             continue
-        if not isinstance(pid, int) or pid <= 1 or pid == os.getpid() or pid in pids:
+        if not isinstance(pid, int) or pid <= 1 or pid == me or pid in seen:
             continue
-        try:
-            # Only this pid: BSD ps adds selections together, so `-p PID -U UID` would list every process of the user.
-            lines = run_bounded(["ps", "-ww", "-o", "uid=,args=", "-p", str(pid)],
-                                   capture_output=True, text=True, timeout=30).stdout.splitlines()
-        except (OSError, subprocess.SubprocessError):
-            continue
-        fields = lines[0].split(None, 1) if len(lines) == 1 else []
-        if (len(fields) == 2 and fields[0] == str(os.getuid())
-                and re.search(r"(?:^|\s)__terminal-host(?:\s|$)", fields[1])):
-            pids.append(pid)
-    return pids
+        seen.add(pid)
+        candidates.append(pid)
+    if not candidates:
+        return []
+    uid = os.getuid()
+    proc_hits = _terminal_host_pids_proc(candidates, uid)
+    if proc_hits is not None:
+        return proc_hits
+    uid_str = str(uid)
+    live: dict[int, tuple[str, str]] = {}
+    try:
+        # Only these pids: BSD ps adds selections together, so `-p PID -U UID` would list every process of the user.
+        lines = run_bounded(["ps", "-ww", "-o", "pid=,uid=,args=", "-p", ",".join(str(p) for p in candidates)],
+                            capture_output=True, text=True, timeout=30).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    for line in lines:
+        fields = line.split(None, 2)
+        if len(fields) == 3 and fields[0].isdigit():
+            live[int(fields[0])] = (fields[1], fields[2])
+    return [pid for pid in candidates
+            if (info := live.get(pid)) is not None and info[0] == uid_str and _TERMINAL_HOST_RE.search(info[1])]
 
 
 def executable_path(pid: int) -> str | None:
@@ -1456,8 +1652,13 @@ def wait_for_marks(marks_fd: int | None, seconds: float) -> None:
 
 def watch(process: subprocess.Popen, marks_fd: int, marks_path: Path, socket_path: Path,
           seconds: float, startup_timeout: float, seed: dict | None = None, scan_wait: float = 0.0,
-          daemon_app: Path | None = None, env: dict[str, str] | None = None) -> dict:
-    """Until SECONDS have passed with Home rendered (or STARTUP_TIMEOUT without it), or the app exits.
+          daemon_app: Path | None = None, env: dict[str, str] | None = None,
+          session: FirstSession | None = None) -> dict:
+    """Until SECONDS have passed with the launch ready (or STARTUP_TIMEOUT without it), or the app exits.
+
+    Ready, "Home rendered" below: a caller's READY; else the first arm's SESSION (the first workspace and its
+    composer, after which it opens Home and the watch waits for that, HOME_OPEN_SECONDS at most); else, with SEED,
+    the first workspace alone; else (a warm launch, which shows what the last one left) Home or the first workspace.
 
     SEED (the seeded arm): the callers' READY does not apply, and once Home rendered the watch also goes on until
     the app's cookie sync saved its baseline of the seeded store, at most SCAN_WAIT seconds after launch.
@@ -1472,6 +1673,9 @@ def watch(process: subprocess.Popen, marks_fd: int, marks_path: Path, socket_pat
     host = {"cpus": os.cpu_count(), "load_at_launch": host_load(), "load_at_home": None}
     snap, rendered_at, status, scan, scanned_at = None, None, None, None, None
     ready = READY if seed is None else None
+    if ready is not None:
+        session = None
+    opening = False  # the session asked for Home and its page is not up yet
     marks_ended = False
     with open(marks_path, "ab") as marks:
         while True:
@@ -1494,22 +1698,40 @@ def watch(process: subprocess.Popen, marks_fd: int, marks_path: Path, socket_pat
             if rendered_at is None:
                 snap = snapshot(socket_path) or snap
                 seen = read_marks(marks_path)
-                shown = ready(snap) and RENDER_MARK in seen if ready is not None else home_rendered(snap, seen)
+                if ready is not None:
+                    shown = ready(snap) and RENDER_MARK in seen
+                elif session is not None:
+                    shown = session.ready(snap, seen)
+                else:
+                    shown = first_workspace_shown(snap, seen) or (seed is None and home_rendered(snap, seen))
                 if shown:
                     rendered_at = elapsed
                     host["load_at_home"] = host_load()
-                    log(f"ok: Home rendered in a visible window {elapsed:.1f}s after launch")
+                    if session is None:
+                        log(f"ok: Home rendered in a visible window {elapsed:.1f}s after launch")
+                    else:
+                        log(f"ok: the first workspace's composer took a picture {elapsed:.1f}s after launch")
+                        opening = True
+            elif opening:
+                if session.home_asked is None:
+                    session.open_home(elapsed)
+                snap = snapshot(socket_path) or snap
+                if session.home_asked is not None and session.home_shown(snap, read_marks(marks_path)):
+                    session.home_at, opening = elapsed, False
+                    log(f"ok: Home opened from the first workspace, drawn {elapsed - rendered_at:.1f}s later")
+                elif elapsed >= rendered_at + HOME_OPEN_SECONDS:
+                    opening = False
             if seed is not None and scan is None:
                 scan = cookie_sync_scanned(seed)
                 if scan is not None:
                     scanned_at = elapsed
                     log(f"ok: the cookie sync read the seeded store ({scan['hosts']} sites) {elapsed:.1f}s after launch")
-            if elapsed >= seconds and (rendered_at is not None or elapsed >= startup_timeout):
+            if elapsed >= seconds and not opening and (rendered_at is not None or elapsed >= startup_timeout):
                 # A seeded arm with Home up waits for the scan; without Home it ends as the first arm does.
                 if seed is None or scan is not None or rendered_at is None or elapsed >= scan_wait:
                     break
             # Until Home: a new mark ends the wait at once. After it the marks are only kept.
-            wait_for_marks(None if marks_ended or rendered_at is not None else marks_fd, WATCH_TICK)
+            wait_for_marks(None if marks_ended or (rendered_at is not None and not opening) else marks_fd, WATCH_TICK)
     reads = computer_use = down = None
     if daemon_app is not None and status is None and rendered_at is not None and ready is None:
         reads = daemon_at_end(socket_path, daemon_app)
@@ -1700,8 +1922,11 @@ def launch_seeded(args: argparse.Namespace, root: Path, launch: dict, arm: dict,
     if exceptions:
         failures.append("the app recorded an uncaught exception (run.exception)")
     if seen["rendered_at"] is None and status is None:
-        failures.append(f"Home did not render within {elapsed:.0f}s (visible windows {visible_windows(seen['snapshot'])}, "
-                        f"{RENDER_MARK} {'seen' if RENDER_MARK in seen['marks'] else 'missing'})")
+        failures.append(f"the first workspace did not show within {elapsed:.0f}s "
+                        f"(visible windows {visible_windows(seen['snapshot'])}, "
+                        f"its chat tab {'selected' if first_workspace_chat(seen['snapshot']) else 'not selected'}, "
+                        f"{RENDER_MARK} {'seen' if RENDER_MARK in seen['marks'] else 'missing'}, "
+                        f"{CHAT_MARK} {'seen' if CHAT_MARK in seen['marks'] else 'missing'})")
     if seen["daemon_down"]:
         failures.append(seen["daemon_down"])
     if problem := computer_use_failure(seen["computer_use"]):
@@ -1789,6 +2014,74 @@ def run_seeded(args: argparse.Namespace, root: Path, report: dict, launch: dict,
     return FAIL
 
 
+CEF_CRASH_LOOP_RESTARTS = 5
+CEF_CRASH_LOG_TAIL = 256 * 1024
+CEF_CRASH_LOG_ANCHOR = 256
+
+
+def cef_log_path(home: Path, bundle_id: str) -> Path:
+    return home / "Library" / "Application Support" / bundle_id / "Chromium" / "cef.log"
+
+
+def cef_log_boundary(home: Path, bundle_id: str) -> tuple[int, int, int, bytes] | None:
+    """Snapshot the existing log before spawn, including an anchor to detect truncation and regrowth."""
+    try:
+        with cef_log_path(home, bundle_id).open("rb") as stream:
+            previous = os.fstat(stream.fileno())
+            stream.seek(max(0, previous.st_size - CEF_CRASH_LOG_ANCHOR))
+            anchor = stream.read(min(previous.st_size, CEF_CRASH_LOG_ANCHOR))
+            return previous.st_dev, previous.st_ino, previous.st_size, anchor
+    except OSError:
+        return None
+
+
+def cef_network_service_restarts(home: Path, bundle_id: str, launched_ns: int,
+                                 boundary: tuple[int, int, int, bytes] | None) -> int | None:
+    """Count only this launch's bounded log tail, without emitting log contents.
+
+    A reused log contributes only bytes appended after the boundary. A replaced
+    or truncated log starts at zero. No new log is no observation.
+    """
+    try:
+        with cef_log_path(home, bundle_id).open("rb") as stream:
+            current = os.fstat(stream.fileno())
+            start = 0
+            if boundary is not None:
+                dev, ino, size, anchor = boundary
+                if (current.st_dev, current.st_ino) == (dev, ino) and current.st_size >= size:
+                    stream.seek(size - len(anchor))
+                    if stream.read(len(anchor)) == anchor:
+                        start = size
+            if start == 0 and current.st_mtime_ns < launched_ns:
+                return None
+            if current.st_size <= start:
+                return None
+            offset = max(start, current.st_size - CEF_CRASH_LOG_TAIL)
+            # Do not count a partial line at the old boundary or bounded tail.
+            if offset:
+                stream.seek(offset - 1)
+                partial = stream.read(1) != b"\n"
+            else:
+                partial = False
+                stream.seek(0)
+            tail = stream.read(min(current.st_size - offset, CEF_CRASH_LOG_TAIL))
+    except OSError:
+        return None
+    if partial:
+        tail = tail.partition(b"\n")[2]
+    return sum(
+        b"network_service_instance_impl.cc" in line
+        and b"] Network service crashed or was terminated, restarting service." in line
+        for line in tail.splitlines()
+    )
+
+
+def cef_crash_loop_failure(restarts: int | None) -> str | None:
+    if restarts is not None and restarts >= CEF_CRASH_LOOP_RESTARTS:
+        return f"embedded Chromium network service restarted repeatedly ({restarts} in cef.log tail)"
+    return None
+
+
 def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: str) -> list[dict]:
     """--warm N: once the first launch filled the home (and stopped), launches the same app copy N times more from
     that same HOME and TMPDIR, inside the same set-aside defaults: the next launches of a person's app, whose
@@ -1796,6 +2089,7 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
     was; its marks, its time to Home and its exit go in report.json's `warm`. A warm launch that exits or never
     renders Home ends the series (and fails the run)."""
     runs: list[dict] = []
+    bundle_id, _ = bundle_info(app)
     for i in range(1, args.warm + 1):
         socket_path, marks_path = root / f"w{i}.sock", root / f"marks-warm{i}"
         marks_read, marks_write = os.pipe()
@@ -1803,6 +2097,8 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
             try:
                 env = fresh_env(root, socket_path, marks_write, launch_shell=True)
                 log(f"==> warm launch {i} of {args.warm}: the same HOME={env['HOME']}, {args.warm_seconds:.0f}s")
+                boundary = cef_log_boundary(Path(env["HOME"]), bundle_id)
+                launched_ns = time.time_ns()
                 with open(root / f"app-warm{i}.log", "wb") as app_log:
                     process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
                                                                  "-ApplePersistenceIgnoreState", "YES"]),
@@ -1819,10 +2115,12 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
                 stop(own_pids(root))
         finally:
             os.close(marks_read)
+        restarts = cef_network_service_restarts(Path(env["HOME"]), bundle_id, launched_ns, boundary)
         runs.append({"pid": process.pid, "exit": seen["exit"], "seconds_up": seen["seconds_up"],
+                     "cef_network_service_restarts": restarts,
                      "rendered_at": seen["rendered_at"], "host": seen["host"], "marks": read_marks(marks_path),
                      "home_tab": home_tab(seen["snapshot"])})
-        if seen["exit"] is not None or seen["rendered_at"] is None:
+        if seen["exit"] is not None or seen["rendered_at"] is None or cef_crash_loop_failure(restarts):
             break
         log(f"ok: warm launch {i}: Home at {seen['rendered_at']:.1f}s")
     return runs
@@ -1873,6 +2171,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
             PREPARE_HOME(env)
         log(f"==> fresh-home launch of {bundle_id} ({app}), HOME={env['HOME']}, {args.seconds:.0f}s")
         report["live_copies"] = live_copies(bundle_id)
+        boundary = cef_log_boundary(Path(env["HOME"]), bundle_id)
+        launched_ns = time.time_ns()
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
             process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
@@ -1881,9 +2181,11 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
                                        stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
         report["pid"] = process.pid
         os.close(marks_write)
+        session = FirstSession(socket_path) if READY is None else None
         try:
             seen = watch(process, marks_read, marks_path, socket_path, args.seconds,
-                         max(args.seconds, args.startup_timeout), daemon_app=app if args.daemon else None, env=env)
+                         max(args.seconds, args.startup_timeout), daemon_app=app if args.daemon else None, env=env,
+                         session=session)
         finally:
             os.close(marks_read)
         report.update(seen)
@@ -1895,6 +2197,9 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
             report["app_launch"] = app_launch
             report["harness_launch_ms"] = app_launch["harness_ms"]
         report["home_tab"] = home_tab(seen["snapshot"])
+        if session is not None:
+            report["first_session"] = {"chat_tab": session.chat, "composer": session.composer,
+                                       "home_at": session.home_at, "problem": session.problem}
         if out is not None and seen["exit"] is None:
             report["screenshot"] = screenshot(out)
         journey_failures = []
@@ -1913,6 +2218,9 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
                 log(f"New Tab action: {report['empty_home_new_tab']} ({time.monotonic() - started:.3f}s, report only)")
         stop_child(process)
         stop(own_pids(root))
+        report["cef_network_service_restarts"] = cef_network_service_restarts(Path(env["HOME"]), bundle_id, launched_ns, boundary)
+        if problem := cef_crash_loop_failure(report["cef_network_service_restarts"]):
+            journey_failures.append(problem)
         if args.warm and seen["exit"] is None and seen["rendered_at"] is not None and not journey_failures:
             report["warm"] = warm_launches(args, root, app, executable)
         report["tmpdir_left"] = tmpdir_left(root)
@@ -1947,22 +2255,36 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
     if exceptions:
         failures.append("the app recorded an uncaught exception (run.exception)")
     if seen["rendered_at"] is None and status is None:
-        failures.append(f"Home did not render within {elapsed:.0f}s (visible windows {visible_windows(seen['snapshot'])}, "
-                        f"Home tab {'selected' if report['home_tab'] else 'not selected'}, "
-                        f"{RENDER_MARK} {'seen' if RENDER_MARK in report['marks'] else 'missing'}, "
-                        f"{FIRST_RUN_MARK} {'seen' if FIRST_RUN_MARK in report['marks'] else 'missing'})")
+        windows = f"visible windows {visible_windows(seen['snapshot'])}"
+        frame = f"{RENDER_MARK} {'seen' if RENDER_MARK in report['marks'] else 'missing'}"
+        if session is None:
+            failures.append(f"the caller's ready state did not come within {elapsed:.0f}s ({windows}, {frame})")
+        else:
+            failures.append(
+                f"the first workspace was not ready to type in within {elapsed:.0f}s ({windows}, "
+                f"its chat tab {'selected' if first_workspace_chat(seen['snapshot']) else 'not selected'}, "
+                f"Home tab {'selected' if report['home_tab'] else 'not selected'}, {frame}, "
+                f"{CHAT_MARK} {'seen' if CHAT_MARK in report['marks'] else 'missing'}"
+                f"{', ' + session.problem if session.problem else ''})")
+    elif session is not None and session.home_at is None and status is None:
+        failures.append(f"Home did not open from the first workspace within {HOME_OPEN_SECONDS:.0f}s "
+                        f"(Home tab {'selected' if report['home_tab'] else 'not selected'}, "
+                        f"{HOME_MARK} {'seen' if HOME_MARK in report['marks'] else 'missing'}"
+                        f"{', ' + session.problem if session.problem else ''})")
     if seen["daemon_down"]:
         failures.append(seen["daemon_down"])
     if problem := computer_use_failure(seen["computer_use"]):
         failures.append(problem)
     for i, warm in enumerate(report.get("warm") or [], 1):
+        if problem := cef_crash_loop_failure(warm.get("cef_network_service_restarts")):
+            failures.append(f"warm launch {i}: {problem}")
         if warm["exit"] is not None:
             failures.append(f"warm launch {i}: the app exited (status {warm['exit']}) {warm['seconds_up']:.1f}s after launch")
         elif warm["rendered_at"] is None:
             failures.append(f"warm launch {i}: Home did not render within {warm['seconds_up']:.0f}s")
     if not failures:
         report["verdict"] = "pass"
-        log(f"==> fresh-home launch smoke OK: up {elapsed:.0f}s, Home at {seen['rendered_at']:.1f}s, no crash")
+        log(f"==> fresh-home launch smoke OK: up {elapsed:.0f}s, ready at {seen['rendered_at']:.1f}s, no crash")
         return PASS
     # The verdict stands before the evidence is kept: a run that is cut in the log read or the wait below keeps it.
     report.update(verdict="fail", failures=failures, crash_reports_late=[])
@@ -2009,7 +2331,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         os.makedirs(args.out, exist_ok=True)
     # A short root: the socket path must fit sun_path (104 bytes).
-    root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+    root_parent = os.environ.get("CMUX_FRESH_SMOKE_ROOT_DIR") or "/tmp"
+    root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=root_parent))
     report: dict = {"root": str(root)}
 
     def interrupted(signum, _frame):

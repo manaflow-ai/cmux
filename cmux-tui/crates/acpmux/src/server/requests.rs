@@ -2640,14 +2640,13 @@ async fn dispatch_method(
         | "_acpmux/place_undo"
         | "_acpmux/place_get"
         | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
-        // Where a new Auto chat runs, from this machine's budget: the same clients as
-        // `_acpmux/place` (its reason names this machine's numbers).
+        // Auto chat placement (local unix socket / app pane only).
         method::MUX_PLACE_CHAT if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => {
             Err(RpcError::invalid_params(
                 "_acpmux/place_chat answers on this machine's unix socket and the app's own pane only",
             ))
         }
-        method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
+        method::MUX_PLACE_CHAT => Ok(super::place::place_chat(hub, &params).await),
         method::MUX_FORK_MERGE => super::fork_merge::dispatch(hub, conn, &params).await,
         "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",
@@ -3598,7 +3597,7 @@ async fn dispatch_method(
         // `acpmux last`'s pages in one reply, or the chat's reply slot (`requests/last.rs`).
         method::MUX_LAST | method::MUX_LAST_REPLIES => last::handle(hub, m, &params, conn.caller()),
         // A read, for whoever may read the log, as `_acpmux/events` (`hub/queue_text.rs`).
-        method::MUX_QUEUE_TEXT => Box::pin(queue_text(hub, &params)).await,
+        method::MUX_QUEUE_TEXT => Box::pin(queued::text(hub, &params)).await,
         method::MUX_ROWS => Box::pin(rows(hub, conn, &params)).await,
         method::MUX_MAIL_SEND
         | method::MUX_MAIL_READ
@@ -3725,25 +3724,7 @@ async fn dispatch_method(
         method::MUX_RELEASE_TO_WATCH => {
             super::chats::release_to_watch(hub, &params, conn.origin, conn.socket_peer).await
         }
-        method::MUX_QUEUE_EDIT => {
-            let s = hub.resolve(session_key(&params)?)?;
-            // The queue a restart rebuilds from the logs.
-            hub.session_log(&s).await;
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            // A peer read the prompt masked (`peer_text.rs`): it may move or send one
-            // with a secret, not rewrite it.
-            if super::peer_text::masks(conn.origin)
-                && str_param(&params, "op") == Some("update")
-                && hub.queued_holds_secret(&s, str_param(&params, "promptId").unwrap_or_default())
-            {
-                return Err(RpcError::invalid_params(
-                    "this queued prompt holds a masked secret: edit it on the machine that runs the session",
-                ));
-            }
-            let device = super::remote_guard::sending_device(conn, &params);
-            let gated = super::trust_gate::gated(conn.origin, &params);
-            hub.queue_edit(&s, &params, control, gated, device.as_deref()).await
-        }
+        method::MUX_QUEUE_EDIT => queued::edit(hub, conn, &params).await,
         m if queued::handles(m) => queued::handle(hub, conn, m, &params).await,
         method::MUX_SEND_HOP => heap(|| super::send_hop::serve(hub, conn, &params)).await,
         method::MUX_SEND_QUEUE | method::MUX_SEND_STATUS => {
@@ -4054,17 +4035,6 @@ async fn rows(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcE
         sub.rows = Some(following);
     }
     Ok(reply)
-}
-
-/// `_acpmux/queue_text` (`hub/queue_text.rs`), out of `dispatch_request` and boxed there, so its
-/// wait adds nothing to that future's size.
-async fn queue_text(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
-    let s = hub.resolve(session_key(params)?)?;
-    // The queue a restart rebuilds from the log.
-    hub.session_log(&s).await;
-    let prompt_id = str_param(params, "promptId")
-        .ok_or_else(|| RpcError::invalid_params("promptId is required"))?;
-    hub.queued_text(&s, prompt_id)
 }
 
 /// An agent message's provenance with which session sent it and on what harness, for display

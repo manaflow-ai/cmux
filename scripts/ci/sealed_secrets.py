@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import ctypes.util
 import json
@@ -170,10 +171,22 @@ def put(bundle, run=subprocess.run, log=print):
         raise SealError(f"{name_of}' public key is not the one the "
                         f"bundle was sealed to (live key_id {live.get('key_id')}, bundle {bundle['key_id']}): "
                         "nothing was written; reseal to the live key")
-    for name in sorted(bundle["secrets"]):
+    names = sorted(bundle["secrets"])
+
+    def _put_one(name):
         gh(["-X", "PUT", f"{base}/{name}", "-f", f"encrypted_value={bundle['secrets'][name]}",
             "-f", f"key_id={bundle['key_id']}"], run)
-        log(f"stored {name} in {name_of}")
+
+    if len(names) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(names))) as pool:
+            futures = {name: pool.submit(_put_one, name) for name in names}
+            for name in names:
+                futures[name].result()
+                log(f"stored {name} in {name_of}")
+    else:
+        for name in names:
+            _put_one(name)
+            log(f"stored {name} in {name_of}")
 
 
 def main(argv=None):
@@ -189,8 +202,14 @@ def main(argv=None):
                 bundles = sorted(path.glob("bundle-*.json"))
                 if not bundles:
                     raise SealError(f"{path} contains no sealed bundle files")
-                for bundle in bundles:
-                    put(read_bundle(bundle))
+                loaded = [read_bundle(bundle) for bundle in bundles]
+                if len(loaded) > 1:
+                    with ThreadPoolExecutor(max_workers=min(4, len(loaded))) as pool:
+                        futures = [pool.submit(put, b) for b in loaded]
+                        for fut in futures:
+                            fut.result()
+                else:
+                    put(loaded[0])
             else:
                 put(read_bundle(path))
     except SealError as error:

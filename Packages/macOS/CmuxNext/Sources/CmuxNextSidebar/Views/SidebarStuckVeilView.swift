@@ -75,7 +75,11 @@ final class SidebarStuckVeilView: NSView {
     /// Puts the veil under a header drawn at `header` (list coordinates) in a list `width` wide.
     func place(under header: NSRect, width: CGFloat) {
         let frame = NSRect(x: 0, y: header.minY, width: width, height: header.height + Self.fadeHeight)
-        if self.frame != frame { self.frame = frame }
+        if self.frame.size == frame.size {
+            if self.frame.origin != frame.origin { setFrameOrigin(frame.origin) }
+        } else {
+            self.frame = frame
+        }
         if headerHeight != header.height {
             headerHeight = header.height
             needsLayout = true

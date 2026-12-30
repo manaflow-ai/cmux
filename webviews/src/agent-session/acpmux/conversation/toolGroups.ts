@@ -476,9 +476,20 @@ function computeToolGroups(items: readonly AcpmuxActivity[], forumLook: ForumCal
 
 /// Every shell or MCP `acpmux send` message among `groups`, a group's each as its own entry, in order.
 export function sendEntries(groups: readonly ToolGroup[]): Extract<ToolGroup, { type: "send" }>[] {
-  return groups.flatMap((group) =>
-    (group.type === "sendGroup" ? group.entries : [group]).flatMap((entry) => (entry.type === "send" ? [entry] : [])),
-  );
+  const out: Extract<ToolGroup, { type: "send" }>[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.type === "send") {
+      out.push(group);
+    } else if (group.type === "sendGroup") {
+      const entries = group.entries;
+      for (let j = 0; j < entries.length; j += 1) {
+        const entry = entries[j]!;
+        if (entry.type === "send") out.push(entry);
+      }
+    }
+  }
+  return out;
 }
 
 /// `groups` with each run of two or more consecutive sent messages as one `sendGroup`. A lone send
@@ -642,15 +653,13 @@ export function toolGroupLabel(
       // (toolRunSummary.ts).
       const finished = running ? undefined : finishedBackgroundPhrase(t, calls);
       // Commands that all did one thing say it, "Searched memory twice" (commandActions.ts).
-      if (!finished)
-        return (
-          commandGroupSaid(
-            t,
-            calls.map((item) => item.tool!),
-          ) ?? t(running ? "tools.running" : "tools.ran", { n: calls.length })
-        );
+      if (!finished) {
+        const tools: Tool[] = [];
+        for (let i = 0; i < calls.length; i += 1) tools.push(calls[i]!.tool!);
+        return commandGroupSaid(t, tools) ?? t(running ? "tools.running" : "tools.ran", { n: calls.length });
+      }
       const ran = calls.length === 1 ? t("toolRun.ran.one") : t("toolRun.ran.other", { n: calls.length });
-      const text = [finished, ran].join(t("toolRun.and"));
+      const text = `${finished}${t("toolRun.and")}${ran}`;
       return text.charAt(0).toUpperCase() + text.slice(1);
     }
     case "reads": {
@@ -661,7 +670,11 @@ export function toolGroupLabel(
       return t("tools.searched", { n: calls.length });
     case "edits": {
       // Calls without a diff (a delete or move the agent did not diff) count as a file each.
-      const n = files.length + calls.filter((item) => !item.tool?.diffs?.length).length;
+      let undiffed = 0;
+      for (let i = 0; i < calls.length; i += 1) {
+        if (!calls[i]!.tool?.diffs?.length) undiffed += 1;
+      }
+      const n = files.length + undiffed;
       return n === 1 && files.length === 1
         ? t("tools.edited.file", { file: fileName(files[0]!) })
         : t("tools.edited.files", { n });
@@ -685,7 +698,10 @@ export function toolDuration(t: Translate, tool: Tool): string | undefined {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
-  return [`${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
+  let formatted = `${h}h`;
+  if (m) formatted += ` ${m}m`;
+  if (s) formatted += ` ${s}s`;
+  return formatted;
 }
 
 /// The last path component, for "Edited App.tsx".

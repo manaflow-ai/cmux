@@ -31,6 +31,11 @@ final class PageStatusViews {
     /// ``loadRetry`` started a load that has not been rendered failing yet (its start and failure can reach one
     /// render together, leaving the phase as it was).
     private var retryPending = false
+    private var appliedExit: BrowserProcessExit?
+    private var appliedError: BrowserLoadError?
+    private(set) var goneShowCount = 0
+    private(set) var errorShowCount = 0
+    private(set) var unresponsiveToggleCount = 0
 
     /// The views currently shown (occlusion holes).
     var shown: [NSView] {
@@ -151,9 +156,17 @@ final class PageStatusViews {
 
     func render(_ state: BrowserTabState) {
         if let exit = state.processExit {
-            goneView.show(exit)
+            let gone = goneView
+            if appliedExit != exit || gone.isHidden {
+                gone.show(exit)
+                appliedExit = exit
+                goneShowCount += 1
+            }
         } else if let gone = goneViewIfMade, !gone.isHidden {
             gone.isHidden = true
+            appliedExit = nil
+        } else {
+            appliedExit = nil
         }
         // cmux's error page or certificate warning, unless the engine draws
         // its own (Chromium's net error page and interstitial).
@@ -161,17 +174,30 @@ final class PageStatusViews {
         // committed document: the old page does not flash in at every attempt.
         let retrying = loadRetry.isFailing && state.phase == .provisional && state.processExit == nil
         if state.processExit == nil, let error = state.loadError, !error.engineShowsPage {
-            errorView.show(error)
+            let errorPage = errorView
+            if appliedError != error || errorPage.isHidden {
+                errorPage.show(error)
+                appliedError = error
+                errorShowCount += 1
+            }
         } else if retrying, errorViewIfMade?.isHidden == false {
             // Still the error page.
         } else if let shownError = errorViewIfMade, !shownError.isHidden {
             shownError.isHidden = true
+            appliedError = nil
+        } else {
+            appliedError = nil
         }
         renderLoadRetry(state)
         if state.isUnresponsive {
-            unresponsiveView.isHidden = false
-        } else {
-            unresponsiveViewIfMade?.isHidden = true
+            let card = unresponsiveView
+            if card.isHidden {
+                card.isHidden = false
+                unresponsiveToggleCount += 1
+            }
+        } else if let card = unresponsiveViewIfMade, !card.isHidden {
+            card.isHidden = true
+            unresponsiveToggleCount += 1
         }
     }
 }

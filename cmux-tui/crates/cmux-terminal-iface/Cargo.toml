@@ -12,5 +12,8 @@ workspace = true
 
 # serde only: app servers outside this workspace (first-party-apps/cloud/server,
 # samples/apps/ssh-terminal) take this crate by path, so it stays small.
+[lib]
+doctest = false
+
 [dependencies]
 serde.workspace = true

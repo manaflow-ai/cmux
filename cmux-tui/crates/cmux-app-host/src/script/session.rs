@@ -305,7 +305,7 @@ impl Session {
             .stderr(Stdio::null());
         // SAFETY: sysconf before the fork; only async-signal-safe calls in pre_exec.
         let max_fd = match unsafe { libc::sysconf(libc::_SC_OPEN_MAX) } {
-            n if n > 0 => n.min(65_536) as libc::c_int,
+            n if n > 0 => libc::c_int::try_from(n.min(65_536)).unwrap_or(65_536),
             _ => 4096,
         };
         // SAFETY: only async-signal-safe calls between fork and exec.
@@ -347,7 +347,7 @@ impl Session {
                     line.clear();
                     match lines
                         .by_ref()
-                        .take(MAX_LINE_BYTES as u64 + 1)
+                        .take((MAX_LINE_BYTES as u64).saturating_add(1))
                         .read_until(b'\n', &mut line)
                     {
                         Ok(0) | Err(_) => break,

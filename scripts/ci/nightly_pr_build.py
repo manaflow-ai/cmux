@@ -22,6 +22,7 @@ advisory: no rule requires its checks.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import hashlib
 import json
@@ -85,8 +86,10 @@ HELPER_RECIPES = (
     },
 )
 
-HELPERS = tuple({**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] else {}}
-                for helper in HELPER_RECIPES)
+HELPERS = tuple(
+    {**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] and (ROOT / helper["script"]).is_file() else {}}
+    for helper in HELPER_RECIPES
+)
 
 # What the helpers compile from: their trees, the cmux-tui crates they use by path, the files outside those
 # trees the crates compile in (include_str!, build.rs reads; cmux tests/test_nightly_pr_build.py lists them
@@ -96,6 +99,7 @@ HELPER_INPUTS = (
     "cmux-tui", "cmux-next-ios/rust", "Native/OptChat", "Native/DiffSidecar", ".cargo",
     "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "Resources/sidebar-looks", "Resources/theme-files",
     "schemas/chief-profile", "schemas/settings", "schemas/theme", "schemas/transcript-look",
+    "skills/cmux-native-pane/SKILL.md",
     ".github/actions/setup-cmux-tui-rust", ".github/actions/runner-cargo-home", "scripts/ci/toolchain-r2.sh",
     *(helper["script"] for helper in HELPERS), "scripts/ci/nightly_pr_build.py", WORKFLOW,
 )
@@ -141,23 +145,36 @@ def git(*args: str, root: Path = ROOT) -> str:
 
 def helper_key(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> str:
     recipe = recipe_rev or rev
-    source_inputs = [path for path in HELPER_INPUTS
-                     if path not in {"scripts/ci/nightly_pr_build.py", WORKFLOW}]
-    ids = job_input_fingerprint.object_ids(str(root), rev, source_inputs)
-    ids.update(job_input_fingerprint.object_ids(str(root), recipe,
-                                                ["scripts/ci/nightly_pr_build.py", WORKFLOW]))
+    if recipe == rev:
+        ids = job_input_fingerprint.object_ids(str(root), rev, list(HELPER_INPUTS))
+    else:
+        source_inputs = [path for path in HELPER_INPUTS
+                         if path not in {"scripts/ci/nightly_pr_build.py", WORKFLOW}]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            src_fut = pool.submit(job_input_fingerprint.object_ids, str(root), rev, source_inputs)
+            rec_fut = pool.submit(
+                job_input_fingerprint.object_ids, str(root), recipe,
+                ["scripts/ci/nightly_pr_build.py", WORKFLOW],
+            )
+            ids = dict(src_fut.result())
+            ids.update(rec_fut.result())
     raw = json.dumps({"job": "nightly-pr-build-helpers", "inputs": ids}, sort_keys=True)
     return "nightly-pr-build-helpers-" + hashlib.sha256(raw.encode()).hexdigest()
 
 
 def keys(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> dict[str, str]:
-    out = {}
-    for arch in ARCHS:
-        key, _ = job_input_fingerprint.fingerprint(
-            str(root), rev, "nightly-pr-build", [f"arch={arch}"],
-            workflow_rev=recipe_rev, recipe_rev=recipe_rev)
-        out[arch] = f"nightly-pr-build-{arch}-{key}"
-    out["helpers"] = helper_key(rev, root, recipe_rev)
+    with ThreadPoolExecutor(max_workers=len(ARCHS) + 1) as pool:
+        arch_futs = {
+            arch: pool.submit(
+                job_input_fingerprint.fingerprint,
+                str(root), rev, "nightly-pr-build", [f"arch={arch}"],
+                workflow_rev=recipe_rev, recipe_rev=recipe_rev,
+            )
+            for arch in ARCHS
+        }
+        helper_fut = pool.submit(helper_key, rev, root, recipe_rev)
+        out = {arch: f"nightly-pr-build-{arch}-{arch_futs[arch].result()[0]}" for arch in ARCHS}
+        out["helpers"] = helper_fut.result()
     return out
 
 

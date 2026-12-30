@@ -88,11 +88,12 @@ impl LossPeriod {
             return false;
         };
         let since = now.saturating_duration_since(last);
-        if since > period * FORGET_PERIODS {
+        if since > period.saturating_mul(FORGET_PERIODS) {
             return false;
         }
-        let phase = Duration::from_nanos((since.as_nanos() % period.as_nanos()) as u64);
-        phase + LEAD >= period || (since >= period && phase <= TAIL)
+        let rem_nanos = since.as_nanos().checked_rem(period.as_nanos()).unwrap_or(0);
+        let phase = Duration::from_nanos(u64::try_from(rem_nanos).unwrap_or(u64::MAX));
+        phase.saturating_add(LEAD) >= period || (since >= period && phase <= TAIL)
     }
 
     /// Fit one period to the kept onsets, dropping the oldest until the rest
@@ -122,19 +123,22 @@ fn fit_period(onsets: &VecDeque<Instant>) -> Option<Duration> {
     let mut total = Duration::ZERO;
     let mut periods = 0u32;
     for gap in &gaps {
-        let multiple = (gap.as_secs_f64() / base.as_secs_f64()).round() as u32;
+        let multiple = u32::try_from(crate::udp::f64_trunc_u64(
+            (gap.as_secs_f64() / base.as_secs_f64()).round(),
+        ))
+        .unwrap_or(u32::MAX);
         if multiple == 0 || multiple > MULTIPLE_MAX {
             return None;
         }
-        let expected = base * multiple;
+        let expected = base.saturating_mul(multiple);
         let off = gap.abs_diff(expected);
         if off > TOLERANCE {
             return None;
         }
-        total += *gap;
-        periods += multiple;
+        total = total.saturating_add(*gap);
+        periods = periods.saturating_add(multiple);
     }
-    let period = total / periods;
+    let period = total.checked_div(periods)?;
     (PERIOD_MIN..=PERIOD_MAX).contains(&period).then_some(period)
 }
 

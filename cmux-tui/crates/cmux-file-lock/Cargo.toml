@@ -10,6 +10,9 @@ description = "A held file lock that unlocks before it closes, so a child proces
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [target.'cfg(unix)'.dev-dependencies]

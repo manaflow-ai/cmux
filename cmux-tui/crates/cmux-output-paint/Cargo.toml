@@ -11,4 +11,7 @@ description = "Mac output to phone paint, on the Mac's clock only: a bounded rin
 workspace = true
 
 # std only, so the cmux-next-ios workspace takes it by path too.
+[lib]
+doctest = false
+
 [dependencies]

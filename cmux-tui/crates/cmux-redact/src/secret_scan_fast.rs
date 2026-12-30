@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind};
-use memchr::{memchr, memchr2, memchr3, memrchr};
+use memchr::{memchr, memrchr};
 use regex::bytes::{RegexBuilder, RegexSet, RegexSetBuilder};
 
 use super::allow::is_hex_or_uuid;
@@ -73,7 +73,7 @@ impl BitSet {
         if rem != 0
             && let Some(last) = words.last_mut()
         {
-            *last = (1u64 << rem) - 1;
+            *last = (1u64 << rem).wrapping_sub(1);
         }
     }
 
@@ -91,8 +91,8 @@ impl BitSet {
                         return None;
                     }
                     let tz = self.word.trailing_zeros() as usize;
-                    self.word &= self.word - 1;
-                    Some(self.base + tz)
+                    self.word &= self.word.wrapping_sub(1);
+                    Some(self.base.wrapping_add(tz))
                 }
             }
             WordIter { base: w_idx << 6, word }
@@ -117,7 +117,15 @@ pub(super) fn max_impossible_len_for_gt(threshold: f64) -> usize {
         return 0;
     }
     let bound = (2.0_f64.powf(threshold) - 1e-9).floor();
-    if bound <= 0.0 { 0 } else { bound as usize }
+    if !bound.is_finite() || bound <= 0.0 {
+        return 0;
+    }
+    // Shannon entropy of bytes is bounded by 8.0 bits/byte (2^8 = 256).
+    let mut k = 0usize;
+    while k < 256 && ((k.wrapping_add(1)) as f64) <= bound {
+        k = k.wrapping_add(1);
+    }
+    k
 }
 
 /// Fast Shannon entropy in bits per byte: tracks only distinct bytes seen (skipping empty
@@ -138,9 +146,9 @@ pub(super) fn entropy_fast(s: &[u8]) -> f64 {
         let slot = &mut counts[b as usize];
         if *slot == 0 {
             seen[unique] = b;
-            unique += 1;
+            unique = unique.wrapping_add(1);
         }
-        *slot += 1;
+        *slot = (*slot).wrapping_add(1);
     }
     let lut = &*C_LOG2_C;
     let n = len as f64;
@@ -197,7 +205,7 @@ fn is_generic_end_delim(bytes: &[u8], pos: usize) -> bool {
     match bytes.get(pos).copied() {
         None => true,
         Some(b) if is_regex_space(b) || matches!(b, b'`' | b'\'' | b'"' | b';') => true,
-        Some(b'\\') => bytes.get(pos + 1).is_some_and(|&n| matches!(n, b'n' | b'r')),
+        Some(b'\\') => bytes.get(pos.wrapping_add(1)).is_some_and(|&n| matches!(n, b'n' | b'r')),
         Some(_) => false,
     }
 }
@@ -208,19 +216,19 @@ fn is_generic_end_delim(bytes: &[u8], pos: usize) -> bool {
 #[inline]
 fn viable_generic_value_after_sep(bytes: &[u8], sep_abs: usize) -> Option<Range<usize>> {
     let len = bytes.len();
-    let mut p = sep_abs + 1;
+    let mut p = sep_abs.wrapping_add(1);
     // Skip multi-byte separator continuation (`:::=`, `:=`, `||`, `=>`) + up to 5 bytes of ``[`'"\s=]``.
     while p < len
-        && p <= sep_abs + 8
+        && p <= sep_abs.wrapping_add(8)
         && bytes.get(p).is_some_and(|&b| {
             is_regex_space(b) || matches!(b, b'`' | b'\'' | b'"' | b'=' | b':' | b'|' | b'>')
         })
     {
-        p += 1;
+        p = p.wrapping_add(1);
     }
     let mut vstart = p;
-    while vstart > sep_abs + 1 && bytes.get(vstart - 1) == Some(&b'=') {
-        vstart -= 1;
+    while vstart > sep_abs.wrapping_add(1) && bytes.get(vstart.wrapping_sub(1)) == Some(&b'=') {
+        vstart = vstart.wrapping_sub(1);
     }
     let first = *bytes.get(vstart)?;
 
@@ -235,9 +243,9 @@ fn viable_generic_value_after_sep(bytes: &[u8], sep_abs: usize) -> Option<Range<
             if !is_generic_allow0_byte(b) {
                 has_non_allow0 = true;
             }
-            vend += 1;
+            vend = vend.wrapping_add(1);
         }
-        let vlen = vend - vstart;
+        let vlen = vend.wrapping_sub(vstart);
         if (10..=150).contains(&vlen) && has_non_allow0 && is_generic_end_delim(bytes, vend) {
             return Some(vstart..vend);
         }
@@ -247,7 +255,7 @@ fn viable_generic_value_after_sep(bytes: &[u8], sep_abs: usize) -> Option<Range<
     // (Skip leading `=` back-up since Alt 2 must begin with `[A-Za-z0-9]`.)
     let bstart = p;
     if bytes.get(bstart).is_some_and(u8::is_ascii_alphanumeric) {
-        let mut bend = bstart + 1;
+        let mut bend = bstart.wrapping_add(1);
         let mut has_non_allow0 = bytes.get(bstart).is_some_and(u8::is_ascii_digit);
         while let Some(&b) = bytes.get(bend) {
             if !is_generic_b64_byte(b) {
@@ -256,14 +264,14 @@ fn viable_generic_value_after_sep(bytes: &[u8], sep_abs: usize) -> Option<Range<
             if !b.is_ascii_alphabetic() {
                 has_non_allow0 = true;
             }
-            bend += 1;
+            bend = bend.wrapping_add(1);
         }
-        if bend - bstart >= 12 {
+        if bend.wrapping_sub(bstart) >= 12 {
             let mut eqs = 0usize;
             while eqs < 3 && bytes.get(bend) == Some(&b'=') {
                 has_non_allow0 = true;
-                bend += 1;
-                eqs += 1;
+                bend = bend.wrapping_add(1);
+                eqs = eqs.wrapping_add(1);
             }
             if has_non_allow0 && is_generic_end_delim(bytes, bend) {
                 return Some(bstart..bend);
@@ -271,6 +279,83 @@ fn viable_generic_value_after_sep(bytes: &[u8], sep_abs: usize) -> Option<Range<
         }
     }
     None
+}
+
+#[inline]
+fn swar_eq_byte(word: u64, byte: u8) -> u64 {
+    let x = word ^ u64::from_ne_bytes([byte; 8]);
+    x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080
+}
+
+#[inline]
+fn is_generic_sep_byte(b: u8) -> bool {
+    matches!(b, b'=' | b':' | b',' | b'>' | b'|')
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn next_generic_sep_avx2(bytes: &[u8], start: usize) -> Option<usize> {
+    use std::arch::x86_64::{
+        _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_or_si256,
+        _mm256_set1_epi8,
+    };
+    let v_eq = _mm256_set1_epi8(b'='.cast_signed());
+    let v_col = _mm256_set1_epi8(b':'.cast_signed());
+    let v_com = _mm256_set1_epi8(b','.cast_signed());
+    let v_gt = _mm256_set1_epi8(b'>'.cast_signed());
+    let v_bar = _mm256_set1_epi8(b'|'.cast_signed());
+    let mut i = start;
+    let len = bytes.len();
+    while i.saturating_add(32) <= len {
+        // SAFETY: `i + 32 <= bytes.len()`.
+        let chunk = unsafe { _mm256_loadu_si256(bytes.as_ptr().add(i).cast()) };
+        let m0 = _mm256_or_si256(_mm256_cmpeq_epi8(chunk, v_eq), _mm256_cmpeq_epi8(chunk, v_col));
+        let m1 = _mm256_or_si256(_mm256_cmpeq_epi8(chunk, v_com), _mm256_cmpeq_epi8(chunk, v_gt));
+        let m = _mm256_or_si256(_mm256_or_si256(m0, m1), _mm256_cmpeq_epi8(chunk, v_bar));
+        let mask = _mm256_movemask_epi8(m).cast_unsigned();
+        if mask != 0 {
+            return Some(i.wrapping_add(mask.trailing_zeros() as usize));
+        }
+        i = i.wrapping_add(32);
+    }
+    next_generic_sep_swar(bytes, i)
+}
+
+fn next_generic_sep_swar(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    while let Some(chunk) = bytes.get(i..i.saturating_add(8)) {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let w = u64::from_ne_bytes(arr);
+            let m = swar_eq_byte(w, b'=')
+                | swar_eq_byte(w, b':')
+                | swar_eq_byte(w, b',')
+                | swar_eq_byte(w, b'>')
+                | swar_eq_byte(w, b'|');
+            if m != 0 {
+                for (off, &b) in arr.iter().enumerate() {
+                    if is_generic_sep_byte(b) {
+                        return Some(i.wrapping_add(off));
+                    }
+                }
+            }
+            i = i.wrapping_add(8);
+        } else {
+            break;
+        }
+    }
+    bytes.get(i..)?.iter().position(|&b| is_generic_sep_byte(b)).map(|off| i.wrapping_add(off))
+}
+
+#[inline]
+fn next_generic_sep(bytes: &[u8], start: usize) -> Option<usize> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if bytes.len().saturating_sub(start) >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support verified at runtime above.
+            return unsafe { next_generic_sep_avx2(bytes, start) };
+        }
+    }
+    next_generic_sep_swar(bytes, start)
 }
 
 /// Separator-anchored window finder for `generic-api-key`:
@@ -292,8 +377,10 @@ pub(super) fn generic_api_key_windows(
         }
         let val = bytes.get(vrange.clone()).unwrap_or_default();
         if is_hex_or_uuid(val) {
-            let line_start =
-                bytes.get(..vrange.start).and_then(|p| memrchr(b'\n', p)).map_or(0, |i| i + 1);
+            let line_start = bytes
+                .get(..vrange.start)
+                .and_then(|p| memrchr(b'\n', p))
+                .map_or(0, |i| i.wrapping_add(1));
             if let Some(before) = bytes.get(line_start..vrange.start)
                 && names_an_id(before)
             {
@@ -305,11 +392,11 @@ pub(super) fn generic_api_key_windows(
         let Some(prefix) = bytes.get(look_start..sep_abs) else { return };
         let mut earliest_kw: Option<usize> = None;
         dfa.scan_with_positions(prefix, |pid, s, e| {
-            let kw_abs_end = look_start + e;
+            let kw_abs_end = look_start.wrapping_add(e);
             if sep_abs.saturating_sub(kw_abs_end) > 25 {
                 return;
             }
-            let kw_abs_start = look_start + s;
+            let kw_abs_start = look_start.wrapping_add(s);
             // Pattern 1 is `"api"`: `generic-api-key` requires `(?-i:[Aa]pi|API)`.
             if pid == 1
                 && !matches!(bytes.get(kw_abs_start..kw_abs_end), Some(b"api" | b"Api" | b"API"))
@@ -320,29 +407,18 @@ pub(super) fn generic_api_key_windows(
         });
         let Some(kw_start) = earliest_kw else { return };
         let w_start = kw_start.saturating_sub(50);
-        let min_end = vrange.end.max((sep_abs + 160).min(len));
+        let min_end = vrange.end.max((sep_abs.wrapping_add(160)).min(len));
         let w_end = bytes
             .get(min_end..)
             .and_then(|t| memchr(b'\n', t))
-            .map_or(len, |off| min_end + off + 1);
+            .map_or(len, |off| min_end.wrapping_add(off).wrapping_add(1));
         windows.push(w_start..w_end);
     };
 
     let mut pos = 0usize;
-    while let Some(rest) = bytes.get(pos..)
-        && let Some(off) = memchr3(b'=', b':', b',', rest)
-    {
-        let sep = pos + off;
+    while let Some(sep) = next_generic_sep(bytes, pos) {
         check_sep(sep);
-        pos = sep + 1;
-    }
-    let mut pos2 = 0usize;
-    while let Some(rest) = bytes.get(pos2..)
-        && let Some(off) = memchr2(b'>', b'|', rest)
-    {
-        let sep = pos2 + off;
-        check_sep(sep);
-        pos2 = sep + 1;
+        pos = sep.wrapping_add(1);
     }
 
     if windows.len() <= 1 {
@@ -415,11 +491,14 @@ pub(super) fn compile_set(patterns: &[String], translate: fn(&str) -> String) ->
 #[allow(clippy::indexing_slicing, reason = "const loop b < 256 indexes [bool; 256]")]
 pub(super) const LABEL_RUN_CHAR: [bool; 256] = {
     let mut t = [false; 256];
-    let mut b = 0usize;
-    while b < 256 {
-        let ch = b as u8;
-        t[b] = ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'+' | b'/' | b'=' | b'-');
-        b += 1;
+    let mut ch = 0u8;
+    loop {
+        t[ch as usize] =
+            ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'+' | b'/' | b'=' | b'-');
+        if ch == u8::MAX {
+            break;
+        }
+        ch = ch.wrapping_add(1);
     }
     t
 };
@@ -428,12 +507,14 @@ pub(super) const LABEL_RUN_CHAR: [bool; 256] = {
 #[allow(clippy::indexing_slicing, reason = "const loop b < 256 indexes [bool; 256]")]
 pub(super) const LABEL_EDGE_CHAR: [bool; 256] = {
     let mut t = [false; 256];
-    let mut b = 0usize;
-    while b < 256 {
-        let ch = b as u8;
-        t[b] = ch.is_ascii_alphanumeric()
+    let mut ch = 0u8;
+    loop {
+        t[ch as usize] = ch.is_ascii_alphanumeric()
             || matches!(ch, b'_' | b'/' | b'.' | b':' | b'@' | b'+' | b'=' | b'-');
-        b += 1;
+        if ch == u8::MAX {
+            break;
+        }
+        ch = ch.wrapping_add(1);
     }
     t
 };
@@ -443,10 +524,9 @@ pub(super) const LABEL_EDGE_CHAR: [bool; 256] = {
 #[allow(clippy::indexing_slicing, reason = "const loop b < 256 indexes [u8; 256]")]
 pub(super) const ENTROPY_CLASS: [u8; 256] = {
     let mut t = [0u8; 256];
-    let mut b = 0usize;
-    while b < 256 {
-        let ch = b as u8;
-        t[b] = if ch.is_ascii_uppercase() {
+    let mut ch = 0u8;
+    loop {
+        t[ch as usize] = if ch.is_ascii_uppercase() {
             1
         } else if ch.is_ascii_lowercase() {
             2
@@ -457,7 +537,10 @@ pub(super) const ENTROPY_CLASS: [u8; 256] = {
         } else {
             0
         };
-        b += 1;
+        if ch == u8::MAX {
+            break;
+        }
+        ch = ch.wrapping_add(1);
     }
     t
 };
@@ -481,11 +564,11 @@ pub(super) fn merge_closed_spans_in_place(spans: &mut Vec<Range<usize>>) {
                 spans[write].end = span.end;
             }
         } else {
-            write += 1;
+            write = write.wrapping_add(1);
             spans[write] = span;
         }
     }
-    spans.truncate(write + 1);
+    spans.truncate(write.wrapping_add(1));
 }
 
 /// Merges closed intervals `[start, end]` into sorted disjoint closed intervals.
@@ -498,7 +581,7 @@ pub(super) fn merge_closed_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usiz
 #[allow(clippy::indexing_slicing, reason = "guarded by idx > 0 where idx <= merged.len()")]
 pub(super) fn point_in_merged(merged: &[Range<usize>], point: usize) -> bool {
     let idx = merged.partition_point(|s| s.start <= point);
-    idx > 0 && point <= merged[idx - 1].end
+    idx > 0 && point <= merged[idx.wrapping_sub(1)].end
 }
 
 #[inline]
@@ -508,7 +591,7 @@ pub(super) fn inside_data(data: &[Range<usize>], r: &Range<usize>) -> bool {
         return false;
     }
     let idx = data.partition_point(|d| d.start <= r.start);
-    idx > 0 && r.end <= data[idx - 1].end
+    idx > 0 && r.end <= data[idx.wrapping_sub(1)].end
 }
 
 /// Case-insensitive ASCII substring check without allocating.
@@ -529,23 +612,23 @@ pub(super) fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
 pub(super) fn scan_entropy_candidates(bytes: &[u8], mut on_candidate: impl FnMut(Range<usize>)) {
     let len = bytes.len();
     let mut pos = 0usize;
-    while pos + 32 <= len {
-        if ENTROPY_CLASS[bytes[pos + 31] as usize] == 0 {
-            pos += 32;
+    while pos.wrapping_add(32) <= len {
+        if ENTROPY_CLASS[bytes[pos.wrapping_add(31)] as usize] == 0 {
+            pos = pos.wrapping_add(32);
             continue;
         }
-        let mut start = pos + 31;
-        while start > pos && ENTROPY_CLASS[bytes[start - 1] as usize] != 0 {
-            start -= 1;
+        let mut start = pos.wrapping_add(31);
+        while start > pos && ENTROPY_CLASS[bytes[start.wrapping_sub(1)] as usize] != 0 {
+            start = start.wrapping_sub(1);
         }
-        let mut end = pos + 32;
+        let mut end = pos.wrapping_add(32);
         while end < len && ENTROPY_CLASS[bytes[end] as usize] != 0 {
-            end += 1;
+            end = end.wrapping_add(1);
         }
-        if end - start >= 32 {
+        if end.wrapping_sub(start) >= 32 {
             let mut full_end = end;
             while full_end < len && bytes[full_end] == b'=' {
-                full_end += 1;
+                full_end = full_end.wrapping_add(1);
             }
             let mut has_upper = false;
             let mut has_lower = false;
@@ -554,7 +637,7 @@ pub(super) fn scan_entropy_candidates(bytes: &[u8], mut on_candidate: impl FnMut
                 match ENTROPY_CLASS[b as usize] {
                     1 => has_upper = true,
                     2 => has_lower = true,
-                    3 => digits += 1,
+                    3 => digits = digits.wrapping_add(1),
                     _ => {}
                 }
             }
@@ -563,7 +646,7 @@ pub(super) fn scan_entropy_candidates(bytes: &[u8], mut on_candidate: impl FnMut
             }
             pos = full_end;
         } else {
-            pos = end + 1;
+            pos = end.wrapping_add(1);
         }
     }
 }

@@ -39,6 +39,7 @@ esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 r2_cache="$root/scripts/ci/r2-cache.sh"
+prism_helper="$root/scripts/ci/zig_tarball_prism_cache.py"
 pins="$root/scripts/ci/zig-tarballs.sha256"
 url="${ZIG_TARBALL_R2_URL-}"
 if [[ -z "${ZIG_TARBALL_R2_URL+set}" && "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -67,17 +68,33 @@ host_namespace() {
   printf '%s-%s\n' "$os" "$arch"
 }
 
+prism_enabled() {
+  [[ -f "$prism_helper" ]] || return 1
+  [[ "${CMUX_ZIG_TARBALL_NO_PRISM_CACHE:-0}" != 1 ]] || return 1
+  [[ "${CMUX_PRISMD_DISABLE:-0}" != 1 ]] || return 1
+  case "${CMUX_PRISM_DAEMON:-}" in 0|off|OFF|false|FALSE|no|NO) return 1 ;; esac
+  return 0
+}
+
 fetch() { # NAME DIR
   local name="$1" dir="$2" sha ns key t0 out
   sha="$(pin_of "$name")"
   [[ -n "$sha" ]] || { echo "zig-tarball-r2: $name has no pin; nothing to fetch"; return 0; }
   ns="$(namespace_of "$name")" || { echo "zig-tarball-r2: no platform for $name"; return 0; }
   key="$(key_of "$name" "$sha")"
+  if prism_enabled && python3 -I "$prism_helper" restore \
+      --namespace "$ns" --key "$key" --name "$name" --sha256 "$sha" --dest "$dir" --url "$url"; then
+    return 0
+  fi
   t0="$(date +%s)"
   out="$(CI_CACHE_R2_PUBLIC_URL="$url" CI_CACHE_R2_NAMESPACE="$ns" GITHUB_OUTPUT='' \
     bash "$r2_cache" restore "$dir" "$key" 2>&1)" || true
   if [[ -f "$dir/$name.tar.xz" ]]; then
     echo "zig-tarball-r2: restored $key in $(( $(date +%s) - t0 )) s"
+    if prism_enabled; then
+      python3 -I "$prism_helper" store \
+        --namespace "$ns" --key "$key" --name "$name" --sha256 "$sha" --src "$dir" --url "$url" >/dev/null 2>&1 || true
+    fi
   else
     echo "zig-tarball-r2: no cached $key ($(tail -1 < <(printf '%s\n' "$out")))"
   fi
@@ -153,6 +170,10 @@ while read -r name; do
     if grep -qE "^r2-cache: (saved $key|$key already exists)" < <(printf '%s\n' "$saved"); then
       seeded=$((seeded + 1))
       echo "zig-tarball-r2: saved $ns/$key"
+      if prism_enabled; then
+        python3 -I "$prism_helper" store \
+          --namespace "$ns" --key "$key" --name "$name" --sha256 "$sha" --src "$work/t" --url "$url" >/dev/null 2>&1 || true
+      fi
     else
       failed=$((failed + 1))
     fi

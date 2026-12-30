@@ -126,11 +126,14 @@ impl RateLimit {
     }
 
     /// Whether a new toast `id` may show at `now_ms`; a true answer counts it as shown.
+    #[inline]
     pub fn allows(&mut self, id: &str, now_ms: i64) -> bool {
-        if let Some(last) = self.last_shown.get(id)
-            && now_ms.saturating_sub(*last) < self.minimum_gap_ms
-        {
-            return false;
+        if let Some(last) = self.last_shown.get_mut(id) {
+            if now_ms.saturating_sub(*last) < self.minimum_gap_ms {
+                return false;
+            }
+            *last = now_ms;
+            return true;
         }
         self.last_shown.insert(id.to_owned(), now_ms);
         true
@@ -279,9 +282,16 @@ pub fn waiting(state: &UndoState) -> Vec<Waiting> {
         .expected
         .iter()
         .map(|close| {
-            let mut panes: Vec<&str> = close.panes.iter().map(String::as_str).collect();
-            panes.sort_unstable();
-            Waiting { pane: panes.join(","), tabs: close.tabs.len(), daemon_tabs: close.recorded }
+            let pane = match close.panes.as_slice() {
+                [] => String::new(),
+                [only] => only.clone(),
+                many => {
+                    let mut panes: Vec<&str> = many.iter().map(String::as_str).collect();
+                    panes.sort_unstable();
+                    panes.join(",")
+                }
+            };
+            Waiting { pane, tabs: close.tabs.len(), daemon_tabs: close.recorded }
         })
         .collect()
 }
