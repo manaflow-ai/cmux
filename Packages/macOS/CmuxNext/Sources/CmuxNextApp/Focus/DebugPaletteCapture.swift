@@ -24,6 +24,7 @@ enum DebugPaletteCapture {
         return .object(result)
     }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     /// Writes `panel` to `path`; `windowImage` is the window server's image of a window, if any.
     static func capture(_ panel: NSWindow, to path: String, windowImage: (CGWindowID) -> CGImage? = windowImage) async -> JSONValue {
         guard let view = panel.contentView else { return .object(["error": .string("the palette is not open")]) }
@@ -36,10 +37,7 @@ enum DebugPaletteCapture {
         }
         guard let drawn = panel.renderSnapshot()?.cgImage else { return .object(["error": .string("no image")]) }
         let size = view.bounds.size, scale = panel.backingScaleFactor
-        guard let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return .object(["error": .string("no bitmap context")]) }
+        guard let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0, space: srgbSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return .object(["error": .string("no bitmap context")]) }
         context.scaleBy(x: scale, y: scale)
         let dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         context.setFillColor(dark ? CGColor(gray: 0.17, alpha: 1) : CGColor(gray: 0.93, alpha: 1))

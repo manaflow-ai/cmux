@@ -469,10 +469,11 @@ public final class TerminalComputerUsePreview: NSView {
 
     public override var fittingSize: NSSize { intrinsicContentSize }
 
+    private(set) var lastCursorRectKey: (bounds: CGRect, movable: Bool, hidden: Bool)?
     public override func layout() {
-        super.layout()
-        layoutContents()
-        window?.invalidateCursorRects(for: self)
+        super.layout(); layoutContents()
+        let k = (bounds, movable, isHidden)
+        if lastCursorRectKey?.bounds != k.0 || lastCursorRectKey?.movable != k.1 || lastCursorRectKey?.hidden != k.2 { lastCursorRectKey = k; window?.invalidateCursorRects(for: self) }
     }
 
     public override func resetCursorRects() {
@@ -487,18 +488,15 @@ public final class TerminalComputerUsePreview: NSView {
     }
 
     private func layoutContents(animateCursor: Bool = false, clicked: Bool = false) {
-        frameLayer.isHidden = false
-        closeButton.isHidden = false
-        fullButton.isHidden = !movable
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        frameLayer.frame = bounds
+        if frameLayer.isHidden { frameLayer.isHidden = false }; if closeButton.isHidden { closeButton.isHidden = false }
+        if fullButton.isHidden != !movable { fullButton.isHidden = !movable }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if frameLayer.frame != bounds { frameLayer.frame = bounds }
         if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: 10) }
-        dim.frame = frameLayer.bounds
-        let done = card?.done ?? false
-        dim.isHidden = !done
-        badge.isHidden = !done
-        badge.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        if dim.frame != frameLayer.bounds { dim.frame = frameLayer.bounds }
+        let done = card?.done ?? false, center = CGPoint(x: bounds.midX, y: bounds.midY)
+        if dim.isHidden != !done { dim.isHidden = !done }; if badge.isHidden != !done { badge.isHidden = !done }
+        if badge.position != center { badge.position = center }
         if let pointer = card?.pointer, !done {
             agentCursor.root.isHidden = false
             // AppKit layers grow up; the pointer's y is from the top. The cursor's root is scaled,
@@ -519,8 +517,8 @@ public final class TerminalComputerUsePreview: NSView {
             agentCursor.place(at: agentCursor.tip ?? .zero)
         }
         CATransaction.commit()
-        closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
-        fullButton.frame = CGRect(x: max(28, bounds.width - 24), y: bounds.height - 24, width: 18, height: 18)
+        let closeFrame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18), fullFrame = CGRect(x: max(28, bounds.width - 24), y: bounds.height - 24, width: 18, height: 18)
+        if closeButton.frame != closeFrame { closeButton.frame = closeFrame }; if fullButton.frame != fullFrame { fullButton.frame = fullFrame }
         performWithTheme {
             frameLayer.borderColor = Palette.separator.cgColor
             closeButton.layer?.backgroundColor = Self.closeFill.cgColor

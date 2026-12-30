@@ -217,17 +217,15 @@ final class ProfileBarView: NSView {
     }
 
     /// The slots the tooltips and the accessibility elements were last made for.
-    private var regionSlots: [NSRect] = []
+    private var regionSlots: [NSRect] = []; private(set) var cachedHoverChipPath: (rect: NSRect, radius: CGFloat, path: NSBezierPath)?
 
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         performWithTheme {
-            if let chip = hoverChip {
-                chip.fill.setFill()
-                let radius = SidebarStyle.rowCornerRadius
-                NSBezierPath(roundedRect: chip.rect, xRadius: radius, yRadius: radius).fill()
-            }
+            guard let chip = hoverChip else { return }; let radius = SidebarStyle.rowCornerRadius
+            if cachedHoverChipPath?.rect != chip.rect || cachedHoverChipPath?.radius != radius { cachedHoverChipPath = (chip.rect, radius, NSBezierPath(roundedRect: chip.rect, xRadius: radius, yRadius: radius)) }
+            chip.fill.setFill(); cachedHoverChipPath?.path.fill()
         }
     }
 
