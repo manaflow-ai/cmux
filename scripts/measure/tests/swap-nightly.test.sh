@@ -26,7 +26,7 @@ export -f plutil
 tool="$root/swap-binary.sh"
 cat >"$tool" <<'EOF'
 #!/usr/bin/env bash
-echo "$*" >>"$CMUX_SWAP_BINARY_ROOT/calls"
+[[ -n "${CMUX_SWAP_BINARY_ROOT:-}" ]] && echo "$*" >>"$CMUX_SWAP_BINARY_ROOT/calls"
 case "$1" in
   check) [[ "$3" != bad* ]] || { echo "swap-binary: not carried: cmux.xcodeproj/project.pbxproj" >&2; exit 3; } ;;
   build) mkdir -p "$3"; echo '{"build_s": 42}' >"$3/build.json" ;;
@@ -90,3 +90,16 @@ msg="$(bash "$lr" dmg=build base=nightly 2>&1 >/dev/null)"; rc=$?
 set -e
 [[ $rc == 2 && "$msg" == *"base= takes a 40-hex commit"* ]] || fail "launch-ready accepted base=nightly with dmg=build ($rc: $msg)"
 echo "swap-nightly: launch-ready.sh takes base=nightly only with dmg=swap"
+
+# When CMUX_SWAP_BINARY_ROOT is unset on a fleet Mac with CI_SHARED_CACHE_DIR, swap_nightly stores and reuses
+# nightly DMGs under $CI_SHARED_CACHE_DIR/cmux-next/swap-binary/nightly across ephemeral $HOME steps.
+rm -rf "$out" && mkdir -p "$out" "$root/ci-shared" "$root/home1" "$root/home2"
+log="$(unset CMUX_SWAP_BINARY_ROOT; HOME="$root/home1" CI_SHARED_CACHE_DIR="$root/ci-shared" swap_nightly "$out" "" base=nightly head="$head")"
+hex_shared="$(sed -n 's/.* sha256=\([0-9a-f]*\) .*/\1/p' < <(printf '%s\n' "$log"))"
+[[ -n "$hex_shared" && -f "$root/ci-shared/cmux-next/swap-binary/nightly/$hex_shared.dmg" ]] \
+  || fail "swap-nightly did not persist DMG under CI_SHARED_CACHE_DIR: $log"
+rm -rf "$out" && mkdir -p "$out"
+log2="$(unset CMUX_SWAP_BINARY_ROOT; HOME="$root/home2" CI_SHARED_CACHE_DIR="$root/ci-shared" swap_nightly "$out" "sha256:$hex_shared" head="$head")"
+grep -q "^LR nightly https://files-next.cmux.com/.* sha256=$hex_shared " < <(printf '%s\n' "$log2") \
+  || fail "swap-nightly did not reuse CI_SHARED_CACHE_DIR DMG across ephemeral HOME: $log2"
+echo "swap-nightly: uses CI_SHARED_CACHE_DIR/cmux-next/swap-binary/nightly when CMUX_SWAP_BINARY_ROOT is unset"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression tests for graceful-swap.py analyze_region on VFR captures."""
+from __future__ import annotations
 import importlib.util
 import pathlib
 import unittest

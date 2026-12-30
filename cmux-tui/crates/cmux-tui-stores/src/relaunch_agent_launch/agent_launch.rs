@@ -25,9 +25,10 @@
 //!   path. Never a token or key: the CLI reads its sign-in from that
 //!   directory.
 
+use std::borrow::Cow;
 use std::path::Path;
 
-use super::{TOKEN_PREFIXES, names_secret, stored_argv};
+use super::{TOKEN_PREFIXES, argv_is_storable, names_secret};
 
 /// The variable the cmux `claude` and `codex` shims set on the CLI they start
 /// to the arguments they were given, as a JSON array of strings.
@@ -94,7 +95,10 @@ pub fn agent_launch_from_job(
     let wrapper = argv
         .iter()
         .position(|argument| is_program(harness, argument))
-        .map(|at| kept_wrapper(harness, &argv[..at], Some(&argv[at])))
+        .and_then(|at| {
+            let (before, rest) = argv.split_at_checked(at)?;
+            Some(kept_wrapper(harness, before, rest.first()))
+        })
         .unwrap_or_default();
     Some(AgentLaunch { args, env, wrapper })
 }
@@ -120,20 +124,25 @@ pub fn kept_wrapper(harness: &str, before: &[String], program: Option<&String>) 
     });
     let interpreter = |word: &String| {
         // macOS's python3 runs a script as `.../Python.app/Contents/MacOS/Python`.
-        let name = Path::new(word)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let name = name.as_str();
-        INTERPRETERS.contains(&name)
-            || name.starts_with("python")
-            || name.starts_with("node")
-            || resumable_harness(name)
-            || name == harness_program("antigravity")
+        let name = Path::new(word).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let bytes = name.as_bytes();
+        INTERPRETERS.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+            || bytes.get(..6).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"python"))
+            || bytes.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"node"))
+            || name.eq_ignore_ascii_case("claude")
+            || name.eq_ignore_ascii_case("codex")
+            || name.eq_ignore_ascii_case("muse")
+            || name.eq_ignore_ascii_case("antigravity")
+            || name.eq_ignore_ascii_case(harness_program("antigravity"))
     };
     let before = match before {
-        [first, script, ..] if interpreter(first) && executable_script(script) => &before[1..],
+        [first, rest @ ..]
+            if rest
+                .first()
+                .is_some_and(|script| interpreter(first) && executable_script(script)) =>
+        {
+            rest
+        }
         _ => before,
     };
     if before.is_empty() || !by_name || before.iter().any(interpreter) {
@@ -142,9 +151,7 @@ pub fn kept_wrapper(harness: &str, before: &[String], program: Option<&String>) 
     let words = before
         .iter()
         .any(|word| word.is_empty() || word.chars().any(char::is_control) || holds_secret(word));
-    let mut line = vec![String::new()];
-    line.extend(before.iter().cloned());
-    if words || stored_argv(&line).is_none() {
+    if words || !argv_is_storable("", before) {
         return Vec::new();
     }
     before.to_vec()
@@ -254,9 +261,8 @@ pub fn job_is_non_interactive(harness: &str, argv: &[String], env: &[(String, St
     }
     let Some(args) = harness_args(harness, argv, env) else { return false };
     let mut index = 0;
-    while index < args.len() {
-        let argument = args[index].as_str();
-        index += 1;
+    while let Some(argument) = args.get(index).map(String::as_str) {
+        index = index.saturating_add(1);
         if argument == "--" {
             return false; // Everything after `--` is a prompt.
         }
@@ -284,12 +290,12 @@ pub fn job_is_non_interactive(harness: &str, argv: &[String], env: &[(String, St
             Some(Takes::Nothing) => {}
             Some(Takes::One) | None => {
                 if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
             Some(Takes::Many) => {
                 while args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
         }
@@ -301,13 +307,20 @@ pub fn job_is_non_interactive(harness: &str, argv: &[String], env: &[(String, St
 /// else its argv after the program word. `None` when the process is not that
 /// CLI: it must be in both cases, as the shim's variable is inherited by
 /// everything the CLI starts.
-fn harness_args(harness: &str, argv: &[String], env: &[(String, String)]) -> Option<Vec<String>> {
+fn harness_args<'a>(
+    harness: &str,
+    argv: &'a [String],
+    env: &[(String, String)],
+) -> Option<Cow<'a, [String]>> {
     let at = argv.iter().position(|argument| is_program(harness, argument))?;
     let given = env
         .iter()
         .find(|(name, _)| name == SHIM_ARGS_ENV)
         .and_then(|(_, json)| serde_json::from_str::<Vec<String>>(json).ok());
-    Some(given.unwrap_or_else(|| argv[at + 1..].to_vec()))
+    Some(match given {
+        Some(args) => Cow::Owned(args),
+        None => Cow::Borrowed(argv.get(at.saturating_add(1)..).unwrap_or_default()),
+    })
 }
 
 /// The arguments of a stored launch as read back: filtered again as on write.
@@ -316,11 +329,9 @@ pub fn kept_agent_args(harness: &str, args: &[String]) -> Vec<String> {
 }
 
 /// `args` as stored: all of them only when none looks like a credential
-/// (the terminal command rule, [`stored_argv`]).
+/// (the terminal command rule, [`super::stored_argv`]).
 fn stored_args(harness: &str, args: Vec<String>) -> Vec<String> {
-    let mut line = vec![harness.to_string()];
-    line.extend(args);
-    stored_argv(&line).map(|line| line[1..].to_vec()).unwrap_or_default()
+    if argv_is_storable(harness, &args) { args } else { Vec::new() }
 }
 
 /// Whether `argument` names the harness's program: `claude`, `codex`, the
@@ -330,7 +341,7 @@ fn stored_args(harness: &str, args: Vec<String>) -> Vec<String> {
 pub fn is_program(harness: &str, argument: &str) -> bool {
     let name = Path::new(argument).file_name().and_then(|name| name.to_str()).unwrap_or_default();
     name == harness_program(harness)
-        || name == format!("{harness}.js")
+        || name.strip_suffix(".js") == Some(harness)
         || (harness == "claude" && name == "cli.js" && argument.contains("claude-code"))
         || (harness == "muse" && name.starts_with("muse-bin-"))
 }
@@ -567,9 +578,8 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
     let mut kept = Vec::with_capacity(args.len());
     let mut index = 0;
     let mut first_word = true;
-    while index < args.len() {
-        let argument = args[index].as_str();
-        index += 1;
+    while let Some(argument) = args.get(index).map(String::as_str) {
+        index = index.saturating_add(1);
         if argument == "--" {
             break; // Everything after `--` is a prompt.
         }
@@ -581,7 +591,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     // <id>`: the session is picked anew.
                     ("codex", "resume" | "fork") => {
                         if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                            index += 1;
+                            index = index.saturating_add(1);
                         }
                         continue;
                     }
@@ -590,7 +600,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     // `muse resume <session-ref>` or `muse resume --last`.
                     ("muse", "resume") => {
                         if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                            index += 1;
+                            index = index.saturating_add(1);
                         }
                         continue;
                     }
@@ -610,7 +620,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
             | ("antigravity", "-p" | "--print" | "--prompt" | "-h" | "--help") => return None,
             ("claude", "--resume" | "-r" | "--session-id" | "--from-pr") => {
                 if inline.is_none() && args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
                 continue;
             }
@@ -627,7 +637,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                 "--conversation" | "-r" | "--resume" | "-i" | "--prompt-interactive",
             ) => {
                 if inline.is_none() && args.get(index).is_some() {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
                 continue;
             }
@@ -641,7 +651,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     && takes(harness, flag) == Some(Takes::One)
                     && args.get(index).is_some_and(|next| !next.starts_with('-'))
                 {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
                 continue;
             }
@@ -654,13 +664,13 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
             (Some(Takes::One), None) => {
                 if let Some(value) = args.get(index) {
                     values.push(value.clone());
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
             (Some(Takes::Many), None) => {
                 while let Some(value) = args.get(index).filter(|value| !value.starts_with('-')) {
                     values.push(value.clone());
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
             (None, Some(_)) => {}
@@ -669,7 +679,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                 // of the resume command instead: drop it with that value. One
                 // followed by a flag (or nothing) is a boolean and is kept.
                 if args.get(index).is_some_and(|next| !next.starts_with('-')) {
-                    index += 1;
+                    index = index.saturating_add(1);
                     continue;
                 }
             }

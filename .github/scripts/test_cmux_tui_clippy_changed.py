@@ -2413,6 +2413,176 @@ class ChangedLinesVerdictReportTest(unittest.TestCase):
             MODULE.report_changed_lines_verdict(Path("/repo"), "a" * 40, [])
         self.assertEqual(out2.getvalue(), "")
 
+
+class LockReachAndShallowVerdictTests(unittest.TestCase):
+    """Regression tests for:
+    1) Untouched Cargo.lock / workspace-manifest reached members only run Pass 0 (--lib --bins --examples)
+       under the hack-seeded split, not Pass 1 (--tests --benches).
+    2) Shallow checkouts (e.g. overflow runners) deepen commit-only history (--filter=tree:0) before
+       discarding an ancestor R2 clippy base verdict."""
+
+    def test_lock_reached_members_skip_pass1_tests_and_benches(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            def write(rel: str, content: str) -> None:
+                path = repo / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            manifest = (
+                "[workspace]\n"
+                "members = [\"crates/a\", \"crates/b\", \"crates/hack\"]\n"
+                "[workspace.dependencies]\n"
+                "serde = \"1\"\n"
+            )
+            write("cmux-tui/Cargo.toml", manifest)
+            write("cmux-tui/crates/a/Cargo.toml", "[package]\nname = \"pkg-a\"\nversion = \"0.1.0\"\n")
+            write("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n")
+            write("cmux-tui/crates/b/Cargo.toml", "[package]\nname = \"pkg-b\"\nversion = \"0.1.0\"\n[dependencies]\nserde = { workspace = true }\n")
+            write("cmux-tui/crates/b/src/lib.rs", "pub fn b() {}\n")
+            write("cmux-tui/crates/hack/Cargo.toml", f"[package]\nname = \"{MODULE.HACK}\"\nversion = \"0.1.0\"\n")
+            write("cmux-tui/crates/hack/src/lib.rs", "")
+            write("cmux-tui/Cargo.lock", lock())
+
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+
+            # Case 1: pkg-a source changes AND Cargo.lock bumps itoa (reaching pkg-b only via Cargo.lock).
+            write("cmux-tui/crates/a/src/lib.rs", "pub fn a() -> u8 { 1 }\n")
+            write("cmux-tui/Cargo.lock", lock(itoa="1.0.9"))
+            git("add", "-A")
+            git("commit", "-q", "-m", "pkg-a + lock")
+
+            ws = {"cmux-tui/crates/a": "pkg-a", "cmux-tui/crates/b": "pkg-b", "cmux-tui/crates/hack": MODULE.HACK}
+            uses = {"pkg-a": [], "pkg-b": [("serde", None)], MODULE.HACK: []}
+            calls: list[list[str]] = []
+            target_dir = repo / "target"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            (target_dir / MODULE.SEED_MARKER).write_text("seed\n")
+
+            def fake_run_clippy(cmd: list[str], cwd: Path, text_buf=None, hidden=frozenset(), soft=True, capture_handoff=None):
+                calls.append(list(cmd))
+                return MODULE.ClippyRun(0, [], None, [], 0, 0)
+
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=(ws, {n: set() for n in ws.values()}, uses, {}, {}, {})), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "run_clippy", side_effect=fake_run_clippy):
+                rc = MODULE.main(["--repo", str(repo), "--base", base])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(calls), 2, calls)
+            prod, tests = calls
+            self.assertIn("--lib", prod)
+            self.assertIn("pkg-a", prod)
+            self.assertIn("pkg-b", prod)
+            self.assertIn(MODULE.HACK, prod)
+            self.assertIn("--tests", tests)
+            self.assertIn("pkg-a", tests)
+            self.assertNotIn("pkg-b", tests)
+            self.assertIn(MODULE.HACK, tests)
+
+            # Case 2: Pure Cargo.lock bump (no source edits) runs only Pass 0 (--lib --bins --examples).
+            base2 = git("rev-parse", "HEAD")
+            write("cmux-tui/Cargo.lock", lock(itoa="1.0.10"))
+            git("add", "-A")
+            git("commit", "-q", "-m", "lock only")
+            calls.clear()
+            (target_dir / MODULE.SEED_MARKER).write_text("seed\n")
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=(ws, {n: set() for n in ws.values()}, uses, {}, {}, {})), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "run_clippy", side_effect=fake_run_clippy):
+                rc2 = MODULE.main(["--repo", str(repo), "--base", base2])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(len(calls), 1, calls)
+            self.assertIn("--lib", calls[0])
+            self.assertIn("pkg-b", calls[0])
+            self.assertNotIn("--tests", calls[0])
+
+    def test_trusted_base_reds_deepens_shallow_clone_for_ancestor_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            origin = root / "origin"
+            shallow = root / "shallow"
+            origin.mkdir()
+
+            def git(repo: Path, *args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git(origin, "init", "-q", "-b", "main")
+            (origin / "cmux-tui/crates/a/src").mkdir(parents=True)
+            (origin / "cmux-tui/crates/a/Cargo.toml").write_text("[package]\nname = \"pkg-a\"\n")
+            (origin / "cmux-tui/crates/a/src/lib.rs").write_text("pub fn a() {}\n")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "c1")
+            verdict_sha = git(origin, "rev-parse", "HEAD")
+
+            for idx in range(2, 6):
+                (origin / "unrelated.txt").write_text(f"step {idx}\n")
+                git(origin, "add", "-A")
+                git(origin, "commit", "-q", "-m", f"c{idx}")
+            base_sha = git(origin, "rev-parse", "HEAD")
+
+            # Also create a future commit after base_sha on origin to ensure after-base verdicts stay rejected.
+            (origin / "unrelated.txt").write_text("future\n")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "future")
+            future_sha = git(origin, "rev-parse", "HEAD")
+            git(origin, "checkout", "-q", base_sha)
+            git(origin, "branch", "-f", "main", base_sha)
+            git(origin, "checkout", "-q", "main")
+
+            subprocess.run(
+                ["git", "clone", "-q", "--depth=1", f"file://{origin}", str(shallow)],
+                check=True,
+            )
+            self.assertEqual(git(shallow, "rev-parse", "--is-shallow-repository"), "true")
+            # Before deepening, shallow checkout does not know verdict_sha is an ancestor of base_sha.
+            self.assertNotEqual(
+                subprocess.run(
+                    ["git", "-C", str(shallow), "merge-base", "--is-ancestor", verdict_sha, base_sha],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ).returncode,
+                0,
+            )
+            tree_oid = git(shallow, "rev-parse", f"{base_sha}:cmux-tui/crates/a")
+            verdict_file = root / "verdict.json"
+            verdict_file.write_text(json.dumps({
+                "version": 1,
+                "sha": verdict_sha,
+                "complete": True,
+                "red": {"pkg-a": {"inputs": {"cmux-tui/crates/a": tree_oid}, "files": ["crates/a/src/lib.rs"]}},
+            }))
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"CMUX_CLIPPY_BASE_VERDICT": str(verdict_file)}):
+                reds, used_sha = MODULE.trusted_base_reds(shallow, base_sha, {"crates/a": "pkg-a"})
+            self.assertEqual(used_sha, verdict_sha)
+            self.assertIn("pkg-a", reds)
+
+            # A verdict from after base_sha is still rejected even after deepening.
+            verdict_file.write_text(json.dumps({
+                "version": 1,
+                "sha": future_sha,
+                "complete": True,
+                "red": {"pkg-a": {"inputs": {"cmux-tui/crates/a": tree_oid}, "files": ["crates/a/src/lib.rs"]}},
+            }))
+            with mock.patch.dict(os.environ, {"CMUX_CLIPPY_BASE_VERDICT": str(verdict_file)}):
+                reds2, used_sha2 = MODULE.trusted_base_reds(shallow, base_sha, {"crates/a": "pkg-a"})
+            self.assertEqual(reds2, {})
+            self.assertEqual(used_sha2, "")
+
 _FORK_CLASSES.update({"ClippyChangedTests": ClippyChangedTests, "RatchetAgainstBaseTests": RatchetAgainstBaseTests})
 
 

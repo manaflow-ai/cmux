@@ -8,6 +8,8 @@ use crate::text::{collapsed_lower, is_lu, js_trim};
 
 #[path = "rank_frecency.rs"]
 mod frecency;
+#[path = "rank_narrowing.rs"]
+mod narrowing;
 use crate::tier::{
     self, DEMOTION, Field, MAXIMUM_QUALITY, TIER_SCALE, entry_tier, highlights_for, match_quality,
     match_tier, title_is,
@@ -16,7 +18,10 @@ use crate::{
     Entry, Frecency, RankAnswer, RankRequest, RankedRow, RankedSection, TYPO_PASS_THRESHOLD,
 };
 use frecency::{frecency_boost, frecency_score, lift_candidates, top_frecency_keys};
-use std::collections::{HashMap, HashSet, VecDeque};
+pub(crate) use narrowing::Narrowing;
+use narrowing::{Candidates, merged};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 /// Below every enabled row of any tier.
 const DISABLED_PENALTY: i64 = 100_000;
@@ -202,108 +207,6 @@ impl Prepared {
     }
 }
 
-/// How many narrowed queries a ranker keeps: a backspace returns to the one it extends.
-const STEPS_KEPT: usize = 32;
-
-/// The candidate rows of recent queries, newest last, each query extending the one before.
-#[derive(Default)]
-struct Steps(VecDeque<Step>);
-
-struct Step {
-    tokens: Vec<Vec<char>>,
-    /// Sorted rows, every row the query or one that extends it can match.
-    rows: Vec<usize>,
-}
-
-/// Whether `query` extends `shorter`: the same tokens but the last, which `query`'s token at
-/// that place starts with, and maybe more tokens after it. Typing on, pasting onto the end or a
-/// trailing space extend a query; a backspace or an edit before the end does not.
-fn extends(shorter: &[Vec<char>], query: &[Vec<char>]) -> bool {
-    let Some((last, before)) = shorter.split_last() else { return false };
-    query.get(..before.len()) == Some(before)
-        && query.get(before.len()).is_some_and(|token| token.starts_with(last))
-}
-
-impl Steps {
-    /// The rows of the newest kept query that `tokens` extends; the newer ones it does not
-    /// extend are dropped.
-    fn base(&mut self, tokens: &[Vec<char>]) -> Option<&[usize]> {
-        while self.0.back().is_some_and(|step| !extends(&step.tokens, tokens)) {
-            self.0.pop_back();
-        }
-        self.0.back().map(|step| step.rows.as_slice())
-    }
-
-    /// Keeps `rows` for `tokens`, which extend the newest kept query ([`Steps::base`] first).
-    fn push(&mut self, tokens: &[Vec<char>], rows: Vec<usize>) {
-        if self.0.back().is_some_and(|step| step.tokens == tokens) {
-            self.0.pop_back();
-        }
-        if self.0.len() >= STEPS_KEPT {
-            self.0.pop_front();
-        }
-        self.0.push_back(Step { tokens: tokens.to_vec(), rows });
-    }
-}
-
-/// What a ranker remembers between keystrokes so a keystroke that extends the query scores only
-/// the rows the shorter query could still lead to, not every row.
-///
-/// Why the narrowed rows are every row the longer query can match:
-/// - The strict pass keeps each row that matched (any tier) or may stem-match
-///   ([`tier::may_stem_match`]). Every tier but four implies each token is a title, keyword,
-///   subtitle or accessory match on its own (the substring tier's test), and a start of such a
-///   token still is, so a longer query matches by them only rows the shorter one matched. A
-///   stem match needs every token's head to start a title word, which holds for a start of the
-///   token too. The four others, a whole title or scope keyword, a handle and an action id, the
-///   query names: their rows come from prepared maps every keystroke ([`Prepared::named_rows`]).
-/// - The typo pass keeps each row that may typo-match ([`tier::may_typo_match`]), whose test a
-///   start of a token passes whenever the token does, and adds the strict rows and named rows.
-///   It is kept only when a keystroke runs the typo pass, and extends from the newest typo step
-///   the query extends.
-#[derive(Default)]
-pub(crate) struct Narrowing {
-    strict: Steps,
-    typo: Steps,
-}
-
-/// Merges two sorted lists of rows, each row once.
-fn merged(a: &[usize], b: &[usize]) -> Vec<usize> {
-    let mut rows = Vec::with_capacity(a.len().saturating_add(b.len()));
-    let (mut a, mut b) = (a.iter().copied().peekable(), b.iter().copied().peekable());
-    loop {
-        let next = match (a.peek().copied(), b.peek().copied()) {
-            (Some(x), Some(y)) if x == y => {
-                b.next();
-                a.next()
-            }
-            (Some(x), Some(y)) if x < y => a.next(),
-            (_, Some(_)) => b.next(),
-            (Some(_), None) => a.next(),
-            (None, None) => None,
-        };
-        let Some(next) = next else { break };
-        rows.push(next);
-    }
-    rows
-}
-
-/// The rows a pass scores, in catalog order: every row, or a narrowed list.
-enum Candidates {
-    All(usize),
-    Rows(Vec<usize>),
-}
-
-impl Candidates {
-    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        let (all, rows) = match self {
-            Candidates::All(count) => (0..*count, &[][..]),
-            Candidates::Rows(rows) => (0..0, rows.as_slice()),
-        };
-        all.chain(rows.iter().copied())
-    }
-}
-
 /// `title.to_lowercase().starts_with(prefix)` without lowercasing the whole title.
 fn lowercase_starts_with(title: &str, prefix: &str) -> bool {
     // A capital sigma lowercases by its context; only the whole-string lowercase knows it.
@@ -314,13 +217,10 @@ fn lowercase_starts_with(title: &str, prefix: &str) -> bool {
     prefix.chars().all(|scalar| lowered.next() == Some(scalar))
 }
 
-/// Whether `query` (trimmed, lowercased, one word) names one of `handles`: the whole handle
-/// (`a612`), or, for an all-digit query, the handle's digits after its letters (`612`).
-fn names_handle(handles: &[String], query: &str) -> bool {
-    if query.is_empty() || query.chars().any(char::is_whitespace) {
-        return false;
-    }
-    let digits = query.chars().all(|c| c.is_ascii_digit());
+/// Whether `query` (pre-validated trimmed, lowercased, one word) names one of `handles`:
+/// the whole handle (`a612`), or, for an all-digit query, the handle's digits after its letters.
+#[inline]
+fn names_handle(handles: &[String], query: &str, digits: bool) -> bool {
     handles.iter().any(|handle| {
         handle == query
             || (digits && {
@@ -571,8 +471,8 @@ struct Scored {
 enum Highlight {
     None,
     Original,
-    /// A typo or stem row: the corrected query.
-    Corrected(Query),
+    /// A typo or stem row: the corrected query (boxed to keep `Scored` compact in cache).
+    Corrected(Box<Query>),
 }
 
 fn shown_while_typing(entry: &Entry, gated: bool, raw: &str) -> bool {
@@ -603,13 +503,35 @@ pub(crate) fn rank(
         .unwrap_or_default();
     let aliased = aliased_actions(request.aliases.as_ref(), raw);
     // A row's own alias (the catalog's) names it as the user's alias does.
-    let alias_query = collapsed_lower(raw);
+    let alias_query: Cow<'_, str> = match query.ascii.as_deref() {
+        Some(aq) => Cow::Borrowed(std::str::from_utf8(&aq.phrase).unwrap_or("")),
+        None => Cow::Owned(collapsed_lower(raw)),
+    };
+    let has_own_aliases = !prepared.alias_rows.is_empty();
     let names_alias = |index: usize, entry: &Entry| {
-        entry.action_id.as_ref().is_some_and(|id| aliased.contains(id))
-            || prepared.aliases.get(index).is_some_and(|aliases| aliases.contains(&alias_query))
+        (!aliased.is_empty() && entry.action_id.as_ref().is_some_and(|id| aliased.contains(id)))
+            || (has_own_aliases
+                && prepared
+                    .aliases
+                    .get(index)
+                    .is_some_and(|aliases| aliases.iter().any(|a| a == alias_query.as_ref())))
     };
     // A query that may name a row's handle (`a612`, `612`).
-    let handle_query = js_trim(raw).to_lowercase();
+    let has_handles = !prepared.handle_rows.is_empty();
+    let handle_query: Cow<'_, str> = if !has_handles {
+        Cow::Borrowed("")
+    } else {
+        let trimmed = js_trim(raw);
+        if trimmed.bytes().all(|b| !b.is_ascii_uppercase() && b.is_ascii()) {
+            Cow::Borrowed(trimmed)
+        } else {
+            Cow::Owned(trimmed.to_lowercase())
+        }
+    };
+    let handle_query_valid =
+        has_handles && !handle_query.is_empty() && !handle_query.chars().any(char::is_whitespace);
+    let handle_query_digits =
+        handle_query_valid && handle_query.bytes().all(|b| b.is_ascii_digit());
     // A query that names a shortcut ("cmd i", "⌥⇧K"); plain words parse to nothing.
     let chord = shortcut::parse_query(raw);
     let names_shortcut = |index: usize| {
@@ -621,7 +543,6 @@ pub(crate) fn rank(
                 .is_some_and(|row| shortcut::matches(chord, row))
         })
     };
-    let mut scored: Vec<Scored> = Vec::with_capacity(entries.len());
     // Scores `rows`; with `keep`, also collects the rows a query extending this one may match in
     // this pass (see `Narrowing`).
     let rank_pass = |allows_typo: bool,
@@ -640,10 +561,10 @@ pub(crate) fn rank(
                 continue;
             }
             let Some(fields) = prepared.fields.get(index) else { continue };
-            let handle = prepared
-                .handles
-                .get(index)
-                .is_some_and(|handles| names_handle(handles, &handle_query));
+            let handle = handle_query_valid
+                && prepared.handles.get(index).is_some_and(|handles| {
+                    !handles.is_empty() && names_handle(handles, &handle_query, handle_query_digits)
+                });
             let id = prepared.ids.get(index).and_then(Option::as_deref);
             let found = entry_tier(entry, id, &query, fields, allows_typo);
             if let Some(keep) = keep.as_deref_mut()
@@ -669,7 +590,11 @@ pub(crate) fn rank(
             };
             let tier_reached = if handle { match_tier::HANDLE } else { found.tier };
             let key = entry.frecency_key.as_deref().filter(|key| !key.is_empty());
-            if key.is_some_and(|key| hidden.contains(key)) && !handle && !title_is(fields, &query) {
+            if !hidden.is_empty()
+                && key.is_some_and(|key| hidden.contains(key))
+                && !handle
+                && !title_is(fields, &query)
+            {
                 continue;
             }
             // Whole-title rows tie on quality, so the provider order decides.
@@ -724,49 +649,63 @@ pub(crate) fn rank(
         Some(base) => Candidates::Rows(merged(base, &named_rows)),
         None => all(),
     };
-    let mut kept = narrowing.is_some().then(Vec::new);
-    let (strict_matches, visited) = rank_pass(false, &strict_rows, &mut scored, kept.as_mut());
-    *work = work.saturating_add(visited);
-    if request.typo_pass.unwrap_or(strict_matches < TYPO_PASS_THRESHOLD) {
-        scored.clear();
-        match narrowing.as_deref_mut() {
-            Some(narrowing) => {
-                let may_typo = |index: &usize| {
-                    prepared
-                        .fields
-                        .get(*index)
-                        .is_some_and(|fields| tier::may_typo_match(&query, fields))
-                };
-                let typos = match narrowing.typo.base(&query.tokens) {
-                    // Only the shorter query's typo rows may typo-match, with this query's strict
-                    // and named rows.
-                    Some(base) => {
-                        *work = work.saturating_add(base.len());
-                        let typos: Vec<usize> = base.iter().copied().filter(may_typo).collect();
-                        let strict = kept.as_deref().unwrap_or_default();
-                        let rows = merged(&merged(strict, &typos), &named_rows);
-                        *work = work.saturating_add(
-                            rank_pass(true, &Candidates::Rows(rows), &mut scored, None).1,
-                        );
-                        typos
-                    }
-                    // No typo pass to extend: every row, keeping the rows that may typo-match.
-                    None => {
-                        let mut typos = Vec::new();
-                        *work = work.saturating_add(
-                            rank_pass(true, &all(), &mut scored, Some(&mut typos)).1,
-                        );
-                        typos
-                    }
-                };
-                narrowing.typo.push(&query.tokens, typos);
+    let mut scored: Vec<Scored> = Vec::with_capacity(strict_rows.len());
+    let strict_matches = if narrowing.is_none() && request.typo_pass == Some(true) {
+        // Without narrowing, `TYPO` (tier 3) never affects `strict_matches` (>= `SUBSTRING`, tier 4),
+        // so one typo-enabled pass produces identical matches and strict count.
+        let (strong, visited) = rank_pass(true, &all(), &mut scored, None);
+        *work = work.saturating_add(visited);
+        strong
+    } else {
+        let mut kept = narrowing.is_some().then(Vec::new);
+        let (strict_matches, visited) = rank_pass(false, &strict_rows, &mut scored, kept.as_mut());
+        *work = work.saturating_add(visited);
+        if request.typo_pass.unwrap_or(strict_matches < TYPO_PASS_THRESHOLD) {
+            scored.clear();
+            match narrowing.as_deref_mut() {
+                Some(narrowing) => {
+                    let may_typo = |index: &usize| {
+                        prepared
+                            .fields
+                            .get(*index)
+                            .is_some_and(|fields| tier::may_typo_match(&query, fields))
+                    };
+                    let typos = match narrowing.typo.base(&query.tokens) {
+                        // Only the shorter query's typo rows may typo-match, with this query's strict
+                        // and named rows.
+                        Some(base) => {
+                            *work = work.saturating_add(base.len());
+                            let typos: Vec<usize> = base.iter().copied().filter(may_typo).collect();
+                            let strict = kept.as_deref().unwrap_or_default();
+                            let rows = if named_rows.is_empty() {
+                                merged(strict, &typos)
+                            } else {
+                                merged(&merged(strict, &typos), &named_rows)
+                            };
+                            *work = work.saturating_add(
+                                rank_pass(true, &Candidates::Rows(rows), &mut scored, None).1,
+                            );
+                            typos
+                        }
+                        // No typo pass to extend: every row, keeping the rows that may typo-match.
+                        None => {
+                            let mut typos = Vec::new();
+                            *work = work.saturating_add(
+                                rank_pass(true, &all(), &mut scored, Some(&mut typos)).1,
+                            );
+                            typos
+                        }
+                    };
+                    narrowing.typo.push(&query.tokens, typos);
+                }
+                None => *work = work.saturating_add(rank_pass(true, &all(), &mut scored, None).1),
             }
-            None => *work = work.saturating_add(rank_pass(true, &all(), &mut scored, None).1),
         }
-    }
-    if let (Some(narrowing), Some(kept)) = (narrowing, kept) {
-        narrowing.strict.push(&query.tokens, kept);
-    }
+        if let (Some(narrowing), Some(kept)) = (narrowing, kept) {
+            narrowing.strict.push(&query.tokens, kept);
+        }
+        strict_matches
+    };
     // The strongest learned pick for this query that still matches it goes first.
     let candidates = lift_candidates(store, raw, now);
     // A few candidates, each found by one walk of the matched rows: no map of every match.
@@ -783,7 +722,11 @@ pub(crate) fn rank(
     // its text. One row per action id.
     // Only the rows an alias names are candidates: the query's own-alias rows and the rows of
     // the actions the user's aliases name, in catalog order.
-    let mut named: Vec<usize> = prepared.alias_rows.get(&alias_query).cloned().unwrap_or_default();
+    let mut named: Vec<usize> = if has_own_aliases {
+        prepared.alias_rows.get(alias_query.as_ref()).cloned().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     for id in &aliased {
         named.extend(prepared.action_rows.get(id).into_iter().flatten());
     }

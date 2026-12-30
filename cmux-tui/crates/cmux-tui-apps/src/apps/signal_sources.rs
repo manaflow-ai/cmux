@@ -75,8 +75,11 @@ impl Source {
 /// refuse (no value schema, a floor outside 1..=86400 s) is skipped.
 pub(super) fn sources_of(app: &str, manifest: &Value) -> Vec<Source> {
     let namespace = cmux_app_manifest::app_namespace(app);
-    let Some(sources) =
-        manifest.pointer(&format!("/implements/{}/options/sources", INTERFACE.replace('/', "~1")))
+    let Some(sources) = manifest
+        .get("implements")
+        .and_then(|v| v.get(INTERFACE))
+        .and_then(|v| v.get("options"))
+        .and_then(|v| v.get("sources"))
     else {
         return Vec::new();
     };

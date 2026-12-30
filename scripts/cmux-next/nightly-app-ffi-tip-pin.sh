@@ -67,7 +67,17 @@ pin_file=Packages/macOS/CmuxNext/app-ffi-pin.json
 manifest=Packages/macOS/CmuxNext/Package.swift
 release_base="${CMUX_APP_FFI_RELEASE_BASE:-https://github.com/manaflow-ai/cmux/releases/download}"
 wait_s="${CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS:-0}"
-built_index="${CMUX_APP_FFI_STORE:-${CMUX_APP_FFI_BUILT_INDEX:-${HOME:-/tmp}/Library/Caches/cmux-app-ffi-built}}"
+if [[ -n "${CMUX_APP_FFI_STORE:-}" ]]; then
+  built_index="$CMUX_APP_FFI_STORE"
+elif [[ -n "${CMUX_APP_FFI_BUILT_INDEX:-}" ]]; then
+  built_index="$CMUX_APP_FFI_BUILT_INDEX"
+elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  built_index="${CI_SHARED_CACHE_DIR%/}/cmux-app-ffi-built"
+elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+  built_index="${CMUX_CI_CACHE_DIR%/}/cmux-app-ffi-built"
+else
+  built_index="${HOME:-/tmp}/Library/Caches/cmux-app-ffi-built"
+fi
 (( check_only )) && wait_s=0
 poll_s="${CMUX_NIGHTLY_APP_FFI_POLL_SECONDS:-30}"
 remote=origin

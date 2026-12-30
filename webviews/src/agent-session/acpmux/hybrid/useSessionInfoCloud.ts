@@ -82,15 +82,14 @@ export function useSessionInfoCloud(
   const ownRemote = own?.remote === true;
   const ownPlace = own?.moved?.place;
   const ownPolicy = own?.moved?.policy;
-  const ownChat = useMemo<CloudV2Chat | undefined>(
-    () =>
-      ownBridge
-        ? { onBridge: true, ...(ownPlace && ownPolicy ? { moved: { place: ownPlace, policy: ownPolicy } } : {}) }
-        : ownRemote
-          ? { onBridge: false, remote: true }
-          : undefined,
-    [ownBridge, ownRemote, ownPlace, ownPolicy],
-  );
+  const ownChat = useMemo<CloudV2Chat | undefined>(() => {
+    if (ownBridge) {
+      const chat: CloudV2Chat = { onBridge: true };
+      if (ownPlace && ownPolicy) chat.moved = { place: ownPlace, policy: ownPolicy };
+      return chat;
+    }
+    return ownRemote ? { onBridge: false, remote: true } : undefined;
+  }, [ownBridge, ownRemote, ownPlace, ownPolicy]);
   const place = useCloudV2Place(header.place, session, lab, ownChat);
   const keep = place?.keep;
   const keepOn = keep ? keep.lit || keep.waiting === true : undefined;
@@ -102,11 +101,11 @@ export function useSessionInfoCloud(
       setLoadedKeepCount(undefined);
       return;
     }
-    const params = {
-      ...(cloudPlan.id ? { plan: cloudPlan.id } : {}),
+    const params: Record<string, unknown> = {
       kept: keep.used,
       on: keepOn === true,
     };
+    if (cloudPlan.id) params.plan = cloudPlan.id;
     const cached = keepCountCache.get(countKey);
     if (cached) {
       keepCountCache.delete(countKey);
@@ -134,21 +133,32 @@ export function useSessionInfoCloud(
     const keep = toggle ? place.keep : undefined;
     // The move is this chat's only: the header's place follows the tab, and a move names its own chat.
     const move = place.move && (!place.move.session || place.move.session === session) ? place.move : undefined;
-    const shared = {
-      setPin: actions.setMode,
-      cancel: actions.cancel,
-      retry: actions.retry,
-      ...(modes ? { modes } : {}),
-      ...(place.blocked ? { blocked: place.blocked } : {}),
-      ...(move ? { move } : {}),
-      ...(say ? { say } : {}),
-      ...(keepCount ? { keepCount } : {}),
-    };
-    if (!keep) return { view: { lit: false, pin: place.mode, at: place.at, used: 0, total: 0 }, ...shared };
-    return {
-      view: { lit: keep.lit, waiting: keep.waiting, pin: place.mode, at: place.at, used: keep.used, total: keep.total },
-      setLit: (on: boolean) => actions.setPriority(on ? "high" : "normal"),
-      ...shared,
-    };
+    const control: SessionInfoCloudControl = keep
+      ? {
+          view: {
+            lit: keep.lit,
+            waiting: keep.waiting,
+            pin: place.mode,
+            at: place.at,
+            used: keep.used,
+            total: keep.total,
+          },
+          setLit: (on: boolean) => actions.setPriority(on ? "high" : "normal"),
+          setPin: actions.setMode,
+          cancel: actions.cancel,
+          retry: actions.retry,
+        }
+      : {
+          view: { lit: false, pin: place.mode, at: place.at, used: 0, total: 0 },
+          setPin: actions.setMode,
+          cancel: actions.cancel,
+          retry: actions.retry,
+        };
+    if (modes) control.modes = modes;
+    if (place.blocked) control.blocked = place.blocked;
+    if (move) control.move = move;
+    if (say) control.say = say;
+    if (keepCount) control.keepCount = keepCount;
+    return control;
   }, [toggle, lab, place, session, say, keepCount]);
 }

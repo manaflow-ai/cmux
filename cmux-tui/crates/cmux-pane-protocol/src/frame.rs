@@ -93,7 +93,7 @@ pub fn header(message: &Message) -> Result<[u8; 4], FrameError> {
 
 /// The header and body of `message` as one buffer.
 pub fn encode(message: &Message) -> Result<Vec<u8>, FrameError> {
-    let mut out = Vec::with_capacity(4 + message.len());
+    let mut out = Vec::with_capacity(4usize.saturating_add(message.len()));
     out.extend_from_slice(&header(message)?);
     match message {
         Message::Text(text) => out.extend_from_slice(text.as_bytes()),
@@ -131,6 +131,7 @@ pub fn decode(bytes: &[u8]) -> Result<Option<(Message, usize)>, FrameError> {
     Ok(Some((message, consumed)))
 }
 
+#[cfg(feature = "full")]
 fn to_message(binary: bool, body: Vec<u8>) -> Result<Message, FrameError> {
     if binary {
         Ok(Message::Binary(Bytes::from(body)))
@@ -162,6 +163,7 @@ pub async fn write_message<W: AsyncWrite + Unpin>(
     writer: &mut W,
     message: &Message,
 ) -> Result<(), FrameError> {
+    const SMALL_COALESCE_MAX: usize = 252;
     const COALESCE_MAX: usize = 4096;
     let body: &[u8] = match message {
         Message::Text(text) => text.as_bytes(),
@@ -169,14 +171,27 @@ pub async fn write_message<W: AsyncWrite + Unpin>(
         Message::Close(..) => return Ok(()),
     };
     let hdr = header(message)?;
-    if body.len() <= COALESCE_MAX {
+    let total = 4usize.saturating_add(body.len());
+    if body.len() <= SMALL_COALESCE_MAX {
+        let mut stack = [0u8; 4 + SMALL_COALESCE_MAX];
+        if let Some((h_dst, rest)) = stack.split_at_mut_checked(4)
+            && let Some(b_dst) = rest.get_mut(..body.len())
+        {
+            h_dst.copy_from_slice(&hdr);
+            b_dst.copy_from_slice(body);
+            if let Some(frame) = stack.get(..total) {
+                writer.write_all(frame).await?;
+                return Ok(());
+            }
+        }
+    } else if body.len() <= COALESCE_MAX {
         let mut stack = [0u8; 4 + COALESCE_MAX];
         if let Some((h_dst, rest)) = stack.split_at_mut_checked(4)
             && let Some(b_dst) = rest.get_mut(..body.len())
         {
             h_dst.copy_from_slice(&hdr);
             b_dst.copy_from_slice(body);
-            if let Some(frame) = stack.get(..4 + body.len()) {
+            if let Some(frame) = stack.get(..total) {
                 writer.write_all(frame).await?;
                 return Ok(());
             }
@@ -200,7 +215,7 @@ impl DataFrame {
     pub const HEADER: usize = 8;
 
     pub fn encode(&self) -> Bytes {
-        let mut out = Vec::with_capacity(Self::HEADER + self.payload.len());
+        let mut out = Vec::with_capacity(Self::HEADER.saturating_add(self.payload.len()));
         out.extend_from_slice(&self.stream.to_be_bytes());
         out.extend_from_slice(&self.credit.to_be_bytes());
         out.extend_from_slice(&self.payload);

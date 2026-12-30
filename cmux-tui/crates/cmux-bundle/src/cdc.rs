@@ -20,11 +20,12 @@ const MASK_LARGE: u64 = mask(14);
 /// bits mix best).
 const fn mask(bits: u32) -> u64 {
     let mut m = 0u64;
-    let mut i = 0;
+    let mut i = 0u32;
     while i < bits {
         // Every third bit from the top, so the ones are spread across the word.
-        m |= 1u64 << (63 - (i * 3) % 64);
-        i += 1;
+        let shift = 63u32.wrapping_sub(i.wrapping_mul(3) & 63);
+        m |= 1u64 << shift;
+        i = i.wrapping_add(1);
     }
     m
 }
@@ -37,14 +38,14 @@ const GEAR: [u64; 256] = gear();
 const fn gear() -> [u64; 256] {
     let mut table = [0u64; 256];
     let mut state: u64 = 0x636d_7578_2d62_6e64; // "cmux-bnd"
-    let mut i = 0;
+    let mut i = 0usize;
     while i < 256 {
         state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         table[i] = z ^ (z >> 31);
-        i += 1;
+        i = i.wrapping_add(1);
     }
     table
 }
@@ -58,37 +59,58 @@ fn gear_byte(b: u8) -> u64 {
 #[inline]
 fn scan_phase(slice: &[u8], base: usize, hash: &mut u64, mask: u64) -> Option<usize> {
     let mut h = *hash;
-    let mut chunks = slice.chunks_exact(4);
     let mut pos = base;
-    for chunk in chunks.by_ref() {
-        let &[b0, b1, b2, b3] = chunk else {
-            break;
-        };
-        h = (h << 1).wrapping_add(gear_byte(b0));
-        if h & mask == 0 {
-            *hash = h;
-            return Some(pos + 1);
+    // Left shift distributes exactly over wrapping addition mod 2^64, so advancing in 3-byte
+    // blocks (`h1..=h3`, `h4..=h6` using shift scales 1/2/3 that map to single-cycle `lea`)
+    // cuts the loop-carried critical path and combines 3 boundary checks per branch.
+    let (sixes, remainder) = slice.as_chunks::<6>();
+    for &[b0, b1, b2, b3, b4, b5] in sixes {
+        let g0 = gear_byte(b0);
+        let g1 = gear_byte(b1);
+        let g2 = gear_byte(b2);
+        let g3 = gear_byte(b3);
+        let g4 = gear_byte(b4);
+        let g5 = gear_byte(b5);
+        let k01 = (g0 << 1).wrapping_add(g1);
+        let k012 = (k01 << 1).wrapping_add(g2);
+        let k34 = (g3 << 1).wrapping_add(g4);
+        let k345 = (k34 << 1).wrapping_add(g5);
+        let h1 = (h << 1).wrapping_add(g0);
+        let h2 = (h << 2).wrapping_add(k01);
+        let h3 = (h << 3).wrapping_add(k012);
+        if (h1 & mask == 0) | (h2 & mask == 0) | (h3 & mask == 0) {
+            if h1 & mask == 0 {
+                *hash = h1;
+                return Some(pos.wrapping_add(1));
+            }
+            if h2 & mask == 0 {
+                *hash = h2;
+                return Some(pos.wrapping_add(2));
+            }
+            *hash = h3;
+            return Some(pos.wrapping_add(3));
         }
-        h = (h << 1).wrapping_add(gear_byte(b1));
-        if h & mask == 0 {
-            *hash = h;
-            return Some(pos + 2);
+        let h4 = (h3 << 1).wrapping_add(g3);
+        let h5 = (h3 << 2).wrapping_add(k34);
+        let h6 = (h3 << 3).wrapping_add(k345);
+        if (h4 & mask == 0) | (h5 & mask == 0) | (h6 & mask == 0) {
+            if h4 & mask == 0 {
+                *hash = h4;
+                return Some(pos.wrapping_add(4));
+            }
+            if h5 & mask == 0 {
+                *hash = h5;
+                return Some(pos.wrapping_add(5));
+            }
+            *hash = h6;
+            return Some(pos.wrapping_add(6));
         }
-        h = (h << 1).wrapping_add(gear_byte(b2));
-        if h & mask == 0 {
-            *hash = h;
-            return Some(pos + 3);
-        }
-        h = (h << 1).wrapping_add(gear_byte(b3));
-        if h & mask == 0 {
-            *hash = h;
-            return Some(pos + 4);
-        }
-        pos += 4;
+        h = h6;
+        pos = pos.wrapping_add(6);
     }
-    for &b in chunks.remainder() {
+    for &b in remainder {
         h = (h << 1).wrapping_add(gear_byte(b));
-        pos += 1;
+        pos = pos.wrapping_add(1);
         if h & mask == 0 {
             *hash = h;
             return Some(pos);

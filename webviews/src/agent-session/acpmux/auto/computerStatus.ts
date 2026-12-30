@@ -44,15 +44,6 @@ export type StatusActionId = "cancel" | "retry" | "raise_limit" | "run_on_mac" |
 export type StatusAction = { id: StatusActionId; label: string };
 export type StatusLineText = { text: string; actions: StatusAction[] };
 
-const ACTION_KEY: Record<StatusActionId, StringKey> = {
-  cancel: "computer.action.cancel",
-  retry: "computer.action.retry",
-  raise_limit: "computer.action.raiseLimit",
-  run_on_mac: "computer.action.runOnMac",
-  pause_one: "computer.action.pauseOne",
-  upgrade: "computer.action.upgrade",
-};
-
 const FAILURE_KEY: Record<MoveFailure, StringKey> = {
   network_dropped: "computer.status.failNetwork",
   mac_slept: "computer.status.failMacSlept",
@@ -66,31 +57,54 @@ const PLACE_KEY: Record<ComputerHome, StringKey> = {
   peer: "computer.place.peer",
 };
 
-const HOMES: readonly ComputerHome[] = ["this_mac", "cloud", "peer"];
-const PHASES: readonly ComputerPhase[] = [
-  "running",
-  "preparing",
-  "moving",
-  "move_failed",
-  "reconnecting",
-  "sleeping",
-  "paused_spend_cap",
-  "paused_pool_spent",
-  "staying_local_slots_full",
-];
-const FAILURES: readonly MoveFailure[] = ["network_dropped", "mac_slept", "refused", "other"];
-const REASONS: readonly WhyReason[] = [
-  "mac_memory_pressure",
-  "mac_busy",
-  "lid_closed",
-  "grew_for_memory",
-  "person_moved",
-  "slots_full",
-  "spend_cap",
-];
+const SIMPLE_WHY_KEY: Record<Exclude<WhyReason, "grew_for_memory" | "person_moved">, StringKey> = {
+  mac_memory_pressure: "computer.why.mac_memory_pressure",
+  mac_busy: "computer.why.mac_busy",
+  lid_closed: "computer.why.lid_closed",
+  slots_full: "computer.why.slots_full",
+  spend_cap: "computer.why.spend_cap",
+};
 
-const isIn = <T extends string>(list: readonly T[], value: unknown): value is T =>
-  (list as readonly unknown[]).includes(value);
+function isComputerHome(value: unknown): value is ComputerHome {
+  return value === "this_mac" || value === "cloud" || value === "peer";
+}
+
+function isComputerPhase(value: unknown): value is ComputerPhase {
+  switch (value) {
+    case "running":
+    case "preparing":
+    case "moving":
+    case "move_failed":
+    case "reconnecting":
+    case "sleeping":
+    case "paused_spend_cap":
+    case "paused_pool_spent":
+    case "staying_local_slots_full":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isMoveFailure(value: unknown): value is MoveFailure {
+  return value === "network_dropped" || value === "mac_slept" || value === "refused" || value === "other";
+}
+
+function isWhyReason(value: unknown): value is WhyReason {
+  switch (value) {
+    case "mac_memory_pressure":
+    case "mac_busy":
+    case "lid_closed":
+    case "grew_for_memory":
+    case "person_moved":
+    case "slots_full":
+    case "spend_cap":
+      return true;
+    default:
+      return false;
+  }
+}
+
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -100,47 +114,56 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 export function computerStatusOf(value: unknown): ComputerStatus | undefined {
   const raw = record(value);
   if (!raw || typeof raw.session_id !== "string" || !raw.session_id) return undefined;
-  if (!isIn(HOMES, raw.home) || !isIn(PHASES, raw.phase)) return undefined;
-  const move = record(raw.move);
-  const shape = record(raw.shape);
+  const home = raw.home;
+  const phase = raw.phase;
+  if (!isComputerHome(home) || !isComputerPhase(phase)) return undefined;
+
   const size = record(raw.size);
   const sleep = record(raw.sleep);
-  const why = record(raw.why);
-  return {
+  const status: ComputerStatus = {
     session_id: raw.session_id,
-    home: raw.home,
-    phase: raw.phase,
-    ...(finite(raw.phase_since_ms) ? { phase_since_ms: raw.phase_since_ms } : {}),
-    ...(move
-      ? {
-          move: {
-            direction: move.direction === "to_mac" ? "to_mac" : "to_cloud",
-            cancellable: move.cancellable === true,
-            ...(isIn(FAILURES, move.failure) ? { failure: move.failure } : {}),
-          },
-        }
-      : {}),
-    ...(shape && finite(shape.vcpu) && finite(shape.memory_gib)
-      ? { shape: { vcpu: shape.vcpu, memory_gib: shape.memory_gib } }
-      : {}),
+    home,
+    phase,
     size:
       size?.mode === "pinned" && finite(size.vcpu) && finite(size.memory_gib)
         ? { mode: "pinned", vcpu: size.vcpu, memory_gib: size.memory_gib }
         : { mode: "auto" },
     sleep:
       sleep?.mode === "keep_awake"
-        ? { mode: "keep_awake", ...(finite(sleep.until_ms) ? { until_ms: sleep.until_ms } : {}) }
+        ? finite(sleep.until_ms)
+          ? { mode: "keep_awake", until_ms: sleep.until_ms }
+          : { mode: "keep_awake" }
         : { mode: "auto" },
-    ...(why && finite(why.at_ms) && isIn(REASONS, why.reason)
-      ? {
-          why: {
-            at_ms: why.at_ms,
-            reason: why.reason,
-            ...(typeof why.command === "string" && why.command ? { command: why.command } : {}),
-          },
-        }
-      : {}),
   };
+
+  if (finite(raw.phase_since_ms)) status.phase_since_ms = raw.phase_since_ms;
+
+  const move = record(raw.move);
+  if (move) {
+    const parsedMove: NonNullable<ComputerStatus["move"]> = {
+      direction: move.direction === "to_mac" ? "to_mac" : "to_cloud",
+      cancellable: move.cancellable === true,
+    };
+    if (isMoveFailure(move.failure)) parsedMove.failure = move.failure;
+    status.move = parsedMove;
+  }
+
+  const shape = record(raw.shape);
+  if (shape && finite(shape.vcpu) && finite(shape.memory_gib)) {
+    status.shape = { vcpu: shape.vcpu, memory_gib: shape.memory_gib };
+  }
+
+  const why = record(raw.why);
+  if (why && finite(why.at_ms) && isWhyReason(why.reason)) {
+    const parsedWhy: NonNullable<ComputerStatus["why"]> = {
+      at_ms: why.at_ms,
+      reason: why.reason,
+    };
+    if (typeof why.command === "string" && why.command) parsedWhy.command = why.command;
+    status.why = parsedWhy;
+  }
+
+  return status;
 }
 
 /// Whether the line counts seconds in this phase (the mount ticks then, and only then).
@@ -150,52 +173,78 @@ export function statusTicks(status: ComputerStatus): boolean {
 
 /// Whole seconds since the phase began; never negative, none when the daemon sent no start.
 export function elapsedSeconds(status: ComputerStatus, nowMs: number): number {
-  return Math.max(0, Math.floor((nowMs - (status.phase_since_ms ?? nowMs)) / 1000));
-}
-
-/// No Upgrade or Raise limit while pricing is off by release flag.
-function actions(t: Translate, ids: StatusActionId[]): StatusAction[] {
-  return ids
-    .filter((id) => (id !== "upgrade" && id !== "raise_limit") || releaseFlagOn("pricingRelease"))
-    .map((id) => ({ id, label: t(ACTION_KEY[id]) }));
+  const since = status.phase_since_ms;
+  if (since === undefined) return 0;
+  const delta = nowMs - since;
+  return delta > 0 ? Math.floor(delta / 1000) : 0;
 }
 
 /// What the status line says and offers. Undefined while the chat simply runs where it is: the line
 /// is empty then, and takes no room.
 export function statusLine(status: ComputerStatus, nowMs: number, t: Translate): StatusLineText | undefined {
-  const seconds = elapsedSeconds(status, nowMs);
   switch (status.phase) {
     case "running":
       return undefined;
     case "preparing":
-      return { text: t("computer.status.preparing", { seconds }), actions: [] };
+      return { text: t("computer.status.preparing", { seconds: elapsedSeconds(status, nowMs) }), actions: [] };
     case "moving": {
       const key = status.move?.direction === "to_mac" ? "computer.status.moveToMac" : "computer.status.moveToCloud";
-      return { text: t(key, { seconds }), actions: status.move?.cancellable === false ? [] : actions(t, ["cancel"]) };
+      return {
+        text: t(key, { seconds: elapsedSeconds(status, nowMs) }),
+        actions: status.move?.cancellable === false ? [] : [{ id: "cancel", label: t("computer.action.cancel") }],
+      };
     }
     case "move_failed": {
       const failure = status.move?.failure;
-      const parts = [t("computer.status.moveFailed")];
-      if (failure) parts.push(t(FAILURE_KEY[failure]));
-      parts.push(t("computer.status.stillOn", { place: t(PLACE_KEY[status.home]) }));
-      return { text: parts.join(" · "), actions: actions(t, ["retry"]) };
+      const head = t("computer.status.moveFailed");
+      const stillOn = t("computer.status.stillOn", { place: t(PLACE_KEY[status.home]) });
+      return {
+        text: failure ? `${head} · ${t(FAILURE_KEY[failure])} · ${stillOn}` : `${head} · ${stillOn}`,
+        actions: [{ id: "retry", label: t("computer.action.retry") }],
+      };
     }
     case "reconnecting":
       return { text: t("computer.status.reconnecting"), actions: [] };
     case "sleeping":
       return { text: t("computer.status.sleeping"), actions: [] };
     case "paused_spend_cap":
-      return { text: t("computer.status.pausedSpendCap"), actions: actions(t, ["raise_limit", "run_on_mac"]) };
+      /// No Upgrade or Raise limit while pricing is off by release flag.
+      return {
+        text: t("computer.status.pausedSpendCap"),
+        actions: releaseFlagOn("pricingRelease")
+          ? [
+              { id: "raise_limit", label: t("computer.action.raiseLimit") },
+              { id: "run_on_mac", label: t("computer.action.runOnMac") },
+            ]
+          : [{ id: "run_on_mac", label: t("computer.action.runOnMac") }],
+      };
     case "paused_pool_spent":
-      return { text: t("computer.status.pausedPoolSpent"), actions: actions(t, ["upgrade", "run_on_mac"]) };
+      return {
+        text: t("computer.status.pausedPoolSpent"),
+        actions: releaseFlagOn("pricingRelease")
+          ? [
+              { id: "upgrade", label: t("computer.action.upgrade") },
+              { id: "run_on_mac", label: t("computer.action.runOnMac") },
+            ]
+          : [{ id: "run_on_mac", label: t("computer.action.runOnMac") }],
+      };
     case "staying_local_slots_full":
-      return { text: t("computer.status.slotsFull"), actions: actions(t, ["pause_one", "upgrade"]) };
+      return {
+        text: t("computer.status.slotsFull"),
+        actions: releaseFlagOn("pricingRelease")
+          ? [
+              { id: "pause_one", label: t("computer.action.pauseOne") },
+              { id: "upgrade", label: t("computer.action.upgrade") },
+            ]
+          : [{ id: "pause_one", label: t("computer.action.pauseOne") }],
+      };
   }
 }
 
 /// The compact chip's one-word form: the text up to its first separator, so it never outgrows a pill.
 export function statusChipText(line: StatusLineText): string {
-  return line.text.split(" · ")[0] ?? line.text;
+  const sep = line.text.indexOf(" · ");
+  return sep === -1 ? line.text : line.text.slice(0, sep);
 }
 
 export type SizeRow = {
@@ -214,7 +263,7 @@ export function sizeRow(status: ComputerStatus, t: Translate): SizeRow {
   const note = status.shape
     ? t("computer.size.now", { vcpu: status.shape.vcpu, memory: status.shape.memory_gib })
     : undefined;
-  return { auto: true, pinned: false, ...(note ? { note } : {}) };
+  return note ? { auto: true, pinned: false, note } : { auto: true, pinned: false };
 }
 
 export type SleepRow = {
@@ -253,6 +302,6 @@ export function whyRow(status: ComputerStatus, t: Translate, formatTime: (ms: nu
     case "lid_closed":
     case "slots_full":
     case "spend_cap":
-      return t(`computer.why.${why.reason}`, { time });
+      return t(SIMPLE_WHY_KEY[why.reason], { time });
   }
 }

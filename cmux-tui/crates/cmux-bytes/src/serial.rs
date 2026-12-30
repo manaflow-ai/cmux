@@ -184,7 +184,7 @@ impl Climb {
             self.wire = KEEP * self.wire + wire as f64;
             self.secs = KEEP * self.secs + send_secs;
         }
-        self.pages += 1;
+        self.pages = self.pages.saturating_add(1);
         if let Some(link) = self.link() {
             self.level = self.curve.best(self.cpu, link);
         }

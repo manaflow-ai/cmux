@@ -189,7 +189,7 @@ impl VtBoundaryTracker {
     pub(super) fn consume_utf8_byte(&mut self, byte: u8) -> bool {
         if self.utf8_remaining != 0 {
             if (self.utf8_next.0..=self.utf8_next.1).contains(&byte) {
-                self.utf8_remaining -= 1;
+                self.utf8_remaining = self.utf8_remaining.saturating_sub(1);
                 self.utf8_next = (0x80, 0xbf);
                 return true;
             }
@@ -306,15 +306,17 @@ impl C1Normalizer {
             if self.utf8_remaining == 0 {
                 let next = byte_scan::find_high(data, index);
                 if next != index {
-                    if let Some(output) = output.as_mut() {
-                        output.extend_from_slice(&data[index..next]);
+                    if let Some(output) = output.as_mut()
+                        && let Some(chunk) = data.get(index..next)
+                    {
+                        output.extend_from_slice(chunk);
                     }
                     index = next;
                     continue;
                 }
             }
             self.normalize_byte(data, index, &mut output);
-            index += 1;
+            index = index.saturating_add(1);
         }
         output.map(Cow::Owned).unwrap_or(Cow::Borrowed(data))
     }
@@ -325,7 +327,7 @@ impl C1Normalizer {
     #[inline(always)]
     pub(super) fn step_if_unchanged(&mut self, byte: u8) -> bool {
         if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
-            self.utf8_remaining -= 1;
+            self.utf8_remaining = self.utf8_remaining.saturating_sub(1);
             return true;
         }
         if matches!(byte, 0x90 | 0x98 | 0x9c..=0x9f) {
@@ -351,42 +353,44 @@ impl C1Normalizer {
 
     #[inline(always)]
     fn normalize_byte(&mut self, data: &[u8], index: usize, output: &mut Option<Vec<u8>>) {
-        {
-            let byte = data[index];
-            let continuation = if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
-                self.utf8_remaining -= 1;
-                true
-            } else {
-                self.utf8_remaining = 0;
-                false
-            };
-            let replacement = (!continuation).then_some(byte).and_then(|byte| match byte {
-                0x90 => Some(b'P'),
-                0x98 => Some(b'X'),
-                0x9d => Some(b']'),
-                0x9e => Some(b'^'),
-                0x9f => Some(b'_'),
-                0x9c => Some(b'\\'),
-                _ => None,
+        let Some(&byte) = data.get(index) else {
+            return;
+        };
+        let continuation = if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
+            self.utf8_remaining = self.utf8_remaining.saturating_sub(1);
+            true
+        } else {
+            self.utf8_remaining = 0;
+            false
+        };
+        let replacement = (!continuation).then_some(byte).and_then(|byte| match byte {
+            0x90 => Some(b'P'),
+            0x98 => Some(b'X'),
+            0x9d => Some(b']'),
+            0x9e => Some(b'^'),
+            0x9f => Some(b'_'),
+            0x9c => Some(b'\\'),
+            _ => None,
+        });
+        if let Some(replacement) = replacement {
+            let output = output.get_or_insert_with(|| {
+                let mut output = Vec::with_capacity(data.len().saturating_add(1));
+                if let Some(prefix) = data.get(..index) {
+                    output.extend_from_slice(prefix);
+                }
+                output
             });
-            if let Some(replacement) = replacement {
-                let output = output.get_or_insert_with(|| {
-                    let mut output = Vec::with_capacity(data.len() + 1);
-                    output.extend_from_slice(&data[..index]);
-                    output
-                });
-                output.extend_from_slice(&[0x1b, replacement]);
-            } else if let Some(output) = output.as_mut() {
-                output.push(byte);
-            }
-            if !continuation {
-                self.utf8_remaining = match byte {
-                    0xc2..=0xdf => 1,
-                    0xe0..=0xef => 2,
-                    0xf0..=0xf4 => 3,
-                    _ => 0,
-                };
-            }
+            output.extend_from_slice(&[0x1b, replacement]);
+        } else if let Some(output) = output.as_mut() {
+            output.push(byte);
+        }
+        if !continuation {
+            self.utf8_remaining = match byte {
+                0xc2..=0xdf => 1,
+                0xe0..=0xef => 2,
+                0xf0..=0xf4 => 3,
+                _ => 0,
+            };
         }
     }
 }
@@ -403,12 +407,12 @@ pub(super) struct EmptyKittyProbeFilter;
 
 impl EmptyKittyProbeFilter {
     pub(super) fn write<'a>(&mut self, data: Cow<'a, [u8]>) -> Cow<'a, [u8]> {
-        // One substring search finds a match exactly when `windows(..).any(..)`
-        // does, without restarting a scan at every ESC of SGR-colored text.
-        if memchr::memmem::find(data.as_ref(), Self::EMPTY_PROBE).is_none() {
+        // One substring search finds the first match without restarting a scan
+        // at every ESC of SGR-colored text, then copies spans in bulk.
+        let Some(first) = memchr::memmem::find(data.as_ref(), Self::EMPTY_PROBE) else {
             return data;
-        }
-        self.write_matched(data)
+        };
+        Self::write_matched_from(data.as_ref(), first)
     }
 
     /// Original filter, kept as the exactness reference.
@@ -417,24 +421,51 @@ impl EmptyKittyProbeFilter {
         if !data.as_ref().windows(EMPTY_PROBE.len()).any(|window| window == EMPTY_PROBE) {
             return data;
         }
-        self.write_matched(data)
+        Self::write_matched_reference(data)
     }
 
     const EMPTY_PROBE: &[u8] = b"\x1b_G\x1b\\";
 
-    fn write_matched<'a>(&mut self, data: Cow<'a, [u8]>) -> Cow<'a, [u8]> {
+    fn write_matched_from(data: &[u8], first: usize) -> Cow<'static, [u8]> {
+        const EMPTY_PROBE: &[u8] = EmptyKittyProbeFilter::EMPTY_PROBE;
+        let mut output = Vec::with_capacity(data.len().saturating_sub(EMPTY_PROBE.len()));
+        if let Some(prefix) = data.get(..first) {
+            output.extend_from_slice(prefix);
+        }
+        let mut cursor = first.saturating_add(EMPTY_PROBE.len());
+        if let Some(rest) = data.get(cursor..) {
+            let mut rel = 0usize;
+            for hit in memchr::memmem::find_iter(rest, EMPTY_PROBE) {
+                if let Some(chunk) = rest.get(rel..hit) {
+                    output.extend_from_slice(chunk);
+                }
+                rel = hit.saturating_add(EMPTY_PROBE.len());
+            }
+            if let Some(tail) = rest.get(rel..) {
+                output.extend_from_slice(tail);
+            }
+            cursor = data.len();
+        }
+        let _ = cursor;
+        Cow::Owned(output)
+    }
+
+    fn write_matched_reference<'a>(data: Cow<'a, [u8]>) -> Cow<'a, [u8]> {
         const EMPTY_PROBE: &[u8] = EmptyKittyProbeFilter::EMPTY_PROBE;
 
         let data = data.as_ref();
         let mut output = Vec::with_capacity(data.len());
         let mut cursor = 0;
-        while cursor < data.len() {
-            if data[cursor..].starts_with(EMPTY_PROBE) {
-                cursor += EMPTY_PROBE.len();
+        while let Some(rest) = data.get(cursor..) {
+            if rest.starts_with(EMPTY_PROBE) {
+                cursor = cursor.saturating_add(EMPTY_PROBE.len());
                 continue;
             }
-            output.push(data[cursor]);
-            cursor += 1;
+            let Some(&byte) = rest.first() else {
+                break;
+            };
+            output.push(byte);
+            cursor = cursor.saturating_add(1);
         }
         Cow::Owned(output)
     }
