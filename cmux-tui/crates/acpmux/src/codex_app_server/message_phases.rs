@@ -14,7 +14,14 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn phase(item: &Value) -> Option<&str> {
-    if text(item, "type") != Some("agentMessage") {
+    // An async question (`request_user_input_async`) is a question card, not a message
+    // (cmux-codex-acp `async_questions.rs`): no chunk annotates it.
+    if text(item, "type") != Some("agentMessage")
+        || (text(item, "delivery") == Some("async")
+            && item["questions"].as_array().is_some_and(|items| {
+                items.iter().any(|q| text(q, "title").is_some_and(|title| !title.trim().is_empty()))
+            }))
+    {
         return None;
     }
     text(item, "phase").filter(|phase| matches!(*phase, "commentary" | "final_answer"))

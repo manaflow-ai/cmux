@@ -31,6 +31,12 @@ export const PROSE_BACKSLASH = 1 << 11;
 export const PROSE_NEWLINE = 1 << 12;
 /** `://` — required for app deeplinks (`cmux://`, `sediment://`, `file-service://`). */
 export const PROSE_SCHEME = 1 << 13;
+/** Only prose containing a Codex directive needs the extended inline expression. */
+export const PROSE_CODEX = 1 << 14;
+
+function codexAt(text: string, i: number): boolean {
+  return text.startsWith(":codex-file-citation{", i) || text.startsWith("::browser-complete{", i);
+}
 
 /** All bits that can affect `proseText` (excluding inline-Markdown-only syntax bits). */
 export const PROSE_ONLY_MASK =
@@ -111,6 +117,7 @@ export function scanProseFlags(text: string): number {
         if (i + 1 < len) {
           const next = text.charCodeAt(i + 1);
           if (next === 99) flags |= PROSE_ANNOTATION;
+          if ((next === 99 || next === 58) && codexAt(text, i)) flags |= PROSE_INLINE_SYNTAX | PROSE_CODEX;
           else if (next === 47 && i + 2 < len && text.charCodeAt(i + 2) === 47) flags |= PROSE_SCHEME;
         }
         break;
@@ -150,6 +157,7 @@ export function hasInlineSyntax(text: string): boolean {
   for (let i = 0; i < len; i += 1) {
     const c = text.charCodeAt(i);
     if (
+      (c === 58 && codexAt(text, i)) ||
       c === 96 || // '`'
       c === 42 || // '*'
       c === 126 || // '~'

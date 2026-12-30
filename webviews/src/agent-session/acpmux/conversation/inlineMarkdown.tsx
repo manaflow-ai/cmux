@@ -27,6 +27,7 @@ import { proseText } from "./proseText";
 import {
   hasInlineSyntax,
   needsCodeSpanStandIns,
+  PROSE_CODEX,
   PROSE_INLINE_SYNTAX,
   PROSE_ONLY_MASK,
   scanProseFlags,
@@ -223,6 +224,32 @@ const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
 // Private re-entrant copy of `INLINE_RE` driven via save/restore `lastIndex` to avoid
 // `matchAll` RegExp cloning and iterator allocation while remaining safe across recursion.
 const INLINE_EXEC_RE = new RegExp(INLINE_RE.source, INLINE_RE.flags);
+
+// Keep code, emphasis and links in the same left-to-right scan. In particular,
+// a directive inside a code sample must never become an interactive chip.
+const CODEX_DIRECTIVE =
+  /(?<![\\:])(?:::browser-complete\{[ \t]*title=(?<browserTitle>"(?:[^"\\\r\n]|\\.)*")[ \t]*\}|:codex-file-citation\{[ \t]*path=(?<citationPath>"(?:[^"\\\r\n]|\\.)*")(?:[ \t]+purpose="(?:input|output)")?[ \t]*\})/;
+const CODEX_EXEC_RE = new RegExp(INLINE_RE.source + "|" + CODEX_DIRECTIVE.source, INLINE_RE.flags);
+
+function codexDirective(raw: string, title: string | undefined, path: string | undefined, key: number): ReactNode {
+  try {
+    const value: unknown = JSON.parse(title ?? path ?? "");
+    if (typeof value !== "string" || !value.trim()) return raw;
+    if (title) return <output key={key}>{value}</output>;
+    // File citations name local paths, never URL targets. Keep malformed or
+    // ambiguous names literal. PathChip uses the host's normal open checks.
+    if (
+      value !== value.trim() ||
+      /[\\:\p{Cc}]/u.test(value) ||
+      value.split("/").includes("..") ||
+      linkPath(value) !== value
+    )
+      return raw;
+    return <PathChip key={key} path={value} />;
+  } catch {
+    return raw;
+  }
+}
 const DATA_REF_THRESHOLD = 4096;
 
 function isPlainProse(flags: number, opts: InlineOptions): boolean {
@@ -276,13 +303,14 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
   let last = 0;
   let k = 0;
   let searchFrom = 0;
+  const inline = flags & PROSE_CODEX ? CODEX_EXEC_RE : INLINE_EXEC_RE;
   while (true) {
-    INLINE_EXEC_RE.lastIndex = searchFrom;
-    const m = INLINE_EXEC_RE.exec(text);
+    inline.lastIndex = searchFrom;
+    const m = inline.exec(text);
     if (!m) break;
     const matchIndex = m.index;
     const t = m[0];
-    searchFrom = INLINE_EXEC_RE.lastIndex;
+    searchFrom = inline.lastIndex;
     if (matchIndex > last) {
       const slice = text.slice(last, matchIndex);
       if (proseClean) {
@@ -292,7 +320,9 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         pushProseSlice(out, slice, k++, opts);
       }
     }
-    if (m[1]) {
+    if (t.startsWith(":")) {
+      out.push(opts.insideLink ? t : codexDirective(t, m.groups?.browserTitle, m.groups?.citationPath, k++));
+    } else if (m[1]) {
       const inner = opts.codes ? keptCode(t.slice(1, -1), opts) : t.slice(1, -1);
       const named = opts.started?.mentions.find((mention) => mention.text === inner);
       // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).

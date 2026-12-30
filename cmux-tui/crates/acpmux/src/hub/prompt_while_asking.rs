@@ -22,6 +22,19 @@ use super::*;
 /// withdrawals, cancels, a host's exit), so this looks rather than waits on one signal.
 const TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
+impl Session {
+    /// A pending ask the agent waits on: any but an async question
+    /// (`questions::is_async`), which leaves the agent working.
+    pub(crate) fn has_blocking_permissions(&self) -> bool {
+        self.permissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .values()
+            .any(|p| !crate::questions::is_async(&p.request))
+    }
+}
+
 /// The text of a prompt's text blocks, trimmed.
 fn words(blocks: &[Value]) -> String {
     let parts: Vec<&str> =
@@ -67,6 +80,11 @@ impl Hub {
                 return None;
             }
             let (id, pending) = state.pending.iter().next()?;
+            // A normal prompt moves on from a nonblocking card. Only the card
+            // sends an answer, even if a prompt happens to match an option.
+            if crate::questions::is_async(&pending.request) {
+                return None;
+            }
             let question = crate::questions::question(&pending.request)?;
             let [item] = question["items"].as_array()?.as_slice() else { return None };
             let option = super::subsession_answer::answer_option(&pending.request)?;
@@ -89,10 +107,12 @@ impl Hub {
     }
 
     /// Waits until `session` has no pending permission or question, so a new turn's prompt is
-    /// not written to an agent that still waits on an answer.
+    /// not written to an agent that still waits on an answer. An async question (Codex's
+    /// `request_user_input_async`) holds nothing: the agent does not wait on it, and the new
+    /// turn expires it (cmux-codex-acp withdraws its card).
     pub(super) async fn hold_while_asking(&self, session: &Session) {
         let mut logged = false;
-        while session.has_pending_permissions() {
+        while session.has_blocking_permissions() {
             if !logged {
                 tracing::info!(session = %session.id, "new prompt held until the pending ask is answered");
                 logged = true;
