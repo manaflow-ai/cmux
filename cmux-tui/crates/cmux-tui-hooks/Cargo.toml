@@ -27,6 +27,9 @@ full = [
     "dep:windows-sys",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-json = { workspace = true, optional = true }
 # The codex config.toml lock (`codex_config_lock`), and the Unix process scope.

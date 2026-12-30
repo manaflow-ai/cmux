@@ -18,7 +18,7 @@
 //! or removing a predecessor invalidates copies that depended on its text. Only that one capped
 //! reply crosses a segment boundary; completed messages can be visited immediately.
 
-use super::kind_index::{COPY_AFTER, Stamp, fnv};
+use super::kind_index::{COPY_AFTER, Stamp, fnv_update};
 use super::*;
 use crate::session_search::{Entry, KINDS, Projector};
 
@@ -51,14 +51,16 @@ fn seal(
     incoming_hash: u64,
     lines: &[u8],
 ) -> u64 {
+    const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
     let fields =
         [id.0, id.1, id.2, len, incoming_hash, u64::try_from(lines.len()).unwrap_or(u64::MAX)];
     let open = open.map_or(&[0xff_u8][..], str::as_bytes);
-    fnv(fields
-        .iter()
-        .flat_map(|f| f.to_le_bytes())
-        .chain(open.iter().copied())
-        .chain(lines.iter().copied()))
+    let mut h = FNV_START;
+    for f in fields {
+        h = fnv_update(h, &f.to_le_bytes());
+    }
+    h = fnv_update(h, open);
+    fnv_update(h, lines)
 }
 
 /// Whether a log line may hold a message: its kind is one of [`KINDS`], or its head does not say.
@@ -98,7 +100,7 @@ impl LocalStore {
         // it has no file of its own to stamp.
         let mut file = super::cold_segments::open_segment(path)?;
         let stamp = file.local().map(Stamp::of).transpose()?;
-        let incoming_hash = fnv(serde_json::to_vec(&incoming)?.into_iter());
+        let incoming_hash = fnv_update(0xcbf2_9ce4_8422_2325, &serde_json::to_vec(&incoming)?);
         let (mut projector, from, had_copy) = match stamp
             .as_ref()
             .and_then(|stamp| self.read_text_index(id, index, stamp, incoming_hash))

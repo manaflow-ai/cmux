@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
-use crate::keypath::key_path;
+use crate::keypath::{key_path, set_value_dotted, value_at_dotted};
 use crate::managed::{ManagedPreferences, ManagedSource, Policy, TeamPolicyLayer, is_setting_key};
 use crate::schema::Schema;
-use crate::value::{char_count, value_at, with_value};
+use crate::value::{char_count, set_value_in_place, value_at};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveSettings {
@@ -50,9 +50,9 @@ impl EffectiveSettings {
         // The file's own old keys likewise answer for the row before a lower layer fills it.
         for replaced in crate::schema::replaced_keys() {
             if value_at(&root, &replaced.row).is_none()
-                && let Some(to) = crate::schema::replaced_value(&replaced.row, &root)
+                && let Some(to) = crate::schema::replaced_value(&replaced.row, &root).cloned()
             {
-                root = with_value(&root, to.clone(), &replaced.row);
+                set_value_in_place(&mut root, to, &replaced.row);
             }
         }
         let mut managed_keys = BTreeMap::new();
@@ -60,33 +60,33 @@ impl EffectiveSettings {
 
         // Below the file: fill only absent keys; MDM recommended outranks team default.
         for (key, value) in sorted_setting_entries(&managed.recommended) {
-            if value_at(&root, &key_path(key)).is_none() {
-                root = with_value(&root, value.clone(), &key_path(key));
+            if value_at_dotted(&root, key).is_none() {
+                set_value_dotted(&mut root, value.clone(), key);
             }
         }
         for (key, value) in sorted_setting_entries(&team.defaults) {
-            if value_at(&root, &key_path(key)).is_none() {
-                root = with_value(&root, value.clone(), &key_path(key));
+            if value_at_dotted(&root, key).is_none() {
+                set_value_dotted(&mut root, value.clone(), key);
             }
         }
         // Lowest: the build's defaults (Swift `SettingsBuildDefaults.filling`). A key an old key
         // it replaced still answers for is not unset: the person's old pick wins
         // (`updates.downloadAutomatically: false` reads as `updates.automatic` Notify Only).
         for (key, value) in sorted_setting_entries(schema.build_defaults()) {
-            let path = key_path(key);
-            if value_at(&root, &path).is_none()
-                && crate::schema::replaced_value(&path, &root).is_none()
-            {
-                root = with_value(&root, value.clone(), &key_path(key));
+            if value_at_dotted(&root, key).is_none() {
+                let path = key_path(key);
+                if crate::schema::replaced_value(&path, &root).is_none() {
+                    set_value_in_place(&mut root, value.clone(), &path);
+                }
             }
         }
         // Above the file: team enforced, then MDM forced overwrites.
         for (key, value) in sorted_setting_entries(&team.enforced) {
-            root = with_value(&root, value.clone(), &key_path(key));
+            set_value_dotted(&mut root, value.clone(), key);
             managed_keys.insert(key.clone(), ManagedSource::Team(team.team_name.clone()));
         }
         for (key, value) in sorted_setting_entries(&managed.forced) {
-            root = with_value(&root, value.clone(), &key_path(key));
+            set_value_dotted(&mut root, value.clone(), key);
             managed_keys.insert(key.clone(), ManagedSource::Device);
         }
         for (key, team_value) in &team.enforced {
@@ -99,9 +99,8 @@ impl EffectiveSettings {
             }
         }
         for key in managed_keys.keys() {
-            let path = key_path(key);
-            if let Some(mine) = value_at(file, &path)
-                && Some(mine) != value_at(&root, &path)
+            if let Some(mine) = value_at_dotted(file, key)
+                && Some(mine) != value_at_dotted(&root, key)
             {
                 diagnostics.push(Diagnostic::new(
                     DiagnosticKind::ManagedOverride,
