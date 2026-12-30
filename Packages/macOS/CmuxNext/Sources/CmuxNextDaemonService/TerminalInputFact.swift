@@ -1,5 +1,7 @@
+public import CmuxNextDaemon
+
 /// Whether any input reached a terminal since its daemon has it (`terminal.get`, `extra.typed`).
-public struct TerminalInputFact: Sendable {
+public nonisolated struct TerminalInputFact: Sendable {
     private let terminal: ResourceID
     private let connection: DaemonConnection
 
@@ -8,7 +10,7 @@ public struct TerminalInputFact: Sendable {
         self.connection = connection
     }
 
-    private struct Reply: Decodable, Sendable { var extra: [String: JSONValue]? }
+    private nonisolated struct Reply: Decodable, Sendable { var extra: [String: JSONValue]? }
 
     /// Read now; nil when the daemon does not say.
     public func typed() async throws -> Bool? {

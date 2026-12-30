@@ -1,4 +1,5 @@
 public import CoreGraphics
+import CmuxNextDesignTokens
 
 /// A rounded container that holds controls (a dialog, a toast, a hint, a card), drawn concentric with them
 /// (Lawrence 2026-11-15: "all dialogs needs concentric padding with buttons inside").

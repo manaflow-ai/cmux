@@ -1,5 +1,6 @@
 import Foundation
 import CmuxNextCompat
+package import CmuxNextBrowserCore
 
 /// What a sign-in does with the store (pure rules; the tab runs the I/O).
 package nonisolated struct BrowserHTTPSignInMemory: Sendable {

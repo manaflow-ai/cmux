@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextResources
 
 /// Decides whether Kill Process may end a process. Pure apart from the
 /// injected ``ProcessLineage``.
@@ -8,7 +9,7 @@ import Foundation
 /// the app bundle (Chromium helpers, terminal hosts), or that the last
 /// Task Manager sample listed (WebKit WebContent processes, started by
 /// launchd for the app). Never the app, a daemon, pid 1 or a remote process.
-public struct TaskManagerKillPolicy {
+public nonisolated struct TaskManagerKillPolicy {
     public var appPID: Int32
     public var daemonPIDs: Set<Int32>
     /// The app bundle path; nil skips the bundle rule.

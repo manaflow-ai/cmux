@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 
 /// A box `side` points square that holds a hover card line's leading mark (a status indicator),
 /// placed like `HoverCardIconView` on a first-baseline row: its center on the middle of `line`'s

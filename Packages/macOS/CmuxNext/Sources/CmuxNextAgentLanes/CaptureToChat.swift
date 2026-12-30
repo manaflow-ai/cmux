@@ -1,5 +1,6 @@
 public import CmuxNextActions
 public import Foundation
+public import CmuxNextAgentPane
 
 /// Capture Screenshot to Chat (`palette.captureScreenshotToChat`), one of the doors from another app
 /// into a chat (Leo, 2026-11-08, ask-a862e90c70: a person sends a screenshot into a cmux NEXT chat

@@ -1,4 +1,5 @@
 public import Foundation
+public import CmuxNextBrowserCore
 
 /// Fetches one Gmail inbox feed with the Google sign-in the person already has in cmux's
 /// browser: the seam ``GmailFeedVerificationSource`` reads through, so tests pass a fake.
