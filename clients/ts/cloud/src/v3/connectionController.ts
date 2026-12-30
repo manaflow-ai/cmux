@@ -10,12 +10,27 @@
  *  - `historyHydrationState`: tail-first (`limit=50`) hydration + `loadOlderHistory()` pagination
  */
 
+import { CaptivePortalError, type CaptivePortalInfo } from "./captivePortal.ts"
 import {
-  CaptivePortalError,
-  sanitizePortalUrl,
-  type CaptivePortalInfo,
-  type CaptivePortalReason
-} from "./captivePortal.ts"
+  areSnapshotsEqual,
+  buildCaptivePortalBanner,
+  createBrowserNetworkMonitor,
+  formatOutboxQueueMessage,
+  isForbiddenProtoKey,
+  mapUiTransportMode,
+  parseRemoteReadCursorFrame,
+  READ_CURSOR_EVENTS,
+  sanitizeErrorMessage,
+  type CloudV3CaptivePortalBanner,
+  type CloudV3ConnectionSnapshot,
+  type CloudV3HistoryHydrationState,
+  type CloudV3HistoryHydrationStatus,
+  type CloudV3OutboxBanner,
+  type CloudV3ReadCursorHandle,
+  type CloudV3ReadCursorState,
+  type NetworkStatusMonitor,
+  type UiTransportMode
+} from "./connectionControllerHelpers.ts"
 import {
   WebStorageOutboxStorage,
   type OutboxEntry,
@@ -24,116 +39,17 @@ import {
   type PromptRpcResponse,
   type WebStorageLike
 } from "./promptOutbox.ts"
-import type { ReadCursorGetResponse, ReadCursorUpdateResponse } from "./readCursorSync.ts"
-import {
-  CloudV3HomeTransport,
-  type CloudV3HomeTransportOptions
-} from "./resilientTransport.ts"
+import { CloudV3HomeTransport, type CloudV3HomeTransportOptions } from "./resilientTransport.ts"
 import {
   assertValidV3Id,
   DEFAULT_SESSION_ID,
   DEFAULT_TAIL_LIMIT,
-  isValidV3Id,
   StaleFencingEpochError,
   type HomeTailFrame,
-  type HomeTailPage,
-  type TransportMode
+  type HomeTailPage
 } from "./types.ts"
 
-export const CAPTIVE_PORTAL_WAITING_MESSAGE = "Waiting for Wi-Fi sign-in…"
-export const CAPTIVE_PORTAL_WAITING_DETAIL =
-  "Your session is still signed in. Queued messages will send automatically once Wi-Fi sign-in completes."
-
-const READ_CURSOR_EVENTS = new Set(["read_cursor", "read_cursor_updated", "read.cursor"])
-const BEARER_REDACT_PATTERN = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi
-
-export type UiTransportMode = "wss" | "sse_fallback" | "reconnecting" | "captive_portal" | "offline"
-
-export interface CloudV3OutboxBanner {
-  readonly count: number
-  readonly message: string
-  readonly flushing: boolean
-}
-
-export interface CloudV3CaptivePortalBanner {
-  readonly visible: true
-  readonly message: string
-  readonly detail: string
-  /** Strictly sanitized `http:`/`https:` URL (no `javascript:`, `data:`, or `user:pass@host`). */
-  readonly portalUrl: string | null
-  /** Safe hostname parsed from `portalUrl` for UI display (never includes credentials or tokens). */
-  readonly portalHost: string | null
-  readonly reason: CaptivePortalReason
-  readonly status: number
-  readonly detectedAtMs: number
-  /** Captive portals NEVER log the user out. */
-  readonly loggedOut: false
-}
-
-export interface CloudV3ReadCursorState {
-  readonly defaultSessionId: string
-  readonly lastReadSeq: number
-  readonly syncedSeq: number
-  readonly sessions: Readonly<Record<string, number>>
-  readonly syncedSessions: Readonly<Record<string, number>>
-  readonly hasUnread: boolean
-  readonly unreadFrameCount: number
-}
-
-export type CloudV3HistoryHydrationStatus = "idle" | "hydrating" | "ready" | "loading_older" | "error"
-
-export interface CloudV3HistoryHydrationState {
-  readonly status: CloudV3HistoryHydrationStatus
-  readonly hydrated: boolean
-  readonly tailLimit: number
-  readonly frames: readonly HomeTailFrame[]
-  readonly oldestSeq: number
-  readonly newestSeq: number
-  readonly lastDeliveredSeq: number
-  readonly serverNewestSeq: number
-  readonly nextBeforeSeq: number | null
-  readonly nextAfterSeq: number | null
-  readonly hasMoreBefore: boolean
-  readonly hasMoreAfter: boolean
-  readonly loadingOlder: boolean
-  readonly truncated: boolean
-  readonly bufferBytes: number
-  readonly error: string | null
-}
-
-export interface CloudV3ConnectionSnapshot {
-  readonly transportMode: UiTransportMode
-  readonly rawTransportMode: TransportMode
-  readonly modeReason: string
-  readonly isOnline: boolean
-  readonly isConnected: boolean
-  readonly isDegraded: boolean
-  readonly resilientEnabled: boolean
-  readonly lastSeenSeq: number
-  readonly pendingOutboxCount: number
-  readonly pendingOutboxEntries: readonly OutboxEntry[]
-  readonly outboxBanner: CloudV3OutboxBanner | null
-  readonly captivePortalBanner: CloudV3CaptivePortalBanner | null
-  readonly readCursorSync: CloudV3ReadCursorState
-  readonly historyHydrationState: CloudV3HistoryHydrationState
-  readonly fencingEpochStale: boolean
-  readonly lastError: string | null
-}
-
-export interface NetworkStatusMonitor {
-  isOnline(): boolean
-  subscribe(onChange: (online: boolean) => void): () => void
-}
-
-export interface CloudV3ReadCursorHandle {
-  markRead(lastReadSeq: number, options?: { readonly sessionId?: string; readonly fencingEpoch?: number }): boolean
-  applyRemoteCursor(lastReadSeq: number, fencingEpoch?: number, sessionId?: string): boolean
-  fetchCursor(sessionId?: string, signal?: AbortSignal): Promise<ReadCursorGetResponse>
-  flush(sessionId?: string, signal?: AbortSignal): Promise<ReadCursorUpdateResponse | null>
-  flushAll(signal?: AbortSignal): Promise<ReadonlyMap<string, ReadCursorUpdateResponse>>
-  getLastReadSeq(sessionId?: string): number
-  getSyncedSeq(sessionId?: string): number
-}
+export * from "./connectionControllerHelpers.ts"
 
 export interface CloudV3ConnectionControllerOptions extends CloudV3HomeTransportOptions {
   /** Default session ID tracked in `readCursorSync` (defaults to `"default"`). */
@@ -164,217 +80,6 @@ export class CloudV3OfflineError extends Error {
   }
 }
 
-export function formatOutboxQueueMessage(count: number, flushing: boolean): string {
-  if (count <= 0) return ""
-  const noun = count === 1 ? "message" : "messages"
-  if (flushing) {
-    return `Sending ${count} queued ${noun}…`
-  }
-  return `${count} ${noun} queued — will send automatically when back online`
-}
-
-export function sanitizeErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error)
-  return raw.replace(BEARER_REDACT_PATTERN, "Bearer [REDACTED]")
-}
-
-export function buildCaptivePortalBanner(info: CaptivePortalInfo): CloudV3CaptivePortalBanner {
-  const safePortalUrl = sanitizePortalUrl(info.portalUrl, info.requestUrl) ?? null
-  let portalHost: string | null = null
-  if (safePortalUrl) {
-    try {
-      const host = new URL(safePortalUrl).hostname
-      portalHost = host.length > 0 ? host : null
-    } catch {
-      portalHost = null
-    }
-  }
-  return {
-    visible: true,
-    message: CAPTIVE_PORTAL_WAITING_MESSAGE,
-    detail: CAPTIVE_PORTAL_WAITING_DETAIL,
-    portalUrl: safePortalUrl,
-    portalHost,
-    reason: info.reason,
-    status: info.status,
-    detectedAtMs: info.detectedAtMs,
-    loggedOut: false
-  }
-}
-
-interface RemoteReadCursorPayload {
-  readonly sessionId: string
-  readonly lastReadSeq: number
-  readonly fencingEpoch: number
-}
-
-function isNonNegativeSafeInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-}
-
-export function parseRemoteReadCursorFrame(
-  frame: HomeTailFrame,
-  defaultSessionId: string,
-  fallbackFencingEpoch: number
-): RemoteReadCursorPayload | null {
-  if (!READ_CURSOR_EVENTS.has(frame.event)) return null
-  if (!frame.payload || typeof frame.payload !== "object") return null
-  const rec = frame.payload as Record<string, unknown>
-  const rawSeq = rec.last_read_seq ?? rec.lastReadSeq
-  if (!isNonNegativeSafeInt(rawSeq)) return null
-
-  const rawSession = rec.session_id ?? rec.sessionId
-  let sessionId = defaultSessionId
-  if (rawSession !== undefined) {
-    if (typeof rawSession !== "string" || !isValidV3Id(rawSession)) return null
-    sessionId = rawSession
-  }
-
-  const rawEpoch = rec.fencing_epoch ?? rec.fencingEpoch
-  let fencingEpoch = fallbackFencingEpoch
-  if (rawEpoch !== undefined) {
-    if (!isNonNegativeSafeInt(rawEpoch)) return null
-    fencingEpoch = rawEpoch
-  }
-
-  return { sessionId, lastReadSeq: rawSeq, fencingEpoch }
-}
-
-interface BrowserEventTargetLike {
-  addEventListener?(type: string, listener: () => void): void
-  removeEventListener?(type: string, listener: () => void): void
-}
-
-/** Safe browser / WKWebView online-offline monitor (falls back to always-online in non-DOM runtimes). */
-export function createBrowserNetworkMonitor(): NetworkStatusMonitor {
-  const g = globalThis as {
-    navigator?: { readonly onLine?: unknown }
-    addEventListener?: BrowserEventTargetLike["addEventListener"]
-    removeEventListener?: BrowserEventTargetLike["removeEventListener"]
-  }
-  return {
-    isOnline(): boolean {
-      return typeof g.navigator?.onLine === "boolean" ? g.navigator.onLine : true
-    },
-    subscribe(onChange: (online: boolean) => void): () => void {
-      if (typeof g.addEventListener !== "function" || typeof g.removeEventListener !== "function") {
-        return () => undefined
-      }
-      const handleOnline = () => onChange(true)
-      const handleOffline = () => onChange(false)
-      g.addEventListener("online", handleOnline)
-      g.addEventListener("offline", handleOffline)
-      return () => {
-        g.removeEventListener?.("online", handleOnline)
-        g.removeEventListener?.("offline", handleOffline)
-      }
-    }
-  }
-}
-
-function mapUiTransportMode(rawMode: TransportMode, isOnline: boolean): UiTransportMode {
-  if (!isOnline) return "offline"
-  switch (rawMode) {
-    case "wss":
-      return "wss"
-    case "sse_fallback":
-      return "sse_fallback"
-    case "captive_portal":
-      return "captive_portal"
-    case "connecting":
-    case "reconnecting":
-      return "reconnecting"
-    case "idle":
-    case "closed":
-      return "offline"
-  }
-}
-
-
-function areNumberRecordsEqual(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
-  const aKeys = Object.keys(a)
-  const bKeys = Object.keys(b)
-  if (aKeys.length !== bKeys.length) return false
-  for (const key of aKeys) {
-    if (a[key] !== b[key]) return false
-  }
-  return true
-}
-
-function areSnapshotsEqual(a: CloudV3ConnectionSnapshot, b: CloudV3ConnectionSnapshot): boolean {
-  if (
-    a.transportMode !== b.transportMode ||
-    a.rawTransportMode !== b.rawTransportMode ||
-    a.modeReason !== b.modeReason ||
-    a.isOnline !== b.isOnline ||
-    a.isConnected !== b.isConnected ||
-    a.isDegraded !== b.isDegraded ||
-    a.resilientEnabled !== b.resilientEnabled ||
-    a.lastSeenSeq !== b.lastSeenSeq ||
-    a.pendingOutboxCount !== b.pendingOutboxCount ||
-    a.fencingEpochStale !== b.fencingEpochStale ||
-    a.lastError !== b.lastError
-  ) {
-    return false
-  }
-  if (a.outboxBanner?.count !== b.outboxBanner?.count || a.outboxBanner?.message !== b.outboxBanner?.message || a.outboxBanner?.flushing !== b.outboxBanner?.flushing) {
-    return false
-  }
-  if (
-    a.captivePortalBanner?.portalUrl !== b.captivePortalBanner?.portalUrl ||
-    a.captivePortalBanner?.reason !== b.captivePortalBanner?.reason ||
-    a.captivePortalBanner?.status !== b.captivePortalBanner?.status ||
-    a.captivePortalBanner?.detectedAtMs !== b.captivePortalBanner?.detectedAtMs
-  ) {
-    return false
-  }
-  if (
-    a.readCursorSync.defaultSessionId !== b.readCursorSync.defaultSessionId ||
-    a.readCursorSync.lastReadSeq !== b.readCursorSync.lastReadSeq ||
-    a.readCursorSync.syncedSeq !== b.readCursorSync.syncedSeq ||
-    a.readCursorSync.hasUnread !== b.readCursorSync.hasUnread ||
-    a.readCursorSync.unreadFrameCount !== b.readCursorSync.unreadFrameCount ||
-    !areNumberRecordsEqual(a.readCursorSync.sessions, b.readCursorSync.sessions) ||
-    !areNumberRecordsEqual(a.readCursorSync.syncedSessions, b.readCursorSync.syncedSessions)
-  ) {
-    return false
-  }
-  const ah = a.historyHydrationState
-  const bh = b.historyHydrationState
-  if (
-    ah.status !== bh.status ||
-    ah.hydrated !== bh.hydrated ||
-    ah.tailLimit !== bh.tailLimit ||
-    ah.frames.length !== bh.frames.length ||
-    ah.oldestSeq !== bh.oldestSeq ||
-    ah.newestSeq !== bh.newestSeq ||
-    ah.lastDeliveredSeq !== bh.lastDeliveredSeq ||
-    ah.serverNewestSeq !== bh.serverNewestSeq ||
-    ah.nextBeforeSeq !== bh.nextBeforeSeq ||
-    ah.nextAfterSeq !== bh.nextAfterSeq ||
-    ah.hasMoreBefore !== bh.hasMoreBefore ||
-    ah.hasMoreAfter !== bh.hasMoreAfter ||
-    ah.loadingOlder !== bh.loadingOlder ||
-    ah.truncated !== bh.truncated ||
-    ah.bufferBytes !== bh.bufferBytes ||
-    ah.error !== bh.error
-  ) {
-    return false
-  }
-  for (let i = 0; i < ah.frames.length; i += 1) {
-    if (ah.frames[i]?.seq !== bh.frames[i]?.seq) return false
-  }
-  if (a.pendingOutboxEntries.length !== b.pendingOutboxEntries.length) return false
-  for (let i = 0; i < a.pendingOutboxEntries.length; i += 1) {
-    const ae = a.pendingOutboxEntries[i]
-    const be = b.pendingOutboxEntries[i]
-    if (ae?.clientMsgId !== be?.clientMsgId || ae?.attempts !== be?.attempts || ae?.lastError !== be?.lastError) {
-      return false
-    }
-  }
-  return true
-}
-
 export class CloudV3ConnectionController {
   readonly transport: CloudV3HomeTransport
   readonly readCursorSync: CloudV3ReadCursorHandle
@@ -385,6 +90,7 @@ export class CloudV3ConnectionController {
   private readonly networkMonitor: NetworkStatusMonitor
   private readonly onSnapshotChange?: (snapshot: CloudV3ConnectionSnapshot) => void
   private readonly listeners = new Set<() => void>()
+  private readonly disposeController = new AbortController()
 
   private unsubscribeNetwork: (() => void) | null = null
   private isOnline: boolean
@@ -404,6 +110,9 @@ export class CloudV3ConnectionController {
   constructor(private readonly options: CloudV3ConnectionControllerOptions) {
     const defaultSessionId = options.defaultSessionId ?? DEFAULT_SESSION_ID
     assertValidV3Id(defaultSessionId, "defaultSessionId")
+    if (isForbiddenProtoKey(defaultSessionId)) {
+      throw new RangeError("invalid defaultSessionId: reserved prototype property name")
+    }
     this.defaultSessionId = defaultSessionId
     this.tailLimit = options.tailLimit ?? DEFAULT_TAIL_LIMIT
     this.autoSyncReadCursorOnConnect = options.autoSyncReadCursorOnConnect ?? true
@@ -456,6 +165,7 @@ export class CloudV3ConnectionController {
         if (mode === "wss" || mode === "sse_fallback") {
           this.captivePortalInfo = null
           this.lastError = null
+          this.historyError = null
           this.hydratingInitial = false
           this.maybeSyncReadCursorOnConnect()
         } else if (mode === "reconnecting" || mode === "captive_portal" || mode === "closed") {
@@ -506,6 +216,9 @@ export class CloudV3ConnectionController {
     this.readCursorSync = {
       markRead: (lastReadSeq, opts) => {
         const sessionId = opts?.sessionId ?? this.defaultSessionId
+        if (isForbiddenProtoKey(sessionId)) {
+          throw new RangeError("invalid sessionId: reserved prototype property name")
+        }
         const changed = this.transport.readCursor.markRead(lastReadSeq, {
           ...opts,
           sessionId
@@ -514,27 +227,35 @@ export class CloudV3ConnectionController {
         return changed
       },
       applyRemoteCursor: (lastReadSeq, fencingEpoch, sessionId) => {
+        const effectiveSessionId = sessionId ?? this.defaultSessionId
+        if (isForbiddenProtoKey(effectiveSessionId)) return false
         const effectiveEpoch = fencingEpoch ?? this.options.fencingEpoch()
         const changed = this.transport.readCursor.applyRemoteCursor(
           lastReadSeq,
           effectiveEpoch,
-          sessionId ?? this.defaultSessionId
+          effectiveSessionId
         )
         if (changed && !this.disposed) this.emit()
         return changed
       },
       fetchCursor: async (sessionId, signal) => {
-        const reply = await this.transport.readCursor.fetchCursor(sessionId ?? this.defaultSessionId, signal)
+        const reply = await this.transport.readCursor.fetchCursor(
+          sessionId ?? this.defaultSessionId,
+          signal ?? this.disposeController.signal
+        )
         if (!this.disposed) this.emit()
         return reply
       },
       flush: async (sessionId, signal) => {
-        const reply = await this.transport.readCursor.flush(sessionId ?? this.defaultSessionId, signal)
+        const reply = await this.transport.readCursor.flush(
+          sessionId ?? this.defaultSessionId,
+          signal ?? this.disposeController.signal
+        )
         if (!this.disposed) this.emit()
         return reply
       },
       flushAll: async (signal) => {
-        const reply = await this.transport.readCursor.flushAll(signal)
+        const reply = await this.transport.readCursor.flushAll(signal ?? this.disposeController.signal)
         if (!this.disposed) this.emit()
         return reply
       },
@@ -573,7 +294,11 @@ export class CloudV3ConnectionController {
       this.emit()
       return this.cachedSnapshot.transportMode
     }
-    if (this.transport.resilientEnabled && (this.options.hydrateOnConnect ?? true) && !this.transport.tail.getState().hydrated) {
+    if (
+      this.transport.resilientEnabled &&
+      (this.options.hydrateOnConnect ?? true) &&
+      !this.transport.tail.getState().hydrated
+    ) {
       this.hydratingInitial = true
       this.historyError = null
       this.emit()
@@ -614,10 +339,7 @@ export class CloudV3ConnectionController {
     return this.cachedSnapshot.transportMode
   }
 
-  /**
-   * Synchronously persists a prompt in `PromptOutbox` (updating `pendingOutboxCount` & `outboxBanner`
-   * immediately) without throwing if currently offline or behind a captive portal.
-   */
+  /** Synchronously persists a prompt in `PromptOutbox` (updating `pendingOutboxCount` & `outboxBanner`). */
   enqueuePrompt(request: PromptRpcRequest): OutboxEntry {
     if (this.disposed) {
       throw new Error("CloudV3ConnectionController is disposed")
@@ -725,10 +447,11 @@ export class CloudV3ConnectionController {
     return this.readCursorSync.markRead(lastReadSeq, options)
   }
 
-  /** Closes the underlying transport and detaches all network & store listeners cleanly. */
+  /** Closes the underlying transport, aborts background syncs, and detaches all listeners cleanly. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.disposeController.abort(new Error("CloudV3ConnectionController disposed"))
     this.unsubscribeNetwork?.()
     this.unsubscribeNetwork = null
     this.transport.close()
@@ -771,7 +494,7 @@ export class CloudV3ConnectionController {
     }
     this.cursorSyncedOnCurrentLink = true
     void this.transport.readCursor
-      .fetchCursor(this.defaultSessionId)
+      .fetchCursor(this.defaultSessionId, this.disposeController.signal)
       .then(() => {
         if (!this.disposed) this.emit()
       })

@@ -379,7 +379,7 @@ export class ReadCursorSync {
   }
 
   getAllCursors(): Readonly<Record<string, number>> {
-    const result: Record<string, number> = {}
+    const result: Record<string, number> = Object.create(null) as Record<string, number>
     for (const [sessionId, state] of this.sessions.entries()) {
       result[sessionId] = state.lastReadSeq
     }
@@ -387,7 +387,7 @@ export class ReadCursorSync {
   }
 
   getAllSyncedCursors(): Readonly<Record<string, number>> {
-    const result: Record<string, number> = {}
+    const result: Record<string, number> = Object.create(null) as Record<string, number>
     for (const [sessionId, state] of this.sessions.entries()) {
       result[sessionId] = state.syncedSeq
     }

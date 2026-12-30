@@ -169,6 +169,7 @@ export class CloudV3HomeTransport {
   private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
   private connectPromise: Promise<TransportMode> | null = null
   private retryPromise: Promise<TransportMode> | null = null
+  private wsProbePromise: Promise<void> | null = null
   private wsCatchUpBuffer: Array<HomeTailFrame> | null = null
   private readonly activeDials = new Set<() => void>()
   private readonly closeController = new AbortController()
@@ -409,9 +410,8 @@ export class CloudV3HomeTransport {
       this.clearTimers()
       this.recoveryAttempt = 0
       this.sseReconnectAttempt = 0
-      const wasSseFallback = this._mode === "sse_fallback"
       await this.runWsRecoveryProbe()
-      if (!this.closed && !this.isWssActive() && !wasSseFallback) {
+      if (!this.closed && !this.isWssActive() && !this.activeSse && this._mode !== "sse_fallback") {
         await this.enterSseFallbackOrRecover("manual_retry_recovery")
       }
       return this._mode
@@ -840,11 +840,26 @@ export class CloudV3HomeTransport {
     }, delayMs)
   }
 
-  private async runWsRecoveryProbe(): Promise<void> {
+  private runWsRecoveryProbe(): Promise<void> {
+    if (this.wsProbePromise) {
+      return this.wsProbePromise
+    }
+    const run = this.runWsRecoveryProbeInternal().finally(() => {
+      if (this.wsProbePromise === run) {
+        this.wsProbePromise = null
+      }
+    })
+    this.wsProbePromise = run
+    return run
+  }
+
+  private async runWsRecoveryProbeInternal(): Promise<void> {
     if (this.closed) return
     if (this._mode !== "sse_fallback" && this._mode !== "reconnecting" && this._mode !== "captive_portal") return
+    let candidateWs: WebSocketLike | null = null
     try {
       const ws = await this.dialWebSocket((candidate) => {
+        candidateWs = candidate
         this.probeWs = candidate
       })
       if (
@@ -886,7 +901,7 @@ export class CloudV3HomeTransport {
       }
       this.flushPendingOutboxAndCursors()
     } catch {
-      this.probeWs = null
+      if (this.probeWs === candidateWs) this.probeWs = null
       if (this.closed) return
       if (this._mode !== "sse_fallback" && this._mode !== "reconnecting" && this._mode !== "captive_portal") return
       this.recoveryAttempt += 1
