@@ -33,6 +33,7 @@ final class TabMoveClock {
 
     /// A begin less than this late stays: moving it costs the turn as much.
     static let least: CFTimeInterval = 0.004
+    private static let canaryActions: [String: any CAAction] = ["zPosition": NSNull()]
     private static let canaryName = "tab.move.clock"
     /// `CMUX_NEXT_TAB_MOVE_CLOCK=0` leaves every move at its sync's time, as before: one build measures both.
     private static let isOn = ProcessInfo.processInfo.environment["CMUX_NEXT_TAB_MOVE_CLOCK"] != "0"
@@ -119,8 +120,7 @@ final class TabMoveClock {
         guard let host = strip.tabsClip.layer else { return nil }
         if let canary = host.sublayers?.first(where: { $0.name == canaryName }) { return canary }
         let canary = CALayer()
-        canary.name = canaryName
-        canary.actions = ["zPosition": NSNull()]
+        canary.name = canaryName; canary.actions = Self.canaryActions
         canary.isHidden = true
         host.addSublayer(canary)
         return canary

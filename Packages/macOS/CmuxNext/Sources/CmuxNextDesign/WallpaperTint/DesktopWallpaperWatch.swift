@@ -159,7 +159,7 @@ public final class DesktopWallpaperWatch {
     /// The reading whose color ``tint`` is.
     private var published: Reading?
     /// Colors already sampled, by reading: a Space switch back never decodes again.
-    private var colors: [Reading: WallpaperTint?] = [:]
+    private var colors: (entries: [Reading: WallpaperTint?], order: [Reading], head: Int) = ([:], [], 0)
     /// The one sample under way. A decode can't be stopped once it runs, so a newer reading never
     /// starts a second one: it waits, and this one's end samples the reading shown then.
     private var sampling: (reading: Reading, task: Task<Void, Never>)?
@@ -380,7 +380,7 @@ public final class DesktopWallpaperWatch {
     @discardableResult
     private func sampleIfNeeded() -> Bool {
         guard tintEnabled || samplesForGroups || lightingEnabled, let reading = current, published != reading, !isHidden() else { return false }
-        if let known = colors[reading] {
+        if let known = colors.entries[reading] {
             publish(known, for: reading)
             return true
         }
@@ -401,8 +401,8 @@ public final class DesktopWallpaperWatch {
     /// sampled (the next refresh, once the app shows again).
     private func sampled(_ color: WallpaperTint?, for reading: Reading) {
         sampling = nil
-        if colors.count >= 32 { colors.removeAll() }
-        colors[reading] = color
+        if colors.entries[reading] == nil { while colors.entries.count >= 32, colors.head < colors.order.count { colors.entries.removeValue(forKey: colors.order[colors.head]); colors.head += 1 }; if colors.head >= 32 { colors.order.removeFirst(colors.head); colors.head = 0 }; colors.order.append(reading) }
+        colors.entries[reading] = color
         sampleIfNeeded()
     }
 

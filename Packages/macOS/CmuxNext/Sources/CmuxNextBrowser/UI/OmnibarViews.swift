@@ -62,7 +62,7 @@ final class OmnibarPillView: NSView {
     private var lookLoop: ObservationLoop?
     /// The editing ring, drawn inset inside the bar's bounds with the bar's own corner radius so
     /// it never bleeds into the tab strip or adjacent toolbar buttons (matches the New Tab omnibar).
-    private let ringLayer = CALayer(); private var shadowPathCache = ShadowPathCache()
+    private static let ringActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]; private let ringLayer = CALayer(); private var shadowPathCache = ShadowPathCache()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -72,7 +72,7 @@ final class OmnibarPillView: NSView {
         ringLayer.cornerCurve = .continuous
         ringLayer.zPosition = 1
         // motion: allow the ring's width fades in `refresh`'s Motion.feedback transaction; its frame follows the bar at once.
-        ringLayer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
+        ringLayer.actions = Self.ringActions
         layer?.addSublayer(ringLayer)
         rebuildMaterial()
         // The bar's hover eases in and clears at once (`ChromeHover.fade`).
@@ -321,9 +321,9 @@ final class OmnibarPillView: NSView {
 /// only, the rows above.
 final class OmnibarCardTopView: NSView {
     let card = CALayer()
-    private let shadowClip = CALayer()
-    private let shadowCaster = CALayer()
-    private let borderLayer = CAShapeLayer(); private var casterShadowCache = ShadowPathCache(); private var cardShadowCache = ShadowPathCache()
+    private static let shadowClipActions: [String: any CAAction] = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]; private let shadowClip = CALayer()
+    private static let shadowCasterActions: [String: any CAAction] = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "shadowColor": NSNull()]; private let shadowCaster = CALayer()
+    private static let cardActions: [String: any CAAction] = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "shadowOpacity": NSNull()]; private static let borderActions: [String: any CAAction] = ["path": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]; private let borderLayer = CAShapeLayer(); private var casterShadowCache = ShadowPathCache(); private var cardShadowCache = ShadowPathCache()
     /// The rows sit above the bar.
     var opensUpward = false {
         didSet { if opensUpward != oldValue { needsLayout = true } }
@@ -334,8 +334,8 @@ final class OmnibarCardTopView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         shadowClip.masksToBounds = true
-        shadowClip.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
-        shadowCaster.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "shadowColor": NSNull()]
+        shadowClip.actions = Self.shadowClipActions
+        shadowCaster.actions = Self.shadowCasterActions
         let elevation = PopupStyle.elevation2
         for target in [card, shadowCaster] {
             target.shadowOpacity = Float(elevation.alpha)
@@ -345,12 +345,12 @@ final class OmnibarCardTopView: NSView {
         shadowClip.addSublayer(shadowCaster)
         card.cornerCurve = .continuous
         card.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        card.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "shadowOpacity": NSNull()]
+        card.actions = Self.cardActions
         borderLayer.fillColor = nil
         borderLayer.lineCap = .butt
         borderLayer.lineJoin = .round
         borderLayer.zPosition = 2
-        borderLayer.actions = ["path": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+        borderLayer.actions = Self.borderActions
         layer?.addSublayer(shadowClip)
         layer?.addSublayer(card)
         layer?.addSublayer(borderLayer)
