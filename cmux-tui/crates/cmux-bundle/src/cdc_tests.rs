@@ -54,3 +54,43 @@ fn the_gear_table_is_pinned() {
 
 const PIN_0: u64 = 7_174_251_847_174_439_464;
 const PIN_255: u64 = 13_977_865_298_708_290_251;
+
+#[test]
+fn scan_matches_naive_byte_reference() {
+    fn naive_cut(data: &[u8]) -> usize {
+        let n = data.len();
+        if n <= MIN {
+            return n;
+        }
+        let end = n.min(MAX);
+        let normal = end.min(AVG);
+        let mut h = 0u64;
+        for (i, &b) in data[MIN..normal].iter().enumerate() {
+            h = (h << 1).wrapping_add(GEAR[usize::from(b)]);
+            if h & MASK_SMALL == 0 {
+                return MIN + i + 1;
+            }
+        }
+        for (i, &b) in data[normal..end].iter().enumerate() {
+            h = (h << 1).wrapping_add(GEAR[usize::from(b)]);
+            if h & MASK_LARGE == 0 {
+                return normal + i + 1;
+            }
+        }
+        end
+    }
+    let data = noise(2 << 20, 12345);
+    let mut off = 0usize;
+    while off < data.len() {
+        let rest = &data[off..];
+        let got = cut(rest);
+        let want = naive_cut(rest);
+        assert_eq!(got, want, "cut mismatch at offset {off}");
+        off += got;
+    }
+    // Check edge remainders 0..=7 bytes past MIN.
+    for extra in 0..=7 {
+        let slice = &data[..MIN + extra];
+        assert_eq!(cut(slice), naive_cut(slice));
+    }
+}
