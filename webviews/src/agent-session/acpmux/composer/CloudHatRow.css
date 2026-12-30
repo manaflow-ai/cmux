@@ -1,0 +1,96 @@
+/* Cloud v3 composer-hat status row (CloudHatRow.tsx): sits quietly in the composer column like
+   ApprovedPlanBand and TaskGoalStrip, returning nothing when healthy so zero layout shifts occur
+   during normal Cloud operation or sub-500 ms UFFD wakes. */
+.acpmux-cloud-hat {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  min-height: var(--ds-control-row);
+  margin: 0 calc(var(--cv-inset-end, var(--cv-inset, var(--ds-space-4))) - var(--acpmux-stack-outset, 0px)) 0
+    calc(var(--cv-inset, var(--ds-space-4)) - var(--acpmux-stack-outset, 0px));
+  padding: var(--ds-space-1) var(--ds-space-2);
+  color: var(--agent-soft);
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+
+.acpmux-cloud-hat[data-tone="subtle"] {
+  color: var(--agent-muted);
+}
+
+.acpmux-cloud-hat__copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.acpmux-cloud-hat__mark {
+  display: inline-grid;
+  flex: none;
+  width: var(--ds-control-icon);
+  height: var(--ds-control-icon);
+  place-items: center;
+  color: var(--agent-muted);
+}
+
+.acpmux-cloud-hat[data-tone="error"] .acpmux-cloud-hat__mark {
+  color: var(--ds-color-danger, var(--agent-danger));
+}
+
+.acpmux-cloud-hat[data-tone="warning"] .acpmux-cloud-hat__mark {
+  color: var(--ds-color-attention, var(--agent-warning, var(--agent-text)));
+}
+
+.acpmux-cloud-hat__label {
+  flex: none;
+  color: var(--agent-text);
+}
+
+.acpmux-cloud-hat[data-tone="subtle"] .acpmux-cloud-hat__label {
+  color: var(--agent-muted);
+}
+
+.acpmux-cloud-hat__detail {
+  min-width: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.acpmux-cloud-hat__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-inline-start: auto;
+}
+
+.acpmux-cloud-hat__link {
+  color: var(--agent-text);
+  font-size: var(--text-caption);
+  letter-spacing: var(--text-caption--letter-spacing);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.acpmux-cloud-hat__link:hover {
+  color: var(--agent-accent, var(--agent-text));
+}
+
+.acpmux-cloud-hat__link:focus-visible {
+  border-radius: var(--ds-radius-control);
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: 2px;
+}
+
+.acpmux-cloud-hat__action {
+  flex: none;
+}
