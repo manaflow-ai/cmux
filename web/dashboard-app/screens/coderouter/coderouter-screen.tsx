@@ -1,7 +1,7 @@
 "use client";
 
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { useLocale, useTranslations } from "next-intl";
 import type { CoderouterTeamMetrics } from "@/services/coderouter/teamMetrics";
 import type { TeamMachineUsage } from "@/services/coderouter/vmUsageContract";
@@ -17,6 +17,7 @@ export function CoderouterScreen() {
   const { selectedTeam } = data;
   return (
     <CoderouterPageFrame>
+      <AccountTabs tabs={data.accountTabs} selectedId={selectedTeam.id} />
       <TeamMetricsSection metrics={data.metrics} teamName={selectedTeam.name} />
 
       <CoderouterAccountsSection
@@ -34,6 +35,32 @@ export function CoderouterScreen() {
 
       <MachineUsageSection teamName={selectedTeam.name} usage={data.machineUsage} />
     </CoderouterPageFrame>
+  );
+}
+
+/** The way to a personal Cloud account that still has something on it; the team switcher does not list it. */
+function AccountTabs({ tabs, selectedId }: {
+  readonly tabs: readonly { readonly id: string; readonly name: string }[];
+  readonly selectedId: string;
+}) {
+  const t = useTranslations("dashboard.teamSwitcher");
+  if (tabs.length === 0) return null;
+  return (
+    <nav aria-label={t("label")} className="mb-4 flex gap-1 overflow-x-auto border-b border-border">
+      {tabs.map((tab) => (
+        <Link
+          key={tab.id}
+          to="/dashboard/coderouter"
+          search={{ team: tab.id }}
+          aria-current={tab.id === selectedId ? "page" : undefined}
+          className={`whitespace-nowrap border-b-2 px-2.5 py-1.5 text-sm focus-visible:outline focus-visible:outline-1 focus-visible:outline-foreground ${
+            tab.id === selectedId ? "border-foreground font-medium text-foreground" : "border-transparent text-muted hover:text-foreground"
+          }`}
+        >
+          {tab.name}
+        </Link>
+      ))}
+    </nav>
   );
 }
 

@@ -55,6 +55,8 @@ export type CoderouterTransferTeam = { readonly id: string; readonly name: strin
 export type DashboardCoderouterResponse = {
   readonly selectedTeam: DashboardCoderouterTeam;
   readonly transferTeams: readonly CoderouterTransferTeam[];
+  /** The page's own account and the personal Cloud accounts with something on them; empty when there is none. */
+  readonly accountTabs: readonly CoderouterTransferTeam[];
   readonly viewerUserId: string;
   readonly metrics: CoderouterTeamMetrics;
   readonly machineUsage: MachineUsage;

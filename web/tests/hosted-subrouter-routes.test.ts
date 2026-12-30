@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { permittedTeams, selectedTeam } from "../dashboard-app/shell/dashboard-team-scope";
 
 const modifiedEnvironment = [
   "SUBROUTER_STACK_AUTH_TIMEOUT_MS",
@@ -36,6 +37,8 @@ const signOut = mock(async () => {});
 let hostedCutoverReady = true;
 const hostedSubrouterCutoverReadyForTeam = mock(async () => hostedCutoverReady);
 
+let personalCloudPlan = false;
+mock.module("../services/billing/personalCloudPlan", () => ({ personalCloudHasPlan: async () => personalCloudPlan }));
 mock.module("../app/lib/stack", () => ({
   getStackServerApp: () => ({ getUser, getAuthJson, getTeam, createTeam }),
   getNonRedirectingStackServerApp: () => ({ getUser, signOut }),
@@ -147,6 +150,39 @@ describe("CodeRouter organization catalog latency", () => {
     expect(getUser).toHaveBeenCalledTimes(1);
     expect(getTeam).not.toHaveBeenCalled();
     expect(hasPermission).not.toHaveBeenCalled();
+  });
+
+  test("the team behind a personal Cloud account is in no team list and can't be selected", async () => {
+    const hidden = { id: "team-cloud", displayName: "Personal", clientReadOnlyMetadata: { cmuxVmPersonalTenant: true } };
+    const shown = { id: "team-0", displayName: "Team 0", clientReadOnlyMetadata: { cmuxVmPersonalTenant: "true" } };
+    currentUser = { ...stackUser(), selectedTeam: hidden, listTeams: mock(async () => [hidden, shown]), update: updateUser };
+
+    for (const list of [organizationsRoute.GET, teamsRoute.GET]) {
+      const response = await list(request("/api/subrouter/teams"));
+      expect(response.status).toBe(200);
+      const body = await response.json() as Parameters<typeof permittedTeams>[0];
+      expect(body.teams.map((team) => team.id)).toEqual(["team-0", "user-1"]);
+      expect(body.selectedTeamId).toBeNull();
+      // What the dashboard then opens, from an old link to the hidden team too: the person's own account.
+      for (const link of [null, "team-cloud"]) {
+        expect(selectedTeam(permittedTeams(body), body.selectedTeamId, link)).toMatchObject({ id: "user-1", personal: true });
+      }
+    }
+
+    const select = await teamsRoute.PATCH(
+      request("/api/subrouter/teams", { method: "PATCH", body: JSON.stringify({ teamId: "team-cloud" }) }),
+    );
+    expect(select.status).toBe(403);
+    expect(updateUser).not.toHaveBeenCalled();
+
+    // Its running plan keeps it in sight, or nobody would find the way to cancel it.
+    personalCloudPlan = true;
+    try {
+      const listed = await (await teamsRoute.GET(request("/api/subrouter/teams"))).json() as { teams: { id: string }[] };
+      expect(listed.teams.map((team) => team.id)).toEqual(["team-cloud", "team-0", "user-1"]);
+    } finally {
+      personalCloudPlan = false;
+    }
   });
 
   test("membership catalog remains available when API-key permission lookups fail", async () => {

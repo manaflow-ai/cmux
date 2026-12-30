@@ -12,9 +12,10 @@ export type MemberAction = {
  * The actions menu of one member row. Admins change roles and remove others
  * (with `$remove_members`); everyone can leave from their own row. The only
  * admin still sees demote and leave, disabled with the reason, so the rule is
- * visible instead of failing after the click.
+ * visible instead of failing after the click. A personal Cloud account has none.
  */
 export function memberActions(detail: TeamDetail, member: TeamMember): MemberAction[] {
+  if (detail.team.personalCloud) return [];
   const viewerIsAdmin = detail.viewer.role === "admin";
   if (member.isViewer) {
     const lastAdmin = isLastAdmin(detail);

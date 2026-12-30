@@ -29,6 +29,7 @@ import {
   billingCatalogTeams,
   type TeamCatalogBilling,
 } from "../../../../services/billing/teamCatalog";
+import { hiddenTeamIds } from "../../../../services/teams/hiddenTeams";
 import type { AuthorizedSubrouterTeam } from "../../../../services/subrouter/routeHelpers";
 
 type CatalogTeam = AuthorizedSubrouterTeam & Partial<TeamCatalogBilling>;
@@ -101,7 +102,7 @@ export async function PATCH(request: Request): Promise<Response> {
       });
       if (!user) return unauthorized();
 
-      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id)) {
+      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id) || (await hiddenTeamIds(user.teams)).has(teamId)) {
         return jsonResponse({ error: "team_not_found" }, 403);
       }
 
@@ -142,7 +143,8 @@ export async function organizationsGet(request: Request,
       });
       if (!user) return unauthorized();
 
-      const authorized = await listTeams(user, signal);
+      const [hidden, listed] = await Promise.all([hiddenTeamIds(user.teams), listTeams(user, signal)]);
+      const authorized = listed.filter((team) => !hidden.has(team.teamId));
       let selectedTeamId: string | null = null;
       let stackSelectedTeamId: string | null = null;
       const teams = [];

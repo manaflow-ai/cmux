@@ -48,6 +48,12 @@ describe("member row actions", () => {
     expect(actionIds(memberActions(detail, detail.members[0]!))).toEqual([]);
   });
 
+  test("a personal Cloud account, in sight for its plan, offers no action, not even leaving", () => {
+    const base = teamDetailFixture();
+    const detail = { ...base, team: { ...base.team, personalCloud: true as const } };
+    for (const member of detail.members) expect(actionIds(memberActions(detail, member))).toEqual([]);
+  });
+
   test("rows show the role as a badge and an actions menu, not a role select", async () => {
     const detail = teamDetailFixture();
     const html = renderToStaticMarkup((await withDashboardRouter(<MembersTable detail={detail} />, "/dashboard/teams/team-1/members")).element);

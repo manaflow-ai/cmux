@@ -33,7 +33,7 @@ export function TeamGeneral() {
       <Suspense fallback={null}>
         <MyTeamProfileSection teamId={detail.team.id} />
       </Suspense>
-      <LeaveTeamSection detail={detail} />
+      {detail.team.personalCloud ? null : <LeaveTeamSection detail={detail} />}
       {detail.viewer.permissions.deleteTeam ? <DeleteTeamSection detail={detail} /> : null}
     </SettingsStack>
   );

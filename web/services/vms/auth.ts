@@ -38,6 +38,7 @@ import {
   withEntitlementOverride,
   type TeamEntitlementOverride,
 } from "./teamEntitlementOverride";
+import { isPersonalCloudTeam } from "../teams/personalCloud";
 
 export type AuthedUser = {
   id: string;
@@ -66,6 +67,8 @@ export type AuthedTeam = {
   billingSeats: number | null;
   /** The team's custom Cloud VM deal (`cmuxEntitlementOverride`); absent means none. */
   entitlementOverride?: TeamEntitlementOverride | null;
+  /** The team behind this person's personal Cloud account: in no team list unless it has a running plan. */
+  personalCloud?: true;
 };
 
 export class SubrouterAuthorizationConfigurationError extends Error {
@@ -972,6 +975,7 @@ async function authedUserFromStackUser(
       : billingPlanIdFromMetadata(team.clientReadOnlyMetadata),
     billingSeats: billingSeatsFromMetadata(team.clientReadOnlyMetadata),
     ...withEntitlementOverride("entitlementOverride", teamEntitlementOverrideFromMetadata(team.clientReadOnlyMetadata)),
+    ...(isPersonalCloudTeam(team.clientReadOnlyMetadata) ? { personalCloud: true as const } : {}),
   }));
   const billingEntitlementOverride = teamEntitlementOverrideFromMetadata(billingTeam?.clientReadOnlyMetadata);
 
