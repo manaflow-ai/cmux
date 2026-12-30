@@ -15,15 +15,21 @@ extension NSView {
         let current = layer.mask as? CAGradientLayer
         let open: [NSNumber] = [0, 1, 1]
         guard bounds.width > 0, occlusion > 0 || (animated && current != nil) else {
-            layer.mask = nil
+            if layer.mask != nil { layer.mask = nil }
             return
         }
-        let mask = current ?? CAGradientLayer()
-        mask.actions = ["bounds": NSNull(), "position": NSNull(), "locations": NSNull(), "colors": NSNull()]
-        mask.frame = layer.bounds
-        mask.startPoint = CGPoint(x: 0, y: 0.5)
-        mask.endPoint = CGPoint(x: 1, y: 0.5)
-        mask.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        let mask: CAGradientLayer
+        if let current {
+            mask = current
+        } else {
+            let fresh = CAGradientLayer()
+            fresh.actions = ["bounds": NSNull(), "position": NSNull(), "locations": NSNull(), "colors": NSNull()]
+            fresh.startPoint = CGPoint(x: 0, y: 0.5)
+            fresh.endPoint = CGPoint(x: 1, y: 0.5)
+            fresh.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+            mask = fresh
+        }
+        if mask.frame != layer.bounds { mask.frame = layer.bounds }
         let clear = max(0, bounds.width - occlusion)
         let start = max(0, clear - fade)
         let locations = occlusion > 0 ? [0, NSNumber(value: Double(start / bounds.width)), NSNumber(value: Double(clear / bounds.width))] : open
@@ -33,9 +39,9 @@ extension NSView {
                 Motion.sidebar.set(mask, "locations", to: locations, fade: .hover, from: current == nil ? open : nil)
             }
         } else {
-            mask.removeAnimation(forKey: "locations")
-            mask.locations = locations
+            if mask.animation(forKey: "locations") != nil { mask.removeAnimation(forKey: "locations") }
+            if mask.locations != locations { mask.locations = locations }
         }
-        layer.mask = mask
+        if layer.mask !== mask { layer.mask = mask }
     }
 }

@@ -12,6 +12,8 @@
 //! Each chunk costs a scan back to its last line start and at most
 //! [`MAXIMUM_TAIL_BYTES`] bytes after it.
 
+use crate::scanner::count_row_ground_bytes;
+
 /// Row text kept at most; a longer row is unknown (no prompt is that long).
 const MAXIMUM_ROW_BYTES: usize = 256;
 /// Bytes after the last line start read per chunk; a longer tail is unknown.
@@ -125,13 +127,7 @@ impl RowText {
                     None => return,
                 },
                 State::Ground => {
-                    let mut run = 0usize;
-                    for &byte in rest {
-                        if byte < 0x20 || byte == 0x7F {
-                            break;
-                        }
-                        run = run.saturating_add(1);
-                    }
+                    let run = count_row_ground_bytes(rest);
                     if run > 0 {
                         if self.text.len().saturating_add(run) > MAXIMUM_ROW_BYTES {
                             self.text_known = false;
@@ -141,6 +137,29 @@ impl RowText {
                             self.text.extend_from_slice(prefix);
                             rest = after;
                             continue;
+                        }
+                    }
+                    if rest.get(..2) == Some(&[0x1B, b'[']) {
+                        // Fast-skip complete short SGR / erase-right CSI without per-byte churn.
+                        let after_csi = rest.get(2..).unwrap_or_default();
+                        let mut plen = 0usize;
+                        for &b in after_csi {
+                            if !(0x20..=0x3F).contains(&b) {
+                                break;
+                            }
+                            plen = plen.saturating_add(1);
+                        }
+                        if plen <= MAXIMUM_PARAMETER_BYTES
+                            && let Some(&fin) = after_csi.get(plen)
+                        {
+                            let params = after_csi.get(..plen).unwrap_or_default();
+                            if fin == b'm'
+                                || (matches!(fin, b'K' | b'J')
+                                    && (params.is_empty() || params == b"0"))
+                            {
+                                rest = after_csi.get(plen.saturating_add(1)..).unwrap_or_default();
+                                continue;
+                            }
                         }
                     }
                     let Some((&byte, after)) = rest.split_first() else { break };

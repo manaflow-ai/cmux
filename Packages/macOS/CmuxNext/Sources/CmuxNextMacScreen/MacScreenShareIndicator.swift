@@ -22,11 +22,21 @@ final class MacScreenShareIndicator: NSObject {
     /// Created only when a viewer connects; headless launches do not create an extra panel.
     private var bar: MacScreenSharingBar?
     /// The registry's row for an action (`ActionRegistry.makeMenuItem`); the app sets it.
-    var menuItem: (ActionID) -> NSMenuItem? = { _ in nil }
+    var menuItem: (ActionID) -> NSMenuItem? = { _ in nil } {
+        didSet { appliedMenuKey = nil }
+    }
     /// Whether the session shown offers Revoke This Device.
     private(set) var offersRevoke = false
     /// Whether the menu offers Stop Sharing This Mac (an agent's share with no viewer).
     private(set) var offersTurnOff = false
+    private struct AppliedMenuKey: Equatable {
+        let title: String
+        let offersRevoke: Bool
+        let offersTurnOff: Bool
+    }
+
+    private var appliedMenuKey: AppliedMenuKey?
+    internal private(set) var menuRebuildCount = 0
     /// The menu's first line: who sees or controls this Mac.
     private(set) var title = MacScreenShareIndicator.defaultTitle
 
@@ -39,11 +49,13 @@ final class MacScreenShareIndicator: NSObject {
             image?.isTemplate = true
             item.button?.image = image
             self.item = item
+            appliedMenuKey = nil
             rebuild()
             // `update(title:)` stages the content and presents the bar after the title is ready.
         } else if !visible, let item {
             NSStatusBar.system.removeStatusItem(item)
             self.item = nil
+            appliedMenuKey = nil
             bar?.hide()
             bar = nil
         }
@@ -75,6 +87,8 @@ final class MacScreenShareIndicator: NSObject {
 
     private func rebuild() {
         guard let item else { return }
+        let key = AppliedMenuKey(title: title, offersRevoke: offersRevoke, offersTurnOff: offersTurnOff)
+        if appliedMenuKey == key, item.menu != nil { return }
         // Who sees or controls this Mac, on hover too: a themed tip, never the stock bubble.
         item.button?.themedToolTip = title
         item.button?.image?.accessibilityDescription = title
@@ -92,5 +106,7 @@ final class MacScreenShareIndicator: NSObject {
             menu.addItem(revoke)
         }
         item.menu = menu
+        appliedMenuKey = key
+        menuRebuildCount += 1
     }
 }

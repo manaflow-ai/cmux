@@ -131,9 +131,15 @@ fn run(args: &Args) -> Result<(), String> {
     if w == 0 || h == 0 {
         return Err(format!("ffmpeg gave {w}x{h} frames"));
     }
+    let plane_len =
+        w.checked_mul(h).ok_or_else(|| format!("frame dimensions overflow: {w}x{h}"))?;
     let frame_bytes = header.frame_bytes()?;
-    let (ow, oh) = args.aspect.output_size(args.width);
-    let (ow, oh) = (ow as usize, oh as usize);
+    let (ow_u32, oh_u32) = args.aspect.output_size(args.width);
+    let ow = usize::try_from(ow_u32).map_err(|_| "output width overflow".to_string())?;
+    let oh = usize::try_from(oh_u32).map_err(|_| "output height overflow".to_string())?;
+    let out_plane =
+        ow.checked_mul(oh).ok_or_else(|| format!("output dimensions overflow: {ow}x{oh}"))?;
+    let out_bytes = out_plane.checked_mul(3).ok_or_else(|| "output buffer overflow".to_string())?;
 
     let out_header =
         format!("YUV4MPEG2 W{ow} H{oh} F{}:{} Ip A1:1 C444\n", header.fps_num, header.fps_den);
@@ -181,7 +187,7 @@ fn run(args: &Args) -> Result<(), String> {
     let mut diff = FrameDiff::new(DamageConfig::default(), thumb_w, thumb_h);
 
     let mut frame = vec![0u8; frame_bytes];
-    let mut out = vec![0u8; ow * oh * 3];
+    let mut out = vec![0u8; out_bytes];
     let mut path = Vec::new();
     let (mut cuts, mut damage) = (0usize, 0usize);
     for index in 0u64.. {
@@ -198,19 +204,19 @@ fn run(args: &Args) -> Result<(), String> {
             camera.push(*event);
         }
         if args.damage {
-            let luma = frame.get(..w * h).unwrap_or_default();
+            let luma = frame.get(..plane_len).unwrap_or_default();
             let (gray, _) = thumbnail(luma, w, h, THUMB_W);
             for signal in diff.push(&gray, scale) {
                 match signal {
-                    cmux_follow_cam::Signal::Cut => cuts += 1,
-                    _ => damage += 1,
+                    cmux_follow_cam::Signal::Cut => cuts = cuts.saturating_add(1),
+                    _ => damage = damage.saturating_add(1),
                 }
                 camera.push(Event { t_us, signal });
             }
         }
         let rect = camera.advance(t_us);
         path.push(Frame { t_us, rect });
-        for (src, dst) in frame.chunks_exact(w * h).zip(out.chunks_exact_mut(ow * oh)) {
+        for (src, dst) in frame.chunks_exact(plane_len).zip(out.chunks_exact_mut(out_plane)) {
             crop_plane(src, w, h, rect, dst, ow, oh);
         }
         frames_out
@@ -225,12 +231,13 @@ fn run(args: &Args) -> Result<(), String> {
         return Err(format!("ffmpeg failed: decode {decoded}, encode {encoded}"));
     }
     if let Some(path_out) = &args.path_out {
-        let mut text = String::new();
+        let file = std::fs::File::create(path_out).map_err(|e| format!("{path_out}: {e}"))?;
+        let mut writer = BufWriter::new(file);
         for frame in &path {
-            text += &serde_json::to_string(frame).map_err(|e| format!("{path_out}: {e}"))?;
-            text.push('\n');
+            serde_json::to_writer(&mut writer, frame).map_err(|e| format!("{path_out}: {e}"))?;
+            writer.write_all(b"\n").map_err(|e| format!("{path_out}: {e}"))?;
         }
-        std::fs::write(path_out, text).map_err(|e| format!("{path_out}: {e}"))?;
+        writer.flush().map_err(|e| format!("{path_out}: {e}"))?;
     }
     eprintln!(
         "cmux-follow-cut: {} frames {w}x{h} -> {ow}x{oh} {}, {damage} damage rects, {cuts} cuts",

@@ -29,11 +29,20 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "error: no pinned cargo-nextest for $(uname -sm)" >&2; exit 3 ;;
 esac
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+nextest_prism="$script_dir/nextest_prism_cache.py"
+
 tools_root="${CMUX_NEXTEST_TOOLS_ROOT:-}"
 if [[ -z "$tools_root" ]]; then
-  tools_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)/.build/tools"
+  tools_root="$(cd "$script_dir/../.." && pwd -P)/.build/tools"
 fi
 dir="$tools_root/cargo-nextest-$version"
+
+if [[ ! -x "$dir/cargo-nextest" ]]; then
+  if [[ -f "$nextest_prism" ]] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$nextest_prism" restore --version "$version" --asset "$asset" --sha256 "$sha" --dest "$dir" >/dev/null 2>&1 || true
+  fi
+fi
 
 if [[ ! -x "$dir/cargo-nextest" ]]; then
   mkdir -p "$dir"
@@ -51,6 +60,9 @@ if [[ ! -x "$dir/cargo-nextest" ]]; then
   rm -rf "$dir/x" && mkdir -p "$dir/x" && tar -xzf "$archive" -C "$dir/x" cargo-nextest && mv "$dir/x/cargo-nextest" "$dir/cargo-nextest" \
     || { rm -rf "$dir/x" "$archive"; echo "error: cargo-nextest archive did not extract" >&2; exit 3; }
   rm -rf "$dir/x" "$archive"
+  if [[ -f "$nextest_prism" ]] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$nextest_prism" store --version "$version" --asset "$asset" --sha256 "$sha" --src "$dir" >/dev/null 2>&1 || true
+  fi
 fi
 
 echo "$dir"

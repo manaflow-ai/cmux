@@ -13,6 +13,7 @@ Exit: 0 the rule holds, 1 not yet, 2 a disagreement was seen (read its sha befor
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import subprocess
@@ -88,8 +89,13 @@ def main(argv: list[str] | None = None, run=subprocess.run) -> int:
     for path in a.logs:
         text = sys.stdin.read() if path == "-" else open(path, encoding="utf-8", errors="replace").read()
         recs += records(text, path)
-    for rid in a.run:
-        recs += records(run_log(rid, a.repo, run), f"run {rid}")
+    if len(a.run) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(a.run))) as pool:
+            run_logs = [fut.result() for fut in [pool.submit(run_log, rid, a.repo, run) for rid in a.run]]
+    else:
+        run_logs = [run_log(rid, a.repo, run) for rid in a.run]
+    for rid, text in zip(a.run, run_logs):
+        recs += records(text, f"run {rid}")
     v = judge(recs, a.need)
     if a.json:
         print(json.dumps(v, indent=1))

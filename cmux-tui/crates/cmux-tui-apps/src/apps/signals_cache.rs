@@ -20,7 +20,7 @@
 //! This is the state machine only: it says which reads to run, which watchers to tell and which
 //! timers to arm (`Effects`); `supervisor_signals.rs` runs them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -87,30 +87,92 @@ pub(super) fn sources() -> &'static HashMap<String, Source> {
     })
 }
 
-/// Canonical JSON: object keys sorted at every level (serde_json's map is a BTreeMap without
-/// `preserve_order`, but this does not depend on the feature), nulls in objects dropped.
-pub(super) fn canonical(v: &Value) -> String {
+fn map_keys_sorted(map: &serde_json::Map<String, Value>) -> bool {
+    let mut prev: Option<&str> = None;
+    for key in map.keys() {
+        if let Some(last) = prev
+            && last > key.as_str()
+        {
+            return false;
+        }
+        prev = Some(key.as_str());
+    }
+    true
+}
+
+fn write_canonical(v: &Value, out: &mut Vec<u8>) {
     match v {
         Value::Array(items) => {
-            format!("[{}]", items.iter().map(canonical).collect::<Vec<_>>().join(","))
+            out.push(b'[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(b',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(b']');
         }
         Value::Object(map) => {
-            let sorted: BTreeMap<&String, &Value> =
-                map.iter().filter(|(_, v)| !v.is_null()).collect();
-            let fields: Vec<String> = sorted
-                .iter()
-                .map(|(k, v)| format!("{}:{}", Value::String((*k).clone()), canonical(v)))
-                .collect();
-            format!("{{{}}}", fields.join(","))
+            out.push(b'{');
+            let mut first = true;
+            if map_keys_sorted(map) {
+                for (k, val) in map {
+                    if val.is_null() {
+                        continue;
+                    }
+                    if !first {
+                        out.push(b',');
+                    }
+                    first = false;
+                    let _ = serde_json::to_writer(&mut *out, k);
+                    out.push(b':');
+                    write_canonical(val, out);
+                }
+            } else {
+                let mut sorted: Vec<(&str, &Value)> = map
+                    .iter()
+                    .filter(|(_, val)| !val.is_null())
+                    .map(|(k, val)| (k.as_str(), val))
+                    .collect();
+                sorted.sort_unstable_by_key(|(k, _)| *k);
+                for (k, val) in sorted {
+                    if !first {
+                        out.push(b',');
+                    }
+                    first = false;
+                    let _ = serde_json::to_writer(&mut *out, k);
+                    out.push(b':');
+                    write_canonical(val, out);
+                }
+            }
+            out.push(b'}');
         }
-        other => other.to_string(),
+        other => {
+            let _ = serde_json::to_writer(&mut *out, other);
+        }
     }
+}
+
+/// Canonical JSON: object keys sorted at every level (serde_json's map is a BTreeMap without
+/// `preserve_order`, but this does not depend on the feature), nulls in objects dropped.
+#[cfg(test)]
+pub(super) fn canonical(v: &Value) -> String {
+    let mut buf = Vec::with_capacity(64);
+    write_canonical(v, &mut buf);
+    String::from_utf8(buf).unwrap_or_default()
 }
 
 /// The entry key of (source, params).
 pub(super) fn entry_key(name: &str, params: &Value) -> String {
-    let params = if params.is_null() { json!({}) } else { params.clone() };
-    format!("{name} {}", canonical(&params))
+    let mut buf = Vec::with_capacity(name.len().saturating_add(64));
+    buf.extend_from_slice(name.as_bytes());
+    buf.push(b' ');
+    if params.is_null() {
+        buf.extend_from_slice(b"{}");
+    } else {
+        write_canonical(params, &mut buf);
+    }
+    String::from_utf8(buf).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

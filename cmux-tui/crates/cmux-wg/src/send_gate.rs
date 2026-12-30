@@ -94,7 +94,7 @@ impl Default for SendGate {
 impl SendGate {
     fn has_room(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
-            || self.queued.load(Ordering::SeqCst) + self.unsent.load(Ordering::SeqCst)
+            || self.queued.load(Ordering::SeqCst).saturating_add(self.unsent.load(Ordering::SeqCst))
                 < self.lowat.load(Ordering::SeqCst)
     }
 
@@ -189,7 +189,9 @@ impl SendPacer {
         };
         let bytes = SEND_WINDOW_BDPS * self.rate * rtt.as_secs_f64();
         if bytes.is_finite() && bytes > 0.0 {
-            (bytes as usize).clamp(floor, buffer.max(floor))
+            usize::try_from(crate::udp::f64_trunc_u64(bytes))
+                .unwrap_or(usize::MAX)
+                .clamp(floor, buffer.max(floor))
         } else {
             floor
         }
@@ -197,7 +199,7 @@ impl SendPacer {
 
     /// The driver moved `bytes` into the socket.
     pub(crate) fn moved(&mut self, bytes: usize) {
-        self.written += bytes as u64;
+        self.written = self.written.saturating_add(bytes as u64);
         self.gate.moved(bytes);
     }
 
@@ -255,7 +257,9 @@ impl Drop for SendPacer {
 pub(crate) fn lowat_for(rate: f64) -> usize {
     let bytes = rate * LOWAT_HORIZON.as_secs_f64();
     if bytes.is_finite() && bytes > 0.0 {
-        (bytes as usize).clamp(MIN_LOWAT_BYTES, MAX_LOWAT_BYTES)
+        usize::try_from(crate::udp::f64_trunc_u64(bytes))
+            .unwrap_or(usize::MAX)
+            .clamp(MIN_LOWAT_BYTES, MAX_LOWAT_BYTES)
     } else {
         MIN_LOWAT_BYTES
     }

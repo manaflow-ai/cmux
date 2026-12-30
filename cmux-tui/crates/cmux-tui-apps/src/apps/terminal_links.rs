@@ -70,11 +70,9 @@ impl Supervisor {
 
     /// One line to `app`'s running server, if any.
     pub(super) fn send_to_server(&self, app: &str, value: &Value) {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(server) = inner.servers.get(app) {
-            let mut line = value.to_string().into_bytes();
-            line.push(b'\n');
-            server.process.send(line);
+            server.process.send(super::servers::line(value));
         }
     }
 

@@ -241,13 +241,18 @@ const LITERAL_AUTOLINK = "cmuxLiteralAutolink";
  * Text as remark writes it, except Obsidian `[[wikilink]]`/`![[embed]]` stays as typed: remark
  * escaped every `[`, turning `[[note]]` into `\[\[note]]` on edit.
  */
+const WIKILINK_UNESCAPE_RE = /\\\[\\\[([^\]\n]*?)\]\]/g;
+const EDITOR_WS_RUN_RE = /\s+/g;
+const EDITOR_WS_CHAR_RE = /\s/;
+const EDITOR_EOL_RE = /\r?\n/g;
+
 function textHandler(
   node: { value?: unknown },
   _parent: unknown,
   state: { safe(value: string, info: unknown): string },
   info: unknown,
 ): string {
-  return state.safe(String(node.value ?? ""), info).replace(/\\\[\\\[([^\]\n]*?)\]\]/g, "[[$1]]");
+  return state.safe(String(node.value ?? ""), info).replace(WIKILINK_UNESCAPE_RE, "[[$1]]");
 }
 
 /** Writes a bare-URL autolink as text; the default `link` handler would write `<url>`. */
@@ -294,7 +299,8 @@ const referenceLinkSchema = linkSchema.extendSchema((previous) => (ctx) => {
         // `[text]` and `[text][]` use the text as label: once it changes, write `[text][label]` to
         // keep the definition.
         const same = (a: string, b: string) =>
-          a.trim().toLowerCase().replace(/\s+/g, " ") === b.trim().toLowerCase().replace(/\s+/g, " ");
+          a.trim().toLowerCase().replace(EDITOR_WS_RUN_RE, " ") ===
+          b.trim().toLowerCase().replace(EDITOR_WS_RUN_RE, " ");
         const referenceType =
           reference.referenceType !== "full" && !same(node.textContent, reference.label)
             ? "full"
@@ -800,7 +806,11 @@ export class MarkdownEditor {
       stampBlockRange(0, showing);
       // The first slice replaces the whole document; ProseMirror needs one block, so an empty
       // slice shows an empty paragraph that the next replaces.
-      const nodes = blocks.slice(0, showing).flatMap((block) => block.nodes);
+      const nodes: (typeof blocks)[number]["nodes"][number][] = [];
+      for (let i = 0; i < showing; i += 1) {
+        const blockNodes = blocks[i]!.nodes;
+        for (let j = 0; j < blockNodes.length; j += 1) nodes.push(blockNodes[j]!);
+      }
       placeholder = nodes.length === 0;
       const replaceAll = view.state.tr.replaceWith(
         0,
@@ -828,7 +838,11 @@ export class MarkdownEditor {
       let from = doc.content.size;
       for (let index = 0; index < dropped; index++) from -= doc.child(doc.childCount - 1 - index).nodeSize;
       stampBlockRange(dirty, blocks.length);
-      const added = blocks.slice(dirty).flatMap((block) => block.nodes);
+      const added: (typeof blocks)[number]["nodes"][number][] = [];
+      for (let i = dirty; i < blocks.length; i += 1) {
+        const blockNodes = blocks[i]!.nodes;
+        for (let j = 0; j < blockNodes.length; j += 1) added.push(blockNodes[j]!);
+      }
       placeholder = from === 0 && added.length === 0;
       const tr = view.state.tr.replaceWith(
         from,
@@ -1028,7 +1042,7 @@ export class MarkdownEditor {
     const serialize = this.serializeDoc!;
     const map = serializeWithSourceMap(this.baseline, this.topNodes(), (nodes) => {
       const text = serialize(schema.topNodeType.create(null, [...nodes]));
-      return this.eol === "\n" ? text : text.replace(/\r?\n/g, this.eol);
+      return this.eol === "\n" ? text : text.replace(EDITOR_EOL_RE, this.eol);
     });
     this.lastSnapshot = { doc, map };
     return map;
@@ -1109,14 +1123,21 @@ export class MarkdownEditor {
     // The opening fence of a block from `from`: language matches and, with code, the next line ends
     // with the code's first line. Null if the source shows none (then the search start).
     const fenceAt = (language: string, text: string): number | null => {
-      const first = text.split("\n", 1)[0]!;
+      const firstNl = text.indexOf("\n");
+      const first = firstNl < 0 ? text : text.slice(0, firstNl);
+      const langWs = language.search(EDITOR_WS_CHAR_RE);
+      const targetLang = langWs < 0 ? language : language.slice(0, langWs);
       FENCE.lastIndex = from;
       for (let match = FENCE.exec(map.text); match; match = FENCE.exec(map.text)) {
-        const info = match[2]!.trim().split(/\s/, 1)[0] ?? "";
+        const trimmedInfo = match[2]!.trim();
+        const infoWs = trimmedInfo.search(EDITOR_WS_CHAR_RE);
+        const info = infoWs < 0 ? trimmedInfo : trimmedInfo.slice(0, infoWs);
         const end = match.index + match[0].length;
         const close = map.text.indexOf("\n", end + 1);
-        const next = map.text.slice(end + 1, close < 0 ? undefined : close).replace(/\r$/, "");
-        if (info === language.split(/\s/, 1)[0] && (!first || next.endsWith(first))) {
+        const rawNext = map.text.slice(end + 1, close < 0 ? undefined : close);
+        const next =
+          rawNext.length > 0 && rawNext.charCodeAt(rawNext.length - 1) === 13 ? rawNext.slice(0, -1) : rawNext;
+        if (info === targetLang && (!first || next.endsWith(first))) {
           // The code is at least this long in source (container prefixes only add).
           from = end + text.length;
           return match.index;
@@ -1534,12 +1555,19 @@ function codeHighlightPlugin(host: MarkdownEditorHost) {
         apply: (tr, previous, _old, state) => {
           const meta = tr.getMeta(highlightKey) as HighlightMeta | undefined;
           let near = previous.near;
-          if (near && tr.docChanged && !isHeadingIdSync(tr))
-            near = near.flatMap((pos) => {
-              const mapped = tr.mapping.mapResult(pos, 1);
-              return mapped.deleted ? [] : [mapped.pos];
-            });
-          if (near && typeof meta === "object") near = [...new Set([...near, ...meta.near])];
+          if (near && tr.docChanged && !isHeadingIdSync(tr)) {
+            const remapped: number[] = [];
+            for (let i = 0; i < near.length; i += 1) {
+              const mapped = tr.mapping.mapResult(near[i]!, 1);
+              if (!mapped.deleted) remapped.push(mapped.pos);
+            }
+            near = remapped;
+          }
+          if (near && typeof meta === "object") {
+            const merged = new Set<number>(near);
+            for (let i = 0; i < meta.near.length; i += 1) merged.add(meta.near[i]!);
+            near = [...merged];
+          }
           if (meta)
             return {
               near,

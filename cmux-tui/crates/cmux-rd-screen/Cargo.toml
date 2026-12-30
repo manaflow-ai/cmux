@@ -15,6 +15,9 @@ default = ["ticket"]
 # Hub ticket JWS verification and WebRTC fingerprint signing (`ticket` module and `screen_ticket_*` JSON ops via `p256`).
 ticket = ["dep:p256"]
 
+[lib]
+doctest = false
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

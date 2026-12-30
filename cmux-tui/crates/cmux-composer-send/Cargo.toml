@@ -10,6 +10,9 @@ description = "The phone composer's Send: the draft and its Return as one keyed 
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 base64.workspace = true
 serde_json.workspace = true

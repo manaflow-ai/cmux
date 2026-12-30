@@ -57,7 +57,9 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import atexit
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import random
 import re
@@ -81,6 +83,7 @@ def _http_pool():
                 sys.path.insert(0, ci_dir)
             import deadline_http  # noqa: PLC0415
             _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+            atexit.register(_HTTP_POOL.close)
         except ImportError:
             return None
     return _HTTP_POOL
@@ -399,8 +402,18 @@ def apply(read: Callable[[], list[dict]], call: Callable[[str, str, "dict | None
         writes = plan(repo, pr, read(), key, text, legacy)
         if not writes:
             return did
-        for method, path, payload in writes:
+        non_deletes = [w for w in writes if w[0] != "DELETE"]
+        deletes = [w for w in writes if w[0] == "DELETE"]
+        for method, path, payload in non_deletes:
             call(method, path, payload)
+        if len(deletes) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(deletes))) as pool:
+                futs = [pool.submit(call, method, path, payload) for method, path, payload in deletes]
+                for fut in futs:
+                    fut.result()
+        else:
+            for method, path, payload in deletes:
+                call(method, path, payload)
         did = "written"
         if sleep is None:
             return did

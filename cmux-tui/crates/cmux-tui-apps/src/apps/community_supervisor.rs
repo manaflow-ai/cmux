@@ -127,7 +127,7 @@ impl Supervisor {
             .into_iter()
             .filter(|r| r.check().is_ok())
             .filter(|r| {
-                !installed.refs.contains(&r.reference.to_lowercase())
+                !crate::apps::set_contains_ignore_case(&installed.refs, &r.reference)
                     && !r.app.as_ref().is_some_and(|a| installed.apps.contains(a))
             })
             .map(|record| ElsewhereRow {

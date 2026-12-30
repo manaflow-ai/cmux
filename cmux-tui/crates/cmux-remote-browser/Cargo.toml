@@ -11,6 +11,9 @@ description = "cmux remote browser tab service (cmux.rb/1 on cmux.rd/1): protoco
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

@@ -64,7 +64,41 @@ final class PaneClipView: NSView {
 
     /// The ground beside and beyond held content (``showHeldGround(_:around:header:footer:leading:)``): at most one part
     /// beyond its top or bottom edge and one beside it, in the view tree only while they show.
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ cgColor: CGColor) {
+            guard let resolved = NSColor(cgColor: cgColor)?.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedHeldGroundKey: Equatable {
+        let bounds: CGRect
+        let content: CGRect
+        let header: CGFloat
+        let footer: CGFloat
+        let leading: CGFloat
+        let color: ColorKey
+    }
+
+    private struct AppliedLateGroundKey: Equatable {
+        let rect: CGRect
+        let color: ColorKey
+    }
+
     private let heldGrounds = [PaneHeldGroundView(), PaneHeldGroundView()]
+    private var appliedHeldGroundKey: AppliedHeldGroundKey?
+    private var appliedHeldGroundCount = 0
+    private var appliedLateGroundKey: AppliedLateGroundKey?
+    var onApplyHeldGround: (@MainActor () -> Void)?
+    var onApplyLateGround: (@MainActor () -> Void)?
 
     /// SPLIT OPEN CHAT: content its provider holds in motion (an agent chat) has its REST size from a spring's first
     /// frame (`PaneHostView.contentFrame`). A pane that is still larger than its rest (the pane a Split Down halves)
@@ -80,9 +114,23 @@ final class PaneClipView: NSView {
     /// Nothing waits and no content lays out again. Nil, a translucent color or content that covers this view removes it.
     func showHeldGround(_ color: CGColor?, around content: CGRect = .zero, header: CGFloat = 0, footer: CGFloat = 0, leading: CGFloat = 0) {
         let color = color.flatMap { $0.alpha >= 1 ? $0 : nil }
-        let rects = color == nil ? [] : Self.heldGroundRects(clip: bounds, content: content, header: header, footer: footer, leading: leading)
+        guard let color else {
+            appliedHeldGroundKey = nil
+            appliedHeldGroundCount = 0
+            for ground in heldGrounds where ground.superview != nil { ground.removeFromSuperview() }
+            return
+        }
+        let key = ColorKey(color).map {
+            AppliedHeldGroundKey(bounds: bounds, content: content, header: header, footer: footer, leading: leading, color: $0)
+        }
+        if let key, appliedHeldGroundKey == key,
+           heldGrounds.prefix(appliedHeldGroundCount).allSatisfy({ $0.superview === self && $0.layer?.backgroundColor != nil }),
+           heldGrounds.dropFirst(appliedHeldGroundCount).allSatisfy({ $0.superview == nil }) {
+            return
+        }
+        let rects = Self.heldGroundRects(clip: bounds, content: content, header: header, footer: footer, leading: leading)
         for (index, ground) in heldGrounds.enumerated() {
-            guard let color, index < rects.count else {
+            guard index < rects.count else {
                 if ground.superview != nil { ground.removeFromSuperview() }
                 continue
             }
@@ -94,6 +142,9 @@ final class PaneClipView: NSView {
             layer.backgroundColor = color
             CATransaction.commit()
         }
+        appliedHeldGroundKey = key
+        appliedHeldGroundCount = min(rects.count, heldGrounds.count)
+        onApplyHeldGround?()
     }
 
     /// The ground over late content (``showLateGround(_:over:)``): in the view tree only while it shows.
@@ -105,16 +156,24 @@ final class PaneClipView: NSView {
     /// area, removes it. It takes no clicks: the content under it does.
     func showLateGround(_ color: CGColor?, over rect: CGRect = .zero) {
         guard let color, rect.width > 0, rect.height > 0 else {
+            appliedLateGroundKey = nil
             if lateGround.superview != nil { lateGround.removeFromSuperview() }
+            return
+        }
+        let key = ColorKey(color).map { AppliedLateGroundKey(rect: rect, color: $0) }
+        if let key, appliedLateGroundKey == key, lateGround.superview === self, lateGround.layer?.backgroundColor != nil {
             return
         }
         if lateGround.superview !== self { addSubview(lateGround, positioned: .above, relativeTo: nil) }
         if lateGround.frame != rect { lateGround.frame = rect }
-        guard let layer = lateGround.layer, layer.backgroundColor != color else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.backgroundColor = color
-        CATransaction.commit()
+        if let layer = lateGround.layer, layer.backgroundColor != color {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.backgroundColor = color
+            CATransaction.commit()
+        }
+        appliedLateGroundKey = key
+        onApplyLateGround?()
     }
 
     /// The largest gap between held content's edge and its pane's that is no gap: under a hundredth of a point, which is

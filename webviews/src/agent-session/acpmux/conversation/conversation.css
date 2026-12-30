@@ -6197,29 +6197,51 @@ a.cv-sha:focus-visible {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--cv-output-fade, 28px)), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--cv-output-fade, 28px)), transparent);
 }
+/* Fade the top edge once scrolled down so clipped descenders never peek out under the field key. */
+.cv-tool-detail__value[data-more-above] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--cv-field-fade-top, 18px));
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--cv-field-fade-top, 18px));
+}
+.cv-tool-detail__value[data-more-above][data-more-below] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--cv-field-fade-top, 18px),
+    #000 calc(100% - var(--cv-output-fade, 28px)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--cv-field-fade-top, 18px),
+    #000 calc(100% - var(--cv-output-fade, 28px)),
+    transparent
+  );
+}
 /* The card's box holds the fill and ring, so the output's fades (below) cut the text, not them. */
 .cv-tool-output__box {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   border-radius: var(--cv-card-radius, 12px);
   background: var(--cv-card-fill);
   box-shadow: inset 0 0 0 1px var(--cv-look-card-ring);
 }
-/* Reserve the corner outside the text scroller, so even unwrapped lines stay clear of the buttons. */
-.cv-tool-output__box:has(> .cv-tool-output__actions) {
+/* Reserve the corner inside the text scroller so its vertical scrollbar stays flush at the box's
+   right edge while wrapped lines (and scrolled-to-end unwrapped lines) stay clear of the buttons. */
+.cv-tool-output__box:has(> .cv-tool-output__actions > :first-child) {
   --cv-actions-room: 32px;
-  padding-right: var(--cv-actions-room);
 }
 .cv-tool-output__box:has(> .cv-tool-output__actions > :nth-child(2)) {
   --cv-actions-room: calc(2 * 32px);
 }
 .cv-tool-output__box > .cv-tool-output {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 1;
   min-width: 0;
   margin: 0;
   overflow: auto;
+  padding-right: calc(var(--ds-space-fixed-3) + var(--cv-actions-room, 0px));
   background: none;
   box-shadow: none;
 }
@@ -6237,6 +6259,12 @@ a.cv-sha:focus-visible {
   color: var(--cv-text-muted);
   font-size: var(--text-detail);
   letter-spacing: var(--text-detail--letter-spacing);
+}
+.cv-tool-output__box > .cv-tool-output__markdown {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+  padding-right: calc(var(--ds-space-3) + var(--cv-actions-room, 0px));
 }
 :is(.cv-tool-output, .cv-tool-output__markdown)[data-output-viewport] {
   /* Eight output lines (18px at the 14px default) plus padding, scaled with the transcript text size:
@@ -6275,12 +6303,13 @@ a.cv-sha:focus-visible {
   align-items: center;
   gap: var(--ds-space-fixed-3);
 }
-/* Wrap lines (and the hover-actions experiment's Copy) in its corner, on hover or focus. */
+/* Wrap lines (and the hover-actions experiment's Copy) float in the top-right corner, inset clear
+   of the vertical scrollbar track, on hover or focus. */
 .cv-tool-output__actions {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: start;
-  margin: var(--ds-space-1) calc(var(--ds-space-3) - var(--cv-action-overhang)) 0 0;
+  position: absolute;
+  top: var(--ds-space-1);
+  right: var(--ds-space-3);
+  z-index: var(--layer-raised);
   display: flex;
   gap: var(--cv-code-action-gap);
   color: var(--cv-text-muted);
@@ -6341,6 +6370,12 @@ a.cv-sha:focus-visible {
 :is(.cv-shell__body, .cv-tool-output__box > .cv-tool-output)[data-more-right] {
   --cv-fade-right: 32px;
 }
+/* Tool outputs always carry SIDEWAYS_SCROLLER (8px custom ::-webkit-scrollbar in both overlay and
+   legacy modes), so preserve an opaque right strip for the vertical scrollbar whenever the box
+   scrolls vertically and fades rightward. */
+.cv-tool-output__box > .cv-tool-output[data-more-right]:is([data-preview="cut"], [data-more-below], [data-more-above]) {
+  --cv-vbar: var(--cmux-scroller-size, 8px);
+}
 :is(.cv-edit-diff__body, .cv-shell__body):is([data-preview="cut"], [data-more-right]),
 .cv-tool-output__box > .cv-tool-output:is([data-more-below], [data-more-right]) {
   mask-image:
@@ -6351,8 +6386,51 @@ a.cv-sha:focus-visible {
       transparent calc(100% - var(--cv-bar, 0px)),
       #000 calc(100% - var(--cv-bar, 0px))
     ),
-    linear-gradient(to left, transparent, #000 var(--cv-fade-right, 0px));
+    linear-gradient(to left, #000 var(--cv-vbar, 0px), transparent var(--cv-vbar, 0px), #000 calc(var(--cv-vbar, 0px) + var(--cv-fade-right, 0px)));
   mask-composite: intersect;
+}
+/* On hovered/focused wide unwrapped outputs, veil only the top-right button corner so the vertical
+   scrollbar strip (right: 0..--cv-vbar) and lines below the buttons stay clear of the wider fade. */
+.cv-tool-output__box:has(> .cv-tool-output__actions > :first-child):is(
+  :hover,
+  :has(> .cv-tool-output__actions :focus-visible)
+) > .cv-tool-output[data-wrap="false"][data-more-right] {
+  --cv-fade-clear: calc(var(--ds-space-3) + var(--cv-actions-room, 0px));
+  --cv-corner-height: calc(var(--ds-space-1) * 2 + 26px);
+  mask-image:
+    linear-gradient(
+      to bottom,
+      #000 calc(100% - var(--cv-fade-bottom, 0px) - var(--cv-lane, 0px)),
+      transparent calc(100% - var(--cv-lane, 0px)),
+      transparent calc(100% - var(--cv-bar, 0px)),
+      #000 calc(100% - var(--cv-bar, 0px))
+    ),
+    linear-gradient(
+      to left,
+      #000 var(--cv-vbar, 0px),
+      transparent var(--cv-vbar, 0px),
+      #000 calc(var(--cv-vbar, 0px) + var(--cv-fade-right, 0px))
+    ),
+    linear-gradient(
+      to left,
+      #000 var(--cv-vbar, 0px),
+      transparent var(--cv-vbar, 0px),
+      transparent var(--cv-fade-clear),
+      #000 calc(var(--cv-fade-clear) + 16px)
+    ),
+    linear-gradient(#000, #000);
+  mask-size:
+    100% 100%,
+    100% 100%,
+    100% var(--cv-corner-height),
+    100% calc(100% - var(--cv-corner-height));
+  mask-position:
+    0 0,
+    0 0,
+    top,
+    bottom;
+  mask-repeat: no-repeat;
+  mask-composite: intersect, intersect, add;
 }
 /* A long diff's lane is inside each hunk's own box, which scrolls by under the body's edge, so the
    body fades to its very bottom; its right edge fades in each hunk's box (sideways.ts). */
@@ -6475,13 +6553,12 @@ a.cv-sha:focus-visible {
 .cv-shell > .cv-expand-row:not(:last-child) {
   margin-bottom: 0;
 }
-/* A call output's row is the box's second grid row, out under the corner buttons' room too. */
+/* A call output's row is the box's second grid row, spanning its full width. */
 .cv-tool-output__box > .cv-expand-row {
   grid-column: 1 / -1;
   grid-row: 2;
   width: auto;
   min-height: calc(var(--cv-font-size) * 32 / 14);
-  margin-right: calc(-1 * var(--cv-actions-room, 0px));
   padding-inline: 12px;
 }
 /* Arms of `expand-row-look` (expandRow.experiment.ts), set on the root by ExpandRow.tsx; the shipped

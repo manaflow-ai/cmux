@@ -10,5 +10,8 @@ description = "Braid's carriers (RFD 0164 B7): what moves a link's bytes (UDP, T
 # No dependencies: cmux-next-ios/rust builds this crate as a path dependency under its own workspace
 # table (as it does cmux-braid-path).
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true

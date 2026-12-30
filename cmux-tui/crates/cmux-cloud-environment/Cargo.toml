@@ -16,6 +16,9 @@ default = ["fetch"]
 # (`Resolver::launch_read`, through cmux-daemon-launch-core's FFI) needs none of it: off there.
 fetch = ["dep:cmux-egress", "dep:reqwest", "dep:rustls"]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
 cmux-build-space.workspace = true

@@ -80,6 +80,7 @@ export function readQuickActions(layout: Record<string, unknown> | undefined): r
 
 let current: readonly QuickAction[] = QUICK_ACTION_DEFAULTS;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /// The host pushed `layout.json` (or `{}` when it was removed): the header follows at once.
 function sameQuickActions(a: readonly QuickAction[], b: readonly QuickAction[]): boolean {
@@ -95,12 +96,25 @@ export function configureQuickActions(layout: Record<string, unknown> | undefine
   const next = readQuickActions(layout);
   if (sameQuickActions(next, current)) return;
   current = next;
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 
@@ -116,7 +130,18 @@ export const QUICK_ACTION_IDS: readonly QuickActionId[] = ids;
 /// `list` with `id` shown or hidden. A shown one takes its default place among the ones shown,
 /// in its default mode.
 export function withShown(list: readonly QuickAction[], id: QuickActionId, shown: boolean): readonly QuickAction[] {
-  if (!shown) return list.filter((action) => action.id !== id);
+  if (!shown) {
+    let out: QuickAction[] | undefined;
+    for (let i = 0; i < list.length; i += 1) {
+      const action = list[i]!;
+      if (action.id === id) {
+        if (!out) out = list.slice(0, i);
+      } else if (out) {
+        out.push(action);
+      }
+    }
+    return out ?? list;
+  }
   const rank = ID_RANK.get(id) ?? -1;
   let at = list.length;
   for (let i = 0; i < list.length; i += 1) {
@@ -124,18 +149,26 @@ export function withShown(list: readonly QuickAction[], id: QuickActionId, shown
     if (action.id === id) return list;
     if (at === list.length && (ID_RANK.get(action.id) ?? -1) > rank) at = i;
   }
-  const next = [...list];
+  const next = list.slice();
   next.splice(at, 0, { id, mode: "toggle" });
   return next;
 }
 
 /// `list` with `id` moved one place left (`-1`) or right (`1`); unchanged at either end.
 export function withMoved(list: readonly QuickAction[], id: QuickActionId, by: -1 | 1): readonly QuickAction[] {
-  const from = list.findIndex((action) => action.id === id);
+  let from = -1;
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i]!.id === id) {
+      from = i;
+      break;
+    }
+  }
   const to = from + by;
   if (from < 0 || to < 0 || to >= list.length) return list;
-  const next = [...list];
-  [next[from], next[to]] = [next[to], next[from]];
+  const next = list.slice();
+  const tmp = next[from]!;
+  next[from] = next[to]!;
+  next[to] = tmp;
   return next;
 }
 
@@ -149,7 +182,7 @@ export function withMode(
   for (let i = 0; i < list.length; i += 1) {
     const action = list[i]!;
     if (action.id === id && action.mode !== mode) {
-      if (!next) next = [...list];
+      if (!next) next = list.slice();
       next[i] = { id, mode };
     }
   }

@@ -1045,15 +1045,17 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.keptSuffix = undefined;
     }
     this.snapshot = undefined;
+    if (this.local.size === 0) return;
     const local = [...this.local].sort((a, b) => (this.order.get(a) ?? 0) - (this.order.get(b) ?? 0));
-    local.forEach((id, index) => {
+    for (let index = 0; index < local.length; index += 1) {
+      const id = local[index]!;
       const after = this.latest + 0.5 + (index + 1) * 1e-6;
       // A steer still in flight keeps its send place (`sentPlaces`); a replay of fewer records (seek
       // back) puts it after them.
       const sent = this.get(id)?.delivery?.queued === true ? this.sentPlaces.get(id) : undefined;
       const place = sent !== undefined && sent < after ? sent : after;
       this.putOrder(id, this.withinTurn(id, place));
-    });
+    }
   }
 
   /// A steer's row, once its record (at the event being reduced) arrives, keeps the place the person
@@ -1126,7 +1128,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.ordered = [...this.values()].sort(
         (a, b) => (this.order.get(a.id) ?? 0) - (this.order.get(b.id) ?? 0) || a.at - b.at,
       );
-      this.orderedIndex = new Map(this.ordered.map((row, index) => [row.id, index]));
+      this.orderedIndex.clear();
+      for (let index = 0; index < this.ordered.length; index += 1) {
+        this.orderedIndex.set(this.ordered[index]!.id, index);
+      }
     }
     return this.ordered;
   }

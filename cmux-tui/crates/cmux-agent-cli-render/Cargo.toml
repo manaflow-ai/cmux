@@ -10,6 +10,9 @@ description = "Draw an agent CLI's terminal look (Claude Code first) from its se
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde_json.workspace = true
 

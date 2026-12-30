@@ -38,6 +38,7 @@ pub mod extension_plan;
 #[cfg(feature = "full")]
 pub mod firefox;
 mod json;
+mod json_scan;
 pub mod lz4;
 pub mod model;
 #[cfg(feature = "full")]

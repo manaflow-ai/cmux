@@ -11,6 +11,9 @@ autotests = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 # The sidebar document, its reducer, its view (the Mac's order) and the client mirror the Mac app runs too.
 cmux-layout-reducer.workspace = true

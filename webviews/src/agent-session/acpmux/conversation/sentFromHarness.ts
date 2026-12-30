@@ -24,12 +24,22 @@ export type SentFrom = {
 };
 
 const MAX = 128;
-const CONTROL_CHAR_RE = /\p{Cc}/u;
 
 function field(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const text = value.trim();
-  return text && text.length <= MAX && !CONTROL_CHAR_RE.test(text) ? text : undefined;
+  let len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  const last = value.charCodeAt(len - 1);
+  const text = first > 32 && first < 127 && last > 32 && last < 127 ? value : value.trim();
+  len = text.length;
+  if (len === 0 || len > MAX) return undefined;
+  // Unicode General Category Cc is exclusively U+0000..U+001F and U+007F..U+009F.
+  for (let index = 0; index < len; index += 1) {
+    const cc = text.charCodeAt(index);
+    if (cc <= 0x1f || (cc >= 0x7f && cc <= 0x9f)) return undefined;
+  }
+  return text;
 }
 
 function label(harness: string, entrypoint: string | undefined, app: string | undefined): string {
@@ -48,30 +58,22 @@ export function sentFrom(msg: unknown): SentFrom | undefined {
   if (typeof msg !== "object" || msg === null) return undefined;
   const record = msg as { promptId?: unknown; claimed?: Record<string, unknown>; checked?: Record<string, unknown> };
   const promptId = field(record.promptId);
+  if (!promptId) return undefined;
   const claimed = typeof record.claimed === "object" && record.claimed !== null ? record.claimed : undefined;
   const harness = field(claimed?.harness);
-  if (!promptId || !harness) return undefined;
+  if (!harness) return undefined;
   const raw = typeof record.checked === "object" && record.checked !== null ? record.checked : undefined;
   let checked: SentFrom["checked"];
-  let checkedCount = 0;
   if (raw) {
-    const parsedChecked: NonNullable<SentFrom["checked"]> = {};
     const checkedHarness = field(raw.harness);
     const checkedApp = field(raw.app);
     const checkedSignedBy = field(raw.signedBy);
-    if (checkedHarness) {
-      parsedChecked.harness = checkedHarness;
-      checkedCount += 1;
+    if (checkedHarness || checkedApp || checkedSignedBy) {
+      checked = {};
+      if (checkedHarness) checked.harness = checkedHarness;
+      if (checkedApp) checked.app = checkedApp;
+      if (checkedSignedBy) checked.signedBy = checkedSignedBy;
     }
-    if (checkedApp) {
-      parsedChecked.app = checkedApp;
-      checkedCount += 1;
-    }
-    if (checkedSignedBy) {
-      parsedChecked.signedBy = checkedSignedBy;
-      checkedCount += 1;
-    }
-    checked = parsedChecked;
   }
   const entrypoint = field(claimed?.entrypoint);
   const app = field(claimed?.app);
@@ -94,6 +96,6 @@ export function sentFrom(msg: unknown): SentFrom | undefined {
   if (sessionId) out.sessionId = sessionId;
   const hostSessionId = field(claimed?.hostSessionId);
   if (hostSessionId) out.hostSessionId = hostSessionId;
-  if (checked && checkedCount > 0) out.checked = checked;
+  if (checked) out.checked = checked;
   return out;
 }

@@ -163,6 +163,10 @@ if [ "$VERIFY_ONLY" -eq 0 ]; then
     ARCHIVE_CACHE_DIR="$GHOSTTYKIT_ARCHIVE_CACHE_DIR"
   elif [ -d "$FLEET_ARCHIVE_CACHE_DIR" ]; then
     ARCHIVE_CACHE_DIR="$FLEET_ARCHIVE_CACHE_DIR"
+  elif [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
+    ARCHIVE_CACHE_DIR="${CI_SHARED_CACHE_DIR%/}/ghosttykit-archives"
+  elif [ -n "${CMUX_CI_CACHE_DIR:-}" ]; then
+    ARCHIVE_CACHE_DIR="${CMUX_CI_CACHE_DIR%/}/ghosttykit-archives"
   fi
 fi
 ARCHIVE_CACHE_KEEP="${GHOSTTYKIT_ARCHIVE_CACHE_KEEP:-4}"

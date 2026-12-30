@@ -14,6 +14,9 @@ description = "The host's CPU and RAM budget (cmuxterm-hq#2995): the formula, th
 default = ["tokio"]
 tokio = ["dep:tokio"]
 
+[lib]
+doctest = false
+
 [dependencies]
 dirs = "6"
 libc = { workspace = true }

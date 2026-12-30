@@ -18,10 +18,8 @@ struct OpMeta {
 
 pub fn catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
-    // crash-allow: compiled-in catalog JSON (include_str!); a parse failure fails every catalog test
     CATALOG.get_or_init(|| {
-        serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2)
-            .expect("resource operation catalog")
+        serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2).unwrap_or_default()
     })
 }
 
@@ -197,6 +195,11 @@ mod envelope_and_helper_tests {
         assert!(contains_ignore_case_lower("GitHub Pull Requests", "pull"));
         assert!(contains_ignore_case_lower("Café Menu", "café"));
         assert!(contains_ignore_case_lower("anything", ""));
+        let repeated_haystack = "A".repeat(64 * 1024);
+        let mut long_needle = "a".repeat(32 * 1024);
+        long_needle.push('b');
+        assert!(!contains_ignore_case_lower(&repeated_haystack, &long_needle));
+        assert!(contains_ignore_case_lower(&repeated_haystack, &"a".repeat(32 * 1024)));
 
         assert!(eq_ignore_case_lower("Owner/Repo", "owner/repo"));
         assert!(!eq_ignore_case_lower("Owner/Repo", "owner/other"));

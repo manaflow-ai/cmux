@@ -432,7 +432,7 @@ impl Inner {
             .map_err(|error| DriverError::new(error.code, format!("fetch: {}", error.message)))?;
         // `redirect: "manual"`: the host follows the redirect itself; its
         // status and Location were read at the response stage.
-        if head["type"] == "opaqueredirect" {
+        if head.get("type").and_then(Value::as_str) == Some("opaqueredirect") {
             let (status, location) = self
                 .cors
                 .lock()
@@ -448,8 +448,8 @@ impl Inner {
             }
             return Ok(result);
         }
-        let id = head["id"].as_str().unwrap_or("").to_owned();
-        let size = head["size"].as_u64().unwrap_or(0);
+        let id = head.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+        let size = head.get("size").and_then(Value::as_u64).unwrap_or(0);
         let mut body = String::new();
         let mut pulled = Ok(());
         let mut start = 0;
@@ -469,14 +469,14 @@ impl Inner {
         }
         let _ = host(DROP, json!([id]));
         pulled?;
-        let url = head["url"].as_str().unwrap_or("").to_owned();
+        let url = head.get("url").and_then(Value::as_str).unwrap_or("").to_owned();
         let remote_ip = self.response_address(session, &url, params);
         let mut result = json!({
             "url": url,
-            "status": head["status"],
-            "statusText": head["statusText"],
-            "redirected": head["redirected"],
-            "headers": head["headers"],
+            "status": head.get("status").unwrap_or(&Value::Null),
+            "statusText": head.get("statusText").unwrap_or(&Value::Null),
+            "redirected": head.get("redirected").unwrap_or(&Value::Null),
+            "headers": head.get("headers").unwrap_or(&Value::Null),
             "bodyBase64": body,
         });
         if let Some(ip) = remote_ip {
