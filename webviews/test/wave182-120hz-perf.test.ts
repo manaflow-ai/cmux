@@ -69,7 +69,7 @@ describe("Wave 182 120Hz perf regressions", () => {
       },
       "me",
     );
-    expect(withText.preview).toBe("hello  world");
+    expect(withText.lastText).toBe("hello  world");
 
     const filesOnly = conversation(
       {
@@ -89,6 +89,6 @@ describe("Wave 182 120Hz perf regressions", () => {
       },
       "me",
     );
-    expect(filesOnly.preview).toBe("one.png, two.pdf");
+    expect(filesOnly.lastText).toBe("one.png, two.pdf");
   });
 });
