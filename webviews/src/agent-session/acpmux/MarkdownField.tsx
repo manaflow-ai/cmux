@@ -657,6 +657,21 @@ const bareLinkText = (node: MdNode) => {
 
 /** Text and GFM bare-URL links as raw nodes, written unescaped. A line break (pasted or
  * Shift-Return) stays a newline, not markdown's `\\` hard break. */
+function dataTransferHasFiles(data: DataTransfer): boolean {
+  const types = data.types;
+  for (let i = 0; i < types.length; i++) {
+    if (types[i] === "Files") return true;
+  }
+  return false;
+}
+
+function fileListHasImage(files: FileList): boolean {
+  for (let i = 0; i < files.length; i++) {
+    if (files[i]?.type.startsWith("image/")) return true;
+  }
+  return false;
+}
+
 function asWritten(node: MdNode): MdNode {
   if (node.type === "text") return { type: "html", value: node.value ?? "" };
   if (node.type === "break") return { type: "html", value: "\n" };
@@ -667,7 +682,8 @@ function asWritten(node: MdNode): MdNode {
   if (!node.children) return node;
   // One raw node per run: the serializer turns a newline before a raw node into a space.
   const children: MdNode[] = [];
-  for (const child of node.children.map(asWritten)) {
+  for (let i = 0; i < node.children.length; i++) {
+    const child = asWritten(node.children[i]!);
     const last = children.at(-1);
     if (child.type === "html" && last?.type === "html")
       children[children.length - 1] = { ...last, value: `${last.value}${child.value}` };
@@ -777,11 +793,28 @@ function mentionEdit(state: EditorState, text: string) {
   const tr = closeHistory(state.tr);
   const hardbreak = state.schema.nodes.hardbreak;
   if (text.includes("\n") && hardbreak) {
-    const nodes = text
-      .split("\n")
-      .flatMap((line, index) => [...(index ? [hardbreak.create()] : []), ...(line ? [state.schema.text(line)] : [])]);
+    const nodes: ProseNode[] = [];
+    let size = 0;
+    let start = 0;
+    let index = 0;
+    while (true) {
+      const nl = text.indexOf("\n", start);
+      const line = nl === -1 ? text.slice(start) : text.slice(start, nl);
+      if (index > 0) {
+        const br = hardbreak.create();
+        nodes.push(br);
+        size += br.nodeSize;
+      }
+      if (line) {
+        const tNode = state.schema.text(line);
+        nodes.push(tNode);
+        size += tNode.nodeSize;
+      }
+      if (nl === -1) break;
+      start = nl + 1;
+      index++;
+    }
     tr.replaceWith(word.from, to, nodes);
-    const size = nodes.reduce((sum, node) => sum + node.nodeSize, 0);
     return tr.setSelection(TextSelection.create(tr.doc, word.from + size)).scrollIntoView();
   }
   tr.insertText(text, word.from, to);
@@ -1647,7 +1680,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   if (editorView.dragging) return false;
                   if (!data) return false;
                   if (literalNow.current) {
-                    if (data.files.length || [...data.types].includes("Files")) return false;
+                    if (data.files.length || dataTransferHasFiles(data)) return false;
                     const text = data.getData("text/plain");
                     if (!text) return false;
                     const at = editorView.posAtCoords({ left: event.clientX, top: event.clientY });
@@ -1659,7 +1692,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                     event.preventDefault();
                     return true;
                   }
-                  const files = data.files.length > 0 || [...data.types].includes("Files");
+                  const files = data.files.length > 0 || dataTransferHasFiles(data);
                   const whole = files ? "" : data.getData("text/plain");
                   if (files ? !inlineOn.current || !latest.current.onInlineViews : whole.length <= PASTE_FILE_CHARS)
                     return false;
@@ -1722,9 +1755,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                     return false;
                   event.preventDefault();
                   // The picture itself is on the clipboard (file or data: <img>): the `![…](…)` beside it is only markup, never text.
-                  const carriesImage =
-                    [...data.files].some((file) => file.type.startsWith("image/")) ||
-                    htmlHasDataImage(data.getData("text/html"));
+                  const carriesImage = fileListHasImage(data.files) || htmlHasDataImage(data.getData("text/html"));
                   const plain = pasteIsOnlyFileNames(data)
                     ? ""
                     : carriesImage
