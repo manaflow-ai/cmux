@@ -121,9 +121,12 @@ public final class MarqueeLabel: NSView {
 
     public override func layout() {
         super.layout()
+        let textWidth = text.textWidth
+        let visibleWidth = max(0, bounds.width - trailingOcclusion)
         let geometry = TitleFadeGeometry(
-            textWidth: text.textWidth, span: bounds.width, visibleWidth: max(0, bounds.width - trailingOcclusion),
-            leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth, wordStarts: text.wordStarts
+            textWidth: textWidth, span: bounds.width, visibleWidth: visibleWidth,
+            leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth,
+            wordStarts: textWidth > visibleWidth ? text.wordStarts : []
         )
         let nextState = LayoutState(bounds: bounds, geometry: geometry)
         let maskReady = geometry.isTruncated ? (text.mask != nil) : (text.mask == nil)

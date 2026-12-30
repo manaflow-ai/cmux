@@ -7,7 +7,14 @@ use crate::item::{ClosedItem, Kind};
 /// This install's window record id of window `window` (`recordID(window:in:)`): `install/window`,
 /// None without an install id.
 pub fn record_id(install: Option<&str>, window: &str) -> Option<String> {
-    install.map(|install| format!("{install}/{window}"))
+    install.map(|install| {
+        let mut out =
+            String::with_capacity(install.len().saturating_add(1).saturating_add(window.len()));
+        out.push_str(install);
+        out.push('/');
+        out.push_str(window);
+        out
+    })
 }
 
 /// The window of this app a window record names (`CloudInstallIDs.windowID`): the rest of

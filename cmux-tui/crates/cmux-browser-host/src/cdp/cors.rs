@@ -313,10 +313,11 @@ pub fn fresh_token() -> String {
     if bytes == [0u8; 16] {
         // RandomState's keys come from the OS's randomness too.
         use std::hash::{BuildHasher, Hasher};
-        for half in 0..2 {
+        let (lo, hi) = bytes.split_at_mut(8);
+        for (half, dst) in [lo, hi].into_iter().enumerate() {
             let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
             hasher.write_usize(half);
-            bytes[half * 8..half * 8 + 8].copy_from_slice(&hasher.finish().to_le_bytes());
+            dst.copy_from_slice(&hasher.finish().to_le_bytes());
         }
     }
     crate::hex_lower(&bytes)

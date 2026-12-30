@@ -898,7 +898,7 @@ impl Scope<'_> {
                 continue;
             }
             if let Some(flags) = self.tuple_fn_flags(node)
-                && depth == pos.len() - 1
+                && depth == pos.len().saturating_sub(1)
             {
                 return if flags.get(index).copied().unwrap_or(false) {
                     Kind::from(Base::Timing, here(node))
@@ -1062,9 +1062,9 @@ fn reads_clock(tokens: TokenStream) -> bool {
         match name.as_str() {
             "elapsed" => k.checked_sub(1).and_then(|j| flat.get(j)) == Some(&Flat::Punct('.')),
             "Instant" | "SystemTime" => {
-                flat.get(k + 1) == Some(&Flat::Punct(':'))
-                    && flat.get(k + 2) == Some(&Flat::Punct(':'))
-                    && matches!(flat.get(k + 3), Some(Flat::Ident(now)) if now == "now")
+                flat.get(k.saturating_add(1)) == Some(&Flat::Punct(':'))
+                    && flat.get(k.saturating_add(2)) == Some(&Flat::Punct(':'))
+                    && matches!(flat.get(k.saturating_add(3)), Some(Flat::Ident(now)) if now == "now")
             }
             other => SINCE_METHODS.contains(&other),
         }
@@ -1119,7 +1119,7 @@ fn starts_paused(tokens: TokenStream) -> bool {
     trees.iter().enumerate().any(|(i, tree)| match tree {
         TokenTree::Group(group) => starts_paused(group.stream()),
         TokenTree::Ident(ident) if ident == "start_paused" => matches!(
-            (trees.get(i + 1), trees.get(i + 2)),
+            (trees.get(i.saturating_add(1)), trees.get(i.saturating_add(2))),
             (Some(TokenTree::Punct(eq)), Some(TokenTree::Ident(value)))
                 if eq.as_char() == '=' && value == "true"
         ),
@@ -1227,9 +1227,9 @@ impl<'ast> Visit<'ast> for Items {
         if self.shallow {
             return;
         }
-        self.depth += 1;
+        self.depth = self.depth.saturating_add(1);
         visit::visit_block(self, b);
-        self.depth -= 1;
+        self.depth = self.depth.saturating_sub(1);
     }
     fn visit_item_fn(&mut self, i: &'ast syn::ItemFn) {
         self.consider(&i.attrs, &i.sig, &i.block);

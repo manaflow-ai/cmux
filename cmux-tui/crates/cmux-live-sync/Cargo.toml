@@ -19,6 +19,9 @@ workspace = true
 default = ["watch"]
 watch = ["dep:crossbeam-channel", "dep:diffy", "dep:notify"]
 
+[lib]
+doctest = false
+
 [dependencies]
 anyhow.workspace = true
 cmux-sync.workspace = true

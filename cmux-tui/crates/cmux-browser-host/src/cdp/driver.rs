@@ -109,7 +109,7 @@ impl CdpDriver {
             .map(str::to_owned)
             .ok_or_else(|| DriverError::invalid("attach_page needs a page-rooted connection"))?;
         let reply = conn.call(Some(&alias), "Target.getTargetInfo", json!({}), INTERNAL_TIMEOUT)?;
-        let info = reply["targetInfo"].clone();
+        let info = reply.get("targetInfo").cloned().unwrap_or(Value::Null);
         let target_id = info
             .get("targetId")
             .and_then(Value::as_str)
@@ -188,7 +188,7 @@ impl CdpDriver {
         )?;
         // Pages that existed before auto-attach (the launch tab) are attached explicitly.
         let targets = conn.call(None, "Target.getTargets", json!({}), INTERNAL_TIMEOUT)?;
-        for info in targets["targetInfos"].as_array().into_iter().flatten() {
+        for info in targets.get("targetInfos").and_then(Value::as_array).into_iter().flatten() {
             let (Some("page"), Some(target_id)) = (
                 info.get("type").and_then(Value::as_str),
                 info.get("targetId").and_then(Value::as_str),
@@ -590,7 +590,8 @@ impl Inner {
             self.seed_load_state(target_id, session_id);
         }
         if let Some(Ok(tree)) = results.get(1) {
-            let frame = &tree["frameTree"]["frame"];
+            let frame =
+                tree.get("frameTree").and_then(|ft| ft.get("frame")).unwrap_or(&Value::Null);
             let mut state = self.lock();
             if let Some(tab) = state.tabs.get_mut(target_id)
                 && tab.main_frame.is_none()
@@ -953,14 +954,17 @@ pub(super) fn cookie_matches(cookie: &Value, url: &url::Url) -> bool {
     };
     let domain = cookie["domain"].as_str().unwrap_or("");
     let domain_ok = match domain.strip_prefix('.') {
-        Some(base) => host == base || host.ends_with(&format!(".{base}")),
+        Some(base) => {
+            host == base || host.strip_suffix(base).is_some_and(|prefix| prefix.ends_with('.'))
+        }
         None => host == domain,
     };
-    let path = cookie["path"].as_str().unwrap_or("/");
+    let path = cookie.get("path").and_then(Value::as_str).unwrap_or("/");
     let url_path = url.path();
     let path_ok = url_path == path
-        || (url_path.starts_with(path)
-            && (path.ends_with('/') || url_path[path.len()..].starts_with('/')));
+        || url_path
+            .strip_prefix(path)
+            .is_some_and(|rest| path.ends_with('/') || rest.starts_with('/'));
     let secure_ok =
         cookie["secure"].as_bool() != Some(true) || url.scheme() == "https" || host == "localhost";
     domain_ok && path_ok && secure_ok

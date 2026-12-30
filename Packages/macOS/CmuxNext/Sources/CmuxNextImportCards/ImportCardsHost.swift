@@ -1,4 +1,5 @@
 public import CmuxNextBrowserImport
+public import CmuxNextDesignTokens
 public import CmuxNextImportSuggestions
 public import Foundation
 
@@ -33,6 +34,8 @@ public struct ImportCardsHost {
 
     /// Requests folder access if needed and resolves `browser`'s live source for a browser import job.
     public var prepareBrowserSource: (ImportBrowser) async -> BrowserSourcePreparation
+    /// Presents native confirmation dialogs and import-offer toasts without coupling to `CmuxNextDesign`.
+    public var modalHost: ModalPresentationHost
 
     public init(runImport: @escaping (ImportPlan, any SafeStorageKeyProviding, @escaping @MainActor (ImportProgress) -> Void) async throws -> ImportSummary,
                 importedProfiles: @escaping () async -> Set<String>,
@@ -40,7 +43,8 @@ public struct ImportCardsHost {
                 importClassic: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?,
                 classicAvailability: @escaping () async -> ClassicImportAvailability,
                 cli: @escaping () async -> URL? = ImportCardsHost.noCLI,
-                prepareBrowserSource: @escaping (ImportBrowser) async -> BrowserSourcePreparation = ImportCardsHost.noBrowserSource) {
+                prepareBrowserSource: @escaping (ImportBrowser) async -> BrowserSourcePreparation = ImportCardsHost.noBrowserSource,
+                modalHost: ModalPresentationHost = .noop) {
         self.runImport = runImport
         self.importedProfiles = importedProfiles
         self.openSettings = openSettings
@@ -48,6 +52,7 @@ public struct ImportCardsHost {
         self.classicAvailability = classicAvailability
         self.cli = cli
         self.prepareBrowserSource = prepareBrowserSource
+        self.modalHost = modalHost
     }
 
     /// No bundled `cmux` (tests): the other-install rows and the first-launch offer stay off. A named function,

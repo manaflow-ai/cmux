@@ -15,17 +15,14 @@ export function isMarkdownZoomCommand(command: string): command is MarkdownZoomC
 }
 
 const clamp = (size: number) => Math.min(MARKDOWN_FONT_SIZE.max, Math.max(MARKDOWN_FONT_SIZE.min, size));
+const FONT_SIZE_RE = /^\s*\d+(\.\d+)?(px)?\s*$/;
 
 /** The default size: `markdown.font.size` in pixels (a number, or a `"17px"` string), else 16. */
 export function markdownDefaultFontSize(settings: unknown): number {
   const font = (settings as { font?: { size?: unknown } } | null | undefined)?.font;
   const value = font?.size;
   const pixels =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && /^\s*\d+(\.\d+)?(px)?\s*$/.test(value)
-        ? parseFloat(value)
-        : NaN;
+    typeof value === "number" ? value : typeof value === "string" && FONT_SIZE_RE.test(value) ? parseFloat(value) : NaN;
   return Number.isFinite(pixels) && pixels > 0 ? clamp(pixels) : MARKDOWN_FONT_SIZE.fallback;
 }
 
@@ -61,6 +58,7 @@ function sessionStore(): ZoomStorage | null {
 export class MarkdownFontZoom {
   private size: number | null = null;
   private base: number = MARKDOWN_FONT_SIZE.fallback;
+  private appliedZoom = "";
 
   constructor(
     private readonly root: { style: { setProperty(name: string, value: string): void } },
@@ -86,8 +84,14 @@ export class MarkdownFontZoom {
   run(command: MarkdownZoomCommand): number {
     this.size = nextFontSize(this.size, this.base, command);
     try {
-      if (this.size === null) this.storage?.removeItem(STORAGE_KEY);
-      else this.storage?.setItem(STORAGE_KEY, String(this.size));
+      if (this.storage) {
+        if (this.size === null) {
+          if (this.storage.getItem(STORAGE_KEY) !== null) this.storage.removeItem(STORAGE_KEY);
+        } else {
+          const next = String(this.size);
+          if (this.storage.getItem(STORAGE_KEY) !== next) this.storage.setItem(STORAGE_KEY, next);
+        }
+      }
     } catch {
       // A full or refused storage only loses the size on the next reload.
     }
@@ -96,6 +100,9 @@ export class MarkdownFontZoom {
   }
 
   private apply(): void {
-    this.root.style.setProperty("--cmux-md-zoom", String(Number((this.fontSize / this.base).toFixed(4))));
+    const next = String(Number((this.fontSize / this.base).toFixed(4)));
+    if (next === this.appliedZoom) return;
+    this.appliedZoom = next;
+    this.root.style.setProperty("--cmux-md-zoom", next);
   }
 }

@@ -314,24 +314,7 @@ export function setHeaderState(value: unknown, view: string | null = null): void
     moves: Array.isArray(raw.moves) ? raw.moves.filter((id): id is string => typeof id === "string") : current.moves,
     // Read with `moves`: a reply that names the moves and no reasons offers them all.
     moveReasons: Array.isArray(raw.moves) ? moveReasonsOf(raw.moveReasons) : current.moveReasons,
-    moveTargets: Array.isArray(raw.moveTargets)
-      ? raw.moveTargets.flatMap((target: unknown): HeaderMoveTarget[] => {
-          const row = (target ?? {}) as Record<string, unknown>;
-          if (typeof row.id !== "string" || !row.id || typeof row.label !== "string") return [];
-          const kind = row.kind === "local" ? "local" : row.kind === "ssh" ? "ssh" : "cloud";
-          // Only this Mac's row may come without a name: the page names it.
-          if (!row.label && kind !== "local") return [];
-          return [
-            {
-              id: row.id,
-              label: row.label,
-              kind,
-              ...(typeof row.status === "string" && row.status ? { status: row.status } : {}),
-              ...(typeof row.reason === "string" && row.reason.trim() ? { reason: row.reason } : {}),
-            },
-          ];
-        })
-      : appBefore.moveTargets,
+    moveTargets: Array.isArray(raw.moveTargets) ? moveTargetsOf(raw.moveTargets) : appBefore.moveTargets,
     terminalSwitch: typeof raw.terminalSwitch === "boolean" ? raw.terminalSwitch : current.terminalSwitch,
     place: "place" in raw ? placeOf(raw.place) : appBefore.place,
     evacuate: "evacuate" in raw ? evacuateOf(raw.evacuate) : current.evacuate,
@@ -362,34 +345,56 @@ function workspaceOf(value: unknown): HeaderWorkspace | undefined {
   return { title: raw.title, chats };
 }
 
+const HEAD_SHA_RE = /^[a-f0-9]{40}$/i;
+
+function moveTargetsOf(rawTargets: readonly unknown[]): HeaderMoveTarget[] {
+  const out: HeaderMoveTarget[] = [];
+  for (let i = 0; i < rawTargets.length; i += 1) {
+    const row = (rawTargets[i] ?? {}) as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id || typeof row.label !== "string") continue;
+    const kind = row.kind === "local" ? "local" : row.kind === "ssh" ? "ssh" : "cloud";
+    // Only this Mac's row may come without a name: the page names it.
+    if (!row.label && kind !== "local") continue;
+    out.push({
+      id: row.id,
+      label: row.label,
+      kind,
+      ...(typeof row.status === "string" && row.status ? { status: row.status } : {}),
+      ...(typeof row.reason === "string" && row.reason.trim() ? { reason: row.reason } : {}),
+    });
+  }
+  return out;
+}
+
 /// The App's pull request, if it has the fields the chip reads and an https link.
 export function pullRequestOf(value: unknown): HeaderPullRequest | undefined {
   const raw = (value ?? {}) as Partial<Record<keyof HeaderPullRequest, unknown>>;
   const checks = (raw.checks ?? {}) as Partial<Record<keyof HeaderPullRequest["checks"], unknown>>;
   if (typeof raw.url !== "string" || !raw.url.startsWith("https://") || typeof raw.number !== "number")
     return undefined;
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const checkList: HeaderCheck[] = [];
+  if (Array.isArray(raw.checkList)) {
+    for (let i = 0; i < raw.checkList.length; i += 1) {
+      const row = (raw.checkList[i] ?? {}) as Record<string, unknown>;
+      if (typeof row.name !== "string") continue;
+      const url = typeof row.url === "string" && row.url.startsWith("https://") ? row.url : undefined;
+      checkList.push({
+        name: row.name,
+        state: typeof row.state === "string" ? row.state : "",
+        ...(url ? { url } : {}),
+        ...(row.onBase === true ? { onBase: true } : {}),
+      });
+    }
+  }
   return {
     url: raw.url,
     number: raw.number,
-    title: text(raw.title),
-    ...(typeof raw.headSha === "string" && /^[a-f0-9]{40}$/i.test(raw.headSha) ? { headSha: raw.headSha } : {}),
+    title: typeof raw.title === "string" ? raw.title : "",
+    ...(typeof raw.headSha === "string" && HEAD_SHA_RE.test(raw.headSha) ? { headSha: raw.headSha } : {}),
     state: typeof raw.state === "string" ? raw.state : "open",
-    review: text(raw.review),
-    mergeable: text(raw.mergeable),
-    checkList: (Array.isArray(raw.checkList) ? raw.checkList : []).flatMap((check: unknown): HeaderCheck[] => {
-      const row = (check ?? {}) as Record<string, unknown>;
-      if (typeof row.name !== "string") return [];
-      const url = typeof row.url === "string" && row.url.startsWith("https://") ? row.url : undefined;
-      return [
-        {
-          name: row.name,
-          state: text(row.state),
-          ...(url ? { url } : {}),
-          ...(row.onBase === true ? { onBase: true } : {}),
-        },
-      ];
-    }),
+    review: typeof raw.review === "string" ? raw.review : "",
+    mergeable: typeof raw.mergeable === "string" ? raw.mergeable : "",
+    checkList,
     checks: {
       state: typeof checks.state === "string" ? checks.state : "none",
       passed: typeof checks.passed === "number" ? checks.passed : 0,
@@ -421,9 +426,16 @@ export function headerBreadcrumb(chat: {
   const folder = chatOwnFolder(chat.worktree, cloud) ?? chatOwnFolder(chat.cwd, cloud) ?? "";
   if (!folder) return [];
   const repo = guessProjectRepo(folder);
-  const name = repo?.name ?? folder.split("/").pop() ?? "";
+  let name = repo?.name;
+  if (name === undefined) {
+    const slash = folder.lastIndexOf("/");
+    name = slash >= 0 ? folder.slice(slash + 1) : folder;
+  }
   const branch = chat.branch?.trim() || repo?.branch;
-  return [name, branch].filter((part): part is string => Boolean(part && part !== "/"));
+  const out: string[] = [];
+  if (name && name !== "/") out.push(name);
+  if (branch && branch !== "/") out.push(branch);
+  return out;
 }
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {

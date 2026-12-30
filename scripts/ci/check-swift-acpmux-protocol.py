@@ -28,7 +28,10 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -45,43 +48,51 @@ METHOD_SHAPE = re.compile(r'"((?:_acpmux/|session/|acp\.|trigger/)[A-Za-z0-9_./-
 STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
 
+_STRIP_TOK = re.compile(r'#?"""|#?"|//|/\*')
+
+
 def strip_comments(text: str) -> str:
     """Swift source without // and /* */ comments (string contents kept)."""
-    out = []
+    if "//" not in text and "/*" not in text:
+        return text
+    out: list[str] = []
+    last = 0
     i = 0
     n = len(text)
     while i < n:
-        c = text[i]
-        if text.startswith('"""', i) or text.startswith('#"""', i):
+        match = _STRIP_TOK.search(text, i)
+        if match is None:
+            break
+        tok = match.group(0)
+        pos = match.start()
+        if tok in ('"""', '#"""'):
             # A multiline string: kept whole, so a `//` inside it is not a comment.
-            start = i + (1 if c == "#" else 0)
-            end = text.find('"""', start + 3)
-            end = n if end < 0 else end + 3
-            out.append(text[i:end])
-            i = end
-        elif c == "#" and text.startswith('#"', i):
+            end = text.find('"""', match.end())
+            i = n if end < 0 else end + 3
+        elif tok == '#"':
             # A raw string `#"..."#`: no escapes, so a backslash never ends it early.
-            end = text.find('"#', i + 2)
-            end = n if end < 0 else end + 2
-            out.append(text[i:end])
-            i = end
-        elif c == '"':
-            j = i + 1
+            end = text.find('"#', match.end())
+            i = n if end < 0 else end + 2
+        elif tok == '"':
+            j = pos + 1
             while j < n and text[j] != '"' and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
-            out.append(text[i : j + 1])
             i = j + 1
-        elif text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                i += 1
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            chunk = text[i : (end + 2 if end >= 0 else n)]
-            out.append("\n" * chunk.count("\n"))
-            i = end + 2 if end >= 0 else n
+        elif tok == "//":
+            out.append(text[last:pos])
+            nl = text.find("\n", pos + 2)
+            last = i = n if nl < 0 else nl
         else:
-            out.append(c)
-            i += 1
+            out.append(text[last:pos])
+            end = text.find("*/", pos + 2)
+            after = end + 2 if end >= 0 else n
+            nl_count = text.count("\n", pos, after)
+            if nl_count:
+                out.append("\n" * nl_count)
+            last = i = after
+    if last == 0:
+        return text
+    out.append(text[last:])
     return "".join(out)
 
 
@@ -284,6 +295,76 @@ def generated_policy(root: Path) -> str:
     return module.render(json.loads(policy.read_text()))
 
 
+
+def _iter_swift_paths(top: Path) -> list[Path]:
+    """Sorted `.swift` files under `top` using symlink-safe `os.scandir`."""
+    if not top.is_dir():
+        return []
+    found: list[Path] = []
+    stack = [str(top)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if not entry.is_symlink():
+                            stack.append(entry.path)
+                    elif name.endswith(".swift"):
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
+    found.sort()
+    return found
+
+
+def _swift_candidates(top: Path, needles: tuple[str, ...], needles_b: tuple[bytes, ...]) -> list[Path]:
+    """Sorted `.swift` files under `top` containing at least one fixed literal in `needles`."""
+    if not top.is_dir():
+        return []
+    if shutil.which("rg") is not None:
+        cmd = [
+            "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
+            "-a", "-l", "-F", "-0", "-g", "*.swift",
+        ]
+        for needle in needles:
+            cmd.extend(["-e", needle])
+        cmd.extend(["--", "."])
+        try:
+            res = subprocess.run(cmd, cwd=str(top), capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            res = None
+        if res is not None and res.returncode in (0, 1):
+            found: list[Path] = []
+            for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+                if not raw_rel:
+                    continue
+                rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+                found.append(top / rel)
+            found.sort()
+            return found
+    out: list[Path] = []
+    for p in _iter_swift_paths(top):
+        try:
+            raw_b = p.read_bytes()
+        except OSError:
+            continue
+        for nb in needles_b:
+            if nb in raw_b:
+                out.append(p)
+                break
+    return out
+
 def check(root: Path) -> list[str]:
     protocol = Protocol(root / PROTOCOL)
     allowed = load_allowlist(root / ALLOWLIST)
@@ -296,8 +377,17 @@ def check(root: Path) -> list[str]:
             problems.append(f"{where}: '{name}' is not in {PROTOCOL}")
 
     # 1. Method-shaped literals anywhere in the app's sources.
-    for path in sorted((root / SOURCES).rglob("*.swift")):
-        text = strip_comments(path.read_text(errors="ignore"))
+    for path in _swift_candidates(
+        root / SOURCES,
+        ('"_acpmux/', '"session/', '"acp.', '"trigger/'),
+        (b'"_acpmux/', b'"session/', b'"acp.', b'"trigger/'),
+    ):
+        raw = path.read_text(errors="ignore")
+        # Stripping comments only removes text, so a file with no method-shaped literal has none after it:
+        # skip the character scan of strip_comments for the ~99% of files that have none.
+        if not METHOD_SHAPE.search(raw):
+            continue
+        text = strip_comments(raw)
         rel = path.relative_to(root)
         for lineno, line in enumerate(text.splitlines(), 1):
             for name in METHOD_SHAPE.findall(line):
@@ -313,7 +403,8 @@ def check(root: Path) -> list[str]:
     methods = set(set_literal(pane, "requests")) | set(set_literal(pane, "notifications"))
     # The first frame of every connection (`static let initialize = "initialize"`).
     methods |= set(re.findall(r'static let initialize\s*=\s*"([^"]+)"', pane))
-    params = known_params(pane)
+    params_with_meta = known_params_with_meta(pane)
+    params = {method: p for method, (p, _) in params_with_meta.items()}
     for method in sorted(methods | set(params)):
         if method not in protocol.methods:
             if method not in used:
@@ -331,12 +422,24 @@ def check(root: Path) -> list[str]:
     if meta_keys is None:
         problems.append(f"{PROTOCOL}: no closed AcpmuxRequestMeta type, so the app's _meta.acpmux keys go unchecked")
     else:
-        for method, (_, keys) in sorted(known_params_with_meta(pane).items()):
+        for method, (_, keys) in sorted(params_with_meta.items()):
             for key in keys:
                 if key not in meta_keys:
                     unknown(f"_meta.acpmux#{key}", f"AcpmuxPaneMethods.knownParams[{method}]")
-        for path in sorted((root / PANE).rglob("*.swift")):
-            text = strip_comments(path.read_text(errors="ignore"))
+        for path in _swift_candidates(
+            root / PANE,
+            ("acpmux[", "setAcpmuxMeta(", "setDecision(", "/*"),
+            (b"acpmux[", b"setAcpmuxMeta(", b"setDecision(", b"/*"),
+        ):
+            raw = path.read_text(errors="ignore")
+            if (
+                "acpmux[" not in raw
+                and "setAcpmuxMeta(" not in raw
+                and "setDecision(" not in raw
+                and "/*" not in raw
+            ):
+                continue
+            text = strip_comments(raw)
             rel = path.relative_to(root)
             for lineno, line in enumerate(text.splitlines(), 1):
                 for pattern in META_WRITES:
@@ -352,10 +455,35 @@ def check(root: Path) -> list[str]:
     return problems
 
 
+def _load_prism_cache():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        import swift_acpmux_protocol_prism_cache  # noqa: E402
+        return swift_acpmux_protocol_prism_cache
+    except Exception:
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
+    prism = _load_prism_cache()
+    prism_probe: dict | None = None
+    if prism is not None:
+        try:
+            prism_probe = prism.check_cached_pass(args.root)
+            if prism_probe.get("hit"):
+                print(
+                    f"swift-acpmux-protocol: reused verified pass from prismd L1 AC "
+                    f"(key={prism_probe['input_key'][:12]}, {prism_probe.get('elapsed_ms', 0.0):.1f}ms)"
+                )
+                return 0
+        except Exception:
+            prism_probe = None
+
     problems = check(args.root)
     if problems:
         print("The Swift app names acpmux methods or params the protocol does not define:", file=sys.stderr)
@@ -367,6 +495,16 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if prism is not None and prism_probe and prism_probe.get("input_key") and prism_probe.get("socket"):
+        try:
+            prism.record_pass(
+                args.root,
+                expected_input_key=prism_probe["input_key"],
+                expected_protocol_sha=prism_probe["protocol_sha256"],
+                sock_path=prism_probe["socket"],
+            )
+        except Exception:
+            pass
     print("swift-acpmux-protocol: every Swift method and param is in the protocol (or listed)")
     return 0
 

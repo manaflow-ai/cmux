@@ -80,7 +80,7 @@ impl AsyncRead for WgStream {
                     // The driver stops copying into a full channel and waits
                     // for an event: this read making room must be one, or
                     // the bytes wait in the socket for an unrelated timer.
-                    if this.inbound.len() + 1 >= this.inbound.max_capacity() {
+                    if this.inbound.len().saturating_add(1) >= this.inbound.max_capacity() {
                         this.wake.notify_one();
                     }
                     this.leftover = bytes;

@@ -2,18 +2,53 @@
 //! glossy rolling hills and a fringe of grass.
 
 use crate::canvas::{Canvas, Rgb, gradient, smoothstep};
-use crate::noise::{Rng, fbm, hash2, value};
+use crate::noise::{Rng, fbm3_seeded, fbm4_seeded, hash2, hash2_seed, value};
 
 /// Bright, web-like caustic lines (ridges of warped noise) in 0..1.
-#[inline]
-fn caustic(x: f32, y: f32, seed: u64) -> f32 {
-    let warp_x = fbm(x * 0.6, y * 0.6, seed ^ 0x11, 3);
-    let warp_y = fbm(x * 0.6 + 5.2, y * 0.6 + 1.3, seed ^ 0x12, 3);
-    let ridge = |scale: f32, salt: u64| {
-        let n = value(x * scale + warp_x * 2.5, y * scale + warp_y * 2.5, seed ^ salt);
-        (1.0 - (2.0 * n - 1.0).abs()).powf(6.0)
-    };
-    ridge(1.0, 0x21) * 0.8 + ridge(1.9, 0x22) * 0.45
+#[derive(Clone, Copy)]
+struct CausticSeeds {
+    wx: [u64; 3],
+    wy: [u64; 3],
+    s1: u64,
+    s2: u64,
+}
+
+impl CausticSeeds {
+    fn new(seed: u64) -> Self {
+        let sx = seed ^ 0x11;
+        let sy = seed ^ 0x12;
+        Self {
+            wx: [
+                hash2_seed(sx),
+                hash2_seed(sx.wrapping_add(0x632B_E59B)),
+                hash2_seed(sx.wrapping_add(2u64.wrapping_mul(0x632B_E59B))),
+            ],
+            wy: [
+                hash2_seed(sy),
+                hash2_seed(sy.wrapping_add(0x632B_E59B)),
+                hash2_seed(sy.wrapping_add(2u64.wrapping_mul(0x632B_E59B))),
+            ],
+            s1: seed ^ 0x21,
+            s2: seed ^ 0x22,
+        }
+    }
+
+    #[inline]
+    fn eval(&self, x: f32, y: f32) -> f32 {
+        let [wx0, wx1, wx2] = self.wx;
+        let [wy0, wy1, wy2] = self.wy;
+        let warp_x = fbm3_seeded(x * 0.6, y * 0.6, wx0, wx1, wx2);
+        let warp_y = fbm3_seeded(x * 0.6 + 5.2, y * 0.6 + 1.3, wy0, wy1, wy2);
+        let n1 = value(x + warp_x * 2.5, y + warp_y * 2.5, self.s1);
+        let r1 = 1.0 - (2.0 * n1 - 1.0).abs();
+        let r1_2 = r1 * r1;
+        let r1_6 = r1_2 * r1_2 * r1_2;
+        let n2 = value(x * 1.9 + warp_x * 2.5, y * 1.9 + warp_y * 2.5, self.s2);
+        let r2 = 1.0 - (2.0 * n2 - 1.0).abs();
+        let r2_2 = r2 * r2;
+        let r2_6 = r2_2 * r2_2 * r2_2;
+        r1_6 * 0.8 + r2_6 * 0.45
+    }
 }
 
 /// Points of sunlight on water: one in a few cells of `cell` pixels lights a tiny, wide spark.
@@ -34,11 +69,19 @@ fn glitter(x: f32, y: f32, cell: f32, seed: u64) -> f32 {
 /// Lagoon water below `horizon` (a height fraction): deep turquoise turning to clear aqua at
 /// the front, the sky mirrored near the horizon, caustics on the shallows, the sun's glitter.
 pub fn lagoon(canvas: &mut Canvas, horizon: f32, stops: &[(f32, Rgb)], sun_x: f32, seed: u64) {
-    let sky = canvas.clone();
     let (u, w, h) = (canvas.unit(), canvas.width as f32, canvas.height as f32);
     let (width, height) = (canvas.width, canvas.height);
     let hy = horizon * h;
+    // Maximum reflected y is `2*hy - (hy - 1.5) + max_ripple*2 <= hy + 8`; only clone up to there.
+    let sky_rows = ((hy + 12.0).ceil().max(1.0) as usize).min(height);
+    let sky = canvas.clone_top_rows(sky_rows);
     let y0 = ((hy - 1.5).floor().max(0.0) as usize).min(height);
+    let rseed = seed ^ 0x31;
+    let rs0 = hash2_seed(rseed);
+    let rs1 = hash2_seed(rseed.wrapping_add(0x632B_E59B));
+    let rs2 = hash2_seed(rseed.wrapping_add(2u64.wrapping_mul(0x632B_E59B)));
+    let rs3 = hash2_seed(rseed.wrapping_add(3u64.wrapping_mul(0x632B_E59B)));
+    let caustics = CausticSeeds::new(seed);
     canvas.shade_rows_par(0, y0, width, height, |yi, x0, row| {
         let y = yi as f32 + 0.5;
         if y < hy - 1.5 {
@@ -48,7 +91,9 @@ pub fn lagoon(canvas: &mut Canvas, horizon: f32, stops: &[(f32, Rgb)], sun_x: f3
         let depth = t + 0.06;
         let wz = 1.0 / depth;
         let base = gradient(stops, t);
-        let fresnel = (1.0 - t).powf(5.0) * 0.85;
+        let one_minus_t = 1.0 - t;
+        let omt2 = one_minus_t * one_minus_t;
+        let fresnel = omt2 * omt2 * one_minus_t * 0.85;
         let caustic_fade = smoothstep(0.12, 0.7, t);
         let col_scale = 0.04 + 0.3 * t;
         let glitter_cell = 2.0 + 7.0 * t;
@@ -56,25 +101,25 @@ pub fn lagoon(canvas: &mut Canvas, horizon: f32, stops: &[(f32, Rgb)], sun_x: f3
         let line = (-((y - hy) / 2.5).powi(2)).exp() * 0.7;
         let blend = smoothstep(hy - 1.5, hy + 1.5, y);
         let y_mirror = 2.0 * hy - y;
-        let one_minus_t = 1.0 - t;
         let caustic_color = Rgb::new(0.85, 1.0, 0.98);
         for (dx_i, pixel) in row.iter_mut().enumerate() {
             let x = (x0 + dx_i) as f32 + 0.5;
             let wx = (x - w * 0.5) / u / depth;
-            let ripple = (fbm(wx * 1.2, wz * 3.0, seed ^ 0x31, 4) - 0.5) * 6.0 * one_minus_t;
+            let ripple =
+                (fbm4_seeded(wx * 1.2, wz * 3.0, rs0, rs1, rs2, rs3) - 0.5) * 6.0 * one_minus_t;
             let mirrored = sky.sample(x + ripple, (y_mirror - ripple * 2.0).max(0.0));
             let mut out = base.mix(mirrored, fresnel);
             // Caustics, stronger in the shallows at the front.
-            let caustic_amt = if caustic_fade > 0.0 {
-                caustic(wx * 4.0, wz * 3.0, seed) * caustic_fade * 0.9
-            } else {
-                0.0
-            };
-            out = out.screen(caustic_color, caustic_amt);
-            // The sun's glitter: a column of sparks under it.
-            let column = (-((x / u - sun_x) / col_scale).powi(2)).exp();
+            if caustic_fade > 0.0 {
+                let caustic_amt = caustics.eval(wx * 4.0, wz * 3.0) * caustic_fade * 0.9;
+                out = out.screen(caustic_color, caustic_amt);
+            }
+            // The sun's glitter: a column of sparks under it (check sparse spark before exp!).
             let spark = glitter(x, y, glitter_cell, seed);
-            out = out.screen(Rgb::WHITE, column * spark * glitter_fade);
+            if spark > 0.0 {
+                let column = (-((x / u - sun_x) / col_scale).powi(2)).exp();
+                out = out.screen(Rgb::WHITE, column * spark * glitter_fade);
+            }
             // A bright line where water meets sky.
             *pixel = pixel.mix(out.screen(Rgb::WHITE, line), blend);
         }
@@ -83,10 +128,11 @@ pub fn lagoon(canvas: &mut Canvas, horizon: f32, stops: &[(f32, Rgb)], sun_x: f3
 
 /// A calm, dark mirror below `horizon`: the sky above reflected, dimmed and gently rippled.
 pub fn mirror(canvas: &mut Canvas, horizon: f32, tint: Rgb, seed: u64) {
-    let sky = canvas.clone();
     let (u, h) = (canvas.unit(), canvas.height as f32);
     let (width, height) = (canvas.width, canvas.height);
     let hy = horizon * h;
+    let sky_rows = ((hy + 2.0).ceil().max(1.0) as usize).min(height);
+    let sky = canvas.clone_top_rows(sky_rows);
     let y0 = (hy.floor().max(0.0) as usize).min(height);
     let line_tint = Rgb::new(0.7, 0.95, 1.0);
     canvas.shade_rows_par(0, y0, width, height, |yi, x0, row| {
@@ -156,6 +202,10 @@ pub fn hill(canvas: &mut Canvas, hill: Hill) {
     }
     let y0 = (((min_ridge - px_unit * 2.0) * u).floor().max(0.0) as usize).min(height);
     let gloss_tint = Rgb::new(0.92, 1.0, 0.75);
+    let hs0 = hash2_seed(hill.seed);
+    let hs1 = hash2_seed(hill.seed.wrapping_add(0x632B_E59B));
+    let hs2 = hash2_seed(hill.seed.wrapping_add(2u64.wrapping_mul(0x632B_E59B)));
+    let hs3 = hash2_seed(hill.seed.wrapping_add(3u64.wrapping_mul(0x632B_E59B)));
     canvas.shade_rows_par(0, y0, width, height, |yi, x0, row| {
         let py = (yi as f32 + 0.5) / u;
         for (dx_i, pixel) in row.iter_mut().enumerate() {
@@ -168,12 +218,17 @@ pub fn hill(canvas: &mut Canvas, hill: Hill) {
             let cover = smoothstep(-px_unit, px_unit, below);
             let shade = smoothstep(0.0, 0.28, below);
             // Soft lit and shaded patches, like light across turf.
-            let patch = fbm(px * 2.2, py * 4.0, hill.seed, 4);
+            let patch = fbm4_seeded(px * 2.2, py * 4.0, hs0, hs1, hs2, hs3);
             let mut col = hill.top.mix(hill.bottom, shade).scale(0.86 + 0.28 * patch);
             // Gloss: a bright rim just under the ridge and a broad sheen below it.
-            let rim = (-below / 0.008).exp() * 0.4;
-            let sheen = (-((below - 0.05) / 0.04).powi(2)).exp() * 0.1;
-            col = col.screen(gloss_tint, (rim + sheen) * hill.gloss);
+            let rim = if below < 0.72 { (-below / 0.008).exp() * 0.4 } else { 0.0 };
+            let sq = (below - 0.05) / 0.04;
+            let sq2 = sq * sq;
+            let sheen = if sq2 < 90.0 { (-sq2).exp() * 0.1 } else { 0.0 };
+            let g_amt = (rim + sheen) * hill.gloss;
+            if g_amt > 0.0 {
+                col = col.screen(gloss_tint, g_amt);
+            }
             *pixel = pixel.mix(col, cover);
         }
     });
@@ -258,8 +313,12 @@ pub fn grass(canvas: &mut Canvas, g: Grass) {
                 }
                 let along = rise / blade.tall;
                 let centre = blade.base_centre + blade.lean_scale * along * along;
+                let dist = (px - centre).abs();
+                if dist >= spacing * 0.55 + soft {
+                    continue;
+                }
                 let half = spacing * 0.55 * (1.0 - along).powf(0.8);
-                let inside = smoothstep(half + soft, half - soft, (px - centre).abs());
+                let inside = smoothstep(half + soft, half - soft, dist);
                 if inside > cover {
                     cover = inside;
                     tipness = along;

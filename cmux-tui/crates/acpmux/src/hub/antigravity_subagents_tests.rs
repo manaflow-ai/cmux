@@ -970,3 +970,271 @@ async fn poll_emits_delta_only_parent_messages_once_and_skips_activity_only_chur
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }
+
+#[tokio::test]
+async fn reconcile_expires_silent_running_antigravity_transcript_past_age_out()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!(
+        "acpmux-agy-aged-reconcile-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let conv_id = "27da1636-52a4-420e-b8da-617f18f3e06b";
+    let tdir = home.join("brain").join(conv_id).join(".system_generated/logs");
+    std::fs::create_dir_all(&tdir)?;
+    // Transcript ended days ago on a SYSTEM_MESSAGE (e.g. parent hit usage.limit): state is Running
+    // forever unless reconcile enforces AGE_OUT_MS against last_activity_ms.
+    let stale_ts = "2020-01-01T00:00:00Z";
+    std::fs::write(
+        tdir.join("transcript.jsonl"),
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 1,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": stale_ts,
+                "content": "Background notification after usage limit"
+            })
+        ),
+    )?;
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent"))?;
+    let hub = Hub::new(cfg, store);
+    let session = hub.new_session(NewRequest::default()).await?;
+    {
+        let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.harness = "antigravity".into();
+        meta.family = Some("antigravity".into());
+    }
+    let call_id = "call_stale_agy_1";
+    let mut spawn_params = json!({
+        "sessionId": session.id,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": call_id,
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": {"conversationId": conv_id}
+        }
+    });
+    {
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_clock(crate::store::now_ms());
+        tree.annotate_live(&mut spawn_params, true);
+    }
+    hub.refresh_work_below(&session);
+    assert_eq!(session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(), 1);
+    assert!(!hub.idle_eligible(&session), "running background subagent holds harness awake");
+
+    // Reconcile against the stale transcript: must expire as aged_out and unblock hibernation.
+    let still_running =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
+    assert!(!still_running, "stale silent transcript must not remain running");
+    assert_eq!(session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(), 0);
+    assert!(hub.idle_eligible(&session), "expired subagent must unblock idle hibernation");
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconcile_refreshes_expiry_activity_for_active_child_with_stale_last_event()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!(
+        "acpmux-agy-active-refresh-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let conv_id = "8e60fa41-52a4-420e-b8da-617f18f3e06b";
+    let tdir = home.join("brain").join(conv_id).join(".system_generated/logs");
+    std::fs::create_dir_all(&tdir)?;
+    let now_ms = crate::store::now_ms();
+    let recent_ts = chrono::DateTime::from_timestamp_millis(now_ms as i64)
+        .ok_or("valid current timestamp")?
+        .to_rfc3339();
+    // Timestamp-only SYSTEM_MESSAGE emits no progress record, so expiry.last_event can stay
+    // older than AGE_OUT_MS even though the child transcript just saw activity.
+    std::fs::write(
+        tdir.join("transcript.jsonl"),
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 1,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": recent_ts,
+                "content": "Recent timestamp-only activity"
+            })
+        ),
+    )?;
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent"))?;
+    let hub = Hub::new(cfg, store);
+    let session = hub.new_session(NewRequest::default()).await?;
+    {
+        let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.harness = "antigravity".into();
+        meta.family = Some("antigravity".into());
+    }
+    let call_id = "call_active_agy_1";
+    let mut spawn_params = json!({
+        "sessionId": session.id,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": call_id,
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": {"conversationId": conv_id}
+        }
+    });
+    let stale_clock = now_ms.saturating_sub(crate::subagents::expiry::AGE_OUT_MS + 60_000);
+    {
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_clock(stale_clock);
+        tree.annotate_live(&mut spawn_params, true);
+    }
+    hub.refresh_work_below(&session);
+
+    // Reconcile followed immediately by aged-out sweep must keep the active child running.
+    let still_running =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
+    assert!(still_running, "child with recent transcript activity must remain running");
+    hub.finish_sweep_aged_subagents(&session, true);
+    assert_eq!(
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
+        1,
+        "aged-out sweep must not expire child whose transcript activity was refreshed"
+    );
+    assert!(
+        !hub.idle_eligible(&session),
+        "active background subagent must still hold harness awake"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconcile_reads_past_unparsed_chunk_and_defers_expiry_on_unread_tail()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!(
+        "acpmux-agy-caught-up-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let conv_chunk = "11111111-52a4-420e-b8da-617f18f3e06b";
+    let conv_tail = "22222222-52a4-420e-b8da-617f18f3e06b";
+    let now_ms = crate::store::now_ms();
+    let recent_ts = chrono::DateTime::from_timestamp_millis(now_ms as i64)
+        .ok_or("valid current timestamp")?
+        .to_rfc3339();
+
+    // Case 1: stale step, then a >4 MiB unparsed chunk (returns Ok(false) while advancing offset),
+    // then a recent step. Reconcile must keep draining and keep the child running.
+    let dir1 = home.join("brain").join(conv_chunk).join(".system_generated/logs");
+    std::fs::create_dir_all(&dir1)?;
+    let stale_line = format!(
+        "{}\n",
+        json!({
+            "step_index": 1,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": "2020-01-01T00:00:00Z",
+            "content": "Old step"
+        })
+    );
+    let recent_line = format!(
+        "{}\n",
+        json!({
+            "step_index": 2,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": recent_ts,
+            "content": "Recent step after huge unparsed chunk"
+        })
+    );
+    let mut big_content = String::with_capacity(stale_line.len() + (5 << 20) + recent_line.len());
+    big_content.push_str(&stale_line);
+    // An oversized >2 MiB line (> MAX_LINE_BYTES) spanning past the 4 MiB chunk boundary so chunk 2
+    // contains no parsed lines yet advances offset.
+    for _ in 0..(5 << 20) {
+        big_content.push('x');
+    }
+    big_content.push('\n');
+    big_content.push_str(&recent_line);
+    std::fs::write(dir1.join("transcript.jsonl"), big_content)?;
+
+    // Case 2: stale step followed by an incomplete trailing line (no newline -> unread tail).
+    let dir2 = home.join("brain").join(conv_tail).join(".system_generated/logs");
+    std::fs::create_dir_all(&dir2)?;
+    std::fs::write(
+        dir2.join("transcript.jsonl"),
+        format!(r#"{stale_line}{{"step_index":2,"partial":true"#),
+    )?;
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent"))?;
+    let hub = Hub::new(cfg, store);
+    let session = hub.new_session(NewRequest::default()).await?;
+    {
+        let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.harness = "antigravity".into();
+        meta.family = Some("antigravity".into());
+    }
+    let stale_clock = now_ms.saturating_sub(crate::subagents::expiry::AGE_OUT_MS + 60_000);
+    for (call_id, conv_id) in [("call_chunk", conv_chunk), ("call_tail", conv_tail)] {
+        let mut spawn_params = json!({
+            "sessionId": session.id,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawOutput": {"conversationId": conv_id}
+            }
+        });
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_clock(stale_clock);
+        tree.annotate_live(&mut spawn_params, true);
+    }
+    hub.refresh_work_below(&session);
+
+    let still_running =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
+    assert!(still_running, "both active/unread children must remain running");
+    hub.finish_sweep_aged_subagents(&session, true);
+    assert_eq!(
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
+        2,
+        "neither child may expire when unparsed chunk precedes recent activity or unread tail remains"
+    );
+
+    // If the partial-line file stopped updating past AGE_OUT_MS (old mtime), it must expire.
+    let stale_mtime =
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(stale_clock);
+    std::fs::File::options()
+        .write(true)
+        .open(dir2.join("transcript.jsonl"))?
+        .set_modified(stale_mtime)?;
+    let still_running_after =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
+    assert!(still_running_after, "chunk child with recent activity must remain running");
+    assert_eq!(
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
+        1,
+        "stale partial trailing line with old mtime must age out instead of deferring forever"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}

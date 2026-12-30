@@ -27,7 +27,7 @@ cmux-process.workspace = true
 cmux-session-cloud = { path = "../cmux-session-cloud" }
 cmux-session-pack = { path = "../cmux-session-pack" }
 cmux-tui-platform.workspace = true
-cmux-tui-util = { workspace = true, features = ["tokio"] }
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false, features = ["tokio"] }
 dirs = "6"
 libc = "0.2"
 memchr.workspace = true

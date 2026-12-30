@@ -49,7 +49,11 @@ pub(crate) fn lazy_start_from_env() -> bool {
 /// anything but an explicit off.
 fn lazy_start_setting(value: Option<&str>) -> bool {
     !value.is_some_and(|value| {
-        matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
+        let trimmed = value.trim();
+        trimmed == "0"
+            || trimmed.eq_ignore_ascii_case("off")
+            || trimmed.eq_ignore_ascii_case("false")
+            || trimmed.eq_ignore_ascii_case("no")
     })
 }
 

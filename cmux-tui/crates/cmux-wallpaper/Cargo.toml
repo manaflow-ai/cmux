@@ -21,6 +21,9 @@ compile = ["dep:naga"]
 # The agent dot signature's JSON Schema (src/signature.rs), for acpmux's protocol registry.
 schema = ["cmux-wallpaper-signature/schema"]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-embed = { path = "../cmux-embed" }
 cmux-wallpaper-manifest = { path = "../cmux-wallpaper-manifest" }

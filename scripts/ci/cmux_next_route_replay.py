@@ -15,6 +15,7 @@ Usage: cmux_next_route_replay.py [--base HEAD^1] [--limit 30] [--repo manaflow-a
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import subprocess
@@ -143,15 +144,19 @@ def load_router(root: Path, ref: str | None) -> Router:
     if ref is None:
         return _router(_load(root / "scripts" / "ci", "cmux_next_route_new"), root)
     directory = Path(tempfile.mkdtemp(prefix="route-"))
-    for name in ROUTER_FILES:
-        text = subprocess.run(["git", "show", f"{ref}:scripts/ci/{name}"], cwd=root, check=True,
-                              capture_output=True, text=True).stdout
-        (directory / name).write_text(text)
-    for name in OPTIONAL_ROUTER_FILES:
-        found = subprocess.run(["git", "show", f"{ref}:scripts/ci/{name}"], cwd=root, check=False,
+    specs = [(name, True) for name in ROUTER_FILES] + [(name, False) for name in OPTIONAL_ROUTER_FILES]
+
+    def _show(item: tuple[str, bool]) -> tuple[str, str | None]:
+        name, required = item
+        found = subprocess.run(["git", "show", f"{ref}:scripts/ci/{name}"], cwd=root, check=required,
                                capture_output=True, text=True)
-        if found.returncode == 0:
-            (directory / name).write_text(found.stdout)
+        return name, (found.stdout if found.returncode == 0 else None)
+
+    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+        fetched = list(pool.map(_show, specs))
+    for name, text in fetched:
+        if text is not None:
+            (directory / name).write_text(text)
     return _router(_load(directory, "cmux_next_route_old"), root)
 
 
@@ -161,17 +166,24 @@ def recent_prs(repo: str, limit: int) -> list[tuple[int, list[str]]]:
         ["gh", "api", f"repos/{repo}/pulls?state=closed&base=feat-cmux-next&sort=updated&direction=desc&per_page=100"],
         check=True, capture_output=True, text=True).stdout)
     merged = [p["number"] for p in pulls if p.get("merged_at")][:limit]
-    out = []
-    for number in merged:
+
+    def _fetch_files(number: int) -> tuple[int, list[str]] | None:
         # One bounded page per call (scripts/ci/gh_pages.py): the gh quota wrapper refuses an
         # unbounded paginating call. A list at GitHub's 3000-file cap may be incomplete: skip it.
         try:
             files = [entry["filename"] for entry in gh_pages.items(gh_pages.gh_json, f"repos/{repo}/pulls/{number}/files")]
         except gh_pages.PageCapError:
-            continue
+            return None
         if files and len(files) < 3000:
-            out.append((number, files))
-    return out
+            return (number, files)
+        return None
+
+    if len(merged) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(merged))) as pool:
+            fetched = list(pool.map(_fetch_files, merged))
+    else:
+        fetched = [_fetch_files(number) for number in merged]
+    return [item for item in fetched if item is not None]
 
 
 def main(argv: list[str] | None = None) -> int:

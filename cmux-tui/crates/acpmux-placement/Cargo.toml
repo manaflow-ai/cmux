@@ -1,0 +1,59 @@
+[package]
+name = "acpmux-placement"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Fleet placement, scheduling, host health/drain/load, worktree/trust/settings, and remote execution routing extracted from acpmux"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+acpmux-rpc = { path = "../acpmux-rpc" }
+acpmux-sandbox = { path = "../acpmux-sandbox" }
+acpmux-store = { path = "../acpmux-store" }
+anyhow = "1"
+backtrace = "0.3"
+base64 = "0.22"
+chrono.workspace = true
+clap = { version = "4.5", features = ["derive"] }
+cmux-cloud-api.workspace = true
+cmux-cloud-client.workspace = true
+cmux-cloud-disk.workspace = true
+cmux-cloud-start-core.workspace = true
+cmux-config.workspace = true
+cmux-deadline = { workspace = true, features = ["tokio"] }
+cmux-embed.workspace = true
+cmux-file-lock.workspace = true
+cmux-git.workspace = true
+cmux-host-budget.workspace = true
+cmux-json.workspace = true
+cmux-process.workspace = true
+cmux-scope.workspace = true
+cmux-tier-caps.workspace = true
+cmux-tui-util = { workspace = true, features = ["tokio"] }
+dirs = "6"
+flate2 = "1"
+glob.workspace = true
+libc = "0.2"
+regex = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2.workspace = true
+tempfile = "3"
+tokio = { version = "1.52", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util"] }
+toml = "0.8"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+wait-timeout = "0.2"
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+inotify = { version = "0.11", default-features = false }
+notify.workspace = true
+
+[dev-dependencies]
+acpmux-store = { path = "../acpmux-store", features = ["test-support"] }
+tempfile = "3"
+tokio = { version = "1.52", features = ["test-util"] }
+tracing-subscriber = { version = "0.3", features = ["fmt"] }

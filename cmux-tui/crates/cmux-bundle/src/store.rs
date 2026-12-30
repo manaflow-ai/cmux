@@ -1,8 +1,10 @@
 //! Where sealed chunks live. A store holds only ciphertext, keyed by chunk id; it never needs the pair's
 //! key, so the same trait backs a phone's cache, a Mac's disk and a client for the relay's chunk cache.
 
+use crate::key::ChunkIdBuildHasher;
 use crate::{ChunkId, Result};
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::PathBuf;
 
 /// A store of sealed chunks.
@@ -11,6 +13,20 @@ pub trait Store {
     fn has(&self, id: &ChunkId) -> bool;
     /// The sealed chunk filed under `id`, if any.
     fn get(&self, id: &ChunkId) -> Result<Option<Vec<u8>>>;
+    /// Reads the sealed chunk filed under `id` into `buf` (cleared first), returning `Ok(true)` if
+    /// present or `Ok(false)` if absent. Reuses `buf`'s allocation across reads when supported.
+    fn get_into(&self, id: &ChunkId, buf: &mut Vec<u8>) -> Result<bool> {
+        match self.get(id)? {
+            Some(bytes) => {
+                *buf = bytes;
+                Ok(true)
+            }
+            None => {
+                buf.clear();
+                Ok(false)
+            }
+        }
+    }
     /// Files `sealed` under `id` (a second put of the same id may be skipped).
     fn put(&mut self, id: &ChunkId, sealed: &[u8]) -> Result<()>;
 }
@@ -18,7 +34,7 @@ pub trait Store {
 /// Sealed chunks in memory.
 #[derive(Debug, Default, Clone)]
 pub struct MemStore {
-    chunks: HashMap<ChunkId, Vec<u8>>,
+    chunks: HashMap<ChunkId, Vec<u8>, ChunkIdBuildHasher>,
 }
 
 impl MemStore {
@@ -47,6 +63,17 @@ impl Store for MemStore {
         Ok(self.chunks.get(id).cloned())
     }
 
+    fn get_into(&self, id: &ChunkId, buf: &mut Vec<u8>) -> Result<bool> {
+        buf.clear();
+        match self.chunks.get(id) {
+            Some(bytes) => {
+                buf.extend_from_slice(bytes);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     fn put(&mut self, id: &ChunkId, sealed: &[u8]) -> Result<()> {
         self.chunks.entry(*id).or_insert_with(|| sealed.to_vec());
         Ok(())
@@ -58,14 +85,14 @@ impl Store for MemStore {
 #[derive(Debug, Clone)]
 pub struct DirStore {
     root: PathBuf,
-    pid: u32,
+    pid_suffix: String,
     buckets: [u64; 4],
 }
 
 impl DirStore {
     /// A store under `root` (made on the first put).
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into(), pid: std::process::id(), buckets: [0; 4] }
+        Self { root: root.into(), pid_suffix: format!(".{}", std::process::id()), buckets: [0; 4] }
     }
 
     #[inline]
@@ -88,7 +115,7 @@ impl DirStore {
         let bytes = crate::key::hex_bytes(id);
         let name = std::str::from_utf8(&bytes).unwrap_or_default();
         let bucket = name.get(..2).unwrap_or("00");
-        let mut p = PathBuf::with_capacity(self.root.as_os_str().len() + 1 + 2 + 1 + 64);
+        let mut p = PathBuf::with_capacity(self.root.as_os_str().len().saturating_add(68));
         p.push(&self.root);
         p.push(bucket);
         p.push(name);
@@ -109,14 +136,31 @@ impl Store for DirStore {
         }
     }
 
+    fn get_into(&self, id: &ChunkId, buf: &mut Vec<u8>) -> Result<bool> {
+        buf.clear();
+        match std::fs::File::open(self.path(id)) {
+            Ok(mut file) => {
+                if let Ok(meta) = file.metadata()
+                    && let Ok(len) = usize::try_from(meta.len())
+                {
+                    buf.reserve(len);
+                }
+                file.read_to_end(buf)?;
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     fn put(&mut self, id: &ChunkId, sealed: &[u8]) -> Result<()> {
         let bytes = crate::key::hex_bytes(id);
         let name = std::str::from_utf8(&bytes).unwrap_or_default();
         let bucket = name.get(..2).unwrap_or("00");
-        let mut dir = PathBuf::with_capacity(self.root.as_os_str().len() + 3);
+        let mut dir = PathBuf::with_capacity(self.root.as_os_str().len().saturating_add(3));
         dir.push(&self.root);
         dir.push(bucket);
-        let mut path = PathBuf::with_capacity(dir.as_os_str().len() + 1 + 64);
+        let mut path = PathBuf::with_capacity(dir.as_os_str().len().saturating_add(65));
         path.push(&dir);
         path.push(name);
         if path.is_file() {
@@ -127,7 +171,13 @@ impl Store for DirStore {
             std::fs::create_dir_all(&dir)?;
             self.mark_bucket(first_byte);
         }
-        let tmp = dir.join(format!(".{name}.{}", self.pid));
+        let mut tmp = PathBuf::with_capacity(
+            dir.as_os_str().len().saturating_add(66).saturating_add(self.pid_suffix.len()),
+        );
+        tmp.push(&dir);
+        tmp.push(".");
+        tmp.as_mut_os_string().push(name);
+        tmp.as_mut_os_string().push(&self.pid_suffix);
         match std::fs::write(&tmp, sealed) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

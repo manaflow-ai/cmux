@@ -1,8 +1,8 @@
 //! A GitHub card's actions and where a Feed item opens (`FeedGitHubActions`): the app opens the
 //! link, seeds the agent draft or types the command into a new terminal tab.
 
-use crate::json::{arr_at, str_at};
-use crate::text::single_quoted as quote;
+use crate::json::{arr_at, str_at, write_i64};
+use crate::text::write_single_quoted;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -41,9 +41,20 @@ pub fn plan(action: &str, item: &Value, text: Option<&str>, root: &str) -> Plan 
         "start_agent" => {
             let title =
                 str_at(detail, "title").or_else(|| str_at(item, "title")).unwrap_or_default();
-            Plan::Draft {
-                draft: format!("Review this GitHub pull request:\n{url}\n\nTitle: {title}"),
-            }
+            let prefix = "Review this GitHub pull request:\n";
+            let mid = "\n\nTitle: ";
+            let mut draft = String::with_capacity(
+                prefix
+                    .len()
+                    .saturating_add(url.len())
+                    .saturating_add(mid.len())
+                    .saturating_add(title.len()),
+            );
+            draft.push_str(prefix);
+            draft.push_str(url);
+            draft.push_str(mid);
+            draft.push_str(title);
+            Plan::Draft { draft }
         }
         "checkout" => {
             let number = detail.get("number").and_then(Value::as_i64);
@@ -52,27 +63,69 @@ pub fn plan(action: &str, item: &Value, text: Option<&str>, root: &str) -> Plan 
             else {
                 return Plan::None;
             };
-            let slug = format!("{}-pr-{number}", repository.replace('/', "-"));
-            let path = format!("{root}/{slug}");
-            Plan::Type {
-                command: format!(
-                    "mkdir -p {} && if [ ! -d {} ]; then gh repo clone {} {}; fi; git -C {} fetch origin pull/{number}/head:{}; git -C {} checkout {}",
-                    quote(root),
-                    quote(&path),
-                    quote(repository),
-                    quote(&path),
-                    quote(&path),
-                    quote(branch),
-                    quote(&path),
-                    quote(branch),
-                ),
+            let mut path = String::with_capacity(
+                root.len().saturating_add(repository.len()).saturating_add(26),
+            );
+            path.push_str(root);
+            path.push('/');
+            for part in repository.split('/') {
+                if path.len() > root.len().saturating_add(1) {
+                    path.push('-');
+                }
+                path.push_str(part);
             }
+            path.push_str("-pr-");
+            write_i64(number, &mut path);
+
+            let mut quoted_path = String::with_capacity(path.len().saturating_add(2));
+            write_single_quoted(&path, &mut quoted_path);
+            let mut quoted_branch = String::with_capacity(branch.len().saturating_add(2));
+            write_single_quoted(branch, &mut quoted_branch);
+
+            let cap = 112usize
+                .saturating_add(root.len())
+                .saturating_add(repository.len())
+                .saturating_add(quoted_path.len().saturating_mul(4))
+                .saturating_add(quoted_branch.len().saturating_mul(2));
+            let mut command = String::with_capacity(cap);
+            command.push_str("mkdir -p ");
+            write_single_quoted(root, &mut command);
+            command.push_str(" && if [ ! -d ");
+            command.push_str(&quoted_path);
+            command.push_str(" ]; then gh repo clone ");
+            write_single_quoted(repository, &mut command);
+            command.push(' ');
+            command.push_str(&quoted_path);
+            command.push_str("; fi; git -C ");
+            command.push_str(&quoted_path);
+            command.push_str(" fetch origin pull/");
+            write_i64(number, &mut command);
+            command.push_str("/head:");
+            command.push_str(&quoted_branch);
+            command.push_str("; git -C ");
+            command.push_str(&quoted_path);
+            command.push_str(" checkout ");
+            command.push_str(&quoted_branch);
+            Plan::Type { command }
         }
-        "approve" => Plan::Type { command: format!("gh pr review {} --approve", quote(url)) },
+        "approve" => {
+            let mut command = String::with_capacity(26usize.saturating_add(url.len()));
+            command.push_str("gh pr review ");
+            write_single_quoted(url, &mut command);
+            command.push_str(" --approve");
+            Plan::Type { command }
+        }
         "comment" => match text.filter(|text| !text.trim().is_empty()) {
-            Some(text) => Plan::Type {
-                command: format!("gh pr comment {} --body {}", quote(url), quote(text)),
-            },
+            Some(text) => {
+                let mut command = String::with_capacity(
+                    26usize.saturating_add(url.len()).saturating_add(text.len()),
+                );
+                command.push_str("gh pr comment ");
+                write_single_quoted(url, &mut command);
+                command.push_str(" --body ");
+                write_single_quoted(text, &mut command);
+                Plan::Type { command }
+            }
             None => Plan::None,
         },
         _ => Plan::None,

@@ -13,6 +13,7 @@
 
 use std::collections::VecDeque;
 
+use crate::num::f64_to_u64_clamped;
 use crate::seq_map::SeqMap;
 
 use crate::pacer::PACING_FACTOR;
@@ -163,14 +164,14 @@ impl InterArrival {
             // Reordered from an older group: its timing is already accounted.
             return None;
         }
-        let arrival_delta = arrival_us - cur.last_arrival_us;
-        let send_delta = send_us - cur.last_send_us;
+        let arrival_delta = arrival_us.saturating_sub(cur.last_arrival_us);
+        let send_delta = send_us.saturating_sub(cur.last_send_us);
         let burst = send_delta == 0
             || (arrival_delta >= 0
-                && arrival_delta - send_delta < 0
+                && arrival_delta.saturating_sub(send_delta) < 0
                 && arrival_delta <= BURST_ARRIVAL_US
-                && arrival_us - cur.first_arrival_us < MAX_BURST_US);
-        if burst || send_us - cur.first_send_us <= GROUP_SPAN_US {
+                && arrival_us.saturating_sub(cur.first_arrival_us) < MAX_BURST_US);
+        if burst || send_us.saturating_sub(cur.first_send_us) <= GROUP_SPAN_US {
             cur.last_send_us = cur.last_send_us.max(send_us);
             cur.last_arrival_us = cur.last_arrival_us.max(arrival_us);
             return None;
@@ -178,8 +179,8 @@ impl InterArrival {
         let done = *cur;
         let out = self.prev.map(|p| {
             (
-                done.last_send_us - p.last_send_us,
-                done.last_arrival_us - p.last_arrival_us,
+                done.last_send_us.saturating_sub(p.last_send_us),
+                done.last_arrival_us.saturating_sub(p.last_arrival_us),
                 done.last_arrival_us,
             )
         });
@@ -198,7 +199,9 @@ impl InterArrival {
 /// delay over the last groups, against an adaptive threshold.
 #[derive(Debug)]
 struct Trendline {
-    history: VecDeque<(f64, f64)>,
+    history: [(f64, f64); TREND_WINDOW],
+    hist_len: usize,
+    hist_pos: usize,
     first_arrival_ms: Option<f64>,
     accumulated_ms: f64,
     smoothed_ms: f64,
@@ -214,7 +217,9 @@ struct Trendline {
 impl Default for Trendline {
     fn default() -> Self {
         Self {
-            history: VecDeque::with_capacity(TREND_WINDOW + 1),
+            history: [(0.0, 0.0); TREND_WINDOW],
+            hist_len: 0,
+            hist_pos: 0,
             first_arrival_ms: None,
             accumulated_ms: 0.0,
             smoothed_ms: 0.0,
@@ -236,15 +241,18 @@ impl Trendline {
         self.smoothed_ms =
             TREND_SMOOTHING * self.smoothed_ms + (1.0 - TREND_SMOOTHING) * self.accumulated_ms;
         let first = *self.first_arrival_ms.get_or_insert(arrival_ms);
-        self.history.push_back((arrival_ms - first, self.smoothed_ms));
-        if self.history.len() > TREND_WINDOW {
-            self.history.pop_front();
+        if let Some(slot) = self.history.get_mut(self.hist_pos) {
+            *slot = (arrival_ms - first, self.smoothed_ms);
+        }
+        self.hist_pos = self.hist_pos.wrapping_add(1) % TREND_WINDOW;
+        if self.hist_len < TREND_WINDOW {
+            self.hist_len = self.hist_len.wrapping_add(1);
         }
         let prev_trend = self.trend;
-        if self.history.len() >= TREND_MIN_POINTS
-            && let Some(slope) = slope(&self.history)
+        if self.hist_len >= TREND_MIN_POINTS
+            && let Some(s) = self.history.get(..self.hist_len).and_then(slope)
         {
-            self.trend = slope;
+            self.trend = s;
         }
         self.detect(prev_trend, send_delta_ms, arrival_ms);
         self.hypothesis
@@ -262,7 +270,7 @@ impl Trendline {
             } else {
                 self.time_over_ms += send_delta_ms;
             }
-            self.over_count += 1;
+            self.over_count = self.over_count.saturating_add(1);
             if self.time_over_ms > OVERUSE_TIME_MS
                 && self.over_count > 1
                 && self.trend >= prev_trend
@@ -372,7 +380,7 @@ impl OutageWatch {
     }
 }
 
-fn slope(points: &VecDeque<(f64, f64)>) -> Option<f64> {
+fn slope(points: &[(f64, f64)]) -> Option<f64> {
     let n = points.len() as f64;
     let (sx, sy) = points.iter().fold((0.0, 0.0), |(a, b), &(x, y)| (a + x, b + y));
     let (mx, my) = (sx / n, sy / n);
@@ -527,7 +535,7 @@ impl CongestionController {
         }
         match self.ultra.capacity_bps {
             Some(capacity) => capacity.max(held),
-            None => (held as f64 * PACING_FACTOR) as u64,
+            None => f64_to_u64_clamped(held as f64 * PACING_FACTOR),
         }
     }
 
@@ -561,7 +569,7 @@ impl CongestionController {
 
     /// The throughput measured at the last overuse, smoothed (`None` until one).
     pub fn capacity_bps(&self) -> Option<u64> {
-        self.capacity_bps.map(|c| c as u64)
+        self.capacity_bps.map(f64_to_u64_clamped)
     }
 
     /// Records the send time of a datagram of unknown size.
@@ -588,7 +596,7 @@ impl CongestionController {
         self.outage.unanswered_since_us.get_or_insert(now_us);
         if bytes > 0 {
             self.sent_window.push_back((now_us, bytes));
-            self.sent_window_bytes += u64::from(bytes);
+            self.sent_window_bytes = self.sent_window_bytes.saturating_add(u64::from(bytes));
             self.prune_sent_window(now_us);
         }
         self.sent_order.push_back(transport_seq);
@@ -684,7 +692,9 @@ impl CongestionController {
     fn unwrap_arrival(&mut self, raw: u32) -> i64 {
         let unwrapped = match self.arrival_clock {
             None => i64::from(raw),
-            Some((last_raw, last)) => last + i64::from(raw.wrapping_sub(last_raw) as i32),
+            Some((last_raw, last)) => {
+                last.saturating_add(i64::from(raw.wrapping_sub(last_raw) as i32))
+            }
         };
         // Track the newest arrival so a late, reordered one does not move the base.
         if self.arrival_clock.is_none_or(|(_, last)| unwrapped >= last) {
@@ -694,13 +704,10 @@ impl CongestionController {
     }
 
     fn prune_sent_window(&mut self, now_us: u64) {
-        while self
-            .sent_window
-            .front()
-            .is_some_and(|&(t, _)| now_us.saturating_sub(t) > ACKED_WINDOW_US as u64)
-        {
+        let cutoff = now_us.saturating_sub(ACKED_WINDOW_US as u64);
+        while self.sent_window.front().is_some_and(|&(t, _)| t < cutoff) {
             if let Some((_, b)) = self.sent_window.pop_front() {
-                self.sent_window_bytes -= u64::from(b);
+                self.sent_window_bytes = self.sent_window_bytes.saturating_sub(u64::from(b));
             }
         }
     }
@@ -716,7 +723,7 @@ impl CongestionController {
     /// The throughput over the last [`ACKED_WINDOW_US`] of arrivals.
     fn acked_bps(&self) -> Option<f64> {
         let (&(first, _), &(last, _)) = (self.acked.front()?, self.acked.back()?);
-        let span = (last - first).max(ACKED_WINDOW_US / 5);
+        let span = last.saturating_sub(first).max(ACKED_WINDOW_US / 5);
         (self.acked_bytes > 0).then(|| self.acked_bytes as f64 * 8.0 * 1e6 / span as f64)
     }
 
@@ -728,15 +735,11 @@ impl CongestionController {
     pub fn on_feedback(&mut self, arrivals: &[Arrival], loss: f64, now_us: u64) {
         let before_bps = self.target_bps;
         let loss = self.screen_outage_into_buf(arrivals, loss, now_us);
-        let mut samples = std::mem::take(&mut self.samples_buf);
+        let samples = std::mem::take(&mut self.samples_buf);
         let mut min_rtt = u64::MAX;
-        samples.retain(|entry| {
-            let keep = self.sent.remove(entry.3).is_some();
-            if keep {
-                min_rtt = min_rtt.min(now_us.saturating_sub(entry.0));
-            }
-            keep
-        });
+        for &(sent_us, _, _, _) in &samples {
+            min_rtt = min_rtt.min(now_us.saturating_sub(sent_us));
+        }
         // Departure-to-feedback delay bounds RTT from above, so a short one identifies a LAN.
         if !samples.is_empty() {
             self.lan_start(min_rtt);
@@ -750,7 +753,7 @@ impl CongestionController {
             }
             if bytes > 0 {
                 self.acked.push_back((arrival, bytes));
-                self.acked_bytes += u64::from(bytes);
+                self.acked_bytes = self.acked_bytes.saturating_add(u64::from(bytes));
             }
             // The send clock is the host's; only differences matter, so i64 is safe.
             let send = sent_us as i64;
@@ -764,9 +767,10 @@ impl CongestionController {
             }
         }
         if let Some(&(newest, _)) = self.acked.back() {
-            while self.acked.front().is_some_and(|&(t, _)| newest - t > ACKED_WINDOW_US) {
+            let cutoff = newest.saturating_sub(ACKED_WINDOW_US);
+            while self.acked.front().is_some_and(|&(t, _)| t < cutoff) {
                 if let Some((_, b)) = self.acked.pop_front() {
-                    self.acked_bytes -= u64::from(b);
+                    self.acked_bytes = self.acked_bytes.saturating_sub(u64::from(b));
                 }
             }
         }
@@ -842,8 +846,9 @@ impl CongestionController {
                 target = target.min(BETA * acked);
             }
         }
-        if (target as u64) < self.target_bps {
-            self.target_bps = target as u64;
+        let target_u64 = f64_to_u64_clamped(target);
+        if target_u64 < self.target_bps {
+            self.target_bps = target_u64;
             self.last_decrease_us = Some(now_us);
             self.next_decrease_us = now_us.saturating_add(self.response_window_us);
         }
@@ -856,11 +861,11 @@ impl CongestionController {
                 let before = self.ultra.wire_bps;
                 // A standing queue or sustained loss over 5% permits this cut. A low-rate
                 // encoder does not turn its throughput into a capacity estimate.
-                let mut next = (before as f64 * BETA) as u64;
+                let mut next = f64_to_u64_clamped(before as f64 * BETA);
                 if let Some(acked) = self.acked_bps()
                     && self.sent_bps(now_us).is_some_and(|sent| sent > 1.2 * acked)
                 {
-                    next = next.min((acked * BETA) as u64);
+                    next = next.min(f64_to_u64_clamped(acked * BETA));
                 }
                 self.ultra.wire_bps = next.max(1);
                 self.last_decrease_us = Some(now_us);
@@ -904,7 +909,7 @@ impl CongestionController {
         {
             next = next.min(0.9 * c).max(target);
         }
-        self.target_bps = next as u64;
+        self.target_bps = f64_to_u64_clamped(next);
     }
 
     fn clamp(&mut self) {
@@ -952,14 +957,14 @@ impl CongestionController {
         };
         self.samples_buf.clear();
         let pre_cutoff = self.outage.burst_sent_before_us;
-        let mut has_below_cutoff = false;
         for a in arrivals {
-            let Some(&s) = self.sent.get(a.transport_seq) else { continue };
-            if s.at_us < pre_cutoff {
-                has_below_cutoff = true;
-            } else {
+            let Some(s) = self.sent.remove(a.transport_seq) else { continue };
+            if s.at_us >= pre_cutoff {
                 self.samples_buf.push((s.at_us, a.arrival_us, s.bytes, a.transport_seq));
             }
+        }
+        if self.sent.is_empty() {
+            self.sent_order.clear();
         }
         if !self.samples_buf.is_sorted_by_key(|t| t.0) {
             self.samples_buf.sort_unstable_by_key(|t| t.0);
@@ -971,7 +976,8 @@ impl CongestionController {
                     continue;
                 }
                 let arrival_delta = i64::from(arrived.wrapping_sub(last_arrived) as i32);
-                let delay_delta = arrival_delta - (sent - last_sent) as i64;
+                let send_delta = i64::try_from(sent.saturating_sub(last_sent)).unwrap_or(i64::MAX);
+                let delay_delta = arrival_delta.saturating_sub(send_delta);
                 jump = jump.max(u64::try_from(delay_delta).unwrap_or(0));
             }
             self.outage.last_sample = Some((sent, arrived));
@@ -994,17 +1000,7 @@ impl CongestionController {
             self.sent_window.clear();
             self.sent_window_bytes = 0;
             self.usage = Usage::Normal;
-        }
-        let cutoff = self.outage.burst_sent_before_us;
-        if has_below_cutoff || outage_triggered {
-            for a in arrivals {
-                if self.sent.get(a.transport_seq).is_some_and(|s| s.at_us < cutoff) {
-                    self.sent.remove(a.transport_seq);
-                }
-            }
-            if outage_triggered {
-                self.samples_buf.retain(|t| t.0 >= cutoff);
-            }
+            self.samples_buf.retain(|t| t.0 >= now_us);
         }
         let LinkState::Away { since_us, resume_bps } = self.outage.link else {
             return loss;
@@ -1037,7 +1033,7 @@ impl CongestionController {
                 before_bps
             }
         };
-        let floor = (anchor as f64 * CUT_FLOOR) as u64;
+        let floor = f64_to_u64_clamped(anchor as f64 * CUT_FLOOR);
         if self.target_bps < floor {
             self.target_bps = floor;
             if self.profile == EncodeProfile::Ultra {

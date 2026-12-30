@@ -13,7 +13,7 @@
 // changes, even spacing between) and the host decodes them at 1280 px (`video.frames`). They
 // replace the answer's four even frames within the same deadline; past it, or from an older host,
 // the four stay.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { callChipHost } from "../chips/host";
 import { parseVideoTranscript } from "./videoTranscript";
@@ -74,14 +74,15 @@ export function parseVideoInfo(value: unknown): VideoInfo | undefined {
       }
     }
   }
-  return {
+  const info: VideoInfo = {
     durationMs: raw.durationMs,
     width: Math.round(raw.width),
     height: Math.round(raw.height),
     poster: raw.poster,
     frames,
-    ...(picked ? { picked: true as const } : {}),
   };
+  if (picked) info.picked = true;
+  return info;
 }
 
 /// Reads out now, by chip id (one token per read), so a chip draws its busy tile wherever it shows;
@@ -139,7 +140,8 @@ const busyNow = () => busy;
 
 /// Whether chip `id`'s video is being read.
 export function useVideoReading(id: string): boolean {
-  return useSyncExternalStore(subscribe, busyNow, busyNow).info.has(id);
+  const getSnapshot = useCallback(() => busy.info.has(id), [id]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /// Chips whose poster is still coming, by chip id (one token per read): from the read's start to its
@@ -156,12 +158,10 @@ function setDrawing(id: string, token: symbol, on: boolean) {
   drawing = next;
   notifyListeners();
 }
-const drawingNow = () => drawing;
-
 /// Whether chip `id`'s poster is still on its way.
 export function useVideoPosterLoading(id: string | undefined): boolean {
-  const now = useSyncExternalStore(subscribe, drawingNow, drawingNow);
-  return id !== undefined && now.has(id);
+  const getSnapshot = useCallback(() => id !== undefined && drawing.has(id), [id]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /// A read out now: the chip object it was asked for (the answer goes on that chip only; picked
@@ -323,11 +323,12 @@ export function useVideoInfo(
   /// each), when each chip's read started (frame and transcript waits end at its deadline), and this
   /// composer's reads out.
   const [tracker] = useState(createVideoInfoTracker);
-  const out = useRef(new Map<symbol, Read>());
+  const out = useRef<Map<symbol, Read> | null>(null);
   const shown = useSyncExternalStore(subscribe, busyNow, busyNow);
   useEffect(() => {
-    const reads = out.current;
     return () => {
+      const reads = out.current;
+      if (!reads || reads.size === 0) return;
       // Activity can tear down effects while keeping hook state. Retry only interrupted reads; a settled
       // response has left `reads` and stays marked asked.
       for (const [token, read] of reads) {
@@ -341,20 +342,27 @@ export function useVideoInfo(
   // Before paint: a chip's read is out (tile in its loading look) in the chip's first frame, never one
   // frame of the square a failed read leaves.
   useLayoutEffect(() => {
-    const reads = out.current;
-    const staged = new Set(enabled ? attachments : EMPTY_ATTACHMENTS);
-    for (const [token, read] of reads) {
-      if (stillStaged(read, staged)) continue;
-      drop(reads, token);
-      // Asked again if it comes back (the chat back on this Mac).
-      if (read.video)
-        (read.kind === "frames" ? tracker.framed : read.kind === "probes" ? tracker.probed : tracker.heard).delete(
-          read.video,
-        );
-      else tracker.asked.delete(read.chip);
+    const existingReads = out.current;
+    if (existingReads && existingReads.size > 0) {
+      const staged = new Set(enabled ? attachments : EMPTY_ATTACHMENTS);
+      for (const [token, read] of existingReads) {
+        if (stillStaged(read, staged)) continue;
+        drop(existingReads, token);
+        // Asked again if it comes back (the chat back on this Mac).
+        if (read.video)
+          (read.kind === "frames" ? tracker.framed : read.kind === "probes" ? tracker.probed : tracker.heard).delete(
+            read.video,
+          );
+        else tracker.asked.delete(read.chip);
+      }
     }
-    if (!enabled) return;
-    for (const chip of attachments) {
+    if (!enabled || attachments.length === 0) return;
+    const getReads = () => {
+      if (!out.current) out.current = new Map<symbol, Read>();
+      return out.current;
+    };
+    for (let i = 0; i < attachments.length; i += 1) {
+      const chip = attachments[i]!;
       if (!isVideoAttachment(chip)) continue;
       const video = chip.video;
       // A chip that arrives with its video (rebuilt for Retry or Edit after reload) starts its deadline
@@ -366,6 +374,7 @@ export function useVideoInfo(
         const token = Symbol(chip.id);
         const wait = tracker.left(chip.id);
         const read: Read = { kind: "probes", chip, video };
+        const reads = getReads();
         if (wait > 0) {
           setBusy("probes", chip.id, token, true);
           read.deadline = setTimeout(() => settle(reads, token), wait);
@@ -379,11 +388,17 @@ export function useVideoInfo(
             if (next === video) return;
             const probes = parseProbes(answer);
             if (probes?.length) tracker.picks.set(next, pickFrameTimes(next.durationMs, probes));
-            setAttachments((current) =>
-              current.map((staged) =>
-                staged.id === chip.id && staged.video === video ? { ...staged, video: next } : staged,
-              ),
-            );
+            setAttachments((current) => {
+              let updated: ComposerAttachment[] | undefined;
+              for (let j = 0; j < current.length; j += 1) {
+                const staged = current[j]!;
+                if (staged.id === chip.id && staged.video === video) {
+                  if (!updated) updated = current.slice();
+                  updated[j] = { ...staged, video: next };
+                }
+              }
+              return updated ?? current;
+            });
           },
           // A refusal: the video goes with its poster only.
           () => drop(reads, token),
@@ -396,6 +411,7 @@ export function useVideoInfo(
         const token = Symbol(chip.id);
         const wait = tracker.left(chip.id);
         const read: Read = { kind: "frames", chip, video };
+        const reads = getReads();
         if (wait > 0) {
           setBusy("frames", chip.id, token, true);
           read.deadline = setTimeout(() => settle(reads, token), wait);
@@ -414,11 +430,17 @@ export function useVideoInfo(
             drop(reads, token);
             const next = withPickedFrames(video, answer, scenes);
             if (next === video) return;
-            setAttachments((current) =>
-              current.map((staged) =>
-                staged.id === chip.id && staged.video === video ? { ...staged, video: next } : staged,
-              ),
-            );
+            setAttachments((current) => {
+              let updated: ComposerAttachment[] | undefined;
+              for (let j = 0; j < current.length; j += 1) {
+                const staged = current[j]!;
+                if (staged.id === chip.id && staged.video === video) {
+                  if (!updated) updated = current.slice();
+                  updated[j] = { ...staged, video: next };
+                }
+              }
+              return updated ?? current;
+            });
           },
           // An older host, or a refusal: the answer's own frames go.
           () => drop(reads, token),
@@ -431,6 +453,7 @@ export function useVideoInfo(
       if (tracker.asked.has(chip)) continue;
       tracker.asked.add(chip);
       tracker.since.set(chip.id, Date.now());
+      const reads = getReads();
       const token = Symbol(chip.id);
       setBusy("info", chip.id, token, true);
       setDrawing(chip.id, token, true);
@@ -449,11 +472,13 @@ export function useVideoInfo(
             if ((answer as { more?: unknown } | null | undefined)?.more === true) tracker.partial.add(video);
             const probes = parseProbes(answer);
             if (probes?.length) tracker.picks.set(video, pickFrameTimes(video.durationMs, probes));
-            setAttachments((current) =>
-              current.includes(chip)
-                ? current.map((staged) => (staged === chip ? { ...staged, video } : staged))
-                : current,
-            );
+            setAttachments((current) => {
+              const idx = current.indexOf(chip);
+              if (idx < 0) return current;
+              const updated = current.slice();
+              updated[idx] = { ...chip, video };
+              return updated;
+            });
           }
           // Same task as the poster landing: the tile goes loading to poster in one render, never via the square.
           drop(reads, token);
@@ -467,6 +492,7 @@ export function useVideoInfo(
     }
     /// Asks for the speech in `chip`'s video; the send waits until the video's deadline.
     function listen(chip: ComposerAttachment & { path: string }, video: VideoInfo) {
+      const reads = getReads();
       tracker.heard.add(video);
       const token = Symbol(chip.id);
       const wait = tracker.left(chip.id);
@@ -482,13 +508,17 @@ export function useVideoInfo(
           drop(reads, token);
           const transcript = parseVideoTranscript(answer);
           if (!transcript) return;
-          setAttachments((current) =>
-            current.map((staged) =>
-              staged.id === chip.id && staged.video && answerOf(staged.video) === video
-                ? { ...staged, transcript }
-                : staged,
-            ),
-          );
+          setAttachments((current) => {
+            let updated: ComposerAttachment[] | undefined;
+            for (let j = 0; j < current.length; j += 1) {
+              const staged = current[j]!;
+              if (staged.id === chip.id && staged.video && answerOf(staged.video) === video) {
+                if (!updated) updated = current.slice();
+                updated[j] = { ...staged, transcript };
+              }
+            }
+            return updated ?? current;
+          });
         },
         () => drop(reads, token),
       );

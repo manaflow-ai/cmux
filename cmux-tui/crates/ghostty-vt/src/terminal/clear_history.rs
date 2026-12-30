@@ -50,7 +50,7 @@ impl Terminal {
                         && self.active_row_prompt_semantic(0)
                             != Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT) =>
                 {
-                    self.history_row_prompt_semantic(history_rows - 1)
+                    self.history_row_prompt_semantic(history_rows.saturating_sub(1))
                         .map(|semantic| semantic != sys::GHOSTTY_ROW_SEMANTIC_NONE)
                         .unwrap_or(true)
                 }
@@ -124,12 +124,13 @@ impl Terminal {
                     // The top row, or a row below unmarked text: the prompt's
                     // first row is gone (scrolled off or overwritten), so the
                     // prompt starts here.
-                    if y == 0
-                        || self.active_row_prompt_semantic(y - 1)? == sys::GHOSTTY_ROW_SEMANTIC_NONE
-                    {
+                    let Some(prev) = y.checked_sub(1) else {
+                        return Some(y);
+                    };
+                    if self.active_row_prompt_semantic(prev)? == sys::GHOSTTY_ROW_SEMANTIC_NONE {
                         return Some(y);
                     }
-                    y -= 1;
+                    y = prev;
                 }
                 _ => return None,
             }
@@ -167,11 +168,10 @@ impl Terminal {
 
 /// Finds a `CSI <n>;<n> r` (DECSTBM) or `CSI <n>;<n> s` (DECSLRM) sequence.
 fn contains_margin_sequence(bytes: &[u8]) -> bool {
-    bytes.windows(2).enumerate().any(|(at, pair)| {
-        pair == b"\x1b["
-            && bytes[at + 2..]
-                .iter()
-                .find(|byte| !(byte.is_ascii_digit() || **byte == b';'))
-                .is_some_and(|end| *end == b'r' || *end == b's')
+    memchr::memmem::find_iter(bytes, b"\x1b[").any(|at| {
+        bytes
+            .get(at.saturating_add(2)..)
+            .and_then(|rest| rest.iter().find(|byte| !(byte.is_ascii_digit() || **byte == b';')))
+            .is_some_and(|end| *end == b'r' || *end == b's')
     })
 }

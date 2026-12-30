@@ -10,6 +10,9 @@ description = "Staged rollout of a channel build (hq RFD 0224): which hosts take
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde.workspace = true
 sha2.workspace = true

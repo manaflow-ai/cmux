@@ -108,4 +108,7 @@ function runs(parts: readonly Run[]) {
   return parts.map((part, index) => (part.matched ? <b key={index}>{part.text}</b> : part.text));
 }
 
-const toolHint = (id: ToolMentionId) => TOOL_MENTIONS.find((tool) => tool.id === id)!.hint;
+const TOOL_HINT_BY_ID = new Map<ToolMentionId, (typeof TOOL_MENTIONS)[number]["hint"]>(
+  TOOL_MENTIONS.map((tool) => [tool.id, tool.hint]),
+);
+const toolHint = (id: ToolMentionId) => TOOL_HINT_BY_ID.get(id)!;

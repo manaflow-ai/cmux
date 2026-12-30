@@ -22,29 +22,38 @@ function particleColorsKey(colors: unknown): string {
 
 /** The longest step one frame advances the field (a frame after a stall does not jump). */
 const MAX_FRAME_SECONDS = 0.05;
+const NOOP = () => {};
 
 /** Resolves theme tokens (`accent`, `var(--...)`) to colors a canvas can paint: every color is
  * written to a hidden probe first and all are read after, so the style resolves once. */
 function canvasColors(canvas: HTMLCanvasElement, value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
+  if (!Array.isArray(value) || value.length === 0) return null;
   const doc = canvas.ownerDocument;
   const view = doc.defaultView;
   if (!view) return null;
-  const colors = value
-    .slice(0, 16)
-    .map(sceneColor)
-    .filter((color): color is string => !!color);
-  if (colors.length === 0) return null;
-  const holder = doc.createElement("span");
-  holder.hidden = true;
-  const probes = colors.map((color) => {
+  const limit = Math.min(value.length, 16);
+  let holder: HTMLSpanElement | undefined;
+  const colors: string[] = [];
+  const probes: HTMLSpanElement[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const color = sceneColor(value[i]);
+    if (!color) continue;
+    if (!holder) {
+      holder = doc.createElement("span");
+      holder.hidden = true;
+    }
     const probe = doc.createElement("span");
     probe.style.color = color;
-    return probe;
-  });
-  holder.append(...probes);
+    holder.appendChild(probe);
+    colors.push(color);
+    probes.push(probe);
+  }
+  if (!holder) return null;
   canvas.parentElement?.append(holder);
-  const resolved = probes.map((probe, index) => view.getComputedStyle(probe).color || colors[index]!);
+  const resolved: string[] = [];
+  for (let i = 0; i < probes.length; i += 1) {
+    resolved.push(view.getComputedStyle(probes[i]!).color || colors[i]!);
+  }
   holder.remove();
   return resolved;
 }
@@ -58,7 +67,7 @@ function canvasColors(canvas: HTMLCanvasElement, value: unknown): string[] | nul
 export function SceneParticles({ node }: { node: SceneNode }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const field = useRef<ParticleField | null>(null);
-  const kick = useRef<() => void>(() => {});
+  const kick = useRef<() => void>(NOOP);
   const lastBurst = useRef<number | undefined>(undefined);
   const preset = particlePreset(node.props.preset);
   const rate = sceneNumber(node.props.rate);
@@ -167,7 +176,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
       stopSwitches();
       reduced?.removeEventListener?.("change", recheck);
       stopPageVisibility();
-      kick.current = () => {};
+      kick.current = NOOP;
       field.current = null;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- rate, colors and bursts reach the running field below; only a new preset makes a new field

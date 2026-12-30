@@ -52,6 +52,20 @@ fn char_len(s: &str) -> usize {
 /// against every node).
 pub const MAX_TERMS: usize = 32;
 
+/// Collects up to [`MAX_TERMS`] whitespace-separated slices from `folded` into `out` without
+/// allocating a `Vec<String>`.
+#[inline]
+fn collect_terms<'a>(folded: &'a str, out: &mut [&'a str; MAX_TERMS]) -> usize {
+    let mut len = 0usize;
+    for term in folded.split_whitespace().take(MAX_TERMS) {
+        if let Some(slot) = out.get_mut(len) {
+            *slot = term;
+            len = len.saturating_add(1);
+        }
+    }
+    len
+}
+
 /// The folded terms of `text`, split at white space, at most
 /// [`MAX_TERMS`].
 pub fn tokens(text: &str) -> Vec<String> {
@@ -61,7 +75,10 @@ pub fn tokens(text: &str) -> Vec<String> {
 /// Nodes whose title or URL holds every term of `text`, in tree order
 /// (folders match by title). No terms, no results.
 pub fn search(tree: &Tree, text: &str) -> Vec<Bookmark> {
-    let terms = tokens(text);
+    let folded = fold_cow(text);
+    let mut term_buf = [""; MAX_TERMS];
+    let term_len = collect_terms(&folded, &mut term_buf);
+    let terms = term_buf.get(..term_len).unwrap_or_default();
     if terms.is_empty() {
         return Vec::new();
     }
@@ -72,15 +89,15 @@ pub fn search(tree: &Tree, text: &str) -> Vec<Bookmark> {
             let mut folded_url: Option<Cow<'_, str>> = None;
             // Terms are split on whitespace and never contain a space, so matching
             // `"{title} {url}"` is equivalent to matching either `title` or `url`.
-            terms.iter().all(|term| {
-                if title.contains(term.as_str()) {
+            terms.iter().all(|&term| {
+                if title.contains(term) {
                     return true;
                 }
                 let Some(raw_url) = node.url.as_deref() else {
                     return false;
                 };
                 let url = folded_url.get_or_insert_with(|| fold_cow(raw_url));
-                url.contains(term.as_str())
+                url.contains(term)
             })
         })
         .collect()
@@ -96,11 +113,14 @@ pub struct Ranked {
 /// The score of URL bookmark `node` for `text`, or `None` when a term
 /// matches nothing (or `node` is a folder).
 pub fn score(node: &Bookmark, text: &str, now_ms: u64) -> Option<f64> {
-    score_terms(node, &tokens(text), now_ms)
+    let folded = fold_cow(text);
+    let mut term_buf = [""; MAX_TERMS];
+    let term_len = collect_terms(&folded, &mut term_buf);
+    score_terms(node, term_buf.get(..term_len).unwrap_or_default(), now_ms)
 }
 
-/// [`score`] with `text` already split into [`tokens`].
-fn score_terms(node: &Bookmark, terms: &[String], now_ms: u64) -> Option<f64> {
+/// [`score`] with `text` already split into borrowed folded terms.
+fn score_terms(node: &Bookmark, terms: &[&str], now_ms: u64) -> Option<f64> {
     let url = node.url.as_deref()?;
     if terms.is_empty() {
         return None;
@@ -110,21 +130,21 @@ fn score_terms(node: &Bookmark, terms: &[String], now_ms: u64) -> Option<f64> {
     let mut url_folded: Option<Cow<'_, str>> = None;
     let mut matched = 0.0;
     let mut covered = 0usize;
-    for (index, term) in terms.iter().enumerate() {
-        if index == 0 && !host.is_empty() && host.starts_with(term.as_str()) {
+    for (index, &term) in terms.iter().enumerate() {
+        if index == 0 && !host.is_empty() && host.starts_with(term) {
             matched += 600.0;
             continue;
         }
         let title = title_folded.get_or_insert_with(|| fold_cow(&node.title));
         if let Some(word) = title
             .split(|c: char| !c.is_alphanumeric())
-            .find(|word| !word.is_empty() && word.starts_with(term.as_str()))
+            .find(|word| !word.is_empty() && word.starts_with(term))
         {
             matched += 450.0;
-            covered += char_len(term).min(char_len(word));
+            covered = covered.saturating_add(char_len(term).min(char_len(word)));
         } else {
             let url_text = url_folded.get_or_insert_with(|| fold_cow(display_text_str(url)));
-            if url_text.contains(term.as_str()) {
+            if url_text.contains(term) {
                 matched += 300.0;
             } else {
                 return None;
@@ -155,24 +175,30 @@ pub fn rank<'a>(
     if limit == 0 {
         return Vec::new();
     }
-    let terms = tokens(text);
+    let folded = fold_cow(text);
+    let mut term_buf = [""; MAX_TERMS];
+    let term_len = collect_terms(&folded, &mut term_buf);
+    let terms = term_buf.get(..term_len).unwrap_or_default();
     if terms.is_empty() {
         return Vec::new();
     }
     let mut best = HashMap::<String, Ranked>::new();
     for node in bookmarks {
-        let (Some(url), Some(score)) = (node.url.as_deref(), score_terms(node, &terms, now_ms))
+        let (Some(url), Some(score)) = (node.url.as_deref(), score_terms(node, terms, now_ms))
         else {
             continue;
         };
-        let key = url_key(url);
-        if best.get(&key).is_some_and(|existing| existing.score >= score) {
+        let key = url_key_cow(url);
+        if let Some(existing) = best.get_mut(key.as_ref()) {
+            if existing.score < score {
+                *existing = Ranked { bookmark: node.clone(), score };
+            }
             continue;
         }
-        best.insert(key, Ranked { bookmark: node.clone(), score });
+        best.insert(key.into_owned(), Ranked { bookmark: node.clone(), score });
     }
     let mut ranked = best.into_values().collect::<Vec<_>>();
-    ranked.sort_by(|a, b| {
+    ranked.sort_unstable_by(|a, b| {
         b.score.total_cmp(&a.score).then_with(|| a.bookmark.title.cmp(&b.bookmark.title))
     });
     ranked.truncate(limit);
@@ -218,26 +244,36 @@ fn push_lower(out: &mut String, s: &str) {
     }
 }
 
-/// The same-page key: scheme and host lowercased, an empty path is `/`;
-/// queries and fragments count.
-pub fn url_key(url: &str) -> String {
-    let Some((scheme, authority, tail)) = split_url(url) else { return url.to_string() };
+fn url_key_cow(url: &str) -> Cow<'_, str> {
+    let Some((scheme, authority, tail)) = split_url(url) else { return Cow::Borrowed(url) };
+    let scheme_has_upper = scheme.bytes().any(|b| b.is_ascii_uppercase());
     let Some(authority) = authority else {
-        let mut out = String::with_capacity(scheme.len() + 1 + tail.len());
+        if !scheme_has_upper {
+            return Cow::Borrowed(url);
+        }
+        let mut out =
+            String::with_capacity(scheme.len().saturating_add(1).saturating_add(tail.len()));
         push_ascii_lower(&mut out, scheme);
         out.push(':');
         out.push_str(tail);
-        return out;
+        return Cow::Owned(out);
     };
     let host = host_of(authority);
+    let needs_slash = tail.is_empty() || (tail.starts_with(['?', '#']) && !host.is_empty());
+    if !needs_slash
+        && !scheme_has_upper
+        && host.is_ascii()
+        && !host.bytes().any(|b| b.is_ascii_uppercase())
+    {
+        return Cow::Borrowed(url);
+    }
     // Only the host component is lowercased; user info and port keep their case.
     let (userinfo, host_port) = match authority.rsplit_once('@') {
         Some((userinfo, host_port)) => (Some(userinfo), host_port),
         None => (None, authority),
     };
     let port = host_port.get(host.len()..).unwrap_or_default();
-    let needs_slash = tail.is_empty() || (tail.starts_with(['?', '#']) && !host.is_empty());
-    let mut out = String::with_capacity(url.len() + usize::from(needs_slash));
+    let mut out = String::with_capacity(url.len().saturating_add(usize::from(needs_slash)));
     push_ascii_lower(&mut out, scheme);
     out.push_str("://");
     if let Some(userinfo) = userinfo {
@@ -250,7 +286,13 @@ pub fn url_key(url: &str) -> String {
         out.push('/');
     }
     out.push_str(tail);
-    out
+    Cow::Owned(out)
+}
+
+/// The same-page key: scheme and host lowercased, an empty path is `/`;
+/// queries and fragments count.
+pub fn url_key(url: &str) -> String {
+    url_key_cow(url).into_owned()
 }
 
 /// The origin (`scheme://host[:port]`), the favicon cache key; `None`
@@ -267,8 +309,10 @@ pub fn favicon_key(url: &str) -> Option<String> {
         .strip_prefix(host)
         .and_then(|rest| rest.strip_prefix(':'))
         .filter(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()));
-    let port_extra = port.map_or(0, |p| 1 + p.len());
-    let mut out = String::with_capacity(scheme.len() + 3 + host.len() + port_extra);
+    let port_extra = port.map_or(0, |p| p.len().saturating_add(1));
+    let mut out = String::with_capacity(
+        scheme.len().saturating_add(3).saturating_add(host.len()).saturating_add(port_extra),
+    );
     push_ascii_lower(&mut out, scheme);
     out.push_str("://");
     push_lower(&mut out, host);

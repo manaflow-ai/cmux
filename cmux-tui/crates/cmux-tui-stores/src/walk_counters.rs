@@ -52,7 +52,8 @@ pub struct WalkCounts {
 }
 
 fn add(counter: &'static std::thread::LocalKey<Cell<u64>>, items: usize) {
-    counter.with(|count| count.set(count.get() + items as u64));
+    let delta = u64::try_from(items).unwrap_or(u64::MAX);
+    counter.with(|count| count.set(count.get().saturating_add(delta)));
 }
 
 pub fn index_rebuild_visited(workspaces: usize) {

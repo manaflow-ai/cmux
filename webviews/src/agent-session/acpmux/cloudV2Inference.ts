@@ -345,21 +345,24 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
         // The thread's list names each model as it was named when the list was read. The offer is the backend's
         // word now, so a row takes its name and its data tier from there: the chip and the list then agree, and a
         // person in shared-data mode sees it on every row.
-        models: entry.models.flatMap((row) => {
-          const listed = offerByRowId!.get(row.id);
-          if (!listed) return [];
-          const name = includedRowName(listed);
-          const said = note?.(listed.tier, listed.more);
-          return [
-            {
+        models: (() => {
+          const out: M[] = [];
+          for (let i = 0; i < entry.models.length; i += 1) {
+            const row = entry.models[i]!;
+            const listed = offerByRowId!.get(row.id);
+            if (!listed) continue;
+            const name = includedRowName(listed);
+            const said = note?.(listed.tier, listed.more);
+            out.push({
               ...row,
               name,
               shortName: name,
               ...(said ? { included: typeof said === "string" ? said : said.text } : {}),
               ...(said && typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
-            } as M,
-          ];
-        }),
+            } as M);
+          }
+          return out;
+        })(),
       }))
     : (() => {
         // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
@@ -374,8 +377,26 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
           models: entry.models.filter((row) => !offerIds.has(row.id)),
         }));
       })();
-  if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
-  return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
+  let standsAt = -1;
+  if (stands) {
+    for (let i = 0; i < fresh.length; i += 1) {
+      if (fresh[i]!.id === stands) {
+        standsAt = i;
+        break;
+      }
+    }
+  }
+  if (standsAt < 0) return [...lead, ...fresh];
+  const out: E[] = [];
+  for (let i = 0; i < fresh.length; i += 1) {
+    const entry = fresh[i]!;
+    if (entry.id === stands) {
+      for (let j = 0; j < lead.length; j += 1) out.push(lead[j]!);
+    } else {
+      out.push(entry);
+    }
+  }
+  return out;
 }
 
 /// The ids the "cmux models" endpoint takes when a person adds it (Settings > Agents > Add > Endpoint, the cmux
@@ -430,24 +451,33 @@ export function withLocalCmuxEntry<
       ...levels,
     } as PickerModel;
   };
-  return entries.flatMap((entry) => {
-    if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+  const out: E[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) {
+      out.push(entry);
+      continue;
+    }
     // cmux's own hosted models ride on included inference: none while its release flag is off.
-    if (!releaseFlagOn("particleInferenceRelease")) return [];
+    if (!releaseFlagOn("particleInferenceRelease")) continue;
     // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
     // backend offers models to this person: signed out, or where nothing is offered, a pick could only be refused.
-    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) return [];
+    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) continue;
     const base = {
       ...entry,
       name: INCLUDED_NAME,
       mark: INCLUDED_MARK,
       ...(account ? { accountName: account } : {}),
     };
-    if (!offers) return [base];
+    if (!offers) {
+      out.push(base);
+      continue;
+    }
     const existing = entry.models ?? [];
     if (existing.length === 0) {
-      if (offers.length === 0) return [];
-      return [{ ...base, models: offers.map(offerRow) }];
+      if (offers.length === 0) continue;
+      out.push({ ...base, models: offers.map(offerRow) });
+      continue;
     }
     const models = existing.map((row) => {
       const offer = offerByModel(row.id);
@@ -462,8 +492,9 @@ export function withLocalCmuxEntry<
         ...(offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {}),
       };
     });
-    return [{ ...base, models }];
-  });
+    out.push({ ...base, models });
+  }
+  return out;
 }
 
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the

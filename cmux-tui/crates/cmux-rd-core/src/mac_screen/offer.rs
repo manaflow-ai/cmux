@@ -34,7 +34,8 @@ pub fn wish(quality: Quality, refresh: i64, pane_width: Option<i64>, max_fps: Op
     let width = |w: i64| u32::try_from(w).unwrap_or(u32::MAX);
     match quality {
         Quality::Auto => Wish {
-            max_width: pane_width.map(|w| width((w.saturating_add(15) / 16 * 16).max(1280))),
+            max_width: pane_width
+                .map(|w| width((w.saturating_add(15) / 16).saturating_mul(16).max(1280))),
             max_fps: refresh,
         },
         Quality::Smooth => Wish { max_width: Some(1920), max_fps: refresh },

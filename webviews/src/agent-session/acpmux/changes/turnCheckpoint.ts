@@ -71,16 +71,19 @@ function trimTrailingSlashes(text: string): string {
   return end === text.length ? text : text.slice(0, end);
 }
 
-function changedTokens(hunk: DiffHunk): Map<string, number> {
+function extractChanged(hunk: DiffHunk): { tokens: Map<string, number>; lines: Set<number> } {
   const tokens = new Map<string, number>();
+  const lineSet = new Set<number>();
   const lines = hunk.lines;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     if (line.type === "context") continue;
     const token = line.type + "\u0000" + line.text;
     tokens.set(token, (tokens.get(token) ?? 0) + 1);
+    const number = line.type === "add" ? line.newLine : line.oldLine;
+    if (number !== undefined) lineSet.add(number);
   }
-  return tokens;
+  return { tokens, lines: lineSet };
 }
 
 function sameTokens(left: ReadonlyMap<string, number>, right: ReadonlyMap<string, number>): boolean {
@@ -91,20 +94,9 @@ function sameTokens(left: ReadonlyMap<string, number>, right: ReadonlyMap<string
   return true;
 }
 
-function changedLines(hunk: DiffHunk): Set<number> {
-  const result = new Set<number>();
-  const lines = hunk.lines;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (line.type === "context") continue;
-    const number = line.type === "add" ? line.newLine : line.oldLine;
-    if (number !== undefined) result.add(number);
-  }
-  return result;
-}
-
 function setsOverlap(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
-  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  const small = a.size <= b.size ? a : b;
+  const large = a.size <= b.size ? b : a;
   for (const line of small) {
     if (large.has(line)) return true;
   }
@@ -117,12 +109,12 @@ function buildReviewIndex(toolFile: TurnFile): ReviewIndex {
     const hunks = toolFile.edits[editIndex]!.hunks;
     for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex += 1) {
       const toolHunk = hunks[hunkIndex]!;
-      const changed = changedTokens(toolHunk);
+      const { tokens: changed, lines } = extractChanged(toolHunk);
       if (changed.size === 0) continue;
       const candidate: ReviewCandidate = {
         key: hunkKey(toolFile, editIndex, hunkIndex),
         changed,
-        lines: changedLines(toolHunk),
+        lines,
       };
       for (const token of changed.keys()) {
         const bucket = byToken.get(token);
@@ -135,12 +127,13 @@ function buildReviewIndex(toolFile: TurnFile): ReviewIndex {
 }
 
 function checkpointReviewKeys(file: TurnFile, hunk: DiffHunk, reviewIndex: ReviewIndex | undefined): string[] {
-  if (!reviewIndex || file.patchTruncated) return [];
-  const wanted = changedTokens(hunk);
+  if (!reviewIndex || reviewIndex.byToken.size === 0 || file.patchTruncated) return [];
+  const { tokens: wanted, lines: wantedLines } = extractChanged(hunk);
   if (wanted.size === 0) return [];
-  const wantedLines = changedLines(hunk);
-  const chosen = new Set<string>();
-  const chosenCandidates: ReviewCandidate[] = [];
+  let firstCandidate: ReviewCandidate | undefined;
+  let chosen: Set<string> | undefined;
+  let chosenCandidates: ReviewCandidate[] | undefined;
+  const hasWantedLines = wantedLines.size > 0;
   for (const [token, count] of wanted) {
     const bucket = reviewIndex.byToken.get(token);
     if (!bucket) return [];
@@ -148,21 +141,32 @@ function checkpointReviewKeys(file: TurnFile, hunk: DiffHunk, reviewIndex: Revie
     for (let i = 0; i < bucket.length; i += 1) {
       const candidate = bucket[i]!;
       if ((candidate.changed.get(token) ?? 0) < count) continue;
-      if (wantedLines.size > 0 && candidate.lines.size > 0 && !setsOverlap(wantedLines, candidate.lines)) continue;
+      if (hasWantedLines && candidate.lines.size > 0 && !setsOverlap(wantedLines, candidate.lines)) continue;
       if (matched !== undefined) return [];
       matched = candidate;
     }
     // Every changed token must identify one tool hunk. If a repeated token is shared by hunks,
     // or its numbered location differs, leave the checkpoint hunk read-only.
     if (matched === undefined) return [];
-    if (!chosen.has(matched.key)) {
+    if (firstCandidate === undefined) {
+      firstCandidate = matched;
+    } else if (chosen === undefined) {
+      if (matched.key !== firstCandidate.key) {
+        chosen = new Set([firstCandidate.key, matched.key]);
+        chosenCandidates = [firstCandidate, matched];
+      }
+    } else if (!chosen.has(matched.key)) {
       chosen.add(matched.key);
-      chosenCandidates.push(matched);
+      chosenCandidates!.push(matched);
     }
   }
+  if (firstCandidate === undefined) return [];
+  if (chosen === undefined) {
+    return sameTokens(wanted, firstCandidate.changed) ? [firstCandidate.key] : [];
+  }
   const covered = new Map<string, number>();
-  for (let i = 0; i < chosenCandidates.length; i += 1) {
-    for (const [token, count] of chosenCandidates[i]!.changed) {
+  for (let i = 0; i < chosenCandidates!.length; i += 1) {
+    for (const [token, count] of chosenCandidates![i]!.changed) {
       covered.set(token, (covered.get(token) ?? 0) + count);
     }
   }
@@ -172,8 +176,8 @@ function checkpointReviewKeys(file: TurnFile, hunk: DiffHunk, reviewIndex: Revie
 type PathRefIndex<T extends PathRef> = {
   refs: readonly T[];
   byCanonical: Map<string, T[]>;
-  noCanonicalByPath: Map<string, T[]>;
-  noCanonicalBySuffix: Map<string, T[]>;
+  noCanonicalByPath: Map<string, T[]> | undefined;
+  noCanonicalBySuffix: Map<string, T[]> | undefined;
   allByPath: Map<string, T[]> | undefined;
   allBySuffix: Map<string, T[]> | undefined;
   hasNoCanonical: boolean;
@@ -193,8 +197,8 @@ function addPathSuffixes<T>(map: Map<string, T[]>, path: string, item: T): void 
 
 function buildPathRefIndex<T extends PathRef>(refs: readonly T[]): PathRefIndex<T> {
   const byCanonical = new Map<string, T[]>();
-  const noCanonicalByPath = new Map<string, T[]>();
-  const noCanonicalBySuffix = new Map<string, T[]>();
+  let noCanonicalByPath: Map<string, T[]> | undefined;
+  let noCanonicalBySuffix: Map<string, T[]> | undefined;
   let hasNoCanonical = false;
   for (let i = 0; i < refs.length; i += 1) {
     const ref = refs[i]!;
@@ -202,6 +206,8 @@ function buildPathRefIndex<T extends PathRef>(refs: readonly T[]): PathRefIndex<
       addBucket(byCanonical, ref.canonical, ref);
     } else {
       hasNoCanonical = true;
+      noCanonicalByPath ??= new Map<string, T[]>();
+      noCanonicalBySuffix ??= new Map<string, T[]>();
       addBucket(noCanonicalByPath, ref.path, ref);
       addPathSuffixes(noCanonicalBySuffix, ref.path, ref);
     }
@@ -238,7 +244,7 @@ function hasPathRefMatch<T extends PathRef>(
   if (file.canonical) {
     if (index.byCanonical.has(file.canonical)) return true;
     if (!index.hasNoCanonical) return false;
-    return index.noCanonicalByPath.has(file.path) || index.noCanonicalBySuffix.has(file.displayPath);
+    return index.noCanonicalByPath!.has(file.path) || index.noCanonicalBySuffix!.has(file.displayPath);
   }
   ensureAllMaps(index);
   return index.allByPath!.has(file.path) || index.allBySuffix!.has(file.displayPath);
@@ -261,8 +267,8 @@ function findUniquePathRef<T extends PathRef>(
   if (file.canonical) {
     if (!visit(index.byCanonical.get(file.canonical))) return undefined;
     if (index.hasNoCanonical) {
-      if (!visit(index.noCanonicalByPath.get(file.path))) return undefined;
-      if (!visit(index.noCanonicalBySuffix.get(file.displayPath))) return undefined;
+      if (!visit(index.noCanonicalByPath!.get(file.path))) return undefined;
+      if (!visit(index.noCanonicalBySuffix!.get(file.displayPath))) return undefined;
     }
     return found;
   }
@@ -272,14 +278,18 @@ function findUniquePathRef<T extends PathRef>(
   return found;
 }
 
-function checkpointReviewFileWithIndex(
+function buildCheckpointDisplayFile(
   file: TurnFile,
+  canonical: string | undefined,
+  checkpointToolId: string,
   toolIndex: PathRefIndex<TurnFile>,
+  changedIndex: PathRefIndex<PathRef>,
   reviewCache: Map<TurnFile, ReviewIndex>,
 ): TurnFile {
+  const probe = canonical !== undefined ? { path: file.path, displayPath: file.displayPath, canonical } : file;
   // A suffix match (no canonical path) can represent two path aliases for one physical file;
   // mapping to the first one could leave the other tool edit unreviewed.
-  const toolFile = findUniquePathRef(file, toolIndex);
+  const toolFile = findUniquePathRef(probe, toolIndex);
   let reviewIndex: ReviewIndex | undefined;
   if (toolFile && !file.patchTruncated) {
     reviewIndex = reviewCache.get(toolFile);
@@ -288,16 +298,22 @@ function checkpointReviewFileWithIndex(
       reviewCache.set(toolFile, reviewIndex);
     }
   }
-  return {
-    ...file,
-    edits: file.edits.map((edit) => ({
-      ...edit,
-      hunks: edit.hunks.map((hunk) => ({
-        ...hunk,
-        reviewKeys: checkpointReviewKeys(file, hunk, reviewIndex),
-      })),
-    })),
-  };
+  const srcEdits = file.edits;
+  const edits: TurnFile["edits"][number][] = [];
+  for (let i = 0; i < srcEdits.length; i += 1) {
+    const edit = srcEdits[i]!;
+    const srcHunks = edit.hunks;
+    const hunks: DiffHunk[] = [];
+    for (let j = 0; j < srcHunks.length; j += 1) {
+      const hunk = srcHunks[j]!;
+      hunks.push({ ...hunk, reviewKeys: checkpointReviewKeys(file, hunk, reviewIndex) });
+    }
+    edits.push({ ...edit, toolId: checkpointToolId, hunks });
+  }
+  const matched = hasPathRefMatch(probe, changedIndex);
+  const out: TurnFile = canonical !== undefined ? { ...file, canonical, edits } : { ...file, edits };
+  if (!matched) out.outside = true;
+  return out;
 }
 
 /// A checkpoint file is one a tool call changed when their canonical paths are the same (model.ts
@@ -323,6 +339,12 @@ export function changedByTools(
   return false;
 }
 
+function endsWithSlashPrefix(path: string, suffix: string): boolean {
+  const need = suffix.length + 1;
+  if (path.length < need) return false;
+  return path.charCodeAt(path.length - need) === 47 && path.endsWith(suffix);
+}
+
 /// Whether a tool call's path is checkpoint `file` of the repository at `root`, more strictly than
 /// `changedByTools`. With both canonical paths, when they are the same. Without, under the root, the
 /// same path from it (docs/notes.txt is not notes.txt); outside it, the same path from the root's own
@@ -336,15 +358,30 @@ export function namesCheckpointFile(
 ) {
   if (canonical && file.canonical) return canonical === file.canonical;
   if (path === file.path) return true;
-  if (root === undefined) return changedByTools(file, [{ path }]);
+  if (root === undefined) return endsWithSlashPrefix(path, file.displayPath);
   const top = trimTrailingSlashes(root);
-  const topSlash = `${top}/`;
-  if (file.path.startsWith("/") && !file.path.startsWith(topSlash)) return false;
-  if (path.startsWith(topSlash)) return path.slice(topSlash.length) === file.displayPath;
-  return path.endsWith(`/${top.slice(top.lastIndexOf("/") + 1)}/${file.displayPath}`);
+  const topLen = top.length;
+  if (file.path.charCodeAt(0) === 47) {
+    if (file.path.length <= topLen || file.path.charCodeAt(topLen) !== 47 || !file.path.startsWith(top)) return false;
+  }
+  if (path.length > topLen && path.charCodeAt(topLen) === 47 && path.startsWith(top)) {
+    return path.length - topLen - 1 === file.displayPath.length && path.endsWith(file.displayPath);
+  }
+  const baseStart = top.lastIndexOf("/") + 1;
+  const baseLen = topLen - baseStart;
+  const dispLen = file.displayPath.length;
+  const suffixStart = path.length - dispLen - 1 - baseLen - 1;
+  if (suffixStart < 0) return false;
+  if (path.charCodeAt(suffixStart) !== 47 || path.charCodeAt(suffixStart + 1 + baseLen) !== 47) return false;
+  if (!path.endsWith(file.displayPath)) return false;
+  for (let i = 0; i < baseLen; i += 1) {
+    if (path.charCodeAt(suffixStart + 1 + i) !== top.charCodeAt(baseStart + i)) return false;
+  }
+  return true;
 }
 
 function hasSlashSuffixIn(path: string, displayPaths: ReadonlySet<string>): boolean {
+  if (displayPaths.size === 0) return false;
   for (let slash = path.indexOf("/"); slash >= 0; slash = path.indexOf("/", slash + 1)) {
     if (displayPaths.has(path.slice(slash + 1))) return true;
   }
@@ -364,50 +401,59 @@ export function outsideRepository<File extends PathRef & { path: string }>(
   const top = trimTrailingSlashes(root);
   // A canonical path is composed (NFC); git prints the root as stored, which may be decomposed.
   const topSlash = `${top}/`;
-  const topNfcSlash = `${toNfc(top)}/`;
-  const cpCanonical = new Set<string>();
-  const cpNoCanPath = new Set<string>();
-  const cpNoCanDisplay = new Set<string>();
-  const cpAllPath = new Set<string>();
-  const cpAllDisplay = new Set<string>();
-  for (let i = 0; i < checkpointFiles.length; i += 1) {
-    const cp = checkpointFiles[i]!;
-    cpAllPath.add(cp.path);
-    cpAllDisplay.add(cp.displayPath);
-    if (cp.canonical) {
-      cpCanonical.add(cp.canonical);
-    } else {
-      cpNoCanPath.add(cp.path);
-      cpNoCanDisplay.add(cp.displayPath);
+  const topNfcSlash = isAscii(top) ? topSlash : `${toNfc(top)}/`;
+  let cpCanonical: Set<string> | undefined;
+  let cpNoCanPath: Set<string> | undefined;
+  let cpNoCanDisplay: Set<string> | undefined;
+  let cpAllPath: Set<string> | undefined;
+  let cpAllDisplay: Set<string> | undefined;
+  let builtCanonical = false;
+  const ensureCanonicalSets = () => {
+    if (builtCanonical) return;
+    builtCanonical = true;
+    cpCanonical = new Set<string>();
+    for (let i = 0; i < checkpointFiles.length; i += 1) {
+      const cp = checkpointFiles[i]!;
+      if (cp.canonical) {
+        cpCanonical.add(cp.canonical);
+      } else {
+        cpNoCanPath ??= new Set<string>();
+        cpNoCanDisplay ??= new Set<string>();
+        cpNoCanPath.add(cp.path);
+        cpNoCanDisplay.add(cp.displayPath);
+      }
     }
-  }
-  const hasNoCan = cpNoCanPath.size > 0;
+  };
+  const ensureAllSets = () => {
+    if (cpAllPath !== undefined) return;
+    cpAllPath = new Set<string>();
+    cpAllDisplay = new Set<string>();
+    for (let i = 0; i < checkpointFiles.length; i += 1) {
+      const cp = checkpointFiles[i]!;
+      cpAllPath.add(cp.path);
+      cpAllDisplay.add(cp.displayPath);
+    }
+  };
   const out: File[] = [];
   for (let i = 0; i < toolFiles.length; i += 1) {
     const file = toolFiles[i]!;
     const key = pathKey(file);
-    if (!key.startsWith("/")) continue;
+    if (key.charCodeAt(0) !== 47) continue;
     const isUnder = file.canonical ? file.canonical.startsWith(topNfcSlash) : file.path.startsWith(topSlash);
     if (isUnder) continue;
     let inCheckpoint: boolean;
     if (file.canonical) {
+      ensureCanonicalSets();
       inCheckpoint =
-        cpCanonical.has(file.canonical) ||
-        (hasNoCan && (cpNoCanPath.has(file.path) || hasSlashSuffixIn(file.path, cpNoCanDisplay)));
+        cpCanonical!.has(file.canonical) ||
+        (cpNoCanPath !== undefined && (cpNoCanPath.has(file.path) || hasSlashSuffixIn(file.path, cpNoCanDisplay!)));
     } else {
-      inCheckpoint = cpAllPath.has(file.path) || hasSlashSuffixIn(file.path, cpAllDisplay);
+      ensureAllSets();
+      inCheckpoint = cpAllPath!.has(file.path) || hasSlashSuffixIn(file.path, cpAllDisplay!);
     }
     if (!inCheckpoint) out.push(file);
   }
   return out;
-}
-
-/// A loaded checkpoint's files, each with its canonical path: `${root}/${path}` as git names the
-/// repository (`rev-parse --show-toplevel`, its real path), composed (NFC) as acpmux's canonical
-/// paths are: git prints names as stored, and a folder created decomposed stays so.
-function checkpointFiles(changeSet: ChangeSet): TurnFile[] {
-  const files = changeSetFiles(changeSet);
-  return changeSet.root ? files.map((file) => ({ ...file, canonical: toNfc(file.path) })) : files;
 }
 
 /// What the Last turn view shows. A checkpoint that loads replaces the tool calls' edits, unless
@@ -432,38 +478,38 @@ export function turnDisplay(
       return tools(t("turn.checkpoint.failed"));
     case "incomplete":
       // The checkpoint left files out, so the turn's changes are only partly known.
-      return { ...tools(t("turn.checkpoint.incomplete")), partial: true };
+      return { files: toolFiles, source: "tools", note: t("turn.checkpoint.incomplete"), partial: true };
     case "loaded": {
       // The checkpoint left files out (`filesOmitted`, `untrackedSkipped`): the view lists only part
       // of the change, whichever view shows.
       const partial = (load.changeSet.filesOmitted ?? 0) > 0 || (load.changeSet.untrackedSkipped ?? 0) > 0;
       if (pending) {
-        const display = tools(t("turn.checkpoint.pending"));
-        return partial ? { ...display, partial: true } : display;
+        const display: TurnDisplay = { files: toolFiles, source: "tools", note: t("turn.checkpoint.pending") };
+        if (partial) display.partial = true;
+        return display;
       }
       const toolIndex = buildPathRefIndex(toolFiles);
       const changedIndex =
         pathsOnly.length === 0 ? toolIndex : buildPathRefIndex<PathRef>([...toolFiles, ...pathsOnly]);
       const reviewCache = new Map<TurnFile, ReviewIndex>();
       const checkpointToolId = `checkpoint:${load.checkpointId}`;
-      const loadedFiles = checkpointFiles(load.changeSet);
+      const rawFiles = changeSetFiles(load.changeSet);
+      const hasRoot = Boolean(load.changeSet.root);
       const files: TurnFile[] = [];
-      for (let i = 0; i < loadedFiles.length; i += 1) {
-        const file = loadedFiles[i]!;
-        const reviewFile = checkpointReviewFileWithIndex(file, toolIndex, reviewCache);
-        const edits = reviewFile.edits.map((edit) => ({ ...edit, toolId: checkpointToolId }));
-        files.push(
-          hasPathRefMatch(file, changedIndex) ? { ...reviewFile, edits } : { ...reviewFile, edits, outside: true },
-        );
+      for (let i = 0; i < rawFiles.length; i += 1) {
+        const file = rawFiles[i]!;
+        const canonical = hasRoot ? toNfc(file.path) : undefined;
+        files.push(buildCheckpointDisplayFile(file, canonical, checkpointToolId, toolIndex, changedIndex, reviewCache));
       }
       // The checkpoint holds only its repository: a file a tool call wrote elsewhere (a new file in
       // /tmp) keeps its tool-call diff, or it would vanish from the card and the view.
       const outside = outsideRepository(toolFiles, load.changeSet.root, files);
-      return {
-        files: outside.length > 0 ? [...files, ...outside] : files,
-        source: "checkpoint",
-        ...(partial ? { partial: true as const } : {}),
-      };
+      if (outside.length > 0) {
+        for (let i = 0; i < outside.length; i += 1) files.push(outside[i]!);
+      }
+      const result: TurnDisplay = { files, source: "checkpoint" };
+      if (partial) result.partial = true;
+      return result;
     }
   }
 }
@@ -477,7 +523,7 @@ export function turnCounts(
 ) {
   const display =
     load?.state === "loaded"
-      ? turnDisplay(translatorFor(currentLanguage()), [...toolFiles], load, false, pathsOnly)
+      ? turnDisplay(translatorFor(currentLanguage()), toolFiles as TurnFile[], load, false, pathsOnly)
       : undefined;
   const files = display?.files ?? toolFiles;
   let additions = 0;

@@ -60,28 +60,28 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
         }
         match b {
             b'"' => {
-                let start = i + 1;
+                let start = i.saturating_add(1);
                 i = start;
                 let mut has_escape = false;
-                while let Some(&c) = bytes.get(i) {
-                    if c == b'\\' {
-                        let Some(&esc) = bytes.get(i + 1) else {
-                            return false;
-                        };
-                        if matches!(esc, b'/' | b'u') {
-                            return false;
-                        }
-                        has_escape = true;
-                        i += 2;
-                        continue;
-                    }
-                    if c == b'"' {
+                loop {
+                    let Some(rest) = bytes.get(i..) else {
+                        return false;
+                    };
+                    let Some(off) = memchr::memchr2(b'"', b'\\', rest) else {
+                        return false;
+                    };
+                    i = i.saturating_add(off);
+                    if bytes.get(i) == Some(&b'"') {
                         break;
                     }
-                    i += 1;
-                }
-                if i >= bytes.len() {
-                    return false;
+                    let Some(&esc) = bytes.get(i.saturating_add(1)) else {
+                        return false;
+                    };
+                    if matches!(esc, b'/' | b'u') {
+                        return false;
+                    }
+                    has_escape = true;
+                    i = i.saturating_add(2);
                 }
                 let end = i;
                 if let Some(Some(Frame::Object { expecting_key, prev_key })) =
@@ -100,7 +100,7 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                     *prev_key = Some(key);
                     *expecting_key = false;
                 }
-                i += 1;
+                i = i.saturating_add(1);
             }
             b'{' | b'[' => {
                 let Some(slot) = stack.get_mut(depth) else {
@@ -111,8 +111,8 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                 } else {
                     Frame::Array
                 });
-                depth += 1;
-                i += 1;
+                depth = depth.saturating_add(1);
+                i = i.saturating_add(1);
             }
             b'}' | b']' => {
                 let Some(next) = depth.checked_sub(1) else {
@@ -127,7 +127,7 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                 {
                     *expecting_key = false;
                 }
-                i += 1;
+                i = i.saturating_add(1);
             }
             b',' | b':' => {
                 if let Some(Some(Frame::Object { expecting_key, .. })) =
@@ -135,20 +135,31 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                 {
                     *expecting_key = b == b',';
                 }
-                i += 1;
+                i = i.saturating_add(1);
             }
             b'-' | b'0'..=b'9' => {
                 let start = i;
                 let mut is_float = false;
+                let mut pure_digits = b != b'-';
+                i = i.saturating_add(1);
                 while let Some(&c) = bytes.get(i) {
                     match c {
-                        b'0'..=b'9' | b'-' | b'+' => i += 1,
+                        b'0'..=b'9' => i = i.saturating_add(1),
+                        b'-' | b'+' => {
+                            pure_digits = false;
+                            i = i.saturating_add(1);
+                        }
                         b'.' | b'e' | b'E' => {
                             is_float = true;
-                            i += 1;
+                            pure_digits = false;
+                            i = i.saturating_add(1);
                         }
                         _ => break,
                     }
+                }
+                let len = i.saturating_sub(start);
+                if pure_digits && len <= 19 && (len == 1 || b != b'0') {
+                    continue;
                 }
                 let Some(num_raw) = text.get(start..i) else {
                     return false;
@@ -158,7 +169,7 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                 }
             }
             _ => {
-                i += 1;
+                i = i.saturating_add(1);
             }
         }
     }

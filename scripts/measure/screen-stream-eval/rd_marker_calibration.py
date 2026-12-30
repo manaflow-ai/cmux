@@ -27,6 +27,7 @@ when not verified. `receipt` rewrites screen-eval-ocr's JSON of the two crops wi
 and `comparison_ready`, true only for a verified calibration, a finite CER, and OCR that read each
 crop's size (host_ocr_image, viewer_ocr_image): an uncut host screenshot is not a host baseline.
 """
+from __future__ import annotations
 
 import importlib.util
 import json

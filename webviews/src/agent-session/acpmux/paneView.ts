@@ -38,8 +38,9 @@ function handleForView(base: PageClient, view: string | null, op: string, handle
   if (!route) {
     const views = new Map<string | null, PageHandler>();
     const off = base.handle(op, (params) => {
-      const target = views.get(viewOf(params));
-      if (!target) throw pageError("cmux.agent.view.unknown", `no view ${String(viewOf(params))} serves ${op}`);
+      const targetView = viewOf(params);
+      const target = views.get(targetView);
+      if (!target) throw pageError("cmux.agent.view.unknown", `no view ${String(targetView)} serves ${op}`);
       return target(params);
     });
     route = { views, off };
@@ -76,7 +77,7 @@ export function scopedPageClient(base: PageClient, view: string | null): PageCli
       onEvent: (data: E, seq: number, meta?: PageEventMeta) => void,
       filter?: Record<string, unknown>,
     ): Promise<() => void> {
-      return base.subscribe<E>(stream, onEvent, { ...filter, [VIEW_FIELD]: view });
+      return base.subscribe<E>(stream, onEvent, filter ? { ...filter, [VIEW_FIELD]: view } : { [VIEW_FIELD]: view });
     },
     handle(op: string, handler: PageHandler): () => void {
       return handleForView(base, view, op, handler);

@@ -83,6 +83,11 @@ if ! command -v cargo &> /dev/null || ! cargo --version &> /dev/null; then
     exit 1
 fi
 
+if [[ "${CMUX_SETUP_NO_PRISM_HYDRATE:-0}" != "1" && "${CMUX_PRISM_HYDRATE_DISABLE:-0}" != "1" && -x "$SCRIPT_DIR/dev/prism-hydrate-artifacts.sh" ]]; then
+    echo "==> Hydrating warm build artifacts from local Prism CAS (fail-open)..."
+    "$SCRIPT_DIR/dev/prism-hydrate-artifacts.sh" hydrate --artifact all --repo "$PROJECT_DIR" || true
+fi
+
 "$SCRIPT_DIR/ensure-ghosttykit.sh"
 
 echo "==> Setup complete!"

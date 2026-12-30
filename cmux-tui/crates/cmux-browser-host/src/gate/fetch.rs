@@ -378,7 +378,7 @@ impl Gate {
                 for entry in relaxed {
                     push_cors_log(
                         &self.cors_log,
-                        json!({"url": entry["url"], "what": entry["what"], "at": now_ms()}),
+                        json!({"url": entry.get("url").unwrap_or(&Value::Null), "what": entry.get("what").unwrap_or(&Value::Null), "at": now_ms()}),
                     );
                 }
             }
@@ -403,8 +403,12 @@ impl Gate {
                     "fetch: {url} redirected more than {MAX_REDIRECTS} times"
                 )));
             }
-            let status = redirect["status"].as_u64().unwrap_or(302) as u16;
-            let location = redirect["location"].as_str().unwrap_or("");
+            let status = redirect
+                .get("status")
+                .and_then(Value::as_u64)
+                .and_then(|v| u16::try_from(v).ok())
+                .unwrap_or(302);
+            let location = redirect.get("location").and_then(Value::as_str).unwrap_or("");
             hop = redirects::next(&hop, status, location).map_err(DriverError::invalid)?;
             if let Some(reason) = self.url_refusal(&hop.url) {
                 let next = hop.url;

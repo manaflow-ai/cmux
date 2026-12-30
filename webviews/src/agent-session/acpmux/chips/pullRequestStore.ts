@@ -53,14 +53,22 @@ let version = 0;
 function notifyUrl(url: string) {
   const entry = linkListeners.get(url);
   if (!entry || entry.set.size === 0) return;
-  entry.snapshot ??= Array.from(entry.set);
+  if (entry.set.size === 1) {
+    entry.set.values().next().value!();
+    return;
+  }
+  if (entry.snapshot === null) entry.snapshot = Array.from(entry.set);
   const snapshot = entry.snapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 function notifyGlobal() {
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
@@ -225,8 +233,10 @@ export function usePullRequestAnswer(given: string | undefined, open: boolean): 
 }
 
 /** Tests start from nothing. */
+const EMPTY_URLS: readonly string[] = [];
+
 export function resetPullRequestStore(): void {
-  const urls = [...answers.keys()];
+  const urls = answers.size > 0 ? Array.from(answers.keys()) : EMPTY_URLS;
   answers.clear();
   asking.clear();
   readAfter.clear();

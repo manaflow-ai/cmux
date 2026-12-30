@@ -69,9 +69,48 @@ await requireBrowserLane("trailing-plates-tool-output.test.ts", async () => {
       expect(await button.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
       const text = output.locator("pre");
       const expectClearCorner = async () => {
-        const textBounds = await text.boundingBox();
-        const actionsBounds = await actions.boundingBox();
-        expect(textBounds!.x + textBounds!.width).toBeLessThanOrEqual(actionsBounds!.x);
+        const geometry = await output.evaluate((boxNode) => {
+          const box = boxNode.getBoundingClientRect();
+          const pre = boxNode.querySelector<HTMLElement>("pre")!;
+          const preRect = pre.getBoundingClientRect();
+          const actionsEl = boxNode.querySelector<HTMLElement>(".cv-tool-output__actions")!;
+          const actionsRect = actionsEl.getBoundingClientRect();
+          const preStyle = getComputedStyle(pre);
+          const wrap = pre.getAttribute("data-wrap");
+          const moreRight = pre.hasAttribute("data-more-right");
+          const range = document.createRange();
+          range.selectNodeContents(pre);
+          const rects = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+          const maxLineRight = rects.reduce((max, rect) => Math.max(max, rect.right), 0);
+          const probe = document.createElement("div");
+          probe.style.position = "absolute";
+          probe.style.visibility = "hidden";
+          probe.style.width = preStyle.getPropertyValue("--cv-fade-clear").trim() || "0px";
+          pre.append(probe);
+          const fadeRightClear = probe.getBoundingClientRect().width;
+          probe.remove();
+          return {
+            preRightInset: Math.abs(box.right - preRect.right),
+            actionsRightInset: box.right - actionsRect.right,
+            actionsLeftFromBoxRight: box.right - actionsRect.left,
+            actionsLeft: actionsRect.left,
+            prePaddingRight: parseFloat(preStyle.paddingRight),
+            wrap,
+            moreRight,
+            maxLineRight,
+            fadeRightClear,
+          };
+        });
+        // The scroll viewport reaches the box's right edge so its vertical scrollbar never floats inward,
+        // while the corner actions sit inset clear of the vertical scrollbar track.
+        expect(geometry.preRightInset).toBeLessThanOrEqual(1);
+        expect(geometry.actionsRightInset).toBeGreaterThanOrEqual(8);
+        expect(geometry.prePaddingRight).toBeGreaterThanOrEqual(geometry.actionsLeftFromBoxRight);
+        if (geometry.wrap === "true") {
+          expect(geometry.maxLineRight).toBeLessThanOrEqual(geometry.actionsLeft + 1);
+        } else if (geometry.moreRight) {
+          expect(geometry.fadeRightClear).toBeGreaterThanOrEqual(geometry.actionsLeftFromBoxRight);
+        }
       };
       // The corner stays clear in both wrap states. An output opens by its shape (blockWrap.ts
       // `outputWraps`), so the test reads the state it starts in and checks the click flips it.

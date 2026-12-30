@@ -50,13 +50,7 @@ impl Package {
     /// The export implementing `interface` (`cmux.section/1`, …), if the
     /// app implements it with a scene export.
     pub fn export_for(&self, interface: &str) -> Option<String> {
-        self.manifest
-            .pointer(&format!(
-                "/implements/{}/export",
-                interface.replace('~', "~0").replace('/', "~1")
-            ))?
-            .as_str()
-            .map(str::to_string)
+        self.manifest.get("implements")?.get(interface)?.get("export")?.as_str().map(str::to_string)
     }
 
     /// The app's catalog ops as `(name, entry)`: the `operations` list of
@@ -684,7 +678,7 @@ pub(super) fn package(dir: &Path, kind: DirKind) -> Result<Package, String> {
     }
     let fragment = report.catalog.map(std::sync::Arc::new);
     let manifest = report.manifest.ok_or("no manifest")?;
-    let id = manifest["id"].as_str().unwrap_or_default().to_string();
+    let id = manifest.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     let publisher = id.split('/').next().unwrap_or_default();
     let first_party = FIRST_PARTY.contains(&publisher);
     match kind {
@@ -725,7 +719,7 @@ pub(super) fn package(dir: &Path, kind: DirKind) -> Result<Package, String> {
         Source::Bundled
     };
     let package = Package {
-        version: manifest["version"].as_str().unwrap_or_default().to_string(),
+        version: manifest.get("version").and_then(Value::as_str).unwrap_or_default().to_string(),
         id,
         tier,
         source,

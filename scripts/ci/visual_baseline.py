@@ -23,6 +23,7 @@ state would fail 6, all own states, which is why it is kept to collateral ones.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -33,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gallery_select import verdict, visual_changes  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STATUS_CONTEXT = "cmux/visual-baseline"
 SCHEMA = "cmux.visual-baseline.v1"
@@ -48,25 +50,31 @@ RATE_LIMITED = re.compile(r"rate limit|HTTP 429|retry-after", re.I)
 
 def measure(review: dict, root: Path, shotdiff: str, timeout: int = 60) -> dict:
     """One cmux-shotdiff verdict per changed image whose base and head both rendered."""
-    images = []
-    for image in review.get("images") or []:
-        if image.get("status") != "changed":
-            continue
+    changed = [image for image in (review.get("images") or []) if image.get("status") == "changed"]
+
+    def _measure_one(image: dict) -> dict:
         base, head = root / str(image.get("base_image") or ""), root / str(image.get("head_image") or "")
         row = {"state": image.get("state"), "theme": image.get("theme"), "base_image": image.get("base_image")}
         if not (image.get("base_image") and image.get("head_image") and base.is_file() and head.is_file()):
             row["error"] = "missing render"
-        else:
-            try:
-                out = subprocess.run([shotdiff, "compare", str(base), str(head), "--json", "/dev/stdout"],
-                                     capture_output=True, text=True, timeout=timeout)
-                cmp = json.loads(out.stdout)
-                row.update(passed=bool(cmp["pass"]), reasons=cmp.get("reasons") or [],
-                           changed_ratio=cmp.get("changed_ratio"), ssim=cmp.get("ssim"),
-                           tile_ssim=(cmp.get("worst_tile") or {}).get("ssim"))
-            except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as err:
-                row["error"] = f"shotdiff: {type(err).__name__}"
-        images.append(row)
+            return row
+        try:
+            out = run_bounded([shotdiff, "compare", str(base), str(head), "--json", "/dev/stdout"],
+                              capture_output=True, text=True, timeout=timeout)
+            cmp = json.loads(out.stdout)
+            row.update(passed=bool(cmp["pass"]), reasons=cmp.get("reasons") or [],
+                       changed_ratio=cmp.get("changed_ratio"), ssim=cmp.get("ssim"),
+                       tile_ssim=(cmp.get("worst_tile") or {}).get("ssim"))
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as err:
+            row["error"] = f"shotdiff: {type(err).__name__}"
+        return row
+
+    if len(changed) > 1:
+        workers = min(8, max(2, os.cpu_count() or 4), len(changed))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            images = list(pool.map(_measure_one, changed))
+    else:
+        images = [_measure_one(image) for image in changed]
     return {"schema": SCHEMA, "head_sha": review.get("head_sha"), "images": images}
 
 

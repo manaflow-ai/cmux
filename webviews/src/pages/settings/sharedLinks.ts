@@ -20,6 +20,10 @@ export type SharedLinkRow = {
   guests: string[];
 };
 
+const EMPTY_TITLES: Record<string, string> = {};
+const SHARE_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const SHARE_DATE_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+
 /** A share still lets someone in: it is live and has not run out. */
 export function shareIsLive(share: ShareWire, now: number): boolean {
   return (share.state === "active" || share.state === "provisioning") && share.expires_at > now;
@@ -28,7 +32,7 @@ export function shareIsLive(share: ShareWire, now: number): boolean {
 /** The card's rows: live shares, newest first (ties by id, so the order never flickers). */
 export function sharedLinkRows(state: SharesState | null | undefined, now: number): SharedLinkRow[] {
   if (!state?.available || !state.shares?.length) return [];
-  const titles = state.titles ?? {};
+  const titles = state.titles ?? EMPTY_TITLES;
   const rows: SharedLinkRow[] = [];
   for (let i = 0; i < state.shares.length; i += 1) {
     const share = state.shares[i]!;
@@ -75,15 +79,20 @@ export function keepUnchangedLinks(previous: readonly SharedLinkRow[], next: Sha
 }
 
 function sameLink(a: SharedLinkRow, b: SharedLinkRow): boolean {
-  return (
-    a.chat === b.chat &&
-    a.kind === b.kind &&
-    a.invited === b.invited &&
-    a.createdAt === b.createdAt &&
-    a.expiresAt === b.expiresAt &&
-    a.guests.length === b.guests.length &&
-    a.guests.every((guest, index) => guest === b.guests[index])
-  );
+  if (
+    a.chat !== b.chat ||
+    a.kind !== b.kind ||
+    a.invited !== b.invited ||
+    a.createdAt !== b.createdAt ||
+    a.expiresAt !== b.expiresAt ||
+    a.guests.length !== b.guests.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.guests.length; i += 1) {
+    if (a.guests[i] !== b.guests[i]) return false;
+  }
+  return true;
 }
 
 /** The start of `now`'s day: all a row's dates need of the clock (shareDate only asks whether a
@@ -100,8 +109,6 @@ export function shareDate(at: number, now: number, locale: string): string {
   const ref = new Date(now);
   const sameDay =
     ref.getFullYear() === date.getFullYear() && ref.getMonth() === date.getMonth() && ref.getDate() === date.getDate();
-  const format = sameDay
-    ? intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" })
-    : intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+  const format = sameDay ? intl.DateTimeFormat(locale, SHARE_TIME_OPTS) : intl.DateTimeFormat(locale, SHARE_DATE_OPTS);
   return format.format(date);
 }

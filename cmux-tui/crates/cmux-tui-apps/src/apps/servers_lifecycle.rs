@@ -188,9 +188,9 @@ impl Supervisor {
             .unwrap_or_default();
         for entry in entries {
             // The schema limits names to a local id, so a name stays inside.
-            let Some(name) = entry["name"].as_str() else { continue };
+            let Some(name) = entry.get("name").and_then(Value::as_str) else { continue };
             let dir = data.join(name);
-            if entry["class"] == "ephemeral" {
+            if entry.get("class").and_then(Value::as_str) == Some("ephemeral") {
                 fresh(&dir).map_err(failed)?;
             } else {
                 std::fs::DirBuilder::new()

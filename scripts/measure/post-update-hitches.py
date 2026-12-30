@@ -146,9 +146,20 @@ def bundle_build(app: Path):
 
 
 def download(url, dest: Path):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=USER_AGENT), timeout=900) as response, \
-            open(dest, "wb") as out:
-        shutil.copyfileobj(response, out, 1 << 20)
+    def _fetch(fetch_url: str, target: Path) -> None:
+        with urllib.request.urlopen(urllib.request.Request(fetch_url, headers=USER_AGENT), timeout=900) as response, \
+                open(target, "wb") as out:
+            shutil.copyfileobj(response, out, 1 << 20)
+
+    helper = Path(__file__).resolve().parent / "nightly_dmg_cache.py"
+    if helper.is_file():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nightly_dmg_cache", helper)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.download_cached_dmg(url, dest, fetch=_fetch, log_prefix="post-update-hitches")
+        return
+    _fetch(url, dest)
 
 
 # ---- processes ------------------------------------------------------------------------------------------------
@@ -1758,7 +1769,9 @@ def main(argv=None):
     parser.add_argument("--seconds", type=float, default=180.0)
     parser.add_argument("--settle", type=float, default=30.0)
     parser.add_argument("--out", default=str(REPO / ".build/post-update-hitches"))
-    parser.add_argument("--tools", default=os.path.expanduser("~/.cache/post-update-hitches"),
+    tools_cache_root = os.environ.get("CI_SHARED_CACHE_DIR", "").strip() or os.environ.get("CMUX_CI_CACHE_DIR", "").strip()
+    default_tools = os.path.join(tools_cache_root, "post-update-hitches") if tools_cache_root else os.path.expanduser("~/.cache/post-update-hitches")
+    parser.add_argument("--tools", default=default_tools,
                         help="where the compiled frame recorder is kept")
     parser.add_argument("--no-frames", action="store_true")
     parser.add_argument("--preflight-only", action="store_true", help="only check the host is isolated (changes nothing)")

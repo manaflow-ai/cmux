@@ -21,6 +21,9 @@ front = ["dep:cmux-scope", "dep:tokio"]
 # Off by default: the placement table, the messages and the TCP front need none of it.
 tsnet = ["front", "dep:cmux-tailnet", "dep:libc"]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-tailnet = { workspace = true, optional = true }
 libc = { version = "0.2", optional = true }

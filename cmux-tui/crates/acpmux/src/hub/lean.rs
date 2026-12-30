@@ -105,13 +105,21 @@ pub(super) fn trim(rec: &mut EventRecord) -> bool {
     for location in update.get_mut("locations").and_then(Value::as_array_mut).into_iter().flatten()
     {
         let Some(location) = location.as_object_mut() else { continue };
-        let path = location.get("path").cloned();
+        let drop_canonical = matches!(
+            (
+                location.get("path"),
+                location
+                    .get("_meta")
+                    .and_then(|m| m.get("acpmux"))
+                    .and_then(|a| a.get("canonicalPath")),
+            ),
+            (Some(path), Some(canonical)) if path == canonical
+        );
         let Some(meta) = location.get_mut("_meta").and_then(Value::as_object_mut) else {
             continue;
         };
-        if let Some(acpmux) = meta.get_mut("acpmux").and_then(Value::as_object_mut)
-            && path.is_some()
-            && acpmux.get("canonicalPath") == path.as_ref()
+        if drop_canonical
+            && let Some(acpmux) = meta.get_mut("acpmux").and_then(Value::as_object_mut)
         {
             acpmux.remove("canonicalPath");
             if acpmux.is_empty() {
@@ -175,10 +183,50 @@ pub(super) fn after_fold(rec: &mut EventRecord, newer_output: bool) -> bool {
 /// `usage_limits` (each the plan's limits whole, `permissions.rs`) and its `session_info_update`s
 /// (each field a newer one carries again replaces the older's, as a reader applies them).
 #[derive(Default)]
+struct InfoFields {
+    top: BTreeSet<String>,
+    meta: BTreeSet<String>,
+}
+
+impl InfoFields {
+    fn covers(&self, update: &Map<String, Value>) -> bool {
+        update.iter().all(|(key, value)| match (key.as_str(), value.as_object()) {
+            ("sessionUpdate", _) => true,
+            ("_meta", Some(meta)) => meta.keys().all(|k| self.meta.contains(k.as_str())),
+            _ => self.top.contains(key.as_str()),
+        })
+    }
+
+    fn record(&mut self, update: &Map<String, Value>) {
+        for (key, value) in update {
+            match (key.as_str(), value.as_object()) {
+                ("sessionUpdate", _) => {}
+                ("_meta", Some(meta)) => {
+                    for k in meta.keys() {
+                        if !self.meta.contains(k.as_str()) {
+                            self.meta.insert(k.clone());
+                        }
+                    }
+                }
+                _ => {
+                    if !self.top.contains(key.as_str()) {
+                        self.top.insert(key.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Newest {
     usage_limits: bool,
-    /// The fields newer `session_info_update`s carry, by the subagent they are of ("" the chat).
-    info: HashMap<String, BTreeSet<String>>,
+    /// Fields newer `session_info_update`s carry for the root chat (no `subagent`).
+    info_root: InfoFields,
+    /// Fields newer `session_info_update`s carry for string subagent ids.
+    info_subagent: HashMap<String, InfoFields>,
+    /// Fallback for non-string `subagent` JSON values.
+    info_other: HashMap<String, InfoFields>,
 }
 
 impl Newest {
@@ -195,20 +243,6 @@ impl Newest {
         if update.get("sessionUpdate").and_then(Value::as_str) != Some("session_info_update") {
             return false;
         }
-        let owner =
-            params.pointer("/_meta/acpmux/subagent").map(Value::to_string).unwrap_or_default();
-        let mut fields = BTreeSet::new();
-        for (key, value) in update {
-            match (key.as_str(), value.as_object()) {
-                ("sessionUpdate", _) => {}
-                ("_meta", Some(meta)) => {
-                    fields.extend(meta.keys().map(|k| format!("_meta.{k}")));
-                }
-                _ => {
-                    fields.insert(key.clone());
-                }
-            }
-        }
         // Anything else on the record (`params._meta` but its subagent) is read whole.
         let plain = params.get("_meta").is_none_or(|meta| {
             meta.as_object().is_some_and(|meta| {
@@ -219,11 +253,21 @@ impl Newest {
                         .is_some_and(|a| a.keys().all(|k| k == "subagent" || k == "segment"))
             })
         });
-        let newer = self.info.entry(owner).or_default();
-        if plain && fields.is_subset(newer) {
+        let newer = match params.pointer("/_meta/acpmux/subagent") {
+            None => &mut self.info_root,
+            Some(Value::String(id)) => {
+                if let Some(existing) = self.info_subagent.get_mut(id.as_str()) {
+                    existing
+                } else {
+                    self.info_subagent.entry(id.clone()).or_default()
+                }
+            }
+            Some(other) => self.info_other.entry(other.to_string()).or_default(),
+        };
+        if plain && newer.covers(update) {
             return true;
         }
-        newer.extend(fields);
+        newer.record(update);
         false
     }
 }

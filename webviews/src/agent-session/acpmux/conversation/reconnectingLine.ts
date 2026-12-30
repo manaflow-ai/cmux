@@ -140,7 +140,7 @@ export function liveLinkLine(state: LiveTurnLinkState, downForMs: number | undef
   const ended =
     link !== null && link.link === "offline" && link.status !== undefined && LINK_ENDED_STATUSES.has(link.status);
   if (ended || (downForMs !== undefined && downForMs >= LIVE_LINK_DEADLINE_MS)) {
-    return { kind: "failed", ...(link?.detail ? { detail: link.detail } : {}) };
+    return link?.detail ? { kind: "failed", detail: link.detail } : { kind: "failed" };
   }
   return { kind: "reconnecting", cause };
 }
@@ -273,20 +273,19 @@ export function useLiveReconnectingLabel(
   const progressSince = shows && line?.kind === "reconnecting" && line.cause !== "thisMac" ? downSince : undefined;
   const retryAt = failed ? state.machineLink?.retryAt : undefined;
   const detail = failed && line?.kind === "failed" ? line.detail : undefined;
-  const progress = useMemo<LiveLinkProgress | undefined>(
-    () =>
-      failed
-        ? {
-            failed: true,
-            ...(retryAt !== undefined
-              ? { retryAt, retryWords: (leftMs: number) => liveLinkRetryWords(leftMs, t) }
-              : {}),
-            ...(detail ? { detail } : {}),
-          }
-        : progressSince !== undefined
-          ? { since: progressSince }
-          : undefined,
-    [failed, retryAt, detail, progressSince, t],
-  );
+  const progress = useMemo<LiveLinkProgress | undefined>(() => {
+    if (failed) {
+      const out: { failed: true; retryAt?: number; retryWords?: (leftMs: number) => string; detail?: string } = {
+        failed: true,
+      };
+      if (retryAt !== undefined) {
+        out.retryAt = retryAt;
+        out.retryWords = (leftMs: number) => liveLinkRetryWords(leftMs, t);
+      }
+      if (detail) out.detail = detail;
+      return out;
+    }
+    return progressSince !== undefined ? { since: progressSince } : undefined;
+  }, [failed, retryAt, detail, progressSince, t]);
   return { label, progress };
 }
