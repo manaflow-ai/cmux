@@ -6,9 +6,20 @@ import CmuxTheme
 /// selected rows in dialogs and lists read like the sidebar's and the palette's. Never emphasized,
 /// so the row's text keeps its own color instead of turning white on blue.
 public final class ThemedTableRowView: NSTableRowView {
+    private(set) var cachedSelectionPath: (rect: CGRect, radius: CGFloat, path: CGPath)?
+
     public override var isEmphasized: Bool {
         get { false }
         set {}
+    }
+
+    func selectionPath(for rect: CGRect, radius: CGFloat) -> CGPath {
+        if let cached = cachedSelectionPath, cached.rect == rect, cached.radius == radius {
+            return cached.path
+        }
+        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        cachedSelectionPath = (rect, radius, path)
+        return path
     }
 
     public override func drawSelection(in dirtyRect: NSRect) {
@@ -18,7 +29,7 @@ public final class ThemedTableRowView: NSTableRowView {
         let radius = max(0, min(Metrics.itemCornerRadius, min(rect.width, rect.height) / 2)) // radius-allow: a table row's selection, not a button
         ctx.setFillColor(performWithTheme { Palette.selectionFill.cgColor })
         if radius > 0 {
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.addPath(selectionPath(for: rect, radius: radius))
             ctx.fillPath()
         } else {
             ctx.fill(rect)

@@ -31,6 +31,33 @@ import QuartzCore
     /// (and tick the trackpad) on every event.
     static let keepFull: CGFloat = 0.9
 
+    private static let box = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+    private static let discPath: CGPath = CGPath(ellipseIn: box, transform: nil)
+    private static let ringPath: CGPath = {
+        let circle = CGMutablePath()
+        circle.addArc(center: CGPoint(x: box.midX, y: box.midY), radius: (diameter - line) / 2,
+                      startAngle: -.pi / 2, endAngle: -2.5 * .pi, clockwise: true)
+        return circle
+    }()
+    private static let plusPath: CGPath = {
+        let arm: CGFloat = 5.5
+        let cross = CGMutablePath()
+        cross.move(to: CGPoint(x: box.midX - arm, y: box.midY))
+        cross.addLine(to: CGPoint(x: box.midX + arm, y: box.midY))
+        cross.move(to: CGPoint(x: box.midX, y: box.midY - arm))
+        cross.addLine(to: CGPoint(x: box.midX, y: box.midY + arm))
+        return cross
+    }()
+    private static let glowAlphas: [CGFloat] = [1, 0.83, 0.6, 0.3, 0.1, 0]
+
+    struct PlaceKey: Equatable {
+        let list: CGRect
+        let flipped: Bool
+        let edge: CGRect
+        let look: Look
+        let isFull: Bool
+    }
+
     /// A pull's step over the threshold, either way: the trackpad ticks on each.
     enum Step { case filled, emptied }
 
@@ -44,7 +71,7 @@ import QuartzCore
     var plusInk: CGColor? { plus.strokeColor }
     /// The disc's fill while the pull fills (tests).
     var discFill: CGColor? { face.fillColor }
-    private let disc = CALayer()
+    let disc = CALayer()
     private let white = CAShapeLayer()
     private let face = CAShapeLayer()
     private let ring = CAShapeLayer()
@@ -54,6 +81,8 @@ import QuartzCore
     private var size = CGSize.zero
     /// The furthest fill of this pull: under it the pull is going back.
     private var peakFill: CGFloat = 0
+    private(set) var appliedPlaceKey: PlaceKey?
+    private(set) var appliedLook: Look?
 
     /// The cue's colors, from the sidebar's theme (`SidebarSpacePaging` reads them in the sidebar's theme scope).
     struct Look: Equatable {
@@ -70,38 +99,39 @@ import QuartzCore
     }
 
     init() {
-        let box = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
-        let line = Self.line, arm: CGFloat = 5.5
+        let box = Self.box
+        let line = Self.line
+        let still: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "colors": NSNull(), "opacity": NSNull(), "strokeEnd": NSNull(),
+            "fillColor": NSNull(), "strokeColor": NSNull(),
+        ]
         Motion.sidebar.transaction(nil) {
+            layer.actions = still
             layer.masksToBounds = true
             layer.addSublayer(disc)
+            disc.actions = still
             disc.bounds = box
             // The full disc lies over the fill, under the ring and the "+", and grows from the center when full.
             for shape in [face, white, ring, plus] {
                 shape.frame = box
+                if shape !== white { shape.actions = still }
                 disc.addSublayer(shape)
             }
-            white.path = CGPath(ellipseIn: box, transform: nil)
+            white.path = Self.discPath
             white.transform = CATransform3DMakeScale(0.01, 0.01, 1)
-            face.path = CGPath(ellipseIn: box, transform: nil)
+            face.path = Self.discPath
             // The ring starts at the top and draws counterclockwise (the cue's layers draw y down, `place`).
-            let circle = CGMutablePath()
-            circle.addArc(center: CGPoint(x: box.midX, y: box.midY), radius: (Self.diameter - line) / 2,
-                          startAngle: -.pi / 2, endAngle: -2.5 * .pi, clockwise: true)
-            ring.path = circle
+            ring.path = Self.ringPath
             ring.fillColor = nil
             ring.lineWidth = line
             ring.lineCap = .round
             ring.strokeEnd = 0
-            let cross = CGMutablePath()
-            cross.move(to: CGPoint(x: box.midX - arm, y: box.midY))
-            cross.addLine(to: CGPoint(x: box.midX + arm, y: box.midY))
-            cross.move(to: CGPoint(x: box.midX, y: box.midY - arm))
-            cross.addLine(to: CGPoint(x: box.midX, y: box.midY + arm))
-            plus.path = cross
+            plus.path = Self.plusPath
             plus.fillColor = nil
             plus.lineWidth = line
             plus.lineCap = .round
+            glow.actions = still
             glow.type = .radial
             (glow.startPoint, glow.endPoint) = (CGPoint(x: 0.5, y: 0.5), CGPoint(x: 1, y: 1))
             glow.locations = [0, 0.15, 0.4, 0.7, 0.88, 1]
@@ -112,21 +142,31 @@ import QuartzCore
     /// Lays the cue on `list` (in its superlayer, whose view is `flipped` or not) and the glow on the list's edge
     /// in the sidebar (`edge`: the list's frame there), in `look`.
     func place(list: CGRect, flipped: Bool, edge listInSidebar: CGRect, look: Look) {
+        let key = PlaceKey(list: list, flipped: flipped, edge: listInSidebar, look: look, isFull: isFull)
+        guard appliedPlaceKey != key else { return }
         self.look = look
         size = list.size
         let reach = CGSize(width: list.width * Self.glowReach, height: list.width * Self.glowReach * Self.glowAspect)
+        let glowFrame = CGRect(x: listInSidebar.maxX - reach.width, y: listInSidebar.midY - reach.height,
+                               width: reach.width * 2, height: reach.height * 2)
+        let lookChanged = appliedLook != look
+        let plusStroke = isFull ? look.cutout : look.ink
         Motion.sidebar.transaction(nil) {
-            layer.frame = list
-            layer.isGeometryFlipped = !flipped // y down inside, so the ring starts at the top
+            if layer.frame != list { layer.frame = list }
+            let wantFlipped = !flipped // y down inside, so the ring starts at the top
+            if layer.isGeometryFlipped != wantFlipped { layer.isGeometryFlipped = wantFlipped }
             // Centered on the edge, so the half past it is clipped and the brightest part sits at the edge.
-            glow.frame = CGRect(x: listInSidebar.maxX - reach.width, y: listInSidebar.midY - reach.height,
-                                width: reach.width * 2, height: reach.height * 2)
-            glow.colors = [1, 0.83, 0.6, 0.3, 0.1, 0].compactMap { look.glow.copy(alpha: Self.glowAlpha * $0) }
-            face.fillColor = look.fill
-            white.fillColor = look.full
-            ring.strokeColor = look.ink
-            plus.strokeColor = isFull ? look.cutout : look.ink
+            if glow.frame != glowFrame { glow.frame = glowFrame }
+            if lookChanged {
+                glow.colors = Self.glowAlphas.compactMap { look.glow.copy(alpha: Self.glowAlpha * $0) }
+                if face.fillColor != look.fill { face.fillColor = look.fill }
+                if white.fillColor != look.full { white.fillColor = look.full }
+                if ring.strokeColor != look.ink { ring.strokeColor = look.ink }
+            }
+            if plus.strokeColor != plusStroke { plus.strokeColor = plusStroke }
         }
+        appliedLook = look
+        appliedPlaceKey = key
     }
 
     /// The disc's center for `travel` of its way in (0: hidden past the edge, 1: at rest).
@@ -155,11 +195,16 @@ import QuartzCore
         let step: Step? = full == isFull ? nil : full ? .filled : .emptied
         peakFill = max(peakFill, fill)
         let travel = Self.travel(fill: max(0, fill), peak: peakFill)
-        Motion.sidebar.transaction(nil) {
-            disc.position = center(travel)
-            ring.strokeEnd = min(1, max(0, fill))
-            glow.opacity = Float(travel)
-            if step != nil { plus.strokeColor = full ? look?.cutout : look?.ink }
+        let nextPosition = center(travel)
+        let nextStrokeEnd = min(1, max(0, fill))
+        let nextOpacity = Float(travel)
+        if disc.position != nextPosition || ring.strokeEnd != nextStrokeEnd || glow.opacity != nextOpacity || step != nil {
+            Motion.sidebar.transaction(nil) {
+                if disc.position != nextPosition { disc.position = nextPosition }
+                if ring.strokeEnd != nextStrokeEnd { ring.strokeEnd = nextStrokeEnd }
+                if glow.opacity != nextOpacity { glow.opacity = nextOpacity }
+                if step != nil { plus.strokeColor = full ? look?.cutout : look?.ink }
+            }
         }
         if step != nil {
             // The full disc grows from the center over the fill (the cut-out "+" shows on it), or shrinks away.
