@@ -1186,6 +1186,75 @@ class TestTouchesDiffAndCompilePreflightWave148Tests(unittest.TestCase):
             self.assertEqual(manifest["files"]["b0.js"], hashlib.sha256(b"bundle-0").hexdigest())
 
 
+class OwnedBuildStateWave150Tests(unittest.TestCase):
+    """Wave 150: owned_build_state.py parallel tree_bytes/sweep, single-pass job log, and prefer() short-circuit."""
+
+    def test_parallel_tree_bytes_limit_sweep_single_job_log_and_prefer_skips_locate(self) -> None:
+        obs = _load_file("owned_build_state_w150", CI / "owned_build_state.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Multi-subdir tree_bytes exact vs limit
+            dd = root / "dd"
+            for i in range(4):
+                d = dd / f"sub{i}"
+                d.mkdir(parents=True)
+                (d / "a.o").write_bytes(b"x" * 100)
+                (d / "b.o").write_bytes(b"y" * 50)
+            (dd / "link").symlink_to(dd / "sub0" / "a.o")
+            self.assertEqual(obs.tree_bytes(dd), 600)
+            self.assertGreater(obs.tree_bytes(dd, limit=200), 200)
+
+            # sweep_discarded removes multiple discards in parallel via Barrier(2)
+            store = root / "store"
+            store.mkdir()
+            (store / ".derived-data.discard-1").mkdir()
+            (store / ".derived-data.discard-2").mkdir()
+            barrier = threading.Barrier(2, timeout=5)
+            real_remove = obs.remove
+
+            def spy_remove(p: Path) -> None:
+                barrier.wait()
+                real_remove(p)
+
+            with mock.patch.object(obs, "remove", new=spy_remove):
+                obs.sweep_discarded(store)
+            self.assertEqual(list(store.glob(".derived-data.discard-*")), [])
+
+            # parked_stamps reads job log once for multiple parked slots
+            pr_dir = store / obs.PR_BUILDS
+            for pr_num in (11, 12):
+                s = pr_dir / f"pr-{pr_num}"
+                (s / obs.DERIVED).mkdir(parents=True)
+                (s / obs.STAMP).write_text(
+                    json.dumps({"fingerprint": obs.stamped("fp"), "pr": pr_num}), encoding="utf-8"
+                )
+            log_file = root / "jobs.jsonl"
+            log_file.write_text(json.dumps({"event": "started", "at": 1}) + "\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CMUX_JOB_LOG": str(log_file)}):
+                stamps = obs.parked_stamps(store)
+            self.assertEqual({s["pr"] for s in stamps}, {11, 12})
+
+            # prefer() short-circuits BEFORE seed.locate() when kept_changed <= DOWNLOAD_INPUTS and no app rebuild
+            (store / obs.DERIVED).mkdir()
+            rec = {"Sources/A.swift": ["h1", 1], "Sources/B.swift": ["h2", 1]}
+            cur = {"Sources/A.swift": ["h1_new", 2], "Sources/B.swift": ["h2", 1]}
+            (store / obs.DERIVED / obs.RECORD).write_text(json.dumps(rec), encoding="utf-8")
+            locate_called = False
+
+            def boom_locate(*_a, **_kw):
+                nonlocal locate_called
+                locate_called = True
+                return ("p-base", 0)
+
+            with mock.patch.object(obs.seed.warm, "record", new=lambda _ws: cur), \
+                 mock.patch.object(obs, "kept_seeds", new=lambda _p, _r: []), \
+                 mock.patch.object(obs.seed, "locate", new=boom_locate):
+                res = obs.prefer(store, root, "p-", "HEAD", max_distance=10)
+            self.assertEqual(res["prefer"], "false")
+            self.assertIn("too few to pay for a download", res["reason"])
+            self.assertFalse(locate_called)
+
+
 
 
 
