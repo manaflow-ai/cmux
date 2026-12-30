@@ -117,23 +117,26 @@ export function configuredRule(value: unknown, index: number): CommandRule | und
 
 /// The rules a `commandLabels` value lists: presets expanded, rules of one's own compiled, the rest
 /// skipped.
+const EMPTY_RULES: readonly CommandRule[] = [];
+
 export function configuredCommandRules(value: unknown): readonly CommandRule[] {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value) || value.length === 0) return EMPTY_RULES;
   const rules: CommandRule[] = [];
-  value.forEach((item, index) => {
+  for (let index = 0; index < value.length; index += 1) {
+    const item = value[index];
     if (typeof item === "string") {
       const preset = Object.hasOwn(COMMAND_RULE_PRESETS, item) ? COMMAND_RULE_PRESETS[item] : undefined;
-      if (preset) rules.push(...preset);
-      return;
+      if (preset) for (let j = 0; j < preset.length; j += 1) rules.push(preset[j]!);
+      continue;
     }
     const rule = configuredRule(item, index);
     if (rule) rules.push(rule);
-  });
-  return rules;
+  }
+  return rules.length > 0 ? rules : EMPTY_RULES;
 }
 
 let lastValue: unknown;
-let lastRules: readonly CommandRule[] = [];
+let lastRules: readonly CommandRule[] = EMPTY_RULES;
 
 /// The rules cmux-next.json configures now, compiled once per value the host sends.
 export function currentCommandRules(): readonly CommandRule[] {
