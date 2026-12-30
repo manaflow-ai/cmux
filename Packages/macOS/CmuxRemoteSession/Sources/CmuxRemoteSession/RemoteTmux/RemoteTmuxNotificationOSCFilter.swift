@@ -18,7 +18,8 @@ public import Foundation
 /// notification to the pane's surface + workspace itself.
 ///
 /// Any other OSC sequence (titles, hyperlinks, clipboard, non-`notify`
-/// OSC 777 subcommands) passes through byte-identical.
+/// OSC 777 subcommands, ConEmu `OSC 9;4` progress reports) passes through
+/// byte-identical.
 ///
 /// Stateful across calls: a `%output` chunk can split the sequence at any
 /// byte. While a sequence still *might* be a notification its bytes are
@@ -43,6 +44,9 @@ public struct RemoteTmuxNotificationOSCFilter {
 
     private static let notifyPrefix = Array("777;notify;".utf8)
     private static let osc9Prefix = Array("9;".utf8)
+    /// ConEmu progress report, `9;4;<state>;<progress>`. Ghostty and Windows
+    /// Terminal read it as progress, not as an OSC 9 notification (#72445).
+    private static let conEmuProgressPrefix = Array("9;4;".utf8)
 
     private var state: State = .text
     /// Original bytes of the candidate sequence (`ESC ]` + payload so far),
@@ -123,9 +127,11 @@ public struct RemoteTmuxNotificationOSCFilter {
                     out.append(byte)
                 }
             case .passOscEsc:
-                if byte == 0x5c {
+                if byte == 0x5c || byte == 0x07 {
+                    // `ESC \` is ST. `ESC BEL` is malformed, but BEL still ends
+                    // the OSC, so a notification right after it is classified.
                     out.append(0x1b)
-                    out.append(0x5c)
+                    out.append(byte)
                     state = .text
                 } else if byte == 0x1b {
                     out.append(0x1b)        // emit the held ESC, keep holding the new one
@@ -146,7 +152,8 @@ public struct RemoteTmuxNotificationOSCFilter {
     private mutating func reclassifyCandidate(into out: inout [UInt8]) {
         if raw.count <= Self.maxBufferedBytes,
            Self.couldMatch(payload, prefix: Self.notifyPrefix)
-            || Self.couldMatch(payload, prefix: Self.osc9Prefix) {
+            || (Self.couldMatch(payload, prefix: Self.osc9Prefix)
+                && !payload.starts(with: Self.conEmuProgressPrefix)) {
             return
         }
         out.append(contentsOf: raw)
