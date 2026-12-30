@@ -198,6 +198,13 @@ final class DebugSettingsService: InternalPageProvider {
         return page
     }
 
+    func canHibernateView(for key: String) -> Bool { true }
+
+    func releaseViewForHibernation(_ key: String) {
+        tabPages.removeValue(forKey: key)?.close()
+        if controller == nil, tabPages.isEmpty { sharedModel = nil }
+    }
+
     func tabClosed(_ key: String) {
         tabPages.removeValue(forKey: key)?.close()
         dropModelWhenUnused()

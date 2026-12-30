@@ -8,7 +8,9 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -193,6 +195,103 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(workflow_jobs.secret_names(job), set())
         for out in ("changed", "serving", "pulled"):
             self.assertIn(f"{out}: ${{{{ steps.plan.outputs.{out} }}}}", self.text)
+
+
+class Wave159PerfTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        ci_dir = str(ROOT / "scripts/ci")
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+
+    def test_run_overlaps_good_bad_and_train_inputs_and_suspect_overlaps_car_and_pulls(self):
+        init_barrier = threading.Barrier(3, timeout=5)
+        car_barrier = threading.Barrier(2, timeout=5)
+        base = FakeApi(train_commit=True)
+
+        def synced_api(path, method="GET", fields=None, raw=False):
+            if method == "GET":
+                if "/actions/runs/" in path or "contents/.github/workflows/nightly-next-train.yml" in path:
+                    init_barrier.wait()
+                elif path.endswith(f"commits/{CAR_SHA}") or path.endswith(f"commits/{CAR_SHA}/pulls"):
+                    car_barrier.wait()
+            return base(path, method=method, fields=fields, raw=raw)
+
+        plan = ff.run(synced_api, REPO, [BAD, NEWER], GOOD, "canary red", "feat-cmux-next", "https://run", False)
+        self.assertEqual(plan["good_commit"], GOOD_SHA)
+        self.assertEqual(plan["bad_commit"], BAD_SHA)
+        self.assertEqual(plan["suspect"]["sha"], CAR_SHA)
+        self.assertEqual(plan["suspect"]["pr"], 22590)
+
+    def test_nightly_next_previous_dmgs_uses_keepalive_pool_and_respects_monkeypatch(self):
+        import nightly_next_previous_dmgs as prev
+
+        with mock.patch.object(prev._HTTP_POOL, "request", return_value=(200, b"<rss/>", {"Content-Length": "42"})) as pooled:
+            self.assertEqual(prev.fetch("https://files-next.cmux.com/feed.xml", attempts=1), b"<rss/>")
+            self.assertEqual(prev.head_length("https://files-next.cmux.com/a.dmg", attempts=1), 42)
+        self.assertEqual(pooled.call_count, 2)
+
+        with mock.patch.object(prev.deadline_http, "request", return_value=(200, b"<ok/>", {"Content-Length": "99"})) as patched, \
+                mock.patch.object(prev._HTTP_POOL, "request", side_effect=AssertionError("should honor monkeypatch")):
+            self.assertEqual(prev.fetch("https://files-next.cmux.com/feed.xml", attempts=1), b"<ok/>")
+            self.assertEqual(prev.head_length("https://files-next.cmux.com/a.dmg", attempts=1), 99)
+        self.assertEqual(patched.call_count, 2)
+
+    def test_nightly_next_delta_check_uses_keepalive_pool_and_respects_monkeypatch(self):
+        import nightly_next_delta_check as dc
+
+        with mock.patch.object(dc._HTTP_POOL, "request", return_value=(200, b"<rss/>", {"Content-Length": "77"})) as pooled:
+            self.assertEqual(dc.fetch("https://files-next.cmux.com/feed.xml", attempts=1), b"<rss/>")
+            self.assertEqual(dc.http_length("https://files-next.cmux.com/a.delta", attempts=1), 77)
+        self.assertEqual(pooled.call_count, 2)
+
+        with mock.patch.object(dc.deadline_http, "request", return_value=(200, b"<ok/>", {"Content-Length": "88"})) as patched, \
+                mock.patch.object(dc._HTTP_POOL, "request", side_effect=AssertionError("should honor monkeypatch")):
+            self.assertEqual(dc.fetch("https://files-next.cmux.com/feed.xml", attempts=1), b"<ok/>")
+            self.assertEqual(dc.http_length("https://files-next.cmux.com/a.delta", attempts=1), 88)
+        self.assertEqual(patched.call_count, 2)
+
+    def test_nightly_next_same_sha_fetches_feeds_concurrently_and_dedups_ancestor_checks(self):
+        import nightly_next_same_sha as same_sha
+
+        sha_old = "a" * 40
+        sha_new1 = "b" * 40
+        sha_new2 = "c" * 40
+
+        # 1) Same published SHA across 2 feeds: feeds fetched concurrently, ancestor() called ONCE.
+        feed_barrier = threading.Barrier(2, timeout=5)
+        ancestor_calls: list[str] = []
+
+        def fake_pub_same(_url):
+            feed_barrier.wait()
+            return sha_new1
+
+        def fake_anc_same(sha, pub):
+            ancestor_calls.append(pub)
+            return sha == sha_old and pub == sha_new1
+
+        with mock.patch.object(same_sha, "published_source", side_effect=fake_pub_same):
+            res = same_sha.covered(sha_old, "https://feed", ["arm64.xml", "x86_64.xml"],
+                                   or_ancestor=True, ancestor=fake_anc_same)
+        self.assertEqual(res, "ancestor")
+        self.assertEqual(ancestor_calls, [sha_new1])
+
+        # 2) Two distinct published SHAs across 2 feeds: both feeds and both ancestor checks overlap concurrently.
+        feed_barrier2 = threading.Barrier(2, timeout=5)
+        anc_barrier = threading.Barrier(2, timeout=5)
+
+        def fake_pub_diff(url):
+            feed_barrier2.wait()
+            return sha_new1 if "arm64" in url else sha_new2
+
+        def fake_anc_diff(_sha, _pub):
+            anc_barrier.wait()
+            return True
+
+        with mock.patch.object(same_sha, "published_source", side_effect=fake_pub_diff):
+            res = same_sha.covered(sha_old, "https://feed", ["arm64.xml", "x86_64.xml"],
+                                   or_ancestor=True, ancestor=fake_anc_diff)
+        self.assertEqual(res, "ancestor")
 
 
 if __name__ == "__main__":

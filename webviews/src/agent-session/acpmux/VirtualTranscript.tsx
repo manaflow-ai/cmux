@@ -138,6 +138,7 @@ import {
   type FieldGrowthEvent,
   growthPendingIn,
 } from "./composer/fieldGrowthEvent";
+import { createJumpDockRide } from "./list/jumpDockMotion";
 import { ScrollPacing } from "./pacing";
 import { AdaptiveRenderRate, reportScrollPacing } from "./renderPacing";
 import { holdOlderScrollTarget, noteOlderScrollTarget } from "./conversation/olderScrollTarget";
@@ -2014,6 +2015,7 @@ function TranscriptView({
     // The prompt field's growth motion (composer/fieldGrowth.ts), while it runs: the field, its end height, and the rows' move on its curve. The stack is measured as it will be once the field lands (drawn height plus what the field has yet to grow), so the motion's frames render nothing here: the room takes the end height once, at the start, and the rows go home on the compositor with the field.
     let growth: { field: HTMLElement; to: number; interactive: boolean } | undefined;
     let rowsMove: Animation | undefined;
+    const jumps = createJumpDockRide(() => ref.current);
     // perf-hot: no render in the key's frame composer-field-growth. A view that follows its latest row and overflows by the growth takes no room in the key's frame (chat-render-pipeline.md stage 7): the rows ride the field's curve up by the growth on `translate` (the compositor, R6), and the room takes the end height once, in the idle lane after the field lands (R11), or at once when anything else moves (`takeRoom`). The render in the key's frame cost the growth its frames under load (Leo, 2026-12-08: "the composer growing animation loses frames under load"). As list/listDockMotion.ts plays it for the anchored and TanStack lists.
     let deferred: { detail: FieldGrowthDetail; from: number } | undefined;
     const roomKey = `transcript:growth-room:${++growthRoomKeys}`;
@@ -2051,6 +2053,7 @@ function TranscriptView({
         return growth.to - growth.field.getBoundingClientRect().height;
       growth = undefined;
       // A motion cut short (Reduce Motion on, chat left) lands the rows with the field.
+      jumps.cancel();
       rowsMove?.cancel();
       rowsMove = undefined;
       return 0;
@@ -2220,13 +2223,15 @@ function TranscriptView({
       const growing = deferred;
       if (!growing) return;
       deferred = undefined;
+      const stillGrowing = Boolean(growth && growth.field.isConnected && growth.field.getAnimations().length > 0);
+      const takeWithJumps = () => jumps.settleDeferred(() => take(true), growing.detail, stillGrowing);
       const rows = thread.current;
-      if (!rows) return take(true);
+      if (!rows) return takeWithJumps();
       const before = rows.getBoundingClientRect().top;
       const riding = rowsMove;
       const keys = riseKeys;
       // The room is taken under the rise as drawn, so what the render moved is the room's alone.
-      take(true);
+      takeWithJumps();
       if (riding && rowsMove === riding && keys && riding.playState === "running" && growth) {
         // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws the rows where they were in this frame and goes on with the field.
         const delta = before - rows.getBoundingClientRect().top;
@@ -2297,7 +2302,7 @@ function TranscriptView({
         if (!rows || growth?.field !== target) return;
         const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
         // No render in the key's frame: the rows ride the field up on `translate`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
-        const start = deferred?.from ?? target.getBoundingClientRect().height;
+        const start = deferred?.from ?? detail.from ?? target.getBoundingClientRect().height;
         const whole = detail.to - start;
         if (!detail.outside && !tx?.active() && stackMoves.size === 0 && (!rowsMove || deferred) && riseFirst(whole)) {
           const top = rows.getBoundingClientRect().top;
@@ -2309,14 +2314,17 @@ function TranscriptView({
           rowsMove = undefined;
           deferred = { detail, from: start };
           playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+          jumps.rideDeferred(detail, whole);
           return;
         }
         // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
         const before = rows.getBoundingClientRect().top;
+        const jumpBefore = !detail.outside ? jumps.capture() : (jumps.cancel(), undefined);
         deferred = undefined;
         rowsMove?.cancel();
         rowsMove = undefined;
         take();
+        if (jumpBefore) jumps.followCaptured(jumpBefore, detail);
         // Where the rows lie against where they were drawn: they start there and go home.
         const delta = before - rows.getBoundingClientRect().top;
         if (Math.abs(delta) < 0.5) return;
@@ -2363,6 +2371,7 @@ function TranscriptView({
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       deferred = undefined;
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
+      jumps.cancel();
       rowsMove?.cancel();
       for (const move of stackMoves) move.cancel();
       freezeGrowthRise.current = () => {};

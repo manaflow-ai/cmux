@@ -25,6 +25,7 @@ cmux-tui-spec.yml's router-replay job runs it when a pull request changes the ro
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import re
@@ -62,12 +63,15 @@ def load_router(directory: Path, name: str):
 
 def base_router(ref: str, scratch: Path):
     """BASE_REF's router and map text, or (None, None) when that commit has no router."""
+    targets = ("affected-jobs.json", *ROUTER_FILES)
     try:
-        map_text = git("show", f"{ref}:scripts/ci/affected-jobs.json")
-        for name in ROUTER_FILES:
-            (scratch / name).write_text(git("show", f"{ref}:scripts/ci/{name}"))
+        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            texts = list(pool.map(lambda name: git("show", f"{ref}:scripts/ci/{name}"), targets))
     except subprocess.CalledProcessError:
         return None, None
+    map_text = texts[0]
+    for name, text in zip(ROUTER_FILES, texts[1:]):
+        (scratch / name).write_text(text)
     return load_router(scratch, "affected_jobs_base"), map_text
 
 
@@ -79,7 +83,21 @@ PROTOCOL_IR = re.compile(r"^(cmux-tui/(crates/acpmux/|Cargo\.(toml|lock)$|rust-t
 CARRIER = re.compile(r"^(cmux-tui/crates/(cmux-link|cmux-relay|cmux-tui/src/carrier)/|\.github/workflows/cmux-tui-spec\.yml$)")
 
 
-def gates_before_router(router, tree, changed: list[str], ref: str, jobs) -> dict[str, bool]:
+def _workflow_texts(ref: str, workflows: list[str]) -> dict[str, str | None]:
+    def _read_one(workflow: str) -> tuple[str, str | None]:
+        try:
+            return workflow, git("show", f"{ref}:{workflow}")
+        except subprocess.CalledProcessError:
+            return workflow, None
+
+    if len(workflows) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(workflows))) as pool:
+            return dict(pool.map(_read_one, workflows))
+    return dict(_read_one(workflow) for workflow in workflows)
+
+
+def gates_before_router(router, tree, changed: list[str], ref: str, jobs, *,
+                        workflow_texts: dict[str, str | None] | None = None) -> dict[str, bool]:
     """Whether each job ran its tests under the gates before the router, at REF's workflows: its workflow's `paths:`
     trigger (cmux-tui-spec.yml: the push paths its changes job reads), then the spec jobs' scope steps."""
     verdict = router.cargo_test_verdict
@@ -91,11 +109,13 @@ def gates_before_router(router, tree, changed: list[str], ref: str, jobs) -> dic
         exact = set(files) | {p for p in always if not p.endswith("/")}
         return any(path in exact or path.startswith(prefixes) for path in changed)
 
+    unique_workflows = sorted({job.workflow for job in jobs})
+    if workflow_texts is None:
+        workflow_texts = _workflow_texts(ref, unique_workflows)
     started: dict[str, bool] = {}
-    for workflow in {job.workflow for job in jobs}:
-        try:
-            text = git("show", f"{ref}:{workflow}")
-        except subprocess.CalledProcessError:
+    for workflow in unique_workflows:
+        text = workflow_texts.get(workflow)
+        if text is None:
             started[workflow] = True
             continue
         globs = router.workflow_paths(text, "push" if workflow == SPEC else "pull_request")
@@ -150,11 +170,23 @@ def main(argv: list[str] | None = None) -> int:
     dropped_from_gates: list[str] = []
     rows, failures = [], []
     with tempfile.TemporaryDirectory() as tmp:
-        old, old_map = base_router(args.base_ref, Path(tmp))
-        for sha in commits:
+        unique_workflows = sorted({job.workflow for job in jobs})
+
+        def _changed_for(sha: str) -> list[str] | None:
             try:
-                changed = [p for p in git("diff", "--no-renames", "--name-only", f"{sha}^1", sha).splitlines() if p]
+                return [p for p in git("diff", "--no-renames", "--name-only", f"{sha}^1", sha).splitlines() if p]
             except subprocess.CalledProcessError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(8, max(2, len(commits) + 2))) as pool:
+            base_fut = pool.submit(base_router, args.base_ref, Path(tmp))
+            wf_fut = pool.submit(_workflow_texts, args.base_ref, unique_workflows)
+            changed_futs = [pool.submit(_changed_for, sha) for sha in commits]
+            old, old_map = base_fut.result()
+            cached_workflows = wf_fut.result()
+            changed_by_sha = [fut.result() for fut in changed_futs]
+        for sha, changed in zip(commits, changed_by_sha):
+            if changed is None:
                 continue  # the window's oldest commit's parent is outside a shallow clone
             with new.git_tree.GitTree(ROOT, sha) as tree, new.git_tree.GitTree(ROOT, f"{sha}^1") as base_tree:
                 try:
@@ -163,7 +195,8 @@ def main(argv: list[str] | None = None) -> int:
                     failures.append(f"{sha[:12]}: the new router raised {type(why).__name__}: {why}")
                     continue
                 try:
-                    run_gates = gates_before_router(new, tree, changed, args.base_ref, jobs)
+                    run_gates = gates_before_router(new, tree, changed, args.base_ref, jobs,
+                                                    workflow_texts=cached_workflows)
                 except new.git_tree.Unreadable:
                     run_gates = {job_id: True for job_id in ids}  # the old scope steps ran the tests then too
             run_new = {key[1]: value for key, value in after.run.items()}

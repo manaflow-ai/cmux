@@ -319,8 +319,14 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       return true;
     case "status": {
       const working = ev.status === "working";
+      // A failed session restore ends before any waiting prompt gets a turn.
+      // Only release receipts already in this log. A missing write is still unconfirmed.
+      const waiting = t.awaiting.size;
+      if (ev.status === "error") {
+        for (const [key, id] of t.awaiting) if (id) t.awaiting.delete(key);
+      }
       if (!working) t.activeTurn = t.anonymousStart = t.candidate = undefined;
-      if (working === t.working) return false;
+      if (working === t.working && waiting === t.awaiting.size) return false;
       t.working = working;
       return true;
     }

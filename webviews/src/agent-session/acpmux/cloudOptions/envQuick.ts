@@ -108,12 +108,17 @@ let nextRowSeq = 0;
 export const quickRowId = () => `envq-${++nextRowSeq}`;
 export const BLANK_ROW_ID = "envq-blank";
 
+const TRAILING_SLASH_RE = /[\\/]+$/;
+
 /// The selected folder's base name (`/Users/me/cmuxterm-hq/` -> `cmuxterm-hq`).
 export function folderDisplayName(cwd: string | undefined): string | undefined {
   if (!cwd) return undefined;
-  const trimmed = cwd.replace(/[\\/]+$/, "");
+  const trimmed = cwd.replace(TRAILING_SLASH_RE, "");
   if (!trimmed) return undefined;
-  const last = trimmed.split(/[\\/]/).at(-1)?.trim();
+  const slash = trimmed.lastIndexOf("/");
+  const backslash = trimmed.lastIndexOf("\\");
+  const sep = slash > backslash ? slash : backslash;
+  const last = (sep >= 0 ? trimmed.slice(sep + 1) : trimmed).trim();
   return last || undefined;
 }
 
@@ -125,16 +130,32 @@ export function matchingFolderEnvironment(
 ): CloudEnvironment | undefined {
   const repoLower = repo?.trim().toLowerCase();
   if (repoLower) {
-    const byRepo = environments.filter((environment) => environment.repo?.trim().toLowerCase() === repoLower);
-    if (byRepo.length > 0) return byRepo.find((environment) => environment.scope === "personal") ?? byRepo[0];
+    let first: CloudEnvironment | undefined;
+    for (let i = 0; i < environments.length; i += 1) {
+      const environment = environments[i]!;
+      if (environment.repo?.trim().toLowerCase() === repoLower) {
+        if (environment.scope === "personal") return environment;
+        if (!first) first = environment;
+      }
+    }
+    if (first) return first;
   }
   const guessedRepoName = cwd ? guessProjectRepo(cwd)?.name : undefined;
-  const candidates = [folderDisplayName(cwd), guessedRepoName, repo, repo?.split("/").at(-1)]
-    .map((item) => item?.trim().toLowerCase())
-    .filter((item): item is string => !!item);
-  for (const target of candidates) {
-    const matches = environments.filter((environment) => environment.name.trim().toLowerCase() === target);
-    if (matches.length > 0) return matches.find((environment) => environment.scope === "personal") ?? matches[0];
+  const repoSlash = repo ? repo.lastIndexOf("/") : -1;
+  const repoTail = repo ? (repoSlash >= 0 ? repo.slice(repoSlash + 1) : repo) : undefined;
+  const rawCandidates = [folderDisplayName(cwd), guessedRepoName, repo, repoTail];
+  for (let c = 0; c < rawCandidates.length; c += 1) {
+    const target = rawCandidates[c]?.trim().toLowerCase();
+    if (!target) continue;
+    let first: CloudEnvironment | undefined;
+    for (let i = 0; i < environments.length; i += 1) {
+      const environment = environments[i]!;
+      if (environment.name.trim().toLowerCase() === target) {
+        if (environment.scope === "personal") return environment;
+        if (!first) first = environment;
+      }
+    }
+    if (first) return first;
   }
   return undefined;
 }
@@ -224,15 +245,16 @@ export function quickEnvironment(
 
 /// Builds editable rows from a Cloud environment (plain variables first, then stored write-only secrets).
 export function quickRowsFromEnvironment(environment: CloudEnvironment): QuickEnvRow[] {
-  return [
-    ...environment.env_vars.map((item): QuickEnvRow => ({ id: quickRowId(), name: item.name, value: item.value })),
-    ...environment.secrets.map((item): QuickEnvRow => ({
-      id: quickRowId(),
-      name: item.name,
-      value: "",
-      storedSecret: true,
-    })),
-  ];
+  const out: QuickEnvRow[] = [];
+  for (let i = 0; i < environment.env_vars.length; i += 1) {
+    const item = environment.env_vars[i]!;
+    out.push({ id: quickRowId(), name: item.name, value: item.value });
+  }
+  for (let i = 0; i < environment.secrets.length; i += 1) {
+    const item = environment.secrets[i]!;
+    out.push({ id: quickRowId(), name: item.name, value: "", storedSecret: true });
+  }
+  return out;
 }
 
 /// Merges pasted `.env` pairs into the editable rows at `index` (same Vercel semantics as `EnvironmentFields`),
@@ -252,9 +274,14 @@ export function mergeQuickRows(
     (pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }),
     canReplace,
   );
-  return merged
-    .filter((row) => row.name !== "" || row.value !== "" || row.storedSecret === true)
-    .map((row) => (row.id === BLANK_ROW_ID ? { ...row, id: quickRowId() } : row));
+  const out: QuickEnvRow[] = [];
+  for (let i = 0; i < merged.length; i += 1) {
+    const row = merged[i]!;
+    if (row.name !== "" || row.value !== "" || row.storedSecret === true) {
+      out.push(row.id === BLANK_ROW_ID ? { ...row, id: quickRowId() } : row);
+    }
+  }
+  return out;
 }
 
 /// What a paste added: the plain variables (`set`), key-shaped secret pairs (`secretPairs`, plus their `secret`
@@ -322,12 +349,12 @@ export function buildQuickDraftPatch(
   const routes = secretRoutesSupported(environment);
   const invalid: string[] = [];
   const heldSecrets: string[] = [];
-  const nonEmpty = draftRows.filter((row) => row.name.trim() !== "" || row.value !== "");
-
   // Deduplicate by trimmed name (last row wins, matching dotenv semantics).
   const ordered = new Map<string, QuickEnvRow>();
-  for (const row of nonEmpty) {
+  for (let i = 0; i < draftRows.length; i += 1) {
+    const row = draftRows[i]!;
     const name = row.name.trim();
+    if (name === "" && row.value === "") continue;
     if (!NAME.test(name)) {
       if (name) invalid.push(name);
       else invalid.push("(empty)");
@@ -358,9 +385,11 @@ export function buildQuickDraftPatch(
     }
   }
 
-  const removeSecrets = environment.secrets
-    .filter((secret) => !keptSecretNames.has(secret.name))
-    .map((secret) => secret.name);
+  const removeSecrets: string[] = [];
+  for (let i = 0; i < environment.secrets.length; i += 1) {
+    const secret = environment.secrets[i]!;
+    if (!keptSecretNames.has(secret.name)) removeSecrets.push(secret.name);
+  }
 
   const patch: EnvironmentPatch = {};
   if (!sameEnvVars(nextEnvVars, environment.env_vars)) patch.env_vars = nextEnvVars;

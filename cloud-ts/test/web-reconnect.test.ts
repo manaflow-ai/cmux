@@ -104,6 +104,53 @@ for (const acknowledged of [true, false]) {
   });
 }
 
+for (const delivery of ["live", "before receipt", "after receipt"]) {
+  test(`a failed session restore releases Reply without a turn (disconnect: ${delivery})`, () => {
+    const p = page();
+    p.snapshot([]);
+    p.store.prompt(thread.id, "continue");
+    const mine = record(1, { t: "user", id: "p1", text: "continue", submissionId: p.sentId() });
+    const error = record(2, { t: "error", message: "restore refused" });
+    const failed = record(3, { t: "status", status: "error", detail: "restore refused" });
+    if (delivery !== "before receipt") p.event(mine);
+    if (delivery === "live") {
+      p.event(error);
+      // A settings refusal can also produce an error. Only the session status is terminal.
+      expect(p.view().busy).toBe(true);
+      p.event(failed);
+    } else {
+      p.reconnect();
+      p.snapshot(delivery === "before receipt" ? [mine, error, failed] : [error, failed], 3, "error");
+    }
+    expect(p.view()).toMatchObject({ busy: false, working: false, items: [{ k: "user", id: "p1" }, { k: "error", message: "restore refused" }] });
+    expect(p.wire.filter((m) => m.op === "prompt")).toHaveLength(1);
+    p.store.prompt(thread.id, "continue");
+    p.event(record(4, { t: "user", id: "p2", text: "continue", submissionId: p.sentId() }));
+    p.event(failed);
+    expect(p.view().busy).toBe(true);
+    p.event(record(5, { t: "turn_end", id: "p2", stop: "end_turn" }));
+    expect(p.view().busy).toBe(false);
+    expect(p.wire.filter((m) => m.op === "prompt")).toHaveLength(2);
+  });
+}
+
+test("a session failure leaves writes without receipts unconfirmed", () => {
+  const p = page();
+  p.snapshot([]);
+  p.store.prompt(thread.id, "accepted");
+  p.event(record(1, { t: "user", id: "p1", text: "accepted", submissionId: p.sentId() }));
+  p.store.prompt(thread.id, "lost");
+  const lost = p.sentId();
+  p.reconnect();
+  p.snapshot([record(2, { t: "error", message: "restore refused" }), record(3, { t: "status", status: "error" })], 3, "error");
+  expect(p.view().items[1]).toMatchObject({ text: "lost", pending: true, unconfirmed: true });
+  expect(p.view().busy).toBe(true);
+  p.event(record(4, { t: "user", id: "p2", text: "lost", submissionId: lost }));
+  p.event(record(5, { t: "turn_end", id: "p2", stop: "end_turn" }));
+  expect(p.view().busy).toBe(false);
+  expect(p.wire.filter((m) => m.op === "prompt")).toHaveLength(2);
+});
+
 test("a late duplicate cannot rewind since and make a compacted reply repeat its prefix", () => {
   const p = page();
   p.snapshot([user]);

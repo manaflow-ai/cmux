@@ -141,12 +141,29 @@ await requireBrowserLane("agent-pane-tool-group-overlap.test.ts", async () => {
       await page.screenshot({ path: capture, type: "jpeg", quality: 75 });
       expect(await row.locator(".acpmux-row__copy").count()).toBe(0);
       expect(await row.getByRole("button", { name: "Copy", exact: true }).count()).toBe(1);
-      const overlap = await row.evaluate((node) => {
-        const text = node.querySelector(".cv-tool-output")!.getBoundingClientRect();
+      const geometry = await row.evaluate((node) => {
+        const box = node.querySelector(".cv-tool-output__box")!.getBoundingClientRect();
+        const pre = node.querySelector(".cv-tool-output")!;
+        const preRect = pre.getBoundingClientRect();
         const copy = node.querySelector('.cv-tool-output__actions button[aria-label="Copy"]')!.getBoundingClientRect();
-        return text.left < copy.right && text.right > copy.left && text.top < copy.bottom && text.bottom > copy.top;
+        const range = document.createRange();
+        range.selectNodeContents(pre);
+        const textRects = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+        const textOverlapsCopy = textRects.some(
+          (rect) =>
+            rect.left < copy.right && rect.right > copy.left && rect.top < copy.bottom && rect.bottom > copy.top,
+        );
+        return {
+          preRightInset: Math.abs(box.right - preRect.right),
+          copyRightInset: box.right - copy.right,
+          textOverlapsCopy,
+          textRectCount: textRects.length,
+        };
       });
-      expect(overlap).toBe(false);
+      expect(geometry.textRectCount).toBeGreaterThan(0);
+      expect(geometry.preRightInset).toBeLessThanOrEqual(1);
+      expect(geometry.copyRightInset).toBeGreaterThanOrEqual(8);
+      expect(geometry.textOverlapsCopy).toBe(false);
       expect(await codeCopy.count()).toBe(1);
     } finally {
       await page.close();
