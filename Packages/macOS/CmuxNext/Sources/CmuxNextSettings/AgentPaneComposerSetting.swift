@@ -75,24 +75,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
     public var scrollToBottomOnSend = Self.scrollToBottomOnSendDefault
     public var showMachineLoadWarnings = Self.showMachineLoadWarningsDefault
     public var sessionWorktrees = Self.sessionWorktreesDefault
-    /// Extended placement preference for `agentPane.newChatsIn`: `local`, `cloud`, `auto`, or `peer:<name>`.
-    /// Synced with the legacy two-case `newChatsIn` property so existing `.local` / `.cloud` callers keep working.
-    public var newChatsInPlacement: NewChatPlacement = .local {
-        didSet {
-            let legacy = newChatsInPlacement.legacyPlace
-            if newChatsIn != legacy { newChatsIn = legacy }
-        }
-    }
-    public var newChatsIn = Self.newChatsInDefault {
-        didSet {
-            switch newChatsIn {
-            case .cloud:
-                if newChatsInPlacement != .cloud { newChatsInPlacement = .cloud }
-            case .local:
-                if newChatsInPlacement == .cloud { newChatsInPlacement = .local }
-            }
-        }
-    }
+    public var newChatsIn = Self.newChatsInDefault
     public var composerLook = Self.composerLookDefault
     public var emptyChatComposerPosition = Self.emptyChatComposerPositionDefault
     public var composerPlaceholder = Self.composerPlaceholderDefault
@@ -123,7 +106,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
             "scrollToBottomOnSend": .bool(scrollToBottomOnSend),
             "showMachineLoadWarnings": .bool(showMachineLoadWarnings),
             "sessionWorktrees": .string(sessionWorktrees.rawValue),
-            "newChatsIn": .string(newChatsInPlacement.rawValue),
+            "newChatsIn": .string(newChatsIn.rawValue),
             "composerLook": .string(composerLook.rawValue),
             "emptyChatComposerPosition": .string(emptyChatComposerPosition.rawValue),
             "composerPlaceholder": .string(composerPlaceholder),
@@ -192,11 +175,11 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
                 continue
             }
             if descriptor.path == newChatsInPath {
-                guard let raw = value.stringValue, let placement = NewChatPlacement(rawValue: raw) else {
+                guard descriptor.accepts(value), let place = value.stringValue.flatMap(AgentPaneNewChatPlace.init(rawValue:)) else {
                     diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: descriptor.id, message: OmnibarSettingsSchema.expectation(descriptor)))
                     continue
                 }
-                setting.newChatsInPlacement = placement
+                setting.newChatsIn = place
                 continue
             }
             if descriptor.path == composerLookPath {

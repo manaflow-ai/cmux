@@ -16,198 +16,28 @@ import { listed, type AcpmuxSessionEntry } from "./sessionList";
 
 export type PeerRunLocation = `peer:${string}`;
 export type RunLocation = "local" | "cloud" | PeerRunLocation;
-/// Valid `agentPane.newChatsIn` placement settings: `"local"`, `"cloud"`, `"auto"`, or `"peer:<name>"`.
-export type NewChatPlacement = "local" | "cloud" | "auto" | PeerRunLocation;
-
-/// Portable execution preference declared in `.cmux/setup.json` (`placement.prefer`).
-export type PlacementPreference = "local" | "remote" | "devbox" | "cloud";
-
-/// Actionable placement hint parsed from `.cmux/setup.json` (mirrors `acpmux::placement::repo_manifest`).
-export type RepoPlacementHint = {
-  prefer?: PlacementPreference;
-  localGitFetchRestricted?: boolean;
-};
-
-/// Turn-0 placement inputs available when deciding where a new chat should start.
-export type Turn0PlacementContext = {
-  /// Parsed `.cmux/setup.json` placement hint for the repo, if any.
-  repoHint?: RepoPlacementHint;
-  /// Known peer names in preference order.
-  peers?: readonly string[];
-  /// Per-peer connectivity map (`false` = offline; omitted = assumed connected).
-  peerConnected?: Readonly<Record<string, boolean>>;
-  /// Per-peer health map (`false` = overloaded/stale/unhealthy; omitted = healthy).
-  peerHealthy?: Readonly<Record<string, boolean>>;
-  /// Per-peer host kind (`"ssh"` devbox vs `"cloud"`).
-  peerKinds?: Readonly<Record<string, "ssh" | "cloud">>;
-  /// Daemon-configured default machine name (preferred when connected & healthy).
-  defaultMachine?: string | null;
-  /// Whether cmux Cloud is offered as a target (defaults to true).
-  cloudAvailable?: boolean;
-};
 
 const PEER_PREFIX = "peer:";
-const RESERVED_DEFAULT_MACHINES = new Set(["local", "auto", "auto-build"]);
 
 export function peerRunLocation(peer: string): PeerRunLocation {
   return `${PEER_PREFIX}${peer}`;
 }
 
-export function isValidPeerName(name: string): boolean {
-  if (!name) return false;
-  for (let i = 0; i < name.length; i += 1) {
-    const code = name.charCodeAt(i);
-    if (code < 0x21 || code > 0x7e || code === 0x2f /* / */ || code === 0x5c /* \ */) return false;
-  }
-  return true;
-}
-
-export function parseNewChatPlacement(raw: unknown): NewChatPlacement | undefined {
-  if (typeof raw !== "string") return undefined;
-  if (raw === "local" || raw === "cloud" || raw === "auto") return raw;
-  if (raw.startsWith(PEER_PREFIX)) {
-    const name = raw.slice(PEER_PREFIX.length);
-    return isValidPeerName(name) ? peerRunLocation(name) : undefined;
-  }
-  return undefined;
-}
-
-export function runLocationPeer(location: NewChatPlacement | undefined): string | undefined {
+export function runLocationPeer(location: RunLocation | undefined): string | undefined {
   return location?.startsWith(PEER_PREFIX) ? location.slice(PEER_PREFIX.length) || undefined : undefined;
 }
 
-function parsePlacementPreference(raw: unknown): PlacementPreference | undefined {
-  if (typeof raw !== "string") return undefined;
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "local" || normalized === "remote" || normalized === "devbox" || normalized === "cloud") {
-    return normalized;
-  }
-  return undefined;
-}
-
-/// Fail-open parser for `.cmux/setup.json` placement hints (`placement` or legacy `execution` block,
-/// or a direct `{prefer, localGitFetchRestricted}` object). Unknown fields and malformed JSON return undefined.
-export function parseRepoPlacementHint(raw: unknown): RepoPlacementHint | undefined {
-  let root: unknown = raw;
-  if (typeof raw === "string") {
-    try {
-      root = JSON.parse(raw);
-    } catch {
-      return undefined;
-    }
-  }
-  if (!root || typeof root !== "object" || Array.isArray(root)) return undefined;
-  const obj = root as Record<string, unknown>;
-  let block: Record<string, unknown> | undefined;
-  if ("placement" in obj) {
-    const p = obj.placement;
-    if (!p || typeof p !== "object" || Array.isArray(p)) return undefined;
-    block = p as Record<string, unknown>;
-  } else if ("execution" in obj) {
-    const e = obj.execution;
-    if (!e || typeof e !== "object" || Array.isArray(e)) return undefined;
-    block = e as Record<string, unknown>;
-  } else if ("prefer" in obj || "localGitFetchRestricted" in obj) {
-    block = obj;
-  } else {
-    return undefined;
-  }
-  const prefer = parsePlacementPreference(block.prefer);
-  const localGitFetchRestricted = block.localGitFetchRestricted === true;
-  if (!prefer && !localGitFetchRestricted) return undefined;
-  return { ...(prefer ? { prefer } : {}), ...(localGitFetchRestricted ? { localGitFetchRestricted: true } : {}) };
-}
-
-/// Whether a parsed repo placement hint prefers executing off the local machine.
-export function repoHintPrefersRemote(hint: RepoPlacementHint | undefined): boolean {
-  if (!hint) return false;
-  if (hint.prefer === "local") return false;
-  if (hint.prefer === "remote" || hint.prefer === "devbox" || hint.prefer === "cloud") return true;
-  return hint.localGitFetchRestricted === true;
-}
-
-function isPeerEligible(peer: string, context: Turn0PlacementContext, kind?: "ssh" | "cloud"): boolean {
-  if (!isValidPeerName(peer)) return false;
-  if (context.peerConnected && Object.hasOwn(context.peerConnected, peer) && context.peerConnected[peer] === false) {
-    return false;
-  }
-  if (context.peerHealthy && Object.hasOwn(context.peerHealthy, peer) && context.peerHealthy[peer] === false) {
-    return false;
-  }
-  if (kind === "ssh") return context.peerKinds?.[peer] !== "cloud";
-  if (kind === "cloud") return context.peerKinds?.[peer] === "cloud";
-  return true;
-}
-
-/// Select the best connected, healthy peer from `context`, preferring `defaultMachine` when eligible.
-export function selectHealthyPeer(
-  context: Turn0PlacementContext | undefined,
-  kind?: "ssh" | "cloud",
-): string | undefined {
-  const peers = context?.peers;
-  if (!context || !peers || peers.length === 0) return undefined;
-  const eligible = peers.filter((peer) => isPeerEligible(peer, context, kind));
-  if (eligible.length === 0) return undefined;
-  const dm = typeof context.defaultMachine === "string" ? context.defaultMachine.trim() : "";
-  if (dm && !RESERVED_DEFAULT_MACHINES.has(dm.toLowerCase())) {
-    const exact = eligible.find((peer) => peer === dm);
-    if (exact) return exact;
-    const lower = dm.toLowerCase();
-    const ciMatches = eligible.filter((peer) => peer.toLowerCase() === lower);
-    if (ciMatches.length === 1) return ciMatches[0];
-  }
-  return eligible[0];
-}
-
-/// Resolve a `.cmux/setup.json` repo placement hint into a concrete `RunLocation` given peer & Cloud health.
-export function resolveRepoHintLocation(context: Turn0PlacementContext | undefined): RunLocation | undefined {
-  const hint = context?.repoHint;
-  if (!hint) return undefined;
-  const cloudOk = context?.cloudAvailable !== false;
-  if (hint.prefer === "local") return "local";
-  if (hint.prefer === "cloud") {
-    if (cloudOk) return "cloud";
-    if (hint.localGitFetchRestricted) {
-      const peer = selectHealthyPeer(context, "ssh");
-      return peer ? peerRunLocation(peer) : undefined;
-    }
-    return undefined;
-  }
-  if (hint.prefer === "devbox" || hint.prefer === "remote" || (!hint.prefer && hint.localGitFetchRestricted)) {
-    const devbox = selectHealthyPeer(context, "ssh");
-    if (devbox) return peerRunLocation(devbox);
-    if (cloudOk) return "cloud";
-    return undefined;
-  }
-  return undefined;
-}
-
-/// Where a new chat runs when its composer picks nothing:
-/// 1. Explicit target in Settings (`agentPane.newChatsIn`: `"cloud"` or `"peer:<name>"`) always wins.
-/// 2. Explicit prior user pick (`picked`, lastNewChatPlace.ts) wins next.
-/// 3. Folder history (`folderDefault`, folderRunLocation) wins next.
-/// 4. Repo placement hint (`.cmux/setup.json` via `context.repoHint`) selects a healthy peer / Cloud target
-///    for brand-new folders instead of defaulting blindly to local.
-/// 5. In `"auto"` mode without a repo hint, prefers a healthy connected devbox peer when available.
-/// 6. Otherwise undefined (this Mac, as before). The composer's own pick always wins over this (App.tsx).
+/// Where a new chat runs when its composer picks nothing: Cloud when Settings' Start New Chats In
+/// (`agentPane.newChatsIn`) says Cloud, else where the person last picked for a new chat
+/// (lastNewChatPlace.ts, cmux#46019: a new workspace keeps Cloud or This Mac as picked), else where
+/// its folder's newest chat ran (folderRunLocation), else undefined (this Mac, as before). The
+/// composer's own pick always wins over this (App.tsx).
 export function newChatRunLocation(
-  newChatsIn: NewChatPlacement,
+  newChatsIn: "local" | "cloud",
   folderDefault: RunLocation | undefined,
   picked?: RunLocation,
-  context?: Turn0PlacementContext,
 ): RunLocation | undefined {
-  if (newChatsIn === "cloud") return "cloud";
-  const settingPeer = runLocationPeer(newChatsIn);
-  if (settingPeer) return peerRunLocation(settingPeer);
-  if (picked !== undefined) return picked;
-  if (folderDefault !== undefined) return folderDefault;
-  const hintLocation = resolveRepoHintLocation(context);
-  if (hintLocation !== undefined) return hintLocation;
-  if (newChatsIn === "auto") {
-    const devbox = selectHealthyPeer(context, "ssh");
-    if (devbox) return peerRunLocation(devbox);
-  }
-  return undefined;
+  return newChatsIn === "cloud" ? "cloud" : (picked ?? folderDefault);
 }
 
 /// The folder whose history sets a new chat's default place: the first folder the chat showed, kept
