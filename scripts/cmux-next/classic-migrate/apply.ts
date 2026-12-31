@@ -340,14 +340,22 @@ export const verify = async (ledger: Ledger, deps: Deps): Promise<VerifyReport> 
       const found = item?.machine && live(item.machine) ? item.machine.id : null
       if (attempt === current && s.status === "done") {
         const want = machineOf(s.result)
-        const ok = found !== null && (want === null || found === want)
+        // A machine that is there but failed (its guest never started) is not a migrated machine.
+        const broken = found !== null && item?.machine?.status === "failed"
+        const ok = found !== null && !broken && (want === null || found === want)
         rows.push({
           attempt,
           classic_vm_id: vm.classic_vm_id,
           expect: "present",
           found,
           ok,
-          note: ok ? "machine live" : found === null ? "no live machine in NEXT" : `NEXT has ${found}, the ledger ${want}`,
+          note: ok
+            ? "machine live"
+            : found === null
+              ? "no live machine in NEXT"
+              : broken
+                ? `NEXT machine ${found} is failed: it did not start; roll back`
+                : `NEXT has ${found}, the ledger ${want}`,
         })
       } else if (attempt !== current || s.status === "rolled_back") {
         const deleting = item?.machine?.status === "deleting"

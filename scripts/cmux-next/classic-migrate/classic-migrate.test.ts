@@ -149,7 +149,9 @@ describe("plan", () => {
     const r = await run(["plan", "--user", ALICE, "--source", "fixture", FIXTURE_PATH, "--out", out])
     expect(r.code).toBe(0)
     expect(r.stdout).toContain("counts: carried 6, copy 1, link 1, not-migrated 8")
-    const plan = JSON.parse(readFileSync(join(out, "plan.json"), "utf8")) as Plan
+    // plan.json also carries the billing audit of the same read (entitlement.test.ts covers it).
+    const { billing, ...plan } = JSON.parse(readFileSync(join(out, "plan.json"), "utf8")) as Plan & { billing: unknown }
+    expect(billing).toBeDefined()
     expect(plan).toEqual({ ...(await planFor({ kind: "user", id: ALICE })), source: `fixture ${FIXTURE_PATH}` })
     expect(readFileSync(join(out, "plan.md"), "utf8")).toContain("| cloud_vm | `" + VM_LIVE + "` | copy |")
   })
@@ -348,6 +350,8 @@ const fakePlatform = () => {
   // `${team}|${migration}|${vm}` -> machine id, while live
   const machines = new Map<string, string>()
   const imports = new Set<string>()
+  /** Machine ids the list reports as `failed` (the copy was made but its guest never started). */
+  const failed = new Set<string>()
   let seq = 0
   let hold: ((s: Seen) => boolean) | null = null
   let onHold: () => void = () => {}
@@ -377,7 +381,7 @@ const fakePlatform = () => {
           .map(([k, id]) => ({
             classic_vm_id: k.split("|")[2],
             status: "created",
-            machine: { id, status: "running" },
+            machine: { id, status: failed.has(id) ? "failed" : "running" },
             snapshot: { id: `snap_row_${id}` },
           }))
         return Response.json({ team, migration_id: mig, items })
@@ -408,6 +412,7 @@ const fakePlatform = () => {
     seen,
     machines,
     imports,
+    failed,
     holdWhen: (f: ((s: Seen) => boolean) | null) => {
       hold = f
       return new Promise<void>((resolve) => {
@@ -497,6 +502,15 @@ describe("apply, kill, re-run, verify, rollback, fresh", () => {
         rows: [{ attempt: plan.migration_id, classic_vm_id: VM_LIVE, expect: "present", found: "mach_1", ok: true, note: "machine live" }],
       })
       expect(next.seen.at(-1)?.query).toBe(`?team=${team}&migration_id=${encodeURIComponent(plan.migration_id)}`)
+
+      // A machine that is there but failed is not a migrated machine (staging, 2026-12-17: the copy of a classic
+      // disk never started its guest, and verify had called it live).
+      next.failed.add("mach_1")
+      const broken = await run(["verify", "--ledger", ledgerPath, "--json"], env)
+      expect(broken.code).toBe(1)
+      expect(JSON.parse(broken.stdout).rows[0]).toMatchObject({ ok: false, found: "mach_1" })
+      expect(JSON.parse(broken.stdout).rows[0].note).toContain("is failed")
+      next.failed.clear()
 
       // Rollback: one DELETE; a second rollback sends nothing; verify shows none.
       const rb = await run(["rollback", "--ledger", ledgerPath], env)
