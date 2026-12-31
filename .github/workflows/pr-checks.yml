@@ -73,6 +73,8 @@ on:
       - "docs/ci/cmux-next-workflow-notes.md"
       - "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md"
       - "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
+      - "docs/handbook/owned-job-waits-unrescued.md"
+      - "docs/ci/nightly-workflow-notes/jobs/republish-nightly-deltas.md"
       - "docs/benches/coverage-map.md"
       - "README.md"
       - "README.ja.md"
