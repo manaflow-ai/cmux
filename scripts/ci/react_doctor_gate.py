@@ -486,6 +486,72 @@ class _PrismUnixConn(http.client.HTTPConnection):
         self.sock = s
 
 
+class _PrismUnixSession:
+    """Reusable HTTP/1.1 keep-alive connection over AF_UNIX to prismd (auto-reconnects once on EOF)."""
+
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        self._sock_path = sock_path
+        self._timeout = timeout
+        self._conn: _PrismUnixConn | None = None
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+    def __enter__(self) -> "_PrismUnixSession":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        max_read: int = 65536,
+    ) -> tuple[int, bytes] | None:
+        req_headers = dict(headers) if headers else {}
+        req_headers.setdefault("Connection", "keep-alive")
+        for attempt in range(2):
+            conn = self._conn
+            reused = conn is not None
+            if conn is None:
+                conn = _PrismUnixConn(self._sock_path, timeout=self._timeout)
+                self._conn = conn
+            try:
+                conn.request(method, path, body=body, headers=req_headers)
+                resp = conn.getresponse()
+                raw = resp.read(max_read + 1)
+                if len(raw) > max_read or resp.will_close:
+                    self.close()
+                return resp.status, raw[:max_read]
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                http.client.CannotSendRequest,
+                http.client.ResponseNotReady,
+                BrokenPipeError,
+                ConnectionResetError,
+                EOFError,
+            ):
+                self.close()
+                if reused and attempt == 0:
+                    continue
+                return None
+            except Exception:  # noqa: BLE001
+                self.close()
+                return None
+        return None
+
+
+
 def _prism_is_disabled(env=None):
     e = os.environ if env is None else env
     if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
@@ -553,42 +619,41 @@ def _prism_resolve_socket(env=None):
     return ""
 
 
-def _prism_ac_has(sock_path, digests):
+def _prism_ac_has(sock_path, digests, *, session=None):
     if not sock_path or not digests:
         return set()
     present = set()
     scope_prefix = f"{_PRISM_RD_AC_SCOPE}/"
     unique = list(dict.fromkeys(digests))
-    for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
-        chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
-        body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
-        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
-        try:
-            conn.request(
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
+    try:
+        for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
+            chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
+            body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
+            res = active.request(
                 "POST",
                 "/v1/ac/has",
                 body=body,
-                headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+                max_read=262144,
             )
-            resp = conn.getresponse()
-            raw = resp.read(262144)
-            if resp.status != 200:
+            if res is None or res[0] != 200:
                 continue
-            data = json.loads(raw.decode("utf-8"))
+            try:
+                data = json.loads(res[1].decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
             raw_present = data.get("present") if isinstance(data, dict) else None
             if isinstance(raw_present, list):
                 for item in raw_present:
                     if not isinstance(item, str):
                         continue
                     present.add(item[len(scope_prefix):] if item.startswith(scope_prefix) else item)
-        except Exception:  # noqa: BLE001 - fail-open local cache
-            continue
-        finally:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
-    return present
+        return present
+    finally:
+        if own_session is not None:
+            own_session.close()
 
 
 def _decode_cached_report_bytes(raw_body, expected_project, expected_digest=None, check_ttl=False):
@@ -649,33 +714,35 @@ def _encode_cached_report_body(digest_hex, project, mode, raw_report_bytes, *, m
     return body
 
 
-def _prism_ac_get_report_bytes(sock_path, digest_hex, expected_project):
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+def _prism_ac_get_report_bytes(sock_path, digest_hex, expected_project, *, session=None):
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request("GET", f"/v1/ac/{_PRISM_RD_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
-        resp = conn.getresponse()
-        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
-        if resp.status != 200:
+        res = active.request(
+            "GET",
+            f"/v1/ac/{_PRISM_RD_AC_SCOPE}/{digest_hex}",
+            max_read=_PRISM_MAX_BODY_BYTES + 16384,
+        )
+        if res is None or res[0] != 200:
             return None
-        return _decode_cached_report_bytes(raw, expected_project)
+        return _decode_cached_report_bytes(res[1], expected_project)
     except Exception:  # noqa: BLE001 - fail-open local cache
         return None
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
-def _prism_ac_put_report_bytes(sock_path, digest_hex, project, mode, raw_report_bytes):
+def _prism_ac_put_report_bytes(sock_path, digest_hex, project, mode, raw_report_bytes, *, session=None):
     body = _encode_cached_report_body(
         digest_hex, project, mode, raw_report_bytes, minify=True, max_body_bytes=_PRISM_MAX_BODY_BYTES
     )
     if body is None:
         return False
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request(
+        res = active.request(
             "PUT",
             f"/v1/ac/{_PRISM_RD_AC_SCOPE}/{digest_hex}",
             body=body,
@@ -683,19 +750,15 @@ def _prism_ac_put_report_bytes(sock_path, digest_hex, project, mode, raw_report_
                 "Content-Type": "application/json",
                 "Content-Length": str(len(body)),
                 "X-Prism-TTL-Seconds": str(_PRISM_RD_AC_TTL_S),
-                "Connection": "close",
             },
+            max_read=4096,
         )
-        resp = conn.getresponse()
-        resp.read(4096)
-        return 200 <= resp.status < 300
+        return res is not None and 200 <= res[0] < 300
     except Exception:  # noqa: BLE001 - fail-open local cache
         return False
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
 def _disk_cache_is_disabled(env=None):
@@ -1004,36 +1067,45 @@ def main(argv=None):
             prism_head = head_val
             prism_keys = _prism_build_project_keys(REPO, projects, project_scopes, stage_map=stage_map)
             if prism_keys:
-                present = _prism_ac_has(prism_sock, [d for d, _ in prism_keys.values()]) if prism_sock else set()
-                for project, (digest, _mode) in prism_keys.items():
-                    raw_bytes = None
-                    hit_tier = ""
-                    if prism_sock and digest in present:
-                        raw_bytes = _prism_ac_get_report_bytes(prism_sock, digest, project)
-                        if raw_bytes is not None:
-                            hit_tier = "prismd"
-                    if raw_bytes is None and disk_cache_dir:
-                        raw_bytes = _disk_cache_get_report_bytes(disk_cache_dir, digest, project)
-                        if raw_bytes is not None:
-                            hit_tier = "disk"
-                    if raw_bytes is None:
-                        continue
-                    cached_path = os.path.join(out_dir, report_name(project) + ".json")
-                    try:
-                        with open(cached_path, "wb") as handle:
-                            handle.write(raw_bytes)
-                        # Validate cached report before accepting hit so corrupt entries fail open.
-                        scope = project_scopes.get(project)
-                        load_report(cached_path, scoped=scope is not None)
-                        prism_hit_paths[project] = cached_path
-                        cache_hit_tiers.add(hit_tier)
-                        if hit_tier == "disk" and prism_sock:
-                            pending_l1_backfill.append((project, raw_bytes))
-                    except (OSError, RuntimeError, ValueError):
+                rd_session = _PrismUnixSession(prism_sock, timeout=_PRISM_IO_TIMEOUT_S) if prism_sock else None
+                try:
+                    present = (
+                        _prism_ac_has(prism_sock, [d for d, _ in prism_keys.values()], session=rd_session)
+                        if prism_sock
+                        else set()
+                    )
+                    for project, (digest, _mode) in prism_keys.items():
+                        raw_bytes = None
+                        hit_tier = ""
+                        if prism_sock and digest in present:
+                            raw_bytes = _prism_ac_get_report_bytes(prism_sock, digest, project, session=rd_session)
+                            if raw_bytes is not None:
+                                hit_tier = "prismd"
+                        if raw_bytes is None and disk_cache_dir:
+                            raw_bytes = _disk_cache_get_report_bytes(disk_cache_dir, digest, project)
+                            if raw_bytes is not None:
+                                hit_tier = "disk"
+                        if raw_bytes is None:
+                            continue
+                        cached_path = os.path.join(out_dir, report_name(project) + ".json")
                         try:
-                            os.unlink(cached_path)
-                        except OSError:
-                            pass
+                            with open(cached_path, "wb") as handle:
+                                handle.write(raw_bytes)
+                            # Validate cached report before accepting hit so corrupt entries fail open.
+                            scope = project_scopes.get(project)
+                            load_report(cached_path, scoped=scope is not None)
+                            prism_hit_paths[project] = cached_path
+                            cache_hit_tiers.add(hit_tier)
+                            if hit_tier == "disk" and prism_sock:
+                                pending_l1_backfill.append((project, raw_bytes))
+                        except (OSError, RuntimeError, ValueError):
+                            try:
+                                os.unlink(cached_path)
+                            except OSError:
+                                pass
+                finally:
+                    if rd_session is not None:
+                        rd_session.close()
 
     uncached_projects = [p for p in projects if p not in prism_hit_paths]
     if args.from_json_dir or not uncached_projects:
@@ -1136,16 +1208,21 @@ def main(argv=None):
         and _prism_git(REPO, "rev-parse", "--verify", "HEAD") == prism_head
         and _prism_repo_is_clean(REPO, prism_clean_scope)
     ):
-        for project, raw_bytes in pending_prism_writes:
-            digest, mode = prism_keys[project]
-            if prism_sock:
-                _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes)
-            if disk_cache_dir:
-                _disk_cache_put_report_bytes(disk_cache_dir, digest, project, mode, raw_bytes)
-        if prism_sock:
-            for project, raw_bytes in pending_l1_backfill:
+        rd_put_session = _PrismUnixSession(prism_sock, timeout=_PRISM_IO_TIMEOUT_S) if prism_sock else None
+        try:
+            for project, raw_bytes in pending_prism_writes:
                 digest, mode = prism_keys[project]
-                _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes)
+                if prism_sock:
+                    _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes, session=rd_put_session)
+                if disk_cache_dir:
+                    _disk_cache_put_report_bytes(disk_cache_dir, digest, project, mode, raw_bytes)
+            if prism_sock:
+                for project, raw_bytes in pending_l1_backfill:
+                    digest, mode = prism_keys[project]
+                    _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes, session=rd_put_session)
+        finally:
+            if rd_put_session is not None:
+                rd_put_session.close()
     if prism_hit_paths:
         tier_label = ", ".join(t for t in ("prismd", "disk") if t in cache_hit_tiers) or "prismd"
         print(f"react-doctor: {len(prism_hit_paths)}/{len(projects)} project(s) cached ({tier_label})")

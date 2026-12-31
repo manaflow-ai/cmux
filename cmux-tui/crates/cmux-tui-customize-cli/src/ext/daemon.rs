@@ -100,7 +100,7 @@ impl Daemon {
 
     /// Sends `request` (its `id` is set here) and returns the id.
     pub(super) fn send(&mut self, mut request: Value) -> Result<String, Stop> {
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         let id = format!("ext-dev-{}", self.next_id);
         if let Some(object) = request.as_object_mut() {
             object.insert("id".into(), json!(id));
@@ -115,9 +115,13 @@ impl Daemon {
     /// as `code: message`.
     pub(super) fn call(&mut self, request: Value) -> Result<Result<Value, String>, Stop> {
         let id = self.send(request)?;
-        self.wait(Instant::now() + REQUEST_DEADLINE, |value| {
-            (value.get("id").and_then(Value::as_str) == Some(id.as_str())).then(|| answer(value))
-        })
+        self.wait(
+            Instant::now().checked_add(REQUEST_DEADLINE).unwrap_or_else(Instant::now),
+            |value| {
+                (value.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                    .then(|| answer(value))
+            },
+        )
     }
 
     /// Waits until `pick` returns something for a daemon line, the deadline

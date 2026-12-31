@@ -16,7 +16,7 @@ fn parse_u64_part(bytes: &[u8]) -> Option<u64> {
         if !b.is_ascii_digit() {
             return None;
         }
-        acc = acc * 10 + u64::from(b - b'0');
+        acc = acc.saturating_mul(10).saturating_add(u64::from(b.saturating_sub(b'0')));
     }
     Some(acc)
 }

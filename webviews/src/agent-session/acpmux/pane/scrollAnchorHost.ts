@@ -5,15 +5,21 @@ import { hasNativeHost } from "../native";
 import { type ScrollAnchor } from "../VirtualTranscript";
 import { anchorSeq } from "../transcript/scrollAnchors";
 
+const NOOP = () => {};
+const RETURN_NULL = () => null;
+const EMPTY_ROWS: readonly { id: string; seq?: number }[] = [];
+
+const validSeq = (seq: unknown): number | undefined =>
+  typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+
 /// Where chat `sessionId` rests, kept by its tab so a relaunch reopens it there (cx-6bgzj): the host
 /// knows the pane's tab and keeps the place under it (AgentPaneScrollAnchors.swift).
 export const postScrollAnchor = (sessionId: string, anchor: ScrollAnchor | null) => {
-  const place = {
-    sessionId,
-    rowId: anchor?.rowId ?? null,
-    offset: anchor?.offset ?? 0,
-    ...(anchor ? anchorSeq(anchor.seq) : {}),
-  };
+  const seq = anchor ? validSeq(anchor.seq) : undefined;
+  const place: AnchorWrite["place"] =
+    seq !== undefined
+      ? { sessionId, rowId: anchor!.rowId, offset: anchor!.offset, seq }
+      : { sessionId, rowId: anchor?.rowId ?? null, offset: anchor?.offset ?? 0 };
   const write = anchorWrites.get(sessionId) ?? {
     sent: 0,
     kept: 0,
@@ -102,19 +108,32 @@ holdWebSwap(() => {
 export const withRecord = (
   anchor: ScrollAnchor | null,
   client: { rowSeq(id: string): number | undefined } | undefined,
-  rows: readonly { id: string; seq?: number }[] = [],
+  rows: readonly { id: string; seq?: number }[] = EMPTY_ROWS,
 ): ScrollAnchor | null => {
   if (!anchor || !client) return anchor;
-  const seqOf = (row: { id: string; seq?: number } | undefined) =>
-    row ? (client.rowSeq(row.id) ?? anchorSeq(row.seq).seq) : undefined;
   let seq = client.rowSeq(anchor.rowId);
   if (seq === undefined) {
-    const at = rows.findIndex((row) => row.id === anchor.rowId);
-    // ends: each walk stops at the list's end or at the first row with a record
-    for (let i = at; at >= 0 && i >= 0 && seq === undefined; i -= 1) seq = seqOf(rows[i]);
-    for (let i = at + 1; at >= 0 && i < rows.length && seq === undefined; i += 1) seq = seqOf(rows[i]);
+    let at = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i]!.id === anchor.rowId) {
+        at = i;
+        break;
+      }
+    }
+    if (at >= 0) {
+      // ends: each walk stops at the list's end or at the first row with a record
+      for (let i = at; i >= 0 && seq === undefined; i -= 1) {
+        const row = rows[i]!;
+        seq = client.rowSeq(row.id) ?? anchorSeq(row.seq).seq;
+      }
+      for (let i = at + 1; i < rows.length && seq === undefined; i += 1) {
+        const row = rows[i]!;
+        seq = client.rowSeq(row.id) ?? anchorSeq(row.seq).seq;
+      }
+    }
   }
-  return { ...anchor, ...anchorSeq(seq) };
+  const cleanSeq = validSeq(seq);
+  return cleanSeq !== undefined ? { ...anchor, seq: cleanSeq } : { ...anchor };
 };
 
 /// A host that does not answer `chat.scrollAnchor.get` (the gallery, an older app) never holds up the chat.
@@ -125,7 +144,7 @@ const fetchScrollAnchor = async (sessionId: string): Promise<(ScrollAnchor & { s
   const start = Date.now();
   let done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let unsubscribe = () => {};
+  let unsubscribe = NOOP;
   const late = new Promise<null>((resolve) => {
     const finish = () => {
       if (done) return;
@@ -166,7 +185,7 @@ const fetchScrollAnchor = async (sessionId: string): Promise<(ScrollAnchor & { s
     anchor = await Promise.race([
       callNative<{ rowId?: unknown; offset?: unknown; seq?: unknown } | null>("chat.scrollAnchor.get", {
         sessionId,
-      }).catch(() => null),
+      }).catch(RETURN_NULL),
       late,
     ]);
   } finally {
@@ -177,9 +196,11 @@ const fetchScrollAnchor = async (sessionId: string): Promise<(ScrollAnchor & { s
       timer = undefined;
     }
   }
-  return typeof anchor?.rowId === "string" && typeof anchor.offset === "number"
-    ? { sessionId, rowId: anchor.rowId, offset: anchor.offset, ...anchorSeq(anchor.seq) }
-    : undefined;
+  if (typeof anchor?.rowId !== "string" || typeof anchor.offset !== "number") return undefined;
+  const seq = validSeq(anchor.seq);
+  return seq !== undefined
+    ? { sessionId, rowId: anchor.rowId, offset: anchor.offset, seq }
+    : { sessionId, rowId: anchor.rowId, offset: anchor.offset };
 };
 
 /// The place a fresh handshake carries (AgentPaneHandshake.swift `place`): where the reader left the
@@ -191,9 +212,9 @@ export function carriedPlace(place: unknown): ScrollAnchor | null | undefined {
   const anchor = (place as { scrollAnchor?: unknown }).scrollAnchor;
   if (anchor === undefined || anchor === null) return null;
   const { rowId, offset, seq } = anchor as { rowId?: unknown; offset?: unknown; seq?: unknown };
-  return typeof rowId === "string" && rowId && typeof offset === "number" && Number.isFinite(offset)
-    ? { rowId, offset, ...anchorSeq(seq) }
-    : undefined;
+  if (typeof rowId !== "string" || !rowId || typeof offset !== "number" || !Number.isFinite(offset)) return undefined;
+  const cleanSeq = validSeq(seq);
+  return cleanSeq !== undefined ? { rowId, offset, seq: cleanSeq } : { rowId, offset };
 }
 
 /// Where a fresh page opens chat `sessionId`: the place its handshake carries, with no host round

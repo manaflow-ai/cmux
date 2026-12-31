@@ -159,7 +159,7 @@ cmux-tui/crates/acpmux/src/server/windows_socket.rs	1
 cmux-tui/crates/acpmux/src/server/workflow_activity.rs	2
 cmux-tui/crates/acpmux/src/session_scope.rs	1
 cmux-tui/crates/acpmux/src/ssh_forward.rs	1
-cmux-tui/crates/acpmux/src/subsession_worktree.rs	3
+cmux-tui/crates/acpmux-placement/src/subsession_worktree/mod.rs	3
 cmux-tui/crates/acpmux/src/supervise.rs	2
 cmux-tui/crates/acpmux/src/tailnet.rs	3
 cmux-tui/crates/acpmux/src/tailnet/embedded.rs	2

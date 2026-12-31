@@ -183,7 +183,7 @@ impl Report {
     }
 
     pub fn warnings(&self) -> usize {
-        self.findings.len() - self.errors()
+        self.findings.len().saturating_sub(self.errors())
     }
 }
 
@@ -431,7 +431,7 @@ fn theme_findings(dir: &Path, path: &str, name: &str, text: &str) -> Vec<Finding
                     Finding::warning(codes::THEME_CORRECTED, path, message)
                 }
             };
-            let finding = finding.line(diagnostic.line.map(|line| line as u32));
+            let finding = finding.line(diagnostic.line.and_then(|line| u32::try_from(line).ok()));
             if diagnostic.path.is_empty() { finding } else { finding.key(diagnostic.path) }
         })
         .collect()
@@ -456,10 +456,15 @@ fn edit_distance(a: &str, b: &str) -> usize {
     for (i, ca) in a.chars().enumerate() {
         // `next[j]` is the cost to the left, `row[j]` diagonal, `row[j + 1]` above.
         let mut next = Vec::with_capacity(row.len());
-        next.push(i + 1);
+        next.push(i.saturating_add(1));
         for ((cb, diagonal), above) in b.iter().zip(&row).zip(row.iter().skip(1)) {
             let left = next.last().copied().unwrap_or_default();
-            next.push((diagonal + usize::from(ca != *cb)).min(left + 1).min(above + 1));
+            next.push(
+                diagonal
+                    .saturating_add(usize::from(ca != *cb))
+                    .min(left.saturating_add(1))
+                    .min(above.saturating_add(1)),
+            );
         }
         row = next;
     }

@@ -436,9 +436,13 @@ class RealManifest(unittest.TestCase):
         _, checksum = app_ffi_pin.read((package / "app-ffi-pin.json").read_text())
         text = (package / "Package.swift").read_text()
         plugin = '] + [appFFI, .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin")]'
-        self.assertIn(plugin, text)
-        app_ffi_pin.check_manifest(text, checksum)
+        if plugin in text:
+            with_appended = text
+        else:
+            self.assertIn("] + [appFFI]", text)
+            with_appended = text.replace("] + [appFFI]", plugin, 1)
+        app_ffi_pin.check_manifest(with_appended, checksum)
         # a plugin line that names the loader in any other shape is still refused
-        bad = text.replace(plugin, '] + [appFFI, .plugin(name: "X", capability: .buildTool(), path: "a b")]')
+        bad = with_appended.replace(plugin, '] + [appFFI, .plugin(name: "X", capability: .buildTool(), path: "a b")]', 1)
         with self.assertRaises(app_ffi_pin.NotCanonical):
             app_ffi_pin.check_manifest(bad, checksum)

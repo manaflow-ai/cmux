@@ -526,21 +526,29 @@ export function promptText(text: string, attachments: ComposerAttachment[], opti
   const visibleText = unescapeTextMarks(
     !placesSome(runs) && legacyMarks(text, attachments) ? text.replaceAll(INLINE_ATTACHMENT_MARK, "") : wordsOf(runs),
   );
-  const files = attachments
-    .filter((attachment) => attachment.kind === "text")
-    .map((attachment) => {
+  const parts: string[] = [];
+  if (visibleText) parts.push(visibleText);
+  let notes: string[] | undefined;
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind === "text") {
       const body = attachment.text ?? "";
       const fence = "`".repeat(Math.max(3, longestBacktickRun(body) + 1));
-      return `${attachment.name}\n${fence}${fenceLanguage(attachment.name)}\n${body}${body.endsWith("\n") ? "" : "\n"}${fence}`;
-    });
-  const notes = attachments
-    .filter((attachment) => attachment.kind === "link" && attachment.mimeType)
-    .map(
-      (attachment) =>
-        // l10n-allow: agent text, not UI.
+      parts.push(
+        `${attachment.name}\n${fence}${fenceLanguage(attachment.name)}\n${body}${body.endsWith("\n") ? "" : "\n"}${fence}`,
+      );
+    } else if (attachment.kind === "link" && attachment.mimeType) {
+      if (!notes) notes = [];
+      // l10n-allow: agent text, not UI.
+      notes.push(
         `Attached file: ${attachment.name} (${attachment.mimeType}, ${attachment.size} bytes). Read the linked file with your tools.`,
-    );
-  return [visibleText, ...files, ...notes].filter(Boolean).join("\n\n");
+      );
+    }
+  }
+  if (notes) {
+    for (let i = 0; i < notes.length; i += 1) parts.push(notes[i]!);
+  }
+  return parts.join("\n\n");
 }
 
 /// The line `promptText` adds for a linked file: the agent's words, not the person's.
@@ -549,9 +557,33 @@ const ATTACHED_FILE_NOTE = /^Attached file: .+ \([^\s(),]+, \d+ bytes\)\. Read t
 /// `text` minus the notes `promptText` added; bubble, Copy and editor show what the person typed.
 export function withoutAttachedFileNotes(text: string): string {
   if (!text.includes("Attached file: ")) return text;
-  const lines = text.split("\n");
-  const kept = lines.filter((line) => !ATTACHED_FILE_NOTE.test(line));
-  if (kept.length === lines.length) return text;
+  let kept: string[] | undefined;
+  let start = 0;
+  let lineIndex = 0;
+  while (start <= text.length) {
+    const nl = text.indexOf("\n", start);
+    const end = nl === -1 ? text.length : nl;
+    const line = text.slice(start, end);
+    if (ATTACHED_FILE_NOTE.test(line)) {
+      if (!kept) {
+        kept = [];
+        if (lineIndex > 0) {
+          let prev = 0;
+          for (let k = 0; k < lineIndex; k += 1) {
+            const pEnd = text.indexOf("\n", prev);
+            kept.push(text.slice(prev, pEnd));
+            prev = pEnd + 1;
+          }
+        }
+      }
+    } else if (kept) {
+      kept.push(line);
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+    lineIndex += 1;
+  }
+  if (!kept) return text;
   return kept.join("\n").replace(MULTI_NEWLINE_RE, "\n\n").replace(EDGE_NEWLINES_RE, "");
 }
 
@@ -727,7 +759,18 @@ export function savedAttachment(path: string, name: string): ComposerAttachment 
 
 /// `file://` and the path, each segment percent-encoded.
 function fileUri(path: string): string {
-  return `file://${path.split("/").map(encodeURIComponent).join("/")}`;
+  let out = "file://";
+  let start = 0;
+  while (start <= path.length) {
+    const slash = path.indexOf("/", start);
+    if (slash === -1) {
+      out += encodeURIComponent(path.slice(start));
+      break;
+    }
+    out += encodeURIComponent(path.slice(start, slash)) + "/";
+    start = slash + 1;
+  }
+  return out;
 }
 
 /// Whether a session takes voice input through its picked model: the harness advertises ACP
@@ -945,8 +988,13 @@ export function pasteIsOnlyFileNames(transfer: DataTransfer): boolean {
   if (transfer.files.length === 0) return false;
   const text = transfer.getData("text/plain");
   if (!text) return !pastedPlainText(transfer).trim();
-  const names = [...transfer.files].map((file) => file.name);
-  return [...transfer.types].includes("text/uri-list") || names.some((name) => text.includes(name));
+  for (let i = 0; i < transfer.types.length; i += 1) {
+    if (transfer.types[i] === "text/uri-list") return true;
+  }
+  for (let i = 0; i < transfer.files.length; i += 1) {
+    if (text.includes(transfer.files[i]!.name)) return true;
+  }
+  return false;
 }
 
 /// Smaller is a spacer or icon, not a copied image.

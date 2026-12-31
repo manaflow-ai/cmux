@@ -1009,3 +1009,150 @@ async fn backoff_persists_across_new_arrivals_and_resets_on_recovery() {
         "backoff state must clear once the model answers again"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn held_and_stopped_chats_skip_surge_triage_until_released() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (hub, s) = chat(Some("1 this")).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_seen = calls.clone();
+    hub.set_surge_triager(Some(Arc::new(move |_| {
+        calls_seen.fetch_add(1, Ordering::SeqCst);
+        Some("1 this".to_owned())
+    })));
+    hold(&hub, &s, "m1", "review", "result", "needs review");
+    hub.set_session_hold(&s, true).await.unwrap();
+
+    // Held chats pause triage without calling the model or scheduling a retry loop.
+    assert_eq!(hub.surge_triage_pass(&s).await.unwrap(), PassEnd::Paused);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "held chat must not invoke triage model");
+    scheduled(&hub, &s);
+    hub.schedule_surge_triage(&s);
+    assert!(
+        !hub.surge_triage_due.lock().unwrap().contains_key(&s.id),
+        "held chat must not schedule a surge triage task"
+    );
+
+    // Releasing the hold lifts the pause and lets triage deliver the held message.
+    hub.set_session_hold(&s, false).await.unwrap();
+    assert_eq!(hub.surge_triage_pass(&s).await.unwrap(), PassEnd::Done);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(digested(&hub, &s.id), [json!(["m1"])]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn watch_read_only_chat_skips_surge_triage_while_bridged_watch_runs() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (hub, s) = chat(Some("1 this")).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_seen = calls.clone();
+    hub.set_surge_triager(Some(Arc::new(move |_| {
+        calls_seen.fetch_add(1, Ordering::SeqCst);
+        Some("1 this".to_owned())
+    })));
+    hold(&hub, &s, "m1", "review", "result", "needs review");
+
+    {
+        let mut meta = s.meta.lock().unwrap();
+        meta.agent_session_id = Some("watched-conv-1".to_owned());
+        meta.watching = Some(crate::store::Watching {
+            family: "claude".to_owned(),
+            file: std::path::PathBuf::from("/tmp/watched-conv-1.jsonl"),
+            offset: 0,
+            codex_items: false,
+            open: None,
+            terminal: None,
+            owner: None,
+            queued: Vec::new(),
+            unshown: std::collections::VecDeque::new(),
+        });
+    }
+
+    assert_eq!(hub.surge_triage_pass(&s).await.unwrap(), PassEnd::Paused);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "read-only watched chat must skip model calls");
+    assert!(state::watch_is_read_only(&hub, &s));
+
+    // A matching bridge tag makes the watched chat writable again.
+    let mut set = serde_json::Map::new();
+    set.insert("bridge".to_owned(), json!("claude"));
+    hub.set_tags_answered(&s, Some(&set), &[], None).unwrap();
+    assert!(!state::watch_is_read_only(&hub, &s));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn held_owner_redirects_items_to_chat_instead_of_stalling_delivery() {
+    let (hub, s) = chat(Some("1 owner")).await;
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let owner = hub.new_session(req).await.unwrap();
+    let params = json!({"sessionId": owner.id, "threadId": "runners"});
+    let method = crate::rpc::method::MUX_INBOX_SUBSCRIPTION_SET;
+    rpc_as(&hub, &owner.id, method, params).await;
+    let grant = json!({"threadId": "runners", "ownerSessionId": owner.id, "active": true});
+    hub.append(&s, "mux", triage::GRANT_KIND, grant);
+    hold(&hub, &s, "m1", "runners", "fyi", "runner queued 40 min");
+    FAIL_BEFORE_DELIVERY.lock().unwrap().insert(s.id.clone(), 1);
+    assert!(hub.surge_triage_pass(&s).await.is_err());
+
+    // The owner is put on hold between decision and delivery: its items redirect to the chat.
+    hub.set_session_hold(&owner, true).await.unwrap();
+    assert_eq!(pass_through(&hub, &s).await, PassEnd::Done);
+    assert_eq!(digested(&hub, &s.id), [json!(["m1"])], "the chat is told instead of stalling");
+}
+
+#[test]
+fn non_deliverable_error_classification() {
+    let watch_ro =
+        RpcError::invalid_params("watch.read_only").with_data(json!({"reason": "watch.read_only"}));
+    let held = RpcError::invalid_params("stopped")
+        .with_data(json!({"reason": "session_held", "closing": true}));
+    let closing = RpcError::invalid_params("closing")
+        .with_data(json!({"reason": "session.closing", "closing": true}));
+    let moved = RpcError::new(-32000, "transfer.moved: this chat moved")
+        .with_data(json!({"movedTo": {"host": "other", "sessionId": "s2"}}));
+    let transient = RpcError::internal("temporary store error");
+
+    assert!(state::is_non_deliverable_error(&watch_ro));
+    assert!(state::is_non_deliverable_error(&held));
+    assert!(state::is_non_deliverable_error(&closing));
+    assert!(state::is_non_deliverable_error(&moved));
+    assert!(!state::is_non_deliverable_error(&transient));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn model_outage_cooldown_deduplicates_standing_and_transient_failures() {
+    use crate::complete::CompleteError;
+
+    let (hub, _s) = chat(None).await;
+    let now = std::time::Instant::now();
+
+    // Standing error (unsupported harness) sets a 15-minute standing cooldown.
+    let unsupported = CompleteError::Unsupported {
+        harness: "custom".to_owned(),
+        why: "no headless recipe".to_owned(),
+    };
+    let (wait, standing) = state::model_cooldown_record(&hub, Some("custom"), &unsupported, now);
+    assert!(standing);
+    assert_eq!(wait, state::STANDING_MODEL_COOLDOWN);
+    assert!(state::model_cooldown_is_standing(&hub, Some("custom"), now));
+    assert!(state::model_cooldown_get(&hub, Some("custom"), now).is_some());
+
+    // Transient error doubles from 30s up to 5m and clears on recovery.
+    let timeout = CompleteError::Timeout { harness: "claude".to_owned(), ms: 10_000 };
+    let (w1, s1) = state::model_cooldown_record(&hub, Some("claude"), &timeout, now);
+    assert!(!s1);
+    assert_eq!(w1, state::TRANSIENT_MODEL_COOLDOWN);
+    let (w2, _) = state::model_cooldown_record(&hub, Some("claude"), &timeout, now);
+    assert_eq!(w2, Duration::from_secs(60));
+    let (w3, _) = state::model_cooldown_record(&hub, Some("claude"), &timeout, now);
+    assert_eq!(w3, Duration::from_secs(120));
+    let (w4, _) = state::model_cooldown_record(&hub, Some("claude"), &timeout, now);
+    assert_eq!(w4, Duration::from_secs(240));
+    let (w5, _) = state::model_cooldown_record(&hub, Some("claude"), &timeout, now);
+    assert_eq!(w5, state::MAX_TRANSIENT_MODEL_COOLDOWN);
+
+    state::model_cooldown_clear(&hub, Some("claude"));
+    assert!(state::model_cooldown_get(&hub, Some("claude"), now).is_none());
+    state::model_cooldown_clear(&hub, Some("custom"));
+}

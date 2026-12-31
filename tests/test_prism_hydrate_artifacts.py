@@ -835,5 +835,308 @@ class PrismHydrateArtifactsTests(unittest.TestCase):
             )
             self.assertNotEqual(p_acp_off.returncode, 0)
 
+    def test_parallel_multi_artifact_hydrate_and_status_summary(self) -> None:
+        real_art = Path("/opt/cmux/prism/prism-artifact")
+        real_prismd = Path("/opt/cmux/prism/prismd")
+        if not (real_art.is_file() and real_prismd.is_file()):
+            self.skipTest("real prism-artifact/prismd not installed on host")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "ghostty" / "include").mkdir(parents=True)
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src").mkdir(parents=True)
+            (repo / "scripts" / "cmux-tui-client-pin.txt").write_text("pin-v1\n", encoding="utf-8")
+            (repo / "scripts" / "cmux-next" / "cmux-tui.pin").write_text("tui-v1\n", encoding="utf-8")
+            (repo / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (repo / "cmux-tui" / "Cargo.lock").write_text("# lock-v1\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "Cargo.toml").write_text("[package]\nname=\"cmux-app-ffi\"\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-app-ffi" / "src" / "lib.rs").write_text("pub extern \"C\" fn f() {}\n", encoding="utf-8")
+            (repo / "ghostty" / "include" / "ghostty.h").write_text("/* h */\n", encoding="utf-8")
+
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "config", "user.name", "test"], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "config", "user.email", "t@e.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo / "ghostty"), "commit", "-q", "-m", "g"], check=True)
+
+            cas_dir = base / "cas"
+            ac_dir = base / "ac"
+            cas_dir.mkdir(); ac_dir.mkdir()
+            sock = base / "prismd.sock"
+            proc = subprocess.Popen(
+                [str(real_prismd), "serve", str(cas_dir), "--read-only", "--socket", str(sock), "--ac-cache-dir", str(ac_dir), "--ac-cache-mb", "16"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
+            for _ in range(50):
+                if sock.exists():
+                    break
+                time.sleep(0.05)
+
+            env = {
+                **os.environ,
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+
+            gk_src = base / "gk"
+            gk_src.mkdir()
+            (gk_src / "Info.plist").write_text("<plist>gk</plist>", encoding="utf-8")
+            acp_src = base / "acp"
+            acp_src.mkdir()
+            (acp_src / "acpmux").write_bytes(b"#!/bin/sh\necho acp\n")
+            tui_src = base / "tui"
+            tui_src.mkdir()
+            (tui_src / "cmux-tui").write_bytes(b"#!/bin/sh\necho tui\n")
+            ffi_src = base / "ffi"
+            (ffi_src / "CCmuxAppFFI.xcframework").mkdir(parents=True)
+            (ffi_src / "CCmuxAppFFI.xcframework" / "Info.plist").write_text("<plist>ffi</plist>", encoding="utf-8")
+            (ffi_src / "macos").mkdir(parents=True)
+            (ffi_src / "macos" / "libcmux_app_ffi.a").write_bytes(b"A" * 1024)
+            (ffi_src / "macos" / "libcmux_app_ffi.dylib").write_bytes(b"D" * 1024)
+
+            for art, sdir in (("ghosttykit", gk_src), ("acpmux", acp_src), ("app-ffi", ffi_src), ("cmux-tui", tui_src)):
+                r = subprocess.run(
+                    [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", art, "--repo", str(repo), "--src", str(sdir), "--json"],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertTrue(json.loads(r.stdout)["stored"])
+
+            st_p = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "status", "--artifact", "ghosttykit,acpmux,app-ffi,cmux-tui", "--repo", str(repo), "--jobs", "4"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(st_p.returncode, 0, st_p.stdout + st_p.stderr)
+            self.assertIn("Summary: 4/4 warm in Prism CAS (100%)", st_p.stdout)
+
+            hy1 = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "hydrate", "--artifact", "ghosttykit,acpmux,app-ffi,cmux-tui", "--repo", str(repo), "--jobs", "4", "--strict"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(hy1.returncode, 0, hy1.stdout + hy1.stderr)
+            self.assertIn("Summary: 4/4 hydrated (100%), early_cutoff=0", hy1.stdout)
+
+            hy2 = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "hydrate", "--artifact", "ghosttykit,acpmux,app-ffi,cmux-tui", "--repo", str(repo), "--jobs", "4", "--strict"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(hy2.returncode, 0, hy2.stdout + hy2.stderr)
+            self.assertIn("Summary: 4/4 hydrated (100%), early_cutoff=4, restored=0 B", hy2.stdout)
+
+    def test_build_cmux_tui_client_hydrates_from_prism_cas_without_cargo(self) -> None:
+        real_art = Path("/opt/cmux/prism/prism-artifact")
+        real_prismd = Path("/opt/cmux/prism/prismd")
+        if not (real_art.is_file() and real_prismd.is_file()):
+            self.skipTest("real prism-artifact/prismd not installed on host")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "scripts" / "dev").mkdir(parents=True)
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "cmux-tui").mkdir(parents=True)
+
+            shutil.copy2(HYDRATE_PY, repo / "scripts" / "dev" / "prism-hydrate-artifacts.py")
+            shutil.copy2(REPO_ROOT / "scripts" / "cmux-next" / "build-cmux-tui-client.sh", repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh")
+            os.chmod(repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh", 0o755)
+
+            tree_key = "a" * 40
+            fake_pin = repo / "scripts" / "cmux-next" / "pin-cmux-tui.sh"
+            fake_pin.write_text(
+                f"""#!/usr/bin/env bash
+set -euo pipefail
+case "${{1:-}}" in
+  key) echo "{tree_key}" ;;
+  local-build) [[ -x "${{2:-}}" && -x "$(dirname "${{2:-}}")/cmux-tui-host" ]] ;;
+  *) exit 2 ;;
+esac
+""",
+                encoding="utf-8",
+            )
+            os.chmod(fake_pin, 0o755)
+
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@e.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+
+            cas_dir = base / "cas"
+            ac_dir = base / "ac"
+            cas_dir.mkdir(); ac_dir.mkdir()
+            sock = base / "prismd.sock"
+            proc = subprocess.Popen(
+                [str(real_prismd), "serve", str(cas_dir), "--read-only", "--socket", str(sock), "--ac-cache-dir", str(ac_dir), "--ac-cache-mb", "16"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
+            for _ in range(50):
+                if sock.exists(): break
+                time.sleep(0.05)
+
+            # Match build-cmux-tui-client.sh profile_key for clean native env
+            import hashlib
+            profile_key = hashlib.sha256(json.dumps({"overrides": {}, "schema": 2}, sort_keys=True).encode()).hexdigest()
+            client_key = f"client-{tree_key}-{profile_key}"
+
+            src_dir = base / "client-src"
+            src_dir.mkdir()
+            (src_dir / "cmux-tui").write_bytes(b"#!/bin/sh\necho cmux-tui-prism-ok\n")
+            (src_dir / "cmux-tui-host").write_bytes(b"#!/bin/sh\necho cmux-tui-host-prism-ok\n")
+            os.chmod(src_dir / "cmux-tui", 0o755)
+            os.chmod(src_dir / "cmux-tui-host", 0o755)
+
+            prism_env = {
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+            pub = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", "cmux-tui", "--repo", str(repo), "--key", client_key, "--src", str(src_dir), "--json"],
+                env={**os.environ, **prism_env}, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pub.returncode, 0, pub.stdout + pub.stderr)
+            self.assertTrue(json.loads(pub.stdout)["stored"])
+
+            # Run build-cmux-tui-client.sh on a dev Mac env (NO CI, NO cargo!) -> hydrates from Prism CAS!
+            minimal_bin = base / "minimal-bin"
+            minimal_bin.mkdir()
+            for tool in ("bash", "dirname", "python3", "git", "grep", "rm", "mkdir", "mv", "cat"):
+                found = shutil.which(tool)
+                if found:
+                    os.symlink(found, minimal_bin / tool)
+            run_env = {"PATH": str(minimal_bin), "HOME": str(base), **prism_env}
+            r = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh"), "--print-path"],
+                cwd=str(repo), env=run_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("from Prism CAS", r.stderr)
+            bin_out = Path(r.stdout.strip())
+            self.assertTrue(bin_out.is_file() and os.access(bin_out, os.X_OK))
+            self.assertTrue((bin_out.parent / "cmux-tui-host").is_file())
+
+            # With CMUX_TUI_CLIENT_NO_PRISM_CACHE=1 and clean out dir, build_allowed refuses cleanly
+            shutil.rmtree(bin_out.parent)
+            r_off = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-cmux-tui-client.sh"), "--print-path"],
+                cwd=str(repo), env={**run_env, "CMUX_TUI_CLIENT_NO_PRISM_CACHE": "1"}, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(r_off.returncode, 0)
+
+    def test_screen_sharing_helper_and_optchat_chief_hydrate_without_cargo(self) -> None:
+        real_art = Path("/opt/cmux/prism/prism-artifact")
+        real_prismd = Path("/opt/cmux/prism/prismd")
+        if not (real_art.is_file() and real_prismd.is_file()):
+            self.skipTest("real prism-artifact/prismd not installed on host")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "scripts" / "dev").mkdir(parents=True)
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "cmux-tui" / "crates" / "cmux-rd-host" / "src").mkdir(parents=True)
+            (repo / "Native" / "OptChat" / "optchat-chief" / "src").mkdir(parents=True)
+
+            shutil.copy2(HYDRATE_PY, repo / "scripts" / "dev" / "prism-hydrate-artifacts.py")
+            for rel in ("scripts/cmux-next/build-screen-sharing-helper.sh", "scripts/cmux-next/build-optchat-chief.sh"):
+                shutil.copy2(REPO_ROOT / rel, repo / rel)
+                os.chmod(repo / rel, 0o755)
+            (repo / "cmux-tui" / "crates" / "cmux-rd-host" / "Cargo.toml").write_text("[package]\nname=\"cmux-rd-host\"\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-rd-host" / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+            (repo / "Native" / "OptChat" / "optchat-chief" / "Cargo.toml").write_text("[package]\nname=\"optchat-chief\"\n", encoding="utf-8")
+            (repo / "Native" / "OptChat" / "optchat-chief" / "Cargo.lock").write_text("# lock\n", encoding="utf-8")
+            (repo / "Native" / "OptChat" / "optchat-chief" / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@e.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+            commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+            cas_dir = base / "cas"; ac_dir = base / "ac"
+            cas_dir.mkdir(); ac_dir.mkdir()
+            sock = base / "prismd.sock"
+            proc = subprocess.Popen(
+                [str(real_prismd), "serve", str(cas_dir), "--read-only", "--socket", str(sock), "--ac-cache-dir", str(ac_dir), "--ac-cache-mb", "16"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
+            for _ in range(50):
+                if sock.exists(): break
+                time.sleep(0.05)
+
+            prism_env = {
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+            cli_env = {**os.environ, **prism_env}
+
+            minimal_bin = base / "minimal-bin"
+            minimal_bin.mkdir()
+            for tool in ("bash", "dirname", "python3", "git", "awk", "cut", "sha256sum", "shasum", "mktemp", "mkdir", "cp", "mv", "rm", "chmod", "grep", "uname", "cmp"):
+                found = shutil.which(tool)
+                if found:
+                    os.symlink(found, minimal_bin / tool)
+
+            # 1. Screen Sharing helper e2e hydration without cargo
+            sh_key = subprocess.check_output(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-screen-sharing-helper.sh"), "--print-key"],
+                cwd=str(repo), text=True,
+            ).strip()
+            sh_src = base / "sh-src"; sh_src.mkdir()
+            (sh_src / "cmux-screen-sharing").write_bytes(b"#!/bin/sh\necho rd-ok\n")
+            os.chmod(sh_src / "cmux-screen-sharing", 0o755)
+            pub_sh = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", "screen-sharing-helper", "--repo", str(repo), "--key", f"{sh_key}-arm64", "--src", str(sh_src), "--json"],
+                env=cli_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pub_sh.returncode, 0, pub_sh.stdout + pub_sh.stderr)
+            self.assertTrue(json.loads(pub_sh.stdout)["stored"])
+
+            sh_cache = base / "sh-cache"
+            r_sh = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-screen-sharing-helper.sh"), "--cached-only", "--print-path"],
+                cwd=str(repo),
+                env={"PATH": str(minimal_bin), "HOME": str(base), "CMUX_NEXT_SCREEN_HELPER_ARCHS": "arm64", "CMUX_NEXT_SCREEN_HELPER_CACHE": str(sh_cache), **prism_env},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_sh.returncode, 0, r_sh.stdout + r_sh.stderr)
+            self.assertIn("from prism-cas", r_sh.stderr)
+            sh_bin = Path(r_sh.stdout.strip())
+            self.assertTrue(sh_bin.is_file() and os.access(sh_bin, os.X_OK))
+            self.assertIn("source=prism-cas", Path(f"{sh_bin}.ref").read_text(encoding="utf-8"))
+
+            # 2. optchat-chief e2e hydration without cargo
+            oc_src = base / "oc-src"; oc_src.mkdir()
+            (oc_src / "optchat-chief").write_bytes(b"#!/bin/sh\necho chief-ok\n")
+            os.chmod(oc_src / "optchat-chief", 0o755)
+            pub_oc = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", "optchat-chief", "--repo", str(repo), "--key", f"{commit}-default-arm64", "--src", str(oc_src), "--json"],
+                env=cli_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pub_oc.returncode, 0, pub_oc.stdout + pub_oc.stderr)
+            self.assertTrue(json.loads(pub_oc.stdout)["stored"])
+
+            oc_cache = base / "oc-cache"
+            r_oc = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-optchat-chief.sh"), "--cached-only", "--print-path"],
+                cwd=str(repo),
+                env={"PATH": str(minimal_bin), "HOME": str(base), "CMUX_NEXT_OPTCHAT_CHIEF_ARCHS": "arm64", "CMUX_NEXT_OPTCHAT_CHIEF_CACHE": str(oc_cache), **prism_env},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_oc.returncode, 0, r_oc.stdout + r_oc.stderr)
+            self.assertIn("from prism-cas", r_oc.stderr)
+            oc_bin = Path(r_oc.stdout.strip())
+            self.assertTrue(oc_bin.is_file() and os.access(oc_bin, os.X_OK))
+            self.assertIn("source=prism-cas", Path(f"{oc_bin}.ref").read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main()

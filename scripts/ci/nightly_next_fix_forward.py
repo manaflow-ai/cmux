@@ -36,6 +36,7 @@ contents: read).
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import subprocess
@@ -115,10 +116,15 @@ def suspect(api: Api, repo: str, commit: str) -> dict:
     # A train commit (two parents) carries feat-cmux-next as its second parent.
     car = parents[1] if len(parents) == 2 else commit
     if car != commit:
-        info = api(f"repos/{repo}/commits/{car}")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            info_fut = pool.submit(api, f"repos/{repo}/commits/{car}")
+            pulls_fut = pool.submit(api, f"repos/{repo}/commits/{car}/pulls")
+            info = info_fut.result()
+            pulls = pulls_fut.result()
+    else:
+        pulls = api(f"repos/{repo}/commits/{car}/pulls")
     author = ((info.get("author") or {}).get("login")  # type: ignore[union-attr]
               or ((info.get("commit") or {}).get("author") or {}).get("name", ""))  # type: ignore[union-attr]
-    pulls = api(f"repos/{repo}/commits/{car}/pulls")
     pr = next((p for p in pulls or [] if p.get("merged_at")), None)  # type: ignore[union-attr]
     subject = ((info.get("commit") or {}).get("message") or "").splitlines()[0:1]  # type: ignore[union-attr]
     return {
@@ -196,14 +202,20 @@ def run(api: Api, repo: str, pulled: list[str], serving: str, reason: str, train
     if not pulled or not all(b.isdigit() for b in pulled) or not serving.isdigit():
         raise ValueError(f"need pulled builds and a serving build, got {pulled!r} / {serving!r}")
     first_bad = min(pulled, key=int)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        good_fut = pool.submit(build_commit, api, repo, serving)
+        bad_fut = pool.submit(build_commit, api, repo, first_bad)
+        train_fut = pool.submit(train_inputs, api, repo, train_ref)
+        good_commit = good_fut.result()
+        bad_commit = bad_fut.result()
+        declared = train_fut.result()
     plan: dict = {
         "repo": repo, "reason": reason, "pulled_build": first_bad, "good_build": serving,
-        "good_commit": build_commit(api, repo, serving), "bad_commit": build_commit(api, repo, first_bad),
+        "good_commit": good_commit, "bad_commit": bad_commit,
         "suspect": None, "action": None,
     }
     if plan["bad_commit"]:
         plan["suspect"] = suspect(api, repo, plan["bad_commit"])
-    declared = train_inputs(api, repo, train_ref)
     if declared is None:
         why = f"{TRAIN_WORKFLOW} is not on {train_ref} yet"
     elif "pulled_build" not in declared:

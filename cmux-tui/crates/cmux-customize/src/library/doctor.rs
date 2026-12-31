@@ -707,7 +707,7 @@ impl Customize {
                     None => logical.clone(),
                 },
                 Some(&theme_path),
-                diagnostic.line.map(|line| line as u32),
+                diagnostic.line.and_then(|line| u32::try_from(line).ok()),
                 vec![Fix::open(false)],
             );
         }
@@ -776,10 +776,10 @@ impl Customize {
         let folder = self.roots().state_dir.join(REMOVED).join(now_ms.to_string());
         std::fs::create_dir_all(&folder)?;
         let mut kept = folder.join(&name);
-        let mut n = 2;
+        let mut n = 2u32;
         while std::fs::symlink_metadata(&kept).is_ok() {
             kept = folder.join(format!("{name}-{n}"));
-            n += 1;
+            n = n.saturating_add(1);
         }
         Ok(kept)
     }
@@ -939,7 +939,7 @@ fn line_of<'a>(problems: impl Iterator<Item = &'a Finding>) -> Option<String> {
     let problems: Vec<&Finding> = problems.collect();
     let shown: Vec<&str> = problems.iter().take(2).map(|f| f.title.as_str()).collect();
     let first = *shown.first()?;
-    let rest = problems.len() - shown.len();
+    let rest = problems.len().saturating_sub(shown.len());
     let mut line = if problems.len() == 1 {
         format!("Customization: {first}")
     } else {

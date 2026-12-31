@@ -219,6 +219,11 @@ export function StopButton({
 }) {
   const t = useT();
   const [pending, setPending] = useState<{ agentId: string; kind: "stopping" | "failed" }>();
+  const [prevAgentId, setPrevAgentId] = useState(agent.id);
+  if (prevAgentId !== agent.id) {
+    setPrevAgentId(agent.id);
+    setPending(undefined);
+  }
   const state = pending?.agentId === agent.id ? pending.kind : "idle";
   const currentId = useRef(agent.id);
   const mounted = useRef(true);
@@ -226,6 +231,8 @@ export function StopButton({
   const generation = useRef(0);
   useLayoutEffect(() => {
     currentId.current = agent.id;
+    generation.current += 1;
+    stoppingId.current = undefined;
   }, [agent.id]);
   useEffect(() => {
     mounted.current = true;
@@ -235,11 +242,6 @@ export function StopButton({
       stoppingId.current = undefined;
     };
   }, []);
-  useEffect(() => {
-    generation.current += 1;
-    stoppingId.current = undefined;
-    setPending(undefined);
-  }, [agent.id]);
   const label = t(state === "failed" ? "subagents.stopFailed" : "subagents.stop", {
     name: subagentDisplayName(t, agent),
   });

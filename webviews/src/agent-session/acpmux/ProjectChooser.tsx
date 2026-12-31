@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DeviceGlyphShapes } from "../../ui/DeviceGlyph";
 import { DEVICE_GLYPH_VIEWBOX } from "../../ui/deviceGlyphPaths";
 import { useDeviceKind } from "../../ui/deviceKinds";
@@ -11,6 +11,7 @@ import { Popover } from "../../ui/Popover";
 import { COMBOBOX_VIRTUAL_AFTER, Combobox } from "../../ui/Combobox";
 import { ProjectBadge } from "./ProjectBadge";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { chooserRows, type ProjectRepo } from "./projectRepos";
 import { machineColor } from "./machineColor";
 import { emptyFolderLabel } from "./composerContextModel";
@@ -142,9 +143,34 @@ export function ProjectChooser({
     if (starts) onPick(cwd, row?.project?.peer);
   };
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const doc = search.current?.ownerDocument ?? trigger?.ownerDocument ?? document;
+    const focusSearch = () => {
+      if (isPageHidden(doc)) return false;
+      const field = search.current;
+      if (!field) return false;
+      field.focus();
+      return true;
+    };
+    if (focusSearch()) return;
+    if (!isPageHidden(doc)) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusSearch();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [open, trigger]);
+
   useEffect(() => {
     if (!open) return;
-    search.current?.focus();
     const blur = () => setOpen(false);
     window.addEventListener("blur", blur);
     return () => window.removeEventListener("blur", blur);

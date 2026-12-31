@@ -298,11 +298,15 @@ public final class ThinScroller: NSScroller {
 
     private func placeKnob(animated: Bool) {
         let shows = presence.shown && overflows
+        if !shows && restingKnob.alphaValue == 0 {
+            drawnExpanded = false
+            return
+        }
         let expanded = shows && presence.expanded
         // The knob view always spans the wide knob; its bar takes the thin or the wide shape.
         let slot = knobRect(for: rect(for: .knob), expanded: true)
         drawnExpanded = expanded
-        restingKnob.isHidden = false
+        if restingKnob.isHidden { restingKnob.isHidden = false }
         restingKnob.horizontal = isHorizontal
         if restingKnob.frame != slot, !slot.isEmpty { restingKnob.frame = slot }
         restingKnob.setExpanded(expanded, animated: animated)

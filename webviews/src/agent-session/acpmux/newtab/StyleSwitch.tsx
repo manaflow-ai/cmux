@@ -102,8 +102,47 @@ export function DotSwitch<Option extends string>({
 
   useEffect(() => {
     if (!picked) return;
-    const timer = setTimeout(() => setPicked(undefined), PICKED_NAME_MS);
-    return () => clearTimeout(timer);
+    const doc = group.current?.ownerDocument;
+    const dueAt = Date.now() + PICKED_NAME_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let stopVis = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      stopVis();
+      setPicked(undefined);
+    };
+    const arm = () => {
+      if (done || timer !== undefined || isPageHidden(doc)) return;
+      const left = dueAt - Date.now();
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        finish();
+      }, left);
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm();
+    }, doc);
+    arm();
+    return () => {
+      done = true;
+      clear();
+      stopVis();
+    };
   }, [picked]);
 
   // The accent dot sits on the current dot (its label carries data-selected) and slides to a pick.

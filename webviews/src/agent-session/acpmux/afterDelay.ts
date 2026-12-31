@@ -88,11 +88,11 @@ export function setLinkDownSaidMs(ms: number): void {
 /// start until the link is up again. One timer per stretch; nothing runs at idle. `ms` 0 shows at once.
 export function useLinkDownSaid(down: boolean, since?: number, ms: number = linkDownSaidMs): boolean {
   const [said, setSaid] = useState(false);
+  if (!down && said) setSaid(false);
   const start = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!down) {
       start.current = undefined;
-      setSaid(false);
       return;
     }
     if (ms <= 0) return;
