@@ -27,7 +27,7 @@ extension PaneContentView {
     /// Holds `image` past `paneLaunchImageLimit` while a deferred/restoring pane waits for its live view.
     func holdDeferredLaunchImage(ifShowing image: NSView, limit: Duration = AgentPaneLaunchImagePolicy.deferredLimit) {
         guard launchImageView === image else { return }
-        launchImageMayClear = { false }
+        deferredLaunchImage = image; launchImageMayClear = { false }
         launchImageDeadline.schedule(after: limit) { @MainActor [weak self, weak image] in
             if let self, let image { clearLaunchImage(ifShowing: image) }
         }
@@ -36,7 +36,7 @@ extension PaneContentView {
     /// Replaces any deferred hold on `image` with the live view's post-paint guard and deadline.
     func attachLaunchImageClearGuard(ifShowing image: NSView, limit: Duration = paneLaunchImageLimit, mayClear: @escaping @MainActor () -> Bool) {
         guard launchImageView === image else { return }
-        launchImageMayClear = mayClear
+        deferredLaunchImage = nil; launchImageMayClear = mayClear
         scheduleLaunchImageDeadline(after: limit)
     }
 
@@ -51,15 +51,15 @@ extension PaneContentView {
     /// Puts `image` (still showing) over the page (`AgentPaneView.whenPageShowsOverPicture`).
     func raiseLaunchImage(ifShowing image: NSView) { if launchImageView === image, image.superview === contentHost { contentHost.addSubview(image, positioned: .above, relativeTo: nil) } }
 
+    /// A rebind can arrive before a painted chat's move frame. Only the launch image awaiting its first view can go.
+    func clearDeferredLaunchImage() { if let deferredLaunchImage { clearLaunchImage(ifShowing: deferredLaunchImage) } }
+
     /// A page's delayed reveal removes only the frame it stood behind.
-    func clearLaunchImage(ifShowing image: NSView) {
-        guard launchImageView === image else { return }
-        clearLaunchImage()
-    }
+    func clearLaunchImage(ifShowing image: NSView) { if launchImageView === image { clearLaunchImage() } }
 
     /// Removes the launch image (the page painted, or the pane shows another tab).
     func clearLaunchImage(invokeCallback: Bool = true) {
-        launchImageDeadline.cancel(); launchImageMayClear = nil
+        launchImageDeadline.cancel(); launchImageMayClear = nil; deferredLaunchImage = nil
         if launchImageView != nil { DebugTimings.markLaunch("agent_pane.launch_image_cleared") }
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         if let launchImageView { launchImageView.removeFromSuperview(); self.launchImageView = nil; launchImageSizes = []; LaunchImageHold.shared.ended() }

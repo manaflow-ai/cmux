@@ -234,6 +234,35 @@ import Testing
         #expect(launch.drawsAtOnce(launch.pane.stripView), "tabs that came after the first frame faded in from clear")
     }
 
+    @Test func aPaintedChatRebindClearsItsDeferredLaunchImage() throws {
+        let launch = LaunchWindow()
+        defer { launch.tearDown() }
+        let pane = launch.pane
+        pane.showLaunchImage(Self.lastFrame())
+        let image = try #require(pane.launchImageView)
+        pane.holdDeferredLaunchImage(ifShowing: image)
+        pane.clearDeferredLaunchImage()
+        #expect(pane.launchImageView == nil)
+        #expect(pane.launchImageMayClear == nil)
+        #expect(image.superview == nil)
+        #expect(pane.deferredLaunchImage == nil)
+    }
+
+    @Test func aPaintedChatRebindKeepsItsParkingCoverUntilTheMoveFrame() throws {
+        let launch = LaunchWindow()
+        defer { launch.tearDown() }
+        let pane = launch.pane
+        pane.showLaunchImage(Self.lastFrame())
+        let cover = try #require(pane.launchImageView)
+        var reveals = 0
+        pane.onLaunchImageCleared = { reveals += 1 }
+        pane.clearDeferredLaunchImage()
+        #expect(pane.launchImageView === cover)
+        #expect(reveals == 0)
+        pane.clearLaunchImage(ifShowing: cover)
+        #expect(reveals == 1)
+    }
+
     /// Leo, 2026-12-15: "the cached view of things is there... then it disappears!!!"
     /// A deferred or restoring agent pane installs its launch image before its live view exists.
     /// `holdDeferredLaunchImage` must keep that cached image visible past `paneLaunchImageLimit`,
@@ -251,6 +280,7 @@ import Testing
                 "a deferred pane dropped its cached launch image before its live view attached")
         // Once the live view attaches with a guard returning false, the deferred fallback is replaced.
         launch.pane.attachLaunchImageClearGuard(ifShowing: image, limit: .milliseconds(40)) { false }
+        launch.pane.clearDeferredLaunchImage() // A rebind must respect the live view's new guard.
         try await Task.sleep(for: .milliseconds(220))
         #expect(launch.pane.launchImageView === image,
                 "an attached unpainted view lost its cached launch image")

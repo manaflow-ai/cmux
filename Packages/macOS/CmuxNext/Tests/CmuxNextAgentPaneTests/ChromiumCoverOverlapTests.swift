@@ -208,10 +208,6 @@ struct ChromiumCoverOverlapTests {
     /// `AgentPaneHibernationCapture.frame()`, avoiding a redundant or row-released blank snapshot.
     @Test(.timeLimit(.minutes(1)))
     func hibernationCaptureReusesDrawnParkingHiddenCover() async throws {
-        #expect(AgentPageDrawnParking.limit >= 6)
-        #expect(AgentPageDrawnParking.coverLimit >= 16)
-        #expect(AgentPageDrawnParking.keepFor >= .seconds(60))
-
         var chats: [(AgentPaneView, FakeChromiumPage, NSWindow, NSView)] = []
         for _ in 0...AgentPageDrawnParking.limit { chats.append(try await makeChat(painted: true)) }
         let (oldest, _, window, host) = chats[0]

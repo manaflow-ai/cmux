@@ -70,7 +70,7 @@ struct AgentTabContent {
         view.model.onOpenMachinePreview = { [weak pane] url in guard let pane, url.isAgentPanePreview, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs) else { return false }; return await pane.services.chatSignIn.openPreview(url, daemon: daemon, agentTab: chat, chatMachine: machine, from: pane) }
         // A chat's Claude sign-in page, in a tab whose localhost is the chat's machine.
         view.model.onOpenSignInOnMachine = { [weak pane] url in pane.flatMap { $0.services.chatSignIn.opener(for: url, callbackPort: AgentPaneSignInPage.callbackPort(url), agentTab: chat, from: $0) } }
-        if !view.model.hasPainted { drawLastPage(key, until: view) } else if pane.view.launchImageView != nil { pane.view.clearLaunchImage() }
+        if !view.model.hasPainted { drawLastPage(key, until: view) } else { pane.view.clearDeferredLaunchImage() }
         // A hold that gives up on the page before it paints (a workspace switch's two frames) asks for its picture again.
         view.drawsLastPage = { [weak pane, weak view] in guard let pane, let view, pane.currentTabKey == key else { return false }; if pane.view.launchImageView == nil { AgentTabContent(pane: pane).drawLastPage(key, until: view) }; return pane.view.launchImageView != nil }
         if view.model.newTab != nil {

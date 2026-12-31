@@ -117,8 +117,8 @@ public final class PageDrawnSize {
         const observer = document.documentElement ? new MutationObserver(check) : null;
         observer?.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-rows-released"] });
         addEventListener("cmux-transcript-rows-restored", check);
-        if (!document.querySelector("[data-rows-released]")) return finish();
         const deadline = setTimeout(finish, 400);
+        check();
       });
     }
     """

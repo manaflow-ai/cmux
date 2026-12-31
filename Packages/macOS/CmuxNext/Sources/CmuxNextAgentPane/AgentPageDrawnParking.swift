@@ -24,11 +24,11 @@ import CmuxNextWakeups
 @MainActor
 public final class AgentPageDrawnParking: NSView {
     /// Chats kept drawn per window.
-    public static let limit = 6
+    public static let limit = 4
     /// Pictures of chats gone hidden kept per window.
     public static let coverLimit = 16
     /// How long one stays drawn after its pane stopped showing it.
-    public static let keepFor: Duration = .seconds(60)
+    public static let keepFor: Duration = .seconds(30)
     /// How long the picture of a chat going hidden may take; past it, it goes hidden with none.
     static let pictureDeadline: Duration = .seconds(2)
 
@@ -46,8 +46,7 @@ public final class AgentPageDrawnParking: NSView {
         weak var view: (any DrawnParkable)?
         let timer = DemandTimer(owner: "AgentPageDrawnParking.keep")
         var hidden = false
-        var cover: NSImage?
-        var coverAppearance: NSAppearance.Name?
+        var cover: (image: NSImage, appearance: NSAppearance.Name?)?
         init(_ view: any DrawnParkable) { self.view = view }
     }
 
@@ -76,7 +75,7 @@ public final class AgentPageDrawnParking: NSView {
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         guard newWindow == nil else { return }
-        for entry in entries { entry.timer.cancel(); entry.cover = nil; entry.coverAppearance = nil }
+        for entry in entries { entry.timer.cancel(); entry.cover = nil }
         entries.removeAll()
     }
 
@@ -97,8 +96,8 @@ public final class AgentPageDrawnParking: NSView {
     public static func hiddenCover(of view: NSView, appearance: NSAppearance.Name? = nil) -> NSImage? {
         guard let entry = holding(view)?.entries.first(where: { $0.view === view && $0.hidden }),
               let cover = entry.cover,
-              appearance == nil || entry.coverAppearance == appearance else { return nil }
-        return cover
+              appearance == nil || cover.appearance == appearance else { return nil }
+        return cover.image
     }
 
     /// Whether taking `view` back from drawn parking at `frame` can wait for a move frame without a saved cover picture.
@@ -175,7 +174,7 @@ public final class AgentPageDrawnParking: NSView {
         // While `goHidden` awaits an async snapshot, `view` is still unhidden and drawn: return `.drawn`
         // immediately so switching back mid-snapshot never forces a blank/cover redraw wait.
         guard view.isHidden else { return .drawn }
-        return .hidden(cover: entry?.cover)
+        return .hidden(cover: entry?.cover?.image)
     }
 
     /// ``takeBack(_:)`` into `host` (a pane's content area, `cover` the pane that draws covers) at `frame`, the frame it
@@ -191,11 +190,11 @@ public final class AgentPageDrawnParking: NSView {
             // A picture of a page under the view's own bar goes where the page is, not at the area's top.
             let top = host.isFlipped ? frame.minY - host.bounds.minY : host.bounds.maxY - frame.maxY
             cover.showLaunchImage(picture, at: view.drawnPictureArea?.offsetBy(dx: frame.minX - host.bounds.minX, dy: top), limit: .seconds(3))
+            let image = cover.launchImageView
             view.standOverDrawnPicture()
             cover.onLaunchImageCleared = { [weak view] in view?.drawnPictureWent() }
-            view.afterDrawnFrame { [weak cover] in
-                guard let cover, let image = cover.launchImageView else { return }
-                cover.clearLaunchImage(ifShowing: image)
+            view.afterDrawnFrame { [weak cover, weak image] in
+                if let image { cover?.clearLaunchImage(ifShowing: image) }
             }
         }
         view.isHidden = false
@@ -209,8 +208,6 @@ public final class AgentPageDrawnParking: NSView {
         entry.timer.cancel()
         guard !entry.hidden, let view = entry.view, view.superview === parking else { return prune() }
         entry.hidden = true
-        let covered = entries.filter { $0.hidden && $0.cover != nil }
-        if covered.count >= Self.coverLimit, let oldest = covered.first { oldest.cover = nil; oldest.coverAppearance = nil }
         let snapshot = snapshotOverride
         // Bounded: a picture that never comes (a hung renderer) must not keep the chat drawn, and off the limit,
         // forever. Past the deadline it goes hidden with no picture; a later picture is dropped.
@@ -226,8 +223,13 @@ public final class AgentPageDrawnParking: NSView {
             let image: NSImage? = if let snapshot { await snapshot(view) } else { await view.drawnPicture() }
             guard let self, let entry, entry.hidden, entry.view === view, view.superview === parking, !view.isHidden else { return }
             entry.timer.cancel()
-            entry.cover = image
-            entry.coverAppearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+            if let image {
+                entry.cover = (image, view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]))
+                // Only a successful capture can displace a picture. Keep the newest by parking order,
+                // even if the picture that just arrived is itself the oldest.
+                let newestFirst = entries.reversed().lazy.filter { $0.cover != nil }
+                newestFirst.dropFirst(Self.coverLimit).first?.cover = nil
+            }
             // Still away to the document: hidden now, it reads as hidden until a pane takes it back.
             view.isHidden = true
         }

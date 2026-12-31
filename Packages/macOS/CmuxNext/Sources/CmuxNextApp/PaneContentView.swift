@@ -52,8 +52,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     private var reportedChrome: (header: CGFloat, footer: CGFloat, leading: CGFloat, framed: Bool) = (-1, -1, -1, true)
     let paintHold = PanePaintHold(owner: "pane.paint-hold", journal: { InputJournal.shared.append(window: nil, .content(tab: "-", event: $0)) }), stripHold = PaneStripHold(owner: "pane.strip-hold")
     var holdKeepsStrip = false, browserPageStays: ((BrowserChromeView) -> Bool)? // asked before a paint hold keeps a browser's view; true: its tab's page is still on screen under it (its hide is owed, `OwedPageHides`)
-    var launchImageView: NSView?
-    var launchImageSizes: [CGSize] = []
+    var launchImageView: NSView?, launchImageSizes: [CGSize] = []
+    weak var deferredLaunchImage: NSView?
     var launchImageInvokesResizeCallback = true
     var onLaunchImageCleared: (() -> Void)?
     var launchImageMayClear: (() -> Bool)?
