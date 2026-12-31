@@ -84,7 +84,7 @@ impl<L: ForkLink> SubRun for ForkRunner<L> {
     async fn run(&self, fork: &str, task: &Task) -> Result<Ran, String> {
         let began = Instant::now();
         self.link.start(fork).await.map_err(|e| format!("waking the fork: {e}"))?;
-        let start_ms = began.elapsed().as_millis() as u64;
+        let start_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         let job = Job {
             checkout: task.checkout.clone(),
             sync_patch: base64::engine::general_purpose::STANDARD.encode(&task.sync_patch),
@@ -115,14 +115,16 @@ impl<L: ForkLink> SubRun for ForkRunner<L> {
             match frame {
                 Frame::Base(_) | Frame::Bytes { .. } => {}
                 Frame::Out(text) => {
-                    first_output_ms.get_or_insert(began.elapsed().as_millis() as u64);
+                    first_output_ms.get_or_insert(
+                        u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    );
                     if let Some(show) = &self.on_output {
                         show(&text);
                     }
                     report.push_str(&text);
                     report.push('\n');
                     if report.len() > REPORT_LIMIT * 2 {
-                        let cut = report.len() - REPORT_LIMIT;
+                        let cut = report.len().saturating_sub(REPORT_LIMIT);
                         let cut =
                             (cut..report.len()).find(|i| report.is_char_boundary(*i)).unwrap_or(0);
                         report.drain(..cut);
@@ -137,12 +139,13 @@ impl<L: ForkLink> SubRun for ForkRunner<L> {
                     if exit != 0 {
                         return Err(format!("the sub-agent on the fork exited {exit}"));
                     }
-                    let files_back_ms = back.elapsed().as_millis() as u64;
+                    let files_back_ms =
+                        u64::try_from(back.elapsed().as_millis()).unwrap_or(u64::MAX);
                     if let Ok(mut t) = self.times.lock() {
                         *t = RunTimes { start_ms, first_output_ms, files_back_ms };
                     }
                     if report.len() > REPORT_LIMIT {
-                        let cut = report.len() - REPORT_LIMIT;
+                        let cut = report.len().saturating_sub(REPORT_LIMIT);
                         let cut =
                             (cut..report.len()).find(|i| report.is_char_boundary(*i)).unwrap_or(0);
                         report.drain(..cut);

@@ -160,8 +160,8 @@ fn defaults() -> &'static Defaults {
 fn parse_defaults(source: &str) -> Option<Defaults> {
     let doc: Value = serde_json::from_str(source).ok()?;
     let row = |key: &str| -> Option<Value> {
-        doc["lists"]
-            .as_array()
+        doc.get("lists")
+            .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .flat_map(|list| list["rows"].as_array().into_iter().flatten())

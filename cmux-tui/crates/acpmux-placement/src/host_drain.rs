@@ -304,7 +304,8 @@ pub fn sleep_ms(command: &str) -> Option<u64> {
         _ => return None,
     };
     let value: f64 = digits.parse().ok()?;
-    (value.is_finite() && value >= 0.0).then_some((value * scale * 1000.0) as u64)
+    (value.is_finite() && value >= 0.0)
+        .then_some(crate::clock_text::f64_to_u64_sat(value * scale * 1000.0))
 }
 
 /// The names of the open chats in `rows` that report to `row`'s chat: their `lane.reportsTo`
@@ -465,7 +466,7 @@ fn tasks(
         .flatten()
         .filter(|t| !wait_ids.contains(&text(t, "id")))
         .collect();
-    let others = (running as usize).saturating_sub(waits.len());
+    let others = usize::try_from(running).unwrap_or(usize::MAX).saturating_sub(waits.len());
     if others > 0 && listed.is_empty() {
         // Its commands could not be read (an old holder, or none asked): never started again.
         p.waited.push(format!(
@@ -544,7 +545,7 @@ fn harness_work(p: &mut SessionPlan, row: &Value, interrupts: Option<&Value>, op
             let mut parts = Vec::new();
             if let Some(first) = list.first() {
                 let more = if list.len() > 1 {
-                    format!(" and {} more", list.len() - 1)
+                    format!(" and {} more", list.len().saturating_sub(1))
                 } else {
                     String::new()
                 };
@@ -561,11 +562,13 @@ fn harness_work(p: &mut SessionPlan, row: &Value, interrupts: Option<&Value>, op
             parts.join(" and ")
         }
         Some(_) => return,
-        None if commands + subagents > 0 => format!(
-            "{} thing{} its agent runs in the background",
-            commands + subagents,
-            if commands + subagents == 1 { "" } else { "s" }
-        ),
+        None if commands.saturating_add(subagents) > 0 => {
+            let total = commands.saturating_add(subagents);
+            format!(
+                "{total} thing{} its agent runs in the background",
+                if total == 1 { "" } else { "s" }
+            )
+        }
         // Work below it with no task of the daemon's to explain it: the harness's own.
         None if row.get("workingBelow") == Some(&Value::Bool(true))
             && count(row, rb::BG_TASKS) == Some(0) =>
@@ -619,7 +622,7 @@ fn links(p: &mut SessionPlan, row: &Value, reporters: &[String], opts: &Opts, ca
     if !reporters.is_empty() {
         let shown: Vec<&str> = reporters.iter().take(3).map(String::as_str).collect();
         let more = if reporters.len() > 3 {
-            format!(" and {} more", reporters.len() - 3)
+            format!(" and {} more", reporters.len().saturating_sub(3))
         } else {
             String::new()
         };
