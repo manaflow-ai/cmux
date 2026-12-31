@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52884255145",
+  "recorded_at": "2026-12-31T02:30:07Z",
+  "reason": "cmux-tui d4b01067e847 changes the image's cmux-tui (pinned 387b9b6c2df9)",
+  "dry_run": false,
+  "cmux_tui": "d4b01067e847e33308090c6bd4f8780c6902e9a2",
+  "fixes": [
+    {
+      "sha": "d4b01067e847e33308090c6bd4f8780c6902e9a2",
+      "mergedAt": "2026-12-31T01:52:15Z",
+      "subject": "fix(acpmux): skip replaying disabled prompt-suggestions when omitted by harness (#91869)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T02:30:07Z",
+    "snapshot_id": "sh-a7fc49e63f084bf09ebb0e9045b2d660",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52884255145): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5293d245b680126ce09ca01378cb79341b13970f",
+    "image": "cloud-native-auto-d4b01067-52884255145-1",
+    "revision": "ci-52884255145-1",
+    "at": "2026-12-31T02:30:07Z"
+  },
+  "rolled_back": false
+}
