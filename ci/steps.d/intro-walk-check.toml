@@ -72,6 +72,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$root/webviews"
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-bash "$root/scripts/ci/playwright-install.sh" chromium
+# The walk uses chromium.launch() with no channel, so it needs only the headless shell.
+bash "$root/scripts/ci/playwright-install.sh" chromium-headless-shell ffmpeg
 timeout 900 bun scripts/intro-walk.mjs --out "$work/report.json"
 '''
