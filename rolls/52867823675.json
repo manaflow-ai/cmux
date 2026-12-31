@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52867823675",
+  "recorded_at": "2026-12-31T00:38:54Z",
+  "reason": "cmux-tui ad1c8cfe4865 changes the image's cmux-tui (pinned d4cc2954a4af)",
+  "dry_run": false,
+  "cmux_tui": "ad1c8cfe486555bbeaaeb82594eae069176b0f6f",
+  "fixes": [
+    {
+      "sha": "ad1c8cfe486555bbeaaeb82594eae069176b0f6f",
+      "mergedAt": "2026-12-30T23:41:00Z",
+      "subject": "perf(cmux-unix-socket): zero-alloc SCM_RIGHTS extraction, fast control/cloexec paths, and panic-ratchet burn-down (#91031)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T00:38:54Z",
+    "snapshot_id": "sh-345e2dbbc6c14abaa9dcbcb6b6421780",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52867823675): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "559978f6fb4166ce7ee640567cba5fb4d79d05dc",
+    "image": "cloud-native-auto-ad1c8cfe-52867823675-1",
+    "revision": "ci-52867823675-1",
+    "at": "2026-12-31T00:38:54Z"
+  },
+  "rolled_back": false
+}
