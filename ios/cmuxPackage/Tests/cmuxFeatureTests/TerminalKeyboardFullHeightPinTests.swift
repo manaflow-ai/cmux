@@ -162,6 +162,20 @@ struct TerminalKeyboardFullHeightPinTests {
             }
             return condition()
         }
+        func settleReports(quiet: TimeInterval = 0.6, timeout: TimeInterval = 8) async {
+            let deadline = Date(timeIntervalSinceNow: timeout)
+            var count = delegate.reports.count
+            var lastChange = Date()
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                if delegate.reports.count != count {
+                    count = delegate.reports.count
+                    lastChange = Date()
+                } else if Date().timeIntervalSince(lastChange) >= quiet {
+                    return
+                }
+            }
+        }
         func settle(_ interval: TimeInterval = 0.8) async {
             let deadline = Date(timeIntervalSinceNow: interval)
             while Date() < deadline {
@@ -183,6 +197,10 @@ struct TerminalKeyboardFullHeightPinTests {
         host.setNeedsLayout()
         host.layoutIfNeeded()
         await settle()
+        // Reports from hiding the chrome land late on a loaded simulator, after a fixed settle.
+        // Wait until the delegate has been quiet, so reportsBefore counts them and the assertion
+        // below (the keyboard seat sends no report) still means what it says.
+        await settleReports()
         let reportsBefore = delegate.reports.count
 
         view.setKeyboardHeightForTesting(336)
