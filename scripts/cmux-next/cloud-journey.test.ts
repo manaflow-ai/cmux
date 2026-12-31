@@ -1760,6 +1760,26 @@ describe("guest carrier timeline", () => {
     }
   });
 
+  test("a session host exit closes the inherited stderr stream's grant until the next admission", () => {
+    const exit = journalRow(300, "4", "session host 42 exited after 100 ms").replace("cmux-tui:", "cmux-host:");
+    const events = relayFacts([
+      [100, "4", admitted], [200, "4", registered], exit, [400, "4", registered],
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4800 }]);
+    expect(relayFacts([[100, "4", admitted], exit, [400, "4", admitted], [500, "4", registered]])
+      .filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4500 }]);
+  });
+
+  test("a different service invocation cannot inherit an admission", () => {
+    const grant = JSON.parse(journalRow(100, "4", admitted));
+    const ack = JSON.parse(journalRow(200, "4", registered));
+    const events = relayFacts([
+      JSON.stringify({ ...grant, _SYSTEMD_INVOCATION_ID: "c".repeat(32) }),
+      JSON.stringify({ ...ack, _SYSTEMD_INVOCATION_ID: "d".repeat(32) }),
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
   test("an older grant cannot supersede a newer grant and malformed or truncated rows cannot prove registration", () => {
     const grant = journalRow(100, "4", admitted);
     const ack = journalRow(200, "4", registered);
