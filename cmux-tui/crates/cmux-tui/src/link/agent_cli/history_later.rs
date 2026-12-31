@@ -128,6 +128,40 @@ pub(super) fn follow(
     pages: &mut u64,
 ) -> Result<Followed, Failed> {
     let started = Instant::now();
+    // A dropped write may already have appended its page. Recheck what the
+    // machine holds and use a fresh stage once. Only history travels again:
+    // the chat already runs there, and install itself must never be replayed.
+    let mut stage = || stage_history(args, transfer_id, receive_id, vm_kind, pages);
+    let HistoryStage { mut target, stage_id, through_seq, bytes } = match stage() {
+        Err(failed) if failed.answer_lost => stage()?,
+        other => other?,
+    };
+    let install = json!({"receive_id": receive_id, "stage_id": stage_id});
+    let arrived = target
+        .call("agent-transfer-history", install, HISTORY_TIMEOUT)
+        .map_err(|e| Failed::call("target", &e))?;
+    Ok(Followed {
+        through_seq,
+        records: arrived["records"].as_u64().unwrap_or(0),
+        bytes,
+        ms: started.elapsed().as_millis(),
+    })
+}
+
+struct HistoryStage {
+    target: Daemon,
+    stage_id: String,
+    through_seq: u64,
+    bytes: u64,
+}
+
+fn stage_history(
+    args: &Args,
+    transfer_id: &str,
+    receive_id: &str,
+    vm_kind: &Option<String>,
+    pages: &mut u64,
+) -> Result<HistoryStage, Failed> {
     let mut source = Daemon::connect(&args.from).map_err(|e| Failed::call("source", &e))?;
     let mut target = target(args)?;
     let have = target
@@ -142,15 +176,11 @@ pub(super) fn follow(
     let bytes =
         copy_all(&mut source, &mut target, &export["manifest"], &prepare_id, &stage_id, pages)?;
     finish_stage(&mut target, &stage_id)?;
-    let install = json!({"receive_id": receive_id, "stage_id": stage_id});
-    let arrived = target
-        .call("agent-transfer-history", install, HISTORY_TIMEOUT)
-        .map_err(|e| Failed::call("target", &e))?;
-    Ok(Followed {
+    Ok(HistoryStage {
+        target,
+        stage_id,
         through_seq: export["through_seq"].as_u64().unwrap_or(0),
-        records: arrived["records"].as_u64().unwrap_or(0),
         bytes,
-        ms: started.elapsed().as_millis(),
     })
 }
 
