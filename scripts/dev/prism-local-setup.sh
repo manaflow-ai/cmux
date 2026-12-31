@@ -33,6 +33,7 @@ PRISM_CONFIG_DIR="$REAL_HOME/.config/prism"
 RELEASE_TAG=""
 SKIP_DOWNLOAD="0"
 NO_LAUNCHD="0"
+NO_PROBE_UPSTREAM="0"
 DRY_RUN="0"
 ACTION="install"
 
@@ -42,8 +43,10 @@ Usage: scripts/dev/prism-local-setup.sh [command] [options]
 
 Commands (default: install):
   install                   Download/verify arm64 tools, write LaunchAgent + Rule #0 env dropin, start prismd
-  doctor                    Inspect local Prism binaries, CAS store, live prismd /health + /v1/stats, and env dropin
+  doctor                    Inspect local Prism binaries, CAS store, live prismd /health + /v1/stats, upstream AC, and env dropin
+  probe-upstream            Run a read-only POST /ac/has capability probe against upstream prism-blobs
   status                    Print live prismd /health and /v1/stats JSON over AF_UNIX
+  bench                     Run fast non-destructive local Prism telemetry & latency check
   gc                        Trigger immediate bounded POST /v1/gc over prismd AF_UNIX socket
   env                       Print Rule #0 Yield-If-Set shell export snippet
   uninstall                 Unload LaunchAgent and remove plist + env dropin (preserves CAS store)
@@ -68,6 +71,7 @@ Options:
   --plist PATH              LaunchAgent plist path (default: ~/Library/LaunchAgents/com.cmuxterm.hq.prismd.plist)
   --skip-download           Do not download release binaries; configure daemon with existing binaries
   --no-launchd              Write plist and env dropin without calling launchctl
+  --no-probe-upstream       Skip live read-only POST /ac/has upstream probe during doctor
   --dry-run                 Validate and print rendered plist + env dropin without modifying files
   -h, --help                Show this help
 USAGE
@@ -75,7 +79,7 @@ USAGE
 
 if [[ $# -gt 0 ]]; then
   case "$1" in
-    install|doctor|status|gc|env|uninstall)
+    install|doctor|probe-upstream|status|bench|gc|env|uninstall)
       ACTION="$1"
       shift
       ;;
@@ -103,6 +107,7 @@ while [[ $# -gt 0 ]]; do
     --plist) PLIST_PATH="${2:?missing value for --plist}"; shift 2 ;;
     --skip-download) SKIP_DOWNLOAD="1"; shift ;;
     --no-launchd) NO_LAUNCHD="1"; shift ;;
+    --no-probe-upstream) NO_PROBE_UPSTREAM="1"; shift ;;
     --dry-run) DRY_RUN="1"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -126,7 +131,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 MAX_SUN_PATH = 104
 FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f;&|$`'\"\\()<>*?]")
@@ -135,6 +143,8 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 ROUTES_URL_RE = re.compile(r"^\s*(?:export\s+)?PRISM_REMOTE_URL\s*=\s*(['\"]?)([^'\"\s#]+)\1")
 TAILSCALE_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 BUNDLE_PREFIXES = ("prism-macos-arm64-", "prism-daemon-macos-arm64-")
+UPSTREAM_AC_PROBE_UA = "cmux-prism-local-doctor/1"
+UPSTREAM_AC_REDEPLOY_HINT = "gh workflow run prism-blobs-deploy.yml -R manaflow-ai/prism"
 
 
 def validate_upstream_url(raw: str) -> str:
@@ -220,12 +230,17 @@ class UnixHTTP(http.client.HTTPConnection):
         self.sock = s
 
 
-def unix_json(sock_path: str, method: str, req_path: str, timeout: float = 5.0) -> dict:
+def unix_json(sock_path: str, method: str, req_path: str, timeout: float = 5.0, body_obj: dict | None = None) -> dict:
     sock = validate_path(sock_path, "socket", is_socket=True)
     conn = UnixHTTP(sock, timeout=timeout)
     try:
-        headers = {"Content-Length": "0"} if method == "POST" else {}
-        conn.request(method, req_path, body=b"" if method == "POST" else None, headers=headers)
+        if body_obj is not None:
+            raw_req = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
+            headers = {"Content-Type": "application/json", "Content-Length": str(len(raw_req))}
+            conn.request(method, req_path, body=raw_req, headers=headers)
+        else:
+            headers = {"Content-Length": "0"} if method == "POST" else {}
+            conn.request(method, req_path, body=b"" if method == "POST" else None, headers=headers)
         resp = conn.getresponse()
         raw = resp.read(1024 * 1024)
     finally:
@@ -256,11 +271,19 @@ def probe(sock_path: str) -> bool:
         s.close()
 
 
-def render_env(sock_path: str) -> str:
+def render_env(sock_path: str, bin_dir: str = "") -> str:
     sock = validate_path(sock_path, "socket", is_socket=True)
+    art_line = ""
+    if bin_dir:
+        art = validate_path(os.path.join(bin_dir, "prism-artifact"), "prism_artifact_bin")
+        art_line = (
+            f'      if [ -z "${{PRISM_ARTIFACT_BIN+set}}" ] && [ -x "{art}" ]; then\n'
+            f'        export PRISM_ARTIFACT_BIN="{art}"\n'
+            "      fi\n"
+        )
     return (
         "# Managed by scripts/dev/prism-local-setup.sh\n"
-        "# Rule #0 (Yield-If-Set): honor explicit PRISM_DAEMON_SOCKET (even \"\")\n"
+        "# Rule #0 (Yield-If-Set): honor explicit PRISM_DAEMON_SOCKET / PRISM_ARTIFACT_BIN (even \"\")\n"
         "# and CMUX_PRISMD_DISABLE=1 / CMUX_PRISM_DAEMON=off kill switches.\n"
         'if [ "${CMUX_PRISMD_DISABLE:-0}" != "1" ]; then\n'
         '  case "$(printf \'%s\' "${CMUX_PRISM_DAEMON:-}" | tr \'[:upper:]\' \'[:lower:]\')" in\n'
@@ -269,7 +292,8 @@ def render_env(sock_path: str) -> str:
         f'      if [ -z "${{PRISM_DAEMON_SOCKET+set}}" ] && [ -S "{sock}" ]; then\n'
         f'        export PRISM_DAEMON_SOCKET="{sock}"\n'
         "      fi\n"
-        "      ;;\n"
+        + art_line
+        + "      ;;\n"
         "  esac\n"
         "fi\n"
     )
@@ -451,9 +475,118 @@ def bin_ver(path: Path) -> str | None:
     return "present"
 
 
+def probe_upstream_ac(upstream_url: str, token_file: str, tenant: str = "", timeout_s: float = 3.0) -> dict:
+    clean_url = validate_upstream_url(upstream_url)
+    clean_tok = validate_token_file(token_file)
+    clean_tenant = ""
+    if tenant:
+        if not SLUG_RE.match(tenant):
+            raise ValueError(f"invalid ac_tenant slug: {tenant!r}")
+        clean_tenant = tenant
+    with open(clean_tok, "r", encoding="utf-8") as fh:
+        bearer = fh.read(4097).strip()
+    route = f"/x/{clean_tenant}/ac/has" if clean_tenant else "/ac/has"
+    body = json.dumps({"keys": ["prism-doctor-probe/" + ("0" * 64)]}, separators=(",", ":")).encode("utf-8")
+    req = Request(
+        clean_url + route,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {bearer}",
+            "Content-Type": "application/json",
+            "User-Agent": UPSTREAM_AC_PROBE_UA,
+        },
+        method="POST",
+    )
+    del bearer
+    result = {
+        "configured": True,
+        "probed": True,
+        "ok": False,
+        "url": clean_url,
+        "route": route,
+        "tenant": clean_tenant or None,
+        "http_status": None,
+        "status": "unreachable",
+        "ac_routes_deployed": None,
+        "x_prism_cache": None,
+        "remediation": None,
+        "error": None,
+    }
+    try:
+        with urlopen(req, timeout=timeout_s) as resp:
+            code = int(resp.status)
+            resp.read(4096)
+            result["http_status"] = code
+            result["x_prism_cache"] = resp.headers.get("X-Prism-Cache")
+            if code == 200:
+                result["ok"] = True
+                result["status"] = "ok"
+                result["ac_routes_deployed"] = True
+            else:
+                result["status"] = f"http_{code}"
+    except HTTPError as exc:
+        try:
+            code = int(exc.code)
+            result["http_status"] = code
+            result["x_prism_cache"] = exc.headers.get("X-Prism-Cache") if exc.headers else None
+        finally:
+            exc.close()
+        if code == 404:
+            result["status"] = "unsupported_worker_404"
+            result["ac_routes_deployed"] = False
+            result["remediation"] = (
+                f"Upstream Worker at {clean_url} returned HTTP 404 on POST {route} "
+                "(pre-PR-#1114/#1130 deployment without Action Cache routes; L2 hits will stay 0). "
+                f"Redeploy workers/prism-blobs via: {UPSTREAM_AC_REDEPLOY_HINT}"
+            )
+        elif code == 401:
+            result["status"] = "unauthorized_401"
+            result["remediation"] = f"Upstream rejected Bearer token from {clean_tok} (HTTP 401)."
+        elif code == 403:
+            result["status"] = "forbidden_403"
+            result["remediation"] = f"Upstream denied access to {route} (HTTP 403)."
+        else:
+            result["status"] = f"http_{code}"
+    except (URLError, OSError, http.client.HTTPException) as exc:
+        result["status"] = "unreachable"
+        result["error"] = f"{type(exc).__name__}: {exc}"
+    return result
+
+
+def extract_plist_upstream(plist_path: Path) -> tuple[str | None, str | None, str]:
+    if not plist_path.is_file():
+        return None, None, ""
+    try:
+        parsed = plistlib.loads(plist_path.read_bytes())
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return None, None, ""
+    argv = parsed.get("ProgramArguments")
+    if not isinstance(argv, list):
+        return None, None, ""
+    url = tok = None
+    tenant = ""
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--ac-upstream-url" and i + 1 < len(argv) and isinstance(argv[i + 1], str):
+            url = argv[i + 1]
+            i += 2
+            continue
+        if arg == "--ac-token-file" and i + 1 < len(argv) and isinstance(argv[i + 1], str):
+            tok = argv[i + 1]
+            i += 2
+            continue
+        if arg == "--ac-tenant" and i + 1 < len(argv) and isinstance(argv[i + 1], str):
+            tenant = argv[i + 1]
+            i += 2
+            continue
+        i += 1
+    return url, tok, tenant
+
+
 cmd = sys.argv[1]
 if cmd == "render-env":
-    sys.stdout.write(render_env(sys.argv[2]))
+    sys.stdout.write(render_env(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else ""))
 elif cmd == "render-plist":
     sys.stdout.write(render_plist(sys.argv[2:]))
 elif cmd == "install-bundle":
@@ -463,13 +596,129 @@ elif cmd == "install-release-dir":
 elif cmd == "discover-upstream":
     url, tok = discover_readonly_upstream(Path(sys.argv[2]))
     print(json.dumps({"ac_upstream_url": url, "ac_token_file": tok, "configured": bool(url and tok)}, sort_keys=True))
+elif cmd == "probe-upstream":
+    cfg_dir, explicit_url, explicit_tok, tenant = Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+    url = explicit_url or None
+    tok = explicit_tok or None
+    if not url or not tok:
+        d_url, d_tok = discover_readonly_upstream(cfg_dir)
+        url = url or d_url
+        tok = tok or d_tok
+    if not url or not tok:
+        print(json.dumps({"configured": False, "probed": False, "ok": False, "status": "unconfigured"}, indent=2, sort_keys=True))
+        sys.exit(1)
+    rep = probe_upstream_ac(url, tok, tenant=tenant)
+    print(json.dumps(rep, indent=2, sort_keys=True))
+    sys.exit(0 if rep["ok"] else 1)
 elif cmd == "status":
     sock = sys.argv[2]
     print(json.dumps({"health": unix_json(sock, "GET", "/health"), "stats": unix_json(sock, "GET", "/v1/stats")}, indent=2, sort_keys=True))
+elif cmd == "bench":
+    bin_dir, store, sock = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+    bins = {t: bin_ver(bin_dir / t) for t in ("prism-bench", "prism-attach", "prismd", "prism-artifact")}
+    tbc = store / "trees-by-commit"
+    apfs_dir = store / "apfs-trees"
+    cached_commits = sum(1 for p in tbc.iterdir() if p.is_file()) if tbc.is_dir() else 0
+    apfs_trees = sum(1 for p in apfs_dir.iterdir() if p.name.endswith(".complete") and p.is_file()) if apfs_dir.is_dir() else 0
+    live = probe(sock)
+    health_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
+    if live:
+        try:
+            t0 = time.monotonic()
+            unix_json(sock, "GET", "/health", timeout=3.0)
+            health_ms = round((time.monotonic() - t0) * 1000.0, 2)
+            st = unix_json(sock, "GET", "/v1/stats", timeout=3.0)
+            stats = {k: st.get(k) for k in ("uptime_s", "errors", "ac_l1_hits", "ac_l2_hits", "ac_misses", "ac_hit_rate", "ac_disk_entries", "ac_disk_bytes", "upstream_mode")}
+        except Exception as exc:
+            err = str(exc)
+        if err is None:
+            for count in (1, 10):
+                keys = [f"prism-bench-probe/{i:064x}" for i in range(count)]
+                t0 = time.monotonic()
+                try:
+                    unix_json(sock, "POST", "/v1/ac/has", timeout=5.0, body_obj={"keys": keys})
+                    ms = round((time.monotonic() - t0) * 1000.0, 2)
+                    if count == 1:
+                        ac_has_1_ms = ms
+                    else:
+                        ac_has_10_ms = ms
+                except Exception:
+                    pass
+    ok = bool(live and err is None and bins.get("prism-bench") and bins.get("prismd"))
+    print(json.dumps({
+        "ok": ok,
+        "binaries": bins,
+        "store": {"path": str(store), "exists": store.is_dir(), "cached_commits": cached_commits, "apfs_tree_cache_entries": apfs_trees},
+        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
+    }, indent=2, sort_keys=True))
+    sys.exit(0 if ok else 1)
 elif cmd == "gc":
-    print(json.dumps(unix_json(sys.argv[2], "POST", "/v1/gc"), indent=2, sort_keys=True))
+    sock = sys.argv[2]
+    store = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+    rep = unix_json(sock, "POST", "/v1/gc")
+    if store is not None:
+        apfs_dir = store / "apfs-trees"
+        apfs_gc = {"kept": [], "evicted": [], "tmp_reaped": 0}
+        if apfs_dir.is_dir():
+            now = time.time()
+            try:
+                max_keep = max(1, min(int(os.environ.get("PRISM_APFS_TREE_CACHE_MAX", "2").strip()), 8))
+            except ValueError:
+                max_keep = 2
+            complete = []
+            complete_set = set()
+            for p in list(apfs_dir.iterdir()):
+                if p.name.startswith(".tmp-"):
+                    try:
+                        if now - p.stat().st_mtime >= 3600:
+                            shutil.rmtree(p, ignore_errors=True)
+                            apfs_gc["tmp_reaped"] += 1
+                    except OSError:
+                        pass
+                elif p.name.endswith(".complete") and p.is_file():
+                    h = p.name[: -len(".complete")]
+                    if len(h) == 64 and (apfs_dir / h).is_dir():
+                        complete_set.add(h)
+                        try:
+                            complete.append((p.stat().st_mtime_ns, p.stat().st_mtime, h))
+                        except OSError:
+                            pass
+                    else:
+                        p.unlink(missing_ok=True)
+            for p in list(apfs_dir.iterdir()):
+                if not p.name.startswith(".") and not p.name.endswith(".complete") and p.is_dir() and p.name not in complete_set:
+                    try:
+                        if now - p.stat().st_mtime >= 3600:
+                            shutil.rmtree(p, ignore_errors=True)
+                            apfs_gc["tmp_reaped"] += 1
+                    except OSError:
+                        pass
+            fresh = []
+            for m_ns, m_s, h in complete:
+                if now - m_s > 7 * 24 * 3600:
+                    (apfs_dir / f"{h}.complete").unlink(missing_ok=True)
+                    shutil.rmtree(apfs_dir / h, ignore_errors=True)
+                    apfs_gc["evicted"].append(h)
+                else:
+                    fresh.append((m_ns, h))
+            fresh.sort(reverse=True)
+            apfs_gc["kept"] = sorted(h for _, h in fresh[:max_keep])
+            for _, h in fresh[max_keep:]:
+                (apfs_dir / f"{h}.complete").unlink(missing_ok=True)
+                shutil.rmtree(apfs_dir / h, ignore_errors=True)
+                apfs_gc["evicted"].append(h)
+            apfs_gc["evicted"].sort()
+        rep["apfs_tree_gc"] = apfs_gc
+    print(json.dumps(rep, indent=2, sort_keys=True))
 elif cmd == "doctor":
-    bin_dir, store, sock, dropin, plist = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], Path(sys.argv[5]), Path(sys.argv[6])
+    bin_dir, store, sock, dropin, plist = (
+        Path(sys.argv[2]),
+        Path(sys.argv[3]),
+        sys.argv[4],
+        Path(sys.argv[5]),
+        Path(sys.argv[6]),
+    )
+    probe_up = (sys.argv[7] == "1") if len(sys.argv) > 7 else True
     bins = {t: {"path": str(bin_dir / t), "version": bin_ver(bin_dir / t)} for t in ("prism-bench", "prism-attach", "prismd", "prism-artifact")}
     live = probe(sock)
     health = stats = err = None
@@ -479,12 +728,24 @@ elif cmd == "doctor":
             stats = unix_json(sock, "GET", "/v1/stats", timeout=3.0)
         except Exception as exc:
             err = str(exc)
+    up_url, up_tok, up_tenant = extract_plist_upstream(plist)
+    if up_url and up_tok:
+        if probe_up:
+            try:
+                upstream_ac = probe_upstream_ac(up_url, up_tok, tenant=up_tenant, timeout_s=2.5)
+            except ValueError as exc:
+                upstream_ac = {"configured": True, "probed": False, "ok": False, "url": up_url, "status": "invalid_config", "error": str(exc)}
+        else:
+            upstream_ac = {"configured": True, "probed": False, "ok": None, "url": up_url, "status": "skipped"}
+    else:
+        upstream_ac = {"configured": False, "probed": False, "ok": None, "url": up_url, "status": "unconfigured"}
     ok = bool(bins["prism-bench"]["version"] and bins["prismd"]["version"] and live and health and health.get("ok"))
     report = {
         "ok": ok,
         "binaries": bins,
         "store": {"path": str(store), "exists": store.is_dir()},
         "daemon": {"socket": sock, "live": live, "health": health, "stats": stats, "error": err},
+        "upstream_ac": upstream_ac,
         "launch_agent": {"path": str(plist), "installed": plist.is_file()},
         "env_dropin": {"path": str(dropin), "installed": dropin.is_file()},
     }
@@ -497,19 +758,29 @@ PY
 
 case "$ACTION" in
   env)
-    run_py_helper render-env "$SOCKET_PATH"
+    run_py_helper render-env "$SOCKET_PATH" "$BIN_DIR"
     exit 0
     ;;
   status)
     run_py_helper status "$SOCKET_PATH"
     exit 0
     ;;
+  bench)
+    run_py_helper bench "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH"
+    exit $?
+    ;;
   gc)
-    run_py_helper gc "$SOCKET_PATH"
+    run_py_helper gc "$SOCKET_PATH" "$STORE_PATH"
     exit 0
     ;;
   doctor)
-    run_py_helper doctor "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH" "$ENV_DROPIN" "$PLIST_PATH"
+    PROBE_FLAG="1"
+    [[ "$NO_PROBE_UPSTREAM" == "1" ]] && PROBE_FLAG="0"
+    run_py_helper doctor "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH" "$ENV_DROPIN" "$PLIST_PATH" "$PROBE_FLAG"
+    exit $?
+    ;;
+  probe-upstream)
+    run_py_helper probe-upstream "$PRISM_CONFIG_DIR" "$AC_UPSTREAM_URL" "$AC_TOKEN_FILE" "$AC_TENANT"
     exit $?
     ;;
   uninstall)
@@ -537,7 +808,7 @@ fi
 
 PRISMD_BIN="$BIN_DIR/prismd"
 PLIST_CONTENT="$(run_py_helper render-plist "$LABEL" "$PRISMD_BIN" "$STORE_PATH" "$SOCKET_PATH" "$AC_CACHE_DIR" "$LOG_DIR" "$AC_MAX_BYTES" "$AC_MIN_FREE_BYTES" "$GC_INTERVAL_S" "$ENABLE_REMOTE" "$AC_UPSTREAM_URL" "$AC_TOKEN_FILE" "$AC_TENANT")"
-ENV_CONTENT="$(run_py_helper render-env "$SOCKET_PATH")"
+ENV_CONTENT="$(run_py_helper render-env "$SOCKET_PATH" "$BIN_DIR")"
 
 if [[ "$DRY_RUN" == "1" ]]; then
   echo "=== [dry-run] $PLIST_PATH (0644) ==="
@@ -612,4 +883,6 @@ done
 echo "Installed $LABEL (socket: $SOCKET_PATH)"
 echo "Add to ~/.zshrc (Rule #0 Yield-If-Set):"
 echo "  [ -f \"$ENV_DROPIN\" ] && source \"$ENV_DROPIN\""
-run_py_helper doctor "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH" "$ENV_DROPIN" "$PLIST_PATH" || true
+PROBE_FLAG="1"
+[[ "$NO_PROBE_UPSTREAM" == "1" ]] && PROBE_FLAG="0"
+run_py_helper doctor "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH" "$ENV_DROPIN" "$PLIST_PATH" "$PROBE_FLAG" || true
