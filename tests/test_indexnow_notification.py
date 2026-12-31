@@ -8,7 +8,7 @@ import unittest
 import tempfile
 from unittest.mock import patch
 import urllib.error
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("notify_indexnow", ROOT / "scripts/ci/notify-indexnow.py")
@@ -16,6 +16,7 @@ notify = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = notify
 spec.loader.exec_module(notify)
 KEY = "a" * 32
+NOW = datetime(2026, 9, 17, tzinfo=UTC)
 CONFIG = {"key": KEY, "endpoint": "https://api.indexnow.org/indexnow", "lookbackHours": 48}
 XML = b'''<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>https://cmux.com/old</loc><lastmod>2026-01-01</lastmod></url>
@@ -43,7 +44,7 @@ class IndexNowTests(unittest.TestCase):
 
     def test_public_key_and_live_sitemap_are_sufficient_without_cron_secret(self):
         with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]) as request:
-            result = notify.run(CONFIG)
+            result = notify.run(CONFIG, now=NOW)
         self.assertEqual(result, {"submitted": 2, "batches": 1, "status": 202})
         self.assertEqual(request.call_args_list[0].args[0], f"https://cmux.com/{KEY}.txt")
         self.assertEqual(request.call_args_list[1].args[0], "https://cmux.com/sitemap.xml")
@@ -67,7 +68,7 @@ class IndexNowTests(unittest.TestCase):
     def test_mismatched_deployed_key_prevents_post(self):
         with patch.object(notify, "request", return_value=(200, b"another-key")) as request:
             with self.assertRaisesRegex(ValueError, "key"):
-                notify.run(CONFIG)
+                notify.run(CONFIG, now=NOW)
         self.assertEqual(request.call_count, 1)
 
     def test_permanent_http_errors_are_not_retried(self):
@@ -87,7 +88,7 @@ class IndexNowTests(unittest.TestCase):
 
     def test_empty_sitemap_does_not_post(self):
         with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>')]) as request:
-            self.assertEqual(notify.run(CONFIG), {"submitted": 0, "status": 0})
+            self.assertEqual(notify.run(CONFIG, now=NOW), {"submitted": 0, "status": 0})
         self.assertEqual(request.call_count, 2)
 
     def test_workflow_uses_public_shared_configuration_and_no_private_secret(self):
@@ -117,19 +118,19 @@ class IndexNowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "state" / "submitted.json"
             with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]):
-                first = notify.run(CONFIG, state)
+                first = notify.run(CONFIG, state, now=NOW)
             self.assertEqual(first, {"submitted": 2, "batches": 1, "status": 202, "stateChanged": True})
 
             # Same sitemap an hour later: nothing new is posted and the marker is untouched.
             with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML)]) as request:
-                second = notify.run(CONFIG, state)
+                second = notify.run(CONFIG, state, now=NOW)
             self.assertEqual(second, {"submitted": 0, "status": 0})
             self.assertEqual(request.call_count, 2)
 
             # A page whose lastmod changes is sent again, and only that page.
             changed = XML.replace(b"<loc>https://cmux.com/recent</loc><lastmod>2026-03-02", b"<loc>https://cmux.com/recent</loc><lastmod>2026-03-04")
             with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, changed), (200, b"")]) as request:
-                third = notify.run(CONFIG, state)
+                third = notify.run(CONFIG, state, now=NOW)
             self.assertEqual(third["submitted"], 1)
             self.assertEqual(json.loads(request.call_args_list[2].kwargs["data"])["urlList"], ["https://cmux.com/recent"])
 
@@ -139,7 +140,7 @@ class IndexNowTests(unittest.TestCase):
             error = RuntimeError("IndexNow down")
             with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), error]):
                 with self.assertRaises(RuntimeError):
-                    notify.run(CONFIG, state)
+                    notify.run(CONFIG, state, now=NOW)
             self.assertFalse(state.exists())
 
     def test_unreadable_marker_resubmits_instead_of_failing(self):
@@ -147,9 +148,43 @@ class IndexNowTests(unittest.TestCase):
             state = Path(tmp) / "submitted.json"
             state.write_text("not json")
             with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]):
-                result = notify.run(CONFIG, state)
+                result = notify.run(CONFIG, state, now=NOW)
             self.assertEqual(result["submitted"], 2)
             self.assertEqual(len(json.loads(state.read_text())["submitted"]), 2)
+
+    def test_state_file_io_error_resubmits_instead_of_failing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "submitted.json"
+            state.write_text("{}")
+            with patch.object(Path, "read_text", side_effect=PermissionError("denied")), \
+                 patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]):
+                result = notify.run(CONFIG, state, now=NOW)
+            self.assertEqual(result["submitted"], 2)
+
+    def test_state_dir_without_search_permission_resubmits_instead_of_failing(self):
+        # Path.exists() raises PermissionError when a parent directory denies search.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "submitted.json"
+            real_exists = Path.exists
+
+            def exists(path, *args, **kwargs):
+                if path == state:
+                    raise PermissionError("search denied")
+                return real_exists(path, *args, **kwargs)
+
+            with patch.object(Path, "exists", autospec=True, side_effect=exists), \
+                 patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]):
+                result = notify.run(CONFIG, state, now=NOW)
+            self.assertEqual(result["submitted"], 2)
+
+    def test_run_uses_the_given_clock_not_the_real_one(self):
+        # Before 2026-03-03 only /recent is live; afterwards both window pages are.
+        for now, urls in ((datetime(2026, 3, 2, 12, tzinfo=UTC), ["https://cmux.com/recent"]),
+                          (datetime(2026, 9, 17, tzinfo=UTC), ["https://cmux.com/new?a=1&b=2", "https://cmux.com/recent"])):
+            with self.subTest(now=now), \
+                 patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]) as request:
+                notify.run(CONFIG, now=now)
+                self.assertEqual(json.loads(request.call_args_list[2].kwargs["data"])["urlList"], urls)
 
 if __name__ == "__main__":
     unittest.main()
