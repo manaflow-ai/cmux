@@ -236,10 +236,13 @@ fn parses_router_claude_and_http_hints() {
         Some(200_000)
     );
 }
+
 #[test]
 fn weekly_reset_takes_the_zone_next_to_the_clock() {
     let now = at(2026, time::Month::December, 31, 12, 0);
     let reset = at(2027, time::Month::January, 5, 17, 0);
+    let inline = "weekly limit · resets Jan 5, 2027 at 9am (America/Los_Angeles) · Other (UTC)";
+    assert_eq!(reset_at(inline, None, now), Some(reset));
     for zone in ["America/Los_Angeles", "-08:00", "-0800", "-8"] {
         let text = format!("weekly limit · resets Jan 5, 2027 at 9am ({zone})\nOther text (UTC)");
         assert_eq!(reset_at(&text, None, now), Some(reset), "{text}");
@@ -277,7 +280,9 @@ fn a_dated_reset_cannot_shorten_a_full_usage_window() {
         {"usedPercent":100,"resetsAt":reset / 1000},
         {"usedPercent":99,"resetsAt":reset / 1000 + 3600}
     ]});
-    for hint in ["9am (America/Los_Angeles)\nMore text (UTC)", "9am (+-08:00)", "9am (UTC)"] {
+    for hint in
+        ["9am (America/Los_Angeles)\nMore text (UTC)", "9am (+-08:00)", "9am (UTC)", "9am (-07:30)"]
+    {
         let text = format!("weekly limit · resets Jan 5, 2027 at {hint}");
         assert_eq!(reset_at(&text, Some(&saved), now), Some(reset), "{text}");
     }
