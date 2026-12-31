@@ -281,8 +281,8 @@ continued="$remote_read origin "$'\\\n'"  > $capture"
 for command in "$remote_read||true" "$remote_read origin > $capture || true" \
     "$remote_read origin 2>/dev/null | head" "$continued || true" \
     "$continued 2>/dev/null | head" "refs=\"\$($continued || true)\""; do
-  hit="$(grep -nE "$pattern" <<< "$command" || true)"
-  [[ -n "$hit" && -n "$(without_saved_reads <<< "scripts/ci/feat-parity-check.sh:$hit")" ]] \
+  hit="$(printf '%s\n' "$command" | grep -nE "$pattern" || true)"
+  [[ -n "$hit" && -n "$(printf 'scripts/ci/feat-parity-check.sh:%s\n' "$hit" | without_saved_reads)" ]] \
     || fail "missed a hidden remote failure: $command"
 done
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -HnE "$pattern" || true) | without_saved_reads)"
