@@ -708,13 +708,12 @@ final class AgentTabStore {
             guard let self, let handler = newTabPages[self.resolvedKey(scoped)]?.handler ?? blankChatHandler?(self.resolvedKey(scoped)) else { return [] }
             return await handler.listProjects(query)
         }
-        model.onOpenChat = { [weak self] key in
+        model.onOpenChat = { [weak self] key, here in
             guard let self else { return }
-            // From a New Tab page the chat takes that tab; elsewhere it opens through Open Chat.
+            // From a New Tab page, or `here` (`/resume`), the chat takes that tab; elsewhere it opens through Open Chat.
             let page = resolve(provisional, machine: scoped.machine)
-            if isNewTabPage(page), let openHere = pageChats.openHere { openHere(key, page) } else { pageChats.open?(key) }
+            if here || isNewTabPage(page), let openHere = pageChats.openHere { openHere(key, page) } else { pageChats.open?(key) }
         }
-        model.onResumeChat = { [weak self] key in self.map { $0.pageChats.openHere?(key, $0.resolve(provisional, machine: scoped.machine)) } }
         model.onOpenChatInTerminal = { [weak self] key in self?.pageChats.openInTerminal?(key) }
         model.onWatchChat = { [weak self] key in self?.pageChats.watch?(key) }
         model.onChatsPage = { [weak self] query in
