@@ -95,7 +95,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         guard let tail else {
             // A forgotten chat's copy goes now: a crash in the window must not bring it back.
             writer.save(to: file) { [self] in
-                removeFromBookkeeping(name)
+                invalidateBookkeeping()
                 return nil
             }
             writer.flushNow()
@@ -107,12 +107,12 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
             trimIfNeeded(afterWriting: name, bytes: bytes)
         }) { [self] in
             guard tail.fitsCompactUTF8(maxBytes: limitBytes) else {
-                removeFromBookkeeping(name)
+                invalidateBookkeeping()
                 return nil
             }
             let data = tail.utf8JSONData(sortedKeys: true)
             guard data.count <= limitBytes else {
-                removeFromBookkeeping(name)
+                invalidateBookkeeping()
                 return nil
             }
             trimBookkeeping.withLock { $0.lastWrittenBytes = data.count }
@@ -226,12 +226,9 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         return tail
     }
 
-    private func removeFromBookkeeping(_ name: String) {
-        trimBookkeeping.withLock { state in
-            if let old = state.sizes.removeValue(forKey: name) {
-                state.totalBytes = max(0, state.totalBytes - old)
-            }
-        }
+    /// Deletion is best-effort, so the next write must reconcile with files actually on disk.
+    private func invalidateBookkeeping() {
+        trimBookkeeping.withLock { $0.seeded = false }
     }
 
     /// Updates in-memory byte accounting on ``queue`` and skips scanning the directory when
@@ -252,8 +249,10 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
         else { return }
+        var complete = true
         let dated = files.map { file in
             let values = try? file.blockingResourceValues(forKeys: keys)
+            if values?.fileSize == nil || values?.contentModificationDate == nil { complete = false }
             return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
         }
         var kept = 0
@@ -266,11 +265,12 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
                 total += size
                 keptSizes[file.lastPathComponent] = size
             } else {
-                try? FileManager.checked.removeItem(at: file)
+                do { try FileManager.checked.removeItem(at: file) }
+                catch { complete = false }
             }
         }
         trimBookkeeping.withLock { state in
-            state.seeded = true
+            state.seeded = complete
             state.sizes = keptSizes
             state.totalBytes = total
         }

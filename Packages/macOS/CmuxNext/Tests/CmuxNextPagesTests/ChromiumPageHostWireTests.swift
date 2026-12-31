@@ -20,6 +20,13 @@ struct ChromiumPageHostWireTests {
         #expect((lazyMsg.body as? [String: Any])?["op"] as? String == "x")
     }
 
+    @Test func fireAndForgetStillCarriesAFoundationBody() throws {
+        let payload = #"{"name":"notice","body":{"text":"hello"}}"#
+        let message = try #require(ChromiumPageHostWire.Message(payload: payload))
+        #expect(message.json == nil)
+        #expect((message.body as? [String: Any])?["text"] as? String == "hello")
+    }
+
     @Test func otherMessagesAreNotBindingCalls() {
         #expect(ChromiumPageHostWire.BindingCall(event: #"{"method":"Page.loadEventFired","params":{}}"#) == nil)
         #expect(ChromiumPageHostWire.BindingCall(event: "not json") == nil)

@@ -32,10 +32,9 @@ nonisolated struct ChromiumPageHostWire {
         var name: String
         /// Set for the replying handler.
         var seq: Int?
-        private let bodyValue: JSONValue
-        /// Lazily bridges ``bodyValue`` to Foundation objects only for fire-and-forget callers or tests;
-        /// replying page calls read ``json`` directly without allocating `NSDictionary`/`NSArray` graphs.
-        var body: Any { bodyValue.foundationObject }
+        /// Fire-and-forget callbacks take Foundation values, so bridge those during the off-main parse.
+        private let callbackBody: Any?
+        var body: Any { callbackBody ?? json?.foundationObject ?? NSNull() }
         /// The replying handler's envelope as the router reads it, made here with the parse (off the main
         /// actor, ``ChromiumPageHostBridge``): the main actor converts nothing of a page call's payload.
         var json: JSONValue?
@@ -49,7 +48,7 @@ nonisolated struct ChromiumPageHostWire {
             if let seq, seq <= 0 { return nil }
             self.name = name
             self.seq = seq
-            self.bodyValue = body
+            callbackBody = name == PageHostTrust.handlerName && seq != nil ? nil : body.foundationObject
             json = seq == nil ? nil : body
         }
 

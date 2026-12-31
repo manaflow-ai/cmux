@@ -169,7 +169,7 @@ struct JSONValueUTF8ParsingAndSizeTests {
         let oldDuration = try clock.measure {
             for _ in 0..<iterations {
                 let obj = try JSONSerialization.jsonObject(with: wireData, options: [.fragmentsAllowed])
-                let v = try #require(JSONValue(foundation: obj))
+                guard let v = JSONValue(foundation: obj) else { throw CocoaError(.propertyListReadCorrupt) }
                 #expect(v.compactText.utf8.count <= 1024 * 1024)
             }
         }

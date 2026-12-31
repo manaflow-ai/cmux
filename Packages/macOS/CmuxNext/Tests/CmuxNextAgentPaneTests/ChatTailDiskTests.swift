@@ -153,6 +153,25 @@ struct ChatTailDiskTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 30)
     }
 
+    @Test func aBestEffortDeletionReseedsTheDirectoryBudget() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = AgentPaneTailDisk(directory: directory, files: 1)
+        let tail = Self.json(ChatTailCacheTests.tail(2))
+        disk.write(tail, for: "old")
+        await disk.settled()
+        disk.write(nil, for: "old")
+        await disk.settled()
+        // Recreate the on-disk state of a failed best-effort deletion.
+        let oldFile = disk.url(for: "old")
+        try tail.utf8JSONData().write(to: oldFile)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)],
+                                              ofItemAtPath: oldFile.path)
+        disk.write(tail, for: "new")
+        #expect(await disk.read("new") == tail)
+        #expect(await disk.read("old") == nil)
+    }
+
     @Test func growingAStoredTailEvictsTheOlderChatWhenTheByteBudgetIsExceeded() async throws {
         let directory = Self.folder()
         defer { try? FileManager.default.removeItem(at: directory) }
