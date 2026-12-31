@@ -196,3 +196,69 @@ test("the hover card opens below a chip near the window's top, above one with ro
   const marker = annotationListPlacement({ left: 40, top: 760, bottom: 780 }, 1200, 800, true);
   expect(marker.bottom).toBe(46);
 });
+
+test("a reply distinguishes selections sent as Annotation 1 and keeps their targets", async () => {
+  const container = installDom();
+  const { MessageRow } = await import("../rows/MessageRow");
+  const { createRowsStore, TranscriptRowsContext } = await import("../pane/rowsStore");
+  const targets: string[] = [];
+  const cite = (id: string) => `:cmux-annotation{index="1" id="${id}"}`;
+  for (const id of ["a", "b", "c"]) {
+    const row = document.createElement("div");
+    row.className = "acpmux-row acpmux-assistant";
+    row.dataset.rowId = id;
+    row.textContent = id;
+    row.scrollIntoView = () => targets.push(id);
+    document.body.append(row);
+    trackSentAnnotations("collision", [{ ...note(id), source: { ...source, messageId: id, endOffset: id.length } }]);
+    markAnnotationAnswered(1, id);
+  }
+  const answer = {
+    kind: "assistant",
+    id: "final",
+    version: 1,
+    at: 4,
+    text: `${cite("b")} second\n\n\`${cite("a")}\` first\n\n${cite("c")} third`,
+  };
+  const store = createRowsStore([
+    { kind: "assistant", id: "old", version: 1, at: 0, text: cite("old") },
+    { kind: "user", id: "prompt", version: 1, at: 1 },
+    { kind: "assistant", id: "progress", version: 1, at: 2, text: cite("a") },
+    { kind: "activity", id: "work", version: 1, at: 3 },
+    answer,
+  ]);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(
+      <TranscriptRowsContext.Provider value={store}>
+        <MessageRow row={answer} expanded={false} onToggleActivity={() => {}} />
+      </TranscriptRowsContext.Provider>,
+    );
+  });
+  const buttons = [...container.querySelectorAll<HTMLElement>(".cv-annotation-ref")];
+  expect(buttons.map((button) => button.textContent)).toEqual(["Annotation 2", "Annotation 1", "Annotation 3"]);
+  for (const button of buttons) {
+    expect(button.getAttribute("aria-label")).toContain(button.textContent!);
+    button.click();
+  }
+  expect(targets).toEqual(["b", "a", "c"]);
+});
+
+test("reply numbering preserves explicit numbers and stays stable when more citations arrive", async () => {
+  const { replyNumbers } = await import("./replyNumbers");
+  const row = {
+    kind: "assistant",
+    id: "stream",
+    version: 1,
+    at: 1,
+    text: ':cmux-annotation{index="3" id="third"} :cmux-annotation{index="1" id="first"}',
+  };
+  const initial = replyNumbers([], row);
+  expect([...initial]).toEqual([
+    ["third", 3],
+    ["first", 1],
+  ]);
+  const more = row.text + ' :cmux-annotation{index="1" id="new"} :cmux-annotation{index="1" id="third"}';
+  const final = { ...row, text: more };
+  expect([...replyNumbers([final], final)]).toEqual([...initial, ["new", 2]]);
+});

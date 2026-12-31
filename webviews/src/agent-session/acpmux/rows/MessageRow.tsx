@@ -5,6 +5,7 @@ import { type AcpmuxRow } from "../model";
 import { isVisiblyEmptyMessage } from "../conversation/visibleMessage";
 import { SteerWaitingActions, WaitingMessageMenu } from "../conversation/QueuedMessageCard";
 import { useT } from "../i18n";
+import { ReplyAnnotations } from "../annotations/ReplyAnnotations";
 import { RevealedMarkdown } from "../conversation/RevealedMarkdown";
 import { MessageFooterRow, PromptActions, ReceivedActions, ReplyActions } from "../conversation/MessageActions";
 import { IncomingMessageLine, IncomingNotice } from "../conversation/IncomingMessageCard";
@@ -232,7 +233,9 @@ export const MessageRow = memo(
     // The reply's box is the theme slot `chat.receiveTransition` (slots/receiveTransition): its default
     // is the AssistantPresentation this row drew before.
     const arrived = (
-      <Slot slot={receiveTransitionSlot} props={{ children: reply, streaming: row.streaming === true }} />
+      <ReplyAnnotations row={row}>
+        <Slot slot={receiveTransitionSlot} props={{ children: reply, streaming: row.streaming === true }} />
+      </ReplyAnnotations>
     );
     if (!replyActions) return arrived;
     return (
