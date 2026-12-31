@@ -126,8 +126,6 @@ ALLOWED: dict[str, str] = {
         'the scan reads every loop of a script the step runs; CMUX_TUI_TREE_PUBLISHER_WAIT_SECONDS=0 and CMUX_TUI_TREE_RECHECK_SECONDS=0: one look, no sleep',
     'nightly-tag-permission-probe.yml: Verify app token moves the workflow-changing ref':
         'uses the minted App token: its mint has no continue-on-error, so the github.token fallback never applies',
-    'nightly.yml: Continue the newest accepted pending notarization':
-        'walks at most 5 recovery candidates once each; the only sleep retries feed reads from files.cmux.com',
     'nightly.yml: Build the tip while its tree publishes':
         "the scan reads every loop of a script the step runs; the step reads pin-cmux-tui.sh runs-state once per same-key candidate and active-publisher once, no polling; github_get sleeps only through a rate-limit refusal",
     'nightly.yml: Resolve cmux-tui client commit':
