@@ -516,8 +516,8 @@ def _prism_https_ac_has_route(https_cfg):
 def _prism_https_ac_has_batch(https_cfg, digests, *, timeout_s=None):
     """Batch-check candidate AC digests via POST /ac/has (or /x/<tenant>/ac/has).
 
-    Returns a set of present digest hexes on HTTP 200, or None on any failure/404
-    so callers fail open to direct GET lookups.
+    Return present digests, or None for unsupported or malformed responses
+    so older servers still get direct GETs. Propagate transport failures.
     """
     if not https_cfg or not digests:
         return None
@@ -551,7 +551,7 @@ def _prism_https_ac_has_batch(https_cfg, digests, *, timeout_s=None):
     except HTTPError as exc:
         exc.close()
         return None
-    except (URLError, OSError, http.client.HTTPException, ValueError):
+    except ValueError:
         return None
 
 
@@ -1092,8 +1092,8 @@ def _prism_swift_syntax_cache_key(item, swift_before, toolchain):
 def _prism_ac_has_batch(sock_path, digests, *, timeout_s=None):
     """Batch-check candidate AC digests over local prismd AF_UNIX POST /v1/ac/has.
 
-    Returns a set of present digest hexes on HTTP 200, or None on any failure/404
-    so callers fail open to direct GET lookups.
+    Return present digests, or None for unsupported or malformed responses
+    so older servers still get direct GETs. Propagate transport failures.
     """
     if not sock_path or not digests:
         return None
@@ -1124,7 +1124,7 @@ def _prism_ac_has_batch(sock_path, digests, *, timeout_s=None):
             for k in present
             if isinstance(k, str)
         }
-    except (OSError, http.client.HTTPException, ValueError):
+    except ValueError:
         return None
     finally:
         conn.close()
@@ -1339,6 +1339,23 @@ def stdin_swift_files(data):
     return [os.fsdecode(p) for p in data.split(b"\0") if p.endswith(b".swift")]
 
 
+def _valid_cached_evidence(cached, phase):
+    """A cache hit needs the same positive test counts as a local pass."""
+    if cached.get("schema") != _PRISM_VERIFY_AC_SCHEMA:
+        return False
+    output = cached.get("output_sha256")
+    if not isinstance(output, str) or not re.fullmatch(r"[0-9a-f]{64}", output):
+        return False
+    counts = cached.get("tests")
+    if phase != "tests":
+        return counts is None
+    if not isinstance(counts, dict):
+        return False
+    ran, skipped, reported = (counts.get(k) for k in ("executed", "skipped", "runner_reported"))
+    return (all(type(n) is int for n in (ran, skipped, reported))
+            and ran > 0 and skipped >= 0 and ran + skipped == reported)
+
+
 def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_changed=None, swift_stdin0=None,
         affected=None, jobs=1, no_prism_cache=False):
     if not isinstance(jobs, int) or jobs < 1:
@@ -1439,12 +1456,19 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 ck = _prism_verify_cache_key(repo, item, before, dirty_paths=prism_dirty_paths)
             if ck:
                 prism_keys[item[0]] = ck
+    # One failed batch transport disables only that tier for this invocation,
+    # including writeback. Uncached components still run normally.
+    unavailable_caches = []
     prismd_present = None
     https_present = None
     if len(prism_keys) > 1:
         ordered_digests = list(dict.fromkeys(prism_keys.values()))
         if prism_sock:
-            prismd_present = _prism_ac_has_batch(prism_sock, ordered_digests)
+            try:
+                prismd_present = _prism_ac_has_batch(prism_sock, ordered_digests)
+            except (OSError, http.client.HTTPException):
+                unavailable_caches.append("prismd")
+                prism_sock = ""
         if prism_https is not None:
             https_query = (
                 [d for d in ordered_digests if d not in prismd_present]
@@ -1452,9 +1476,14 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 else ordered_digests
             )
             if https_query:
-                https_present = _prism_https_ac_has_batch(prism_https, https_query)
+                try:
+                    https_present = _prism_https_ac_has_batch(prism_https, https_query)
+                except (OSError, http.client.HTTPException):
+                    unavailable_caches.append("prism-https")
+                    prism_https = None
             else:
                 https_present = set()
+        prism_active = bool(prism_sock or prism_https)
 
     def run_item(item):
         if item[0] == "swift-syntax" and not paths:
@@ -1498,7 +1527,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                         and cached.get("argv") == list(item[3])
                         and cached.get("script_sha256") == cur_script_sha
                     )
-                if cache_match:
+                if cache_match and _valid_cached_evidence(cached, item[1]):
                     execution = {
                         "id": item[0],
                         "phase": item[1],
@@ -1627,6 +1656,8 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
             executions.extend(results[index] for index in range(len(items)))
     result["source"]["after"] = receipt.observe(repo)
     result["evidence"] = {"kind": "local_static_preflight", "executions": executions}
+    if unavailable_caches:
+        result["evidence"]["unavailable_caches"] = unavailable_caches
     if affected_selection is not None:
         affected_selection["inputs_before"] = affected_before
         affected_selection["inputs_after"] = affected_inputs(repo, affected_selection["paths"])
