@@ -125,11 +125,26 @@ fn resets_in(error: &str, now_ms: u64) -> Option<u64> {
     bounded_deadline(now_ms.checked_add(total)?, now_ms)
 }
 
+struct ResetDay {
+    month: u32,
+    day: u32,
+    year: Option<i32>,
+}
+
+impl ResetDay {
+    fn years(&self, local_year: i32) -> std::ops::RangeInclusive<i32> {
+        match self.year {
+            Some(year) => year..=year,
+            None => local_year..=local_year + 1,
+        }
+    }
+}
+
 /// The calendar day a weekly limit names ahead of its clock, as Claude Code writes it: "You've hit
 /// your weekly limit · resets Dec 14 at 3pm (America/Los_Angeles)" (2026-12-09). Unread, a desktop
 /// chat on that limit was held for a guessed hour, replayed, failed again at once, and replayed
-/// again (`bridge_hold.rs`). Gives the month, the day and what follows ("3pm ...").
-fn month_day(tail: &str) -> Option<(u32, u32, &str)> {
+/// again (`bridge_hold.rs`). Gives the date and what follows ("3pm ...").
+fn month_day(tail: &str) -> Option<(ResetDay, &str)> {
     const MONTHS: [&str; 12] =
         ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let letters = tail.bytes().take_while(u8::is_ascii_alphabetic).count();
@@ -147,8 +162,15 @@ fn month_day(tail: &str) -> Option<(u32, u32, &str)> {
     let day = day.parse::<u32>().ok().filter(|d| (1..=31).contains(d))?;
     let rest = ["st", "nd", "rd", "th"].iter().find_map(|s| rest.strip_prefix(s)).unwrap_or(rest);
     let rest = rest.trim_start_matches(',').trim_start();
-    let rest = rest.strip_prefix("at ").unwrap_or(rest).trim_start();
-    Some((u32::try_from(month).ok()? + 1, day, rest))
+    // Claude includes the year across New Year ("Jan 5, 2027 at 9am"). Only infer
+    // a year when it is absent, so an expired date cannot roll into next January.
+    let (year, clock) = match rest.split_once(char::is_whitespace) {
+        Some((year, after)) if year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()) => {
+            (Some(year.parse().ok()?), after.trim_start().strip_prefix("at ")?)
+        }
+        _ => (None, rest.strip_prefix("at ").unwrap_or(rest)),
+    };
+    Some((ResetDay { month: u32::try_from(month).ok()? + 1, day, year }, clock.trim_start()))
 }
 
 fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
@@ -156,7 +178,7 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     let at = lower.find("resets ")? + "resets ".len();
     let tail = lower.get(at..)?.trim_start();
     let (dated, tail) = match month_day(tail) {
-        Some((month, day, rest)) => (Some((month, day)), rest),
+        Some((date, rest)) => (Some(date), rest),
         None => (None, tail),
     };
     let end = tail.bytes().take_while(u8::is_ascii_digit).count();
@@ -165,36 +187,50 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     }
     let (hour_digits, mut rest) = tail.split_at_checked(end)?;
     let mut hour = hour_digits.parse::<u8>().ok()?;
+    let explicit_year = dated.as_ref().is_some_and(|date| date.year.is_some());
+    if explicit_year && (end > 2 || !(1..=12).contains(&hour)) {
+        return None;
+    }
     let mut minute = 0u8;
     if let Some(after_colon) = rest.strip_prefix(':') {
         let minute_end = after_colon.bytes().take_while(u8::is_ascii_digit).count();
+        if explicit_year && minute_end != 2 {
+            return None;
+        }
         let (minute_digits, after) = after_colon.split_at_checked(minute_end)?;
         minute = minute_digits.parse::<u8>().ok()?;
         rest = after;
     }
-    let meridiem = rest.trim_start().as_bytes().get(..2).and_then(|m| std::str::from_utf8(m).ok());
+    let (meridiem, suffix) = rest.trim_start().split_at_checked(2)?;
     match meridiem {
-        Some("am") if hour == 12 => hour = 0,
-        Some("pm") if hour < 12 => hour = hour.saturating_add(12),
-        Some("am") | Some("pm") => {}
+        "am" if hour == 12 => hour = 0,
+        "pm" if hour < 12 => hour = hour.saturating_add(12),
+        "am" | "pm" => {}
         _ => return None,
     }
     if hour > 23 || minute > 59 {
         return None;
     }
     let now = time::OffsetDateTime::from_unix_timestamp((now_ms / 1000) as i64).ok()?;
-    let zone = error
-        .rsplit_once('(')
-        .and_then(|(_, tail)| tail.split_once(')').map(|(zone, _)| zone))
-        .unwrap_or("UTC");
+    let zone =
+        error.rsplit_once('(').and_then(|(_, tail)| tail.split_once(')').map(|(zone, _)| zone));
+    let zone = if explicit_year {
+        // A partial or unfamiliar zone must not turn a local reset into a UTC one.
+        match suffix.trim() {
+            "" | "." => "UTC",
+            tail if tail.starts_with('(') => zone?,
+            _ => return None,
+        }
+    } else {
+        zone.unwrap_or("UTC")
+    };
     if let Ok(named) = zone.parse::<Tz>() {
         let utc = Utc.timestamp_millis_opt(now_ms as i64).single()?;
         let local_now = utc.with_timezone(&named);
-        if let Some((month, day)) = dated {
-            // This year's day, else next year's once it has passed.
-            return [local_now.year(), local_now.year() + 1]
-                .into_iter()
-                .filter_map(|year| chrono::NaiveDate::from_ymd_opt(year, month, day))
+        if let Some(date) = dated {
+            return date
+                .years(local_now.year())
+                .filter_map(|year| chrono::NaiveDate::from_ymd_opt(year, date.month, date.day))
                 .filter_map(|date| named_deadline_ms(named, date, hour, minute, now_ms))
                 .find(|&deadline| deadline > now_ms)
                 .and_then(|deadline| dated_deadline(deadline, now_ms));
@@ -214,11 +250,11 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     let offset = fixed_offset(&zone.to_ascii_lowercase())?;
     let local_now = now.to_offset(offset);
     let clock = time::Time::from_hms(hour, minute, 0).ok()?;
-    if let Some((month, day)) = dated {
-        let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
-        let day = u8::try_from(day).ok()?;
-        return [local_now.year(), local_now.year() + 1]
-            .into_iter()
+    if let Some(date) = dated {
+        let month = time::Month::try_from(u8::try_from(date.month).ok()?).ok()?;
+        let day = u8::try_from(date.day).ok()?;
+        return date
+            .years(local_now.year())
             .filter_map(|year| time::Date::from_calendar_date(year, month, day).ok())
             .filter_map(|date| {
                 let at = time::PrimitiveDateTime::new(date, clock).assume_offset(offset);

@@ -77,6 +77,11 @@ fn weekly_limit_uses_the_reported_year() {
     let now = at(2026, December, 31, 12, 0);
     let weekly = "You've hit your weekly limit · resets Jan 5, 2027 at 9am (UTC)";
     assert_eq!(reset_at(weekly, None, now), Some(at(2027, January, 5, 9, 0)));
+    assert_eq!(reset_at("resets Jan 5, 2027 at 9am", None, now), Some(at(2027, January, 5, 9, 0)));
+    assert_eq!(
+        reset_at("resets Dec 31, 2026 at 11pm (-0800)", None, now),
+        Some(at(2027, January, 1, 7, 0))
+    );
     assert_eq!(
         reset_at("resets Jan 5, 2027 at 9am (America/Los_Angeles)", None, now),
         Some(at(2027, January, 5, 17, 0))
@@ -108,6 +113,9 @@ fn weekly_limit_never_guesses_a_replacement_year() {
         "resets Jan 5, 2027 (UTC)",
         "resets Jan 5, 2027 at 13pm (UTC)",
         "resets Jan 5, 2027 at 9:60am (UTC)",
+        "resets Jan 5, 2027 at 9:6am (UTC)",
+        "resets Jan 5, 2027 at 9am PST",
+        "resets Jan 5, 2027 at 9am (America/Los_Angeles",
         "resets Jan 5, 2027 at 9am (Unknown)",
     ] {
         assert_eq!(reset_at(hint, None, now), None, "{hint}");
