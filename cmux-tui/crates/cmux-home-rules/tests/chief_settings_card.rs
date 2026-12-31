@@ -373,7 +373,7 @@ fn each_gate_says_why_and_offers_its_one_action() {
     assert_eq!(note(json!({ "gate": "machine" }))["label"], json!("onMachine"));
     assert_eq!(
         note(json!({ "gate": "planUnreadable" })),
-        json!({ "label": "planUnreadable", "button": "retryPlan", "buttonHidden": false, "moveHidden": true, "defaultButton": false })
+        json!({ "label": "planUnreadable", "buttonHidden": true, "moveHidden": true, "defaultButton": false })
     );
     assert_eq!(
         note(json!({})),

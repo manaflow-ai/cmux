@@ -389,7 +389,6 @@ pub enum GateButton {
     Upgrade,
     Move,
     Provision,
-    RetryPlan,
 }
 
 /// What the Computer tab's note shows for a gate.
@@ -480,9 +479,8 @@ pub fn gate_note(state: &GateState) -> GateNote {
             true,
         ),
         Some(Gate::Machine) => note(GateLabel::OnMachine, None, true),
-        Some(Gate::PlanUnreadable) => {
-            note(GateLabel::PlanUnreadable, Some(GateButton::RetryPlan), false)
-        }
+        // No button: the app reads the plan again on its own while it could not be read.
+        Some(Gate::PlanUnreadable) => note(GateLabel::PlanUnreadable, None, true),
         None => {
             GateNote { label: None, button: None, button_hidden: None, move_hidden, default_button }
         }
