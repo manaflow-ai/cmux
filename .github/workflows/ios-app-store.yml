@@ -389,6 +389,21 @@ jobs:
           FINAL_BN="$(cat "$CMUX_BUILD_NUMBER_OUT_FILE")"
           echo "final_build_number=$FINAL_BN" >> "$GITHUB_OUTPUT"
 
+      - name: Record shipped App Store build
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: >-
+          python3 .github/scripts/publish-shipped-ledger.py
+          --surface ios-app-store
+          --commit "${{ needs.app-source.outputs.sha }}"
+          --build "${{ steps.upload.outputs.final_build_number }}"
+          --source ios-app-store.yml
+          --endpoint-url "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          --bucket cmux-binaries
+
       # The archive step made the last signature. Later steps (caches, notes,
       # dSYM uploads) run without the distribution identity.
       - name: Delete iOS signing keychain after the archive

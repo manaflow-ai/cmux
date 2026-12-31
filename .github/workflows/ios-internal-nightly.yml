@@ -606,6 +606,7 @@ jobs:
             !/*/
             /scripts/
             /cmux-next-ios/
+            /.github/scripts/
             !/cmux-next-ios/verify/
           sparse-checkout-cone-mode: false
 
@@ -780,6 +781,21 @@ jobs:
             mkdir -p "$RUNNER_TEMP/submission-ipa"
             cp "$out/CmuxMobileApp.ipa" "$RUNNER_TEMP/submission-ipa/"
           fi
+
+      - name: Record shipped internal TestFlight build
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: >-
+          python3 .github/scripts/publish-shipped-ledger.py
+          --surface ios-testflight
+          --commit "${{ inputs.sha }}"
+          --build "${{ steps.upload.outputs.build_number }}"
+          --source ios-internal-nightly.yml
+          --endpoint-url "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          --bucket cmux-binaries
 
       # `submittable` only: the processed build goes onto the record's App Store
       # version (the version must already exist in App Store Connect), so the
