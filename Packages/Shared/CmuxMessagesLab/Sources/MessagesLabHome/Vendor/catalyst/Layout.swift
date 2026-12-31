@@ -41,11 +41,15 @@ struct TextLayout: Hashable {
         // Measured with the faces the bubble draws: a bold or italic run (or a mention, drawn bold)
         // is wider than the plain body font, and the plain measure left the drawn text 8 pt past a
         // bubble's right padding (cmux-next's harness, 2026-10-10: m01 "Q3 plan" bold, right
-        // padding 12 px against 26 px on the left). No kern, as the plain measure.
+        // padding 12 px against 26 px on the left).
+        // cmux: include the drawn kern (.kern: Fixture.bodyKern for body text, 0 for other fonts)
+        // when measuring: omitting .kern enables Core Text's CJK punctuation compression while
+        // drawing sets .kern and disables it, making Japanese punctuation overflow the balloon.
         let drawnFaces = font == Fixture.bodyFont && runs.contains { !($0.style ?? []).isEmpty || $0.mention != nil }
+        let kern: CGFloat = font == Fixture.bodyFont ? Fixture.bodyKern : 0
         let attr = drawnFaces
-            ? TextLayout(text: text, runs: runs, lines: [], width: 0).attributed(color: .white, linkColor: .white, kern: 0)
-            : NSAttributedString(string: text, attributes: [.font: font])
+            ? TextLayout(text: text, runs: runs, lines: [], width: 0).attributed(color: .white, linkColor: .white, kern: kern)
+            : NSAttributedString(string: text, attributes: [.font: font, .kern: kern])
         let ts = CTTypesetterCreateWithAttributedString(attr)
         let len = (text as NSString).length
         var lines: [Line] = []
@@ -365,12 +369,17 @@ struct ThreadPreview: Hashable {
     /// `s` cut at the last character that leaves room for "…", trailing spaces dropped, then "…".
     static func truncate(_ s: String, maxWidth: CGFloat) -> String {
         let room = maxWidth - TextDraw.width("…", font: textFont)
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: textFont]))
+        // cmux: pass .kern: 0 to match TextDraw.line / TextDraw.width so CJK punctuation fits the preview box.
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: textFont, .kern: 0]))
         let n = CTLineGetStringIndexForPosition(line, CGPoint(x: max(0, room), y: 0))
         let ns = s as NSString
         let cut = n == kCFNotFound ? ns.length : min(max(0, n), ns.length)
         // A composed character is never split.
-        let safe = cut < ns.length ? ns.rangeOfComposedCharacterSequence(at: cut).location : cut
+        var safe = cut < ns.length ? ns.rangeOfComposedCharacterSequence(at: cut).location : cut
+        // cmux: CTLineGetStringIndexForPosition rounds to the nearest glyph edge, so step back if it exceeds room.
+        if safe > 0, CTLineGetOffsetForStringIndex(line, safe, nil) > max(0, room) {
+            safe = ns.rangeOfComposedCharacterSequence(at: safe - 1).location
+        }
         var head = ns.substring(to: safe)
         while head.last == " " { head.removeLast() }
         return head + "…"

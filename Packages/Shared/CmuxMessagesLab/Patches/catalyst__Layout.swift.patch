@@ -1,6 +1,25 @@
 --- a/Sources/MessagesLabHome/Vendor/catalyst/Layout.swift
 +++ b/Sources/MessagesLabHome/Vendor/catalyst/Layout.swift
-@@ -94,9 +94,14 @@
+@@ -41,11 +41,15 @@
+         // Measured with the faces the bubble draws: a bold or italic run (or a mention, drawn bold)
+         // is wider than the plain body font, and the plain measure left the drawn text 8 pt past a
+         // bubble's right padding (cmux-next's harness, 2026-10-10: m01 "Q3 plan" bold, right
+-        // padding 12 px against 26 px on the left). No kern, as the plain measure.
++        // padding 12 px against 26 px on the left).
++        // cmux: include the drawn kern (.kern: Fixture.bodyKern for body text, 0 for other fonts)
++        // when measuring: omitting .kern enables Core Text's CJK punctuation compression while
++        // drawing sets .kern and disables it, making Japanese punctuation overflow the balloon.
+         let drawnFaces = font == Fixture.bodyFont && runs.contains { !($0.style ?? []).isEmpty || $0.mention != nil }
++        let kern: CGFloat = font == Fixture.bodyFont ? Fixture.bodyKern : 0
+         let attr = drawnFaces
+-            ? TextLayout(text: text, runs: runs, lines: [], width: 0).attributed(color: .white, linkColor: .white, kern: 0)
+-            : NSAttributedString(string: text, attributes: [.font: font])
++            ? TextLayout(text: text, runs: runs, lines: [], width: 0).attributed(color: .white, linkColor: .white, kern: kern)
++            : NSAttributedString(string: text, attributes: [.font: font, .kern: kern])
+         let ts = CTTypesetterCreateWithAttributedString(attr)
+         let len = (text as NSString).length
+         var lines: [Line] = []
+@@ -94,10 +98,15 @@
                  }
              }
              if r.mention != nil { traits.insert(.traitBold) }
@@ -8,15 +27,36 @@
 +            // cmux: the bold/italic face held for the process (HomeFonts, cx-qpqs); no font attribute when there is none.
              if !traits.isEmpty, let f = HomeFonts.font(Fixture.bodyFont, adding: traits) {
                  a.addAttribute(.font, value: f, range: range)
-+            }
+             }
 +            // cmux: inline code and code blocks (HomeMarkdown) in the monospaced system font, one point smaller like Messages' body.
 +            // One font for the process (HomeFonts.code): one made per run on RowBitmaps' threads came back nil.
 +            if r.style?.contains("code") == true {
 +                a.addAttribute(.font, value: HomeFonts.code, range: range)
-             }
++            }
              if r.link != nil {
                  a.addAttributes([.foregroundColor: linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue], range: range)
-@@ -992,7 +997,8 @@
+             }
+@@ -360,12 +369,17 @@
+     /// `s` cut at the last character that leaves room for "…", trailing spaces dropped, then "…".
+     static func truncate(_ s: String, maxWidth: CGFloat) -> String {
+         let room = maxWidth - TextDraw.width("…", font: textFont)
+-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: textFont]))
++        // cmux: pass .kern: 0 to match TextDraw.line / TextDraw.width so CJK punctuation fits the preview box.
++        let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: textFont, .kern: 0]))
+         let n = CTLineGetStringIndexForPosition(line, CGPoint(x: max(0, room), y: 0))
+         let ns = s as NSString
+         let cut = n == kCFNotFound ? ns.length : min(max(0, n), ns.length)
+         // A composed character is never split.
+-        let safe = cut < ns.length ? ns.rangeOfComposedCharacterSequence(at: cut).location : cut
++        var safe = cut < ns.length ? ns.rangeOfComposedCharacterSequence(at: cut).location : cut
++        // cmux: CTLineGetStringIndexForPosition rounds to the nearest glyph edge, so step back if it exceeds room.
++        if safe > 0, CTLineGetOffsetForStringIndex(line, safe, nil) > max(0, room) {
++            safe = ns.rangeOfComposedCharacterSequence(at: safe - 1).location
++        }
+         var head = ns.substring(to: safe)
+         while head.last == " " { head.removeLast() }
+         return head + "…"
+@@ -992,7 +1006,8 @@
                                          gap: 1, height: 14))
                  }
                  if case .failed = m.status {
@@ -26,19 +66,18 @@
                                          gap: 1, height: 14))
                  }
                  if !threadMode, let n = replyCount[m.id], n >= 2, m.replyTo == nil {
-@@ -1004,6 +1010,11 @@
-                 }
+@@ -1005,13 +1020,19 @@
              }
              prev = m; prevIndex = idx
-+        }
+         }
 +        // cmux: the host's notice, centered like the date row, under the newest message. Row key "notice" (the
 +        // tail rows' paging rules); none while upstream's status line (ask 9, same key) is set.
 +        if !threadMode, span.upperBound == messages.count, s.atNewest, s.ui.notice?.isEmpty ?? true, let notice = s.ui.cmuxNotice {
 +            rows.append(RowSpec(key: "notice", kind: .separator(bold: "", rest: notice), gap: 0, height: 35.5))
-         }
++        }
          if !threadMode, span.upperBound == messages.count, s.atNewest, s.ui.typing.contains(where: { $0 != me }) {
              rows.append(RowSpec(key: "typing", kind: .typing, gap: 0, height: 35))
-@@ -1011,7 +1022,8 @@
+         }
          // The host's status line (ask 9), last, under the typing indicator: drawn like Messages' own notice in the
          // transcript ("You unsent a message": 11 pt, secondary, centered) at the unsent row's gap and height.
          if !threadMode, span.upperBound == messages.count, s.atNewest, let notice = s.ui.notice, !notice.isEmpty {
@@ -48,7 +87,7 @@
          }
          rows = rows.map { var r = $0; r.width = width; return r } // no index writes
          return rows
-@@ -1098,7 +1110,7 @@
+@@ -1098,7 +1119,7 @@
  enum Format {
      private static let timeFormatter: DateFormatter = {
          let f = DateFormatter()
@@ -57,7 +96,7 @@
          f.timeZone = Instant.zone
          f.dateFormat = "h:mm\u{202F}a"
          return f
-@@ -1117,7 +1129,7 @@
+@@ -1117,7 +1138,7 @@
      private static let calendar: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = Instant.zone; return c }()
      private static func formatter(_ f: String) -> DateFormatter {
          let d = DateFormatter()
@@ -66,7 +105,7 @@
          d.timeZone = Instant.zone
          d.dateFormat = f
          return d
-@@ -1167,7 +1179,8 @@
+@@ -1167,7 +1188,8 @@
  enum MessagesLabLocalization {
      private final class Token {}
      private static let lock = NSLock()
@@ -76,7 +115,7 @@
      static var bundle: Bundle {
          get { lock.lock(); defer { lock.unlock() }; return current }
          set { lock.lock(); current = newValue; lock.unlock() }
-@@ -1200,7 +1213,8 @@
+@@ -1200,7 +1222,8 @@
          default: return MessagesLabLocalization.string("file.kind.document", "Document")
          }
      }
