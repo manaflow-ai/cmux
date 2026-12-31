@@ -133,7 +133,7 @@ function HomeContent() {
                 ["splitPanes", "splitPanesDesc"],
                 ["scriptable", "scriptableDesc"],
                 ["gpuAccelerated", "gpuAcceleratedDesc"],
-                ["lightweight", "lightweightDesc"],
+                ["nativeApp", "nativeAppDesc"],
                 ["openSource", "openSourceDesc"],
               ] as const
             ).map(([title, desc]) => (
