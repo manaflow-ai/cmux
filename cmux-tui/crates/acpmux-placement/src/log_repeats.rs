@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::hash::{Hash as _, Hasher as _};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -85,10 +85,36 @@ struct Key {
     peer: Option<u64>,
 }
 
+#[derive(Default)]
+struct FnvHasher(u64);
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 { 0xcbf2_9ce4_8422_2325 } else { self.0 };
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+}
+
+type FnvBuildHasher = BuildHasherDefault<FnvHasher>;
+
+#[inline]
 fn peer_hash(peer: &str) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    peer.hash(&mut hasher);
-    hasher.finish()
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in peer.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// What [`Repeats::admit`] decided for one line.
@@ -103,7 +129,7 @@ pub enum Verdict {
 
 #[derive(Debug, Default)]
 struct State {
-    entries: HashMap<Key, Entry>,
+    entries: HashMap<Key, Entry, FnvBuildHasher>,
     next_sweep: Option<Instant>,
 }
 
@@ -168,7 +194,7 @@ impl Repeats {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if state.next_sweep.is_none_or(|due| now >= due) {
                 self.sweep(&mut state, now, &mut said);
-                state.next_sweep = Some(now + self.policy.window);
+                state.next_sweep = Some(now.checked_add(self.policy.window).unwrap_or(now));
             }
             let key = Key { site: site.clone(), peer: peer.map(peer_hash) };
             let entry = state.entries.entry(key).or_insert_with(|| Entry {
@@ -190,7 +216,7 @@ impl Repeats {
             if entry.seen <= self.policy.burst {
                 Verdict::Let
             } else {
-                entry.held.count += 1;
+                entry.held.count = entry.held.count.saturating_add(1);
                 Verdict::Hold { first: entry.held.count == 1 }
             }
         };
@@ -280,7 +306,7 @@ const QUOTE_CHARS: usize = 240;
 fn clip(message: &str) -> String {
     let one_line = message.replace('\n', " ");
     match one_line.char_indices().nth(QUOTE_CHARS) {
-        Some((at, _)) => format!("{}...", &one_line[..at]),
+        Some((at, _)) => format!("{}...", one_line.get(..at).unwrap_or(one_line.as_str())),
         None => one_line,
     }
 }

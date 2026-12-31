@@ -55,7 +55,7 @@ pub fn is_low(total: u64, free: u64) -> bool {
 
 /// The free bytes an eviction stops at on a disk of `total` bytes.
 pub fn target_free(total: u64) -> u64 {
-    ((total as f64 * TARGET_FREE_SHARE) as u64).max(LOW_FREE_BYTES)
+    crate::clock_text::f64_to_u64_sat(total as f64 * TARGET_FREE_SHARE).max(LOW_FREE_BYTES)
 }
 
 /// What may go, in order: the package caches untouched for [`CACHE_IDLE`], then cargo build

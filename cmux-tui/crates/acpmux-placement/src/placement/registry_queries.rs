@@ -137,7 +137,7 @@ pub fn disk_floor(registry: Option<&Value>, name: &str) -> u64 {
     let floor = host_min.or(fleet_min).or(legacy).unwrap_or_else(|| {
         raw.as_ref().map(Lanes::from_registry).unwrap_or_default().free_gb_floor
     });
-    (floor * GB) as u64
+    crate::clock_text::f64_to_u64_sat(floor * GB)
 }
 
 /// fleet-registry.json: `FLEET_REGISTRY`, else the copy `reach --install`

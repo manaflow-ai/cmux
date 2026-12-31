@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEscapingList } from "../../ui/popupHost";
 import { PickerOption, PickerOptionList } from "../../ui/PickerPrimitives";
@@ -74,7 +74,7 @@ export function EmojiMenu({
     }, doc);
     return () => stop();
   }, [box, look, startBack]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = list.current;
     if (!node) return;
     const doc = node.ownerDocument;

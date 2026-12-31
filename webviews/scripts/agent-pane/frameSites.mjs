@@ -110,66 +110,57 @@ export function boundaries(map, toSource, sources, sharedIndex) {
  * Reads each `<script>.map` beside the scripts in `outputs` (paths relative to `outdir`), writes the
  * table to `file` as an ES module, and deletes the maps.
  */
-async function mapBounded(items, limit, fn) {
-  const results = Array.from({ length: items.length });
-  let next = 0;
-  const width = Math.max(1, Math.min(limit, items.length));
-  await Promise.all(
-    Array.from({ length: width }, async () => {
-      while (next < items.length) {
-        const idx = next;
-        next += 1;
-        results[idx] = await fn(items[idx], idx);
-      }
-    }),
-  );
-  return results;
-}
-
-const IO_CONCURRENCY = 64;
+const MAP_BATCH = 8;
 
 export async function writeFrameSites({ outdir, outputs, file, webviewsRoot }) {
   const resolvedOutdir = path.resolve(outdir);
   const buildRoot = path.dirname(resolvedOutdir);
 
-  // Read all .map files with bounded concurrency (avoids EMFILE on macOS default ulimit -n 256),
-  // then process in exact `outputs` order so `sources` indices and `files` keys are deterministic.
-  const entries = await mapBounded(outputs, IO_CONCURRENCY, async (output) => {
-    const script = path.resolve(outdir, output);
-    const mapFile = `${script}.map`;
-    if (!script.endsWith(".js")) {
-      await rm(mapFile, { force: true });
-      return null;
-    }
-    try {
-      const raw = await readFile(mapFile, "utf8");
-      return { script, mapFile, map: JSON.parse(raw) };
-    } catch {
-      return null;
-    }
-  });
-
+  // Process .map files in small batches (avoids both EMFILE on macOS default ulimit -n 256 and
+  // retaining every parsed source map JSON tree in memory simultaneously), while consuming entries
+  // in exact `outputs` order so `sources` indices and `files` keys remain deterministic.
   const sources = [];
   const sourceIndex = new Map();
   const files = {};
-  const toDelete = [];
 
-  for (const entry of entries) {
-    if (!entry) continue;
-    const mapDir = path.dirname(entry.mapFile);
-    const key = path.relative(outdir, entry.script).split(path.sep).join("/");
-    files[key] = boundaries(
-      entry.map,
-      (source) => siteSource(source, mapDir, webviewsRoot, buildRoot),
-      sources,
-      sourceIndex,
+  for (let start = 0; start < outputs.length; start += MAP_BATCH) {
+    const batch = outputs.slice(start, start + MAP_BATCH);
+    const entries = await Promise.all(
+      batch.map(async (output) => {
+        const script = path.resolve(outdir, output);
+        const mapFile = `${script}.map`;
+        if (!script.endsWith(".js")) {
+          await rm(mapFile, { force: true });
+          return null;
+        }
+        try {
+          const raw = await readFile(mapFile, "utf8");
+          return { script, mapFile, map: JSON.parse(raw) };
+        } catch {
+          return null;
+        }
+      }),
     );
-    toDelete.push(entry.mapFile);
+
+    const batchDeletes = [];
+    for (const entry of entries) {
+      if (!entry) continue;
+      const mapDir = path.dirname(entry.mapFile);
+      const key = path.relative(outdir, entry.script).split(path.sep).join("/");
+      files[key] = boundaries(
+        entry.map,
+        (source) => siteSource(source, mapDir, webviewsRoot, buildRoot),
+        sources,
+        sourceIndex,
+      );
+      entry.map = null;
+      batchDeletes.push(entry.mapFile);
+    }
+    if (batchDeletes.length) {
+      await Promise.all(batchDeletes.map((mapFile) => rm(mapFile, { force: true })));
+    }
   }
 
-  await Promise.all([
-    writeFile(file, `export default ${JSON.stringify({ sources, files })};\n`),
-    mapBounded(toDelete, IO_CONCURRENCY, (mapFile) => rm(mapFile, { force: true })),
-  ]);
+  await writeFile(file, `export default ${JSON.stringify({ sources, files })};\n`);
   return { sources: sources.length, files: Object.keys(files).length };
 }

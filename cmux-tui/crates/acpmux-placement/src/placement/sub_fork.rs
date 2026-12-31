@@ -567,7 +567,7 @@ async fn place_on<M: Machines, R: SubRun>(
             match crate::timeout(opts.budget, &mut forking).await {
                 Ok(Ok(id)) => (
                     ForkGuard::new(machines.clone(), id),
-                    started.elapsed().as_millis() as u64,
+                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     false,
                     Vec::new(),
                 ),
@@ -575,7 +575,7 @@ async fn place_on<M: Machines, R: SubRun>(
                 Err(_) => {
                     // Never block the turn on the fork: this sub-agent starts here, and the fork,
                     // when it is ready, waits warm for the next one.
-                    let budget_ms = opts.budget.as_millis() as u64;
+                    let budget_ms = u64::try_from(opts.budget.as_millis()).unwrap_or(u64::MAX);
                     let slot = opts.warm.clone();
                     let source = machine.to_owned();
                     let tree = base_tree.clone();
@@ -583,7 +583,7 @@ async fn place_on<M: Machines, R: SubRun>(
                     scope().spawn_named("sub_fork: finish a fork past the budget", async move {
                         match forking.await {
                             Ok(id) => {
-                                let fork_ms = started.elapsed().as_millis() as u64;
+                                let fork_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                                 tracing::info!(fork = %id, fork_ms, "sub_fork: a fork past the budget is warm for the next sub-agent");
                                 let w = WarmFork {
                                     id,
@@ -631,14 +631,17 @@ async fn place_on<M: Machines, R: SubRun>(
     };
     let applying = Instant::now();
     let applied = apply(checkout, &ran.patch);
-    let files_back_ms = ran.files_back_ms.unwrap_or(0) + applying.elapsed().as_millis() as u64;
+    let files_back_ms = ran
+        .files_back_ms
+        .unwrap_or(0)
+        .saturating_add(u64::try_from(applying.elapsed().as_millis()).unwrap_or(u64::MAX));
     let deleted = fork.delete().await;
     match applied {
         Ok(files) => {
             tracing::info!(
                 fork = %fork_id, files, fork_ms, warm, files_back_ms,
                 first_output_ms = ?ran.first_output_ms,
-                total_ms = started.elapsed().as_millis() as u64,
+                total_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 "sub_fork: the sub-agent ran on a fork and its patch is applied"
             );
             Outcome::Applied {

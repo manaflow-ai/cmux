@@ -447,7 +447,10 @@ fn try_of(words: &[String]) -> Result<Request, String> {
             _ => return Err("customize try takes one profile NAME or FILE, or code: pr:N, branch:NAME, sha:SHA, dir:PATH or OWNER/REPO@REF".to_owned()),
         }
     }
-    Ok(Request::Try { source, duration_ms: (minutes * 60_000.0).round() as u64 })
+    Ok(Request::Try {
+        source,
+        duration_ms: crate::host::f64_to_u64_sat((minutes * 60_000.0).round()),
+    })
 }
 
 /// `checklist [--has NAME]...`: each NAME one of the checklist's connections.
@@ -585,7 +588,7 @@ pub fn app_web_abi(bundle: Option<&std::path::Path>) -> Option<u32> {
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// `Some(exit code)` when `args` is `customize …`.

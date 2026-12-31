@@ -300,3 +300,48 @@ fn the_test_home_is_an_ordinary_folder_to_the_daemon() {
     let chat = home.join("a-chat");
     assert_eq!(acpmux::protected_folders::unasked_refusal(&chat), None, "HOME {}", home.display());
 }
+
+/// Closed sessions and idle sessions with no restored work in a protected folder (such as `/` or
+/// `~/Downloads`) do not set `personHold` at daemon startup: nothing is waiting to start an agent.
+#[tokio::test]
+async fn idle_and_closed_chats_in_protected_folders_set_no_person_hold_on_restart() {
+    let dir = std::env::temp_dir().join(format!("acpmux-protected-idle-{}", uuid::Uuid::now_v7()));
+    let (_plain, guarded) = folders(&dir);
+    let store = dir.join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    let hub = durable_hub(&store);
+    let mut c = Client::open(&hub);
+    let idle_guarded = c.new_session(&guarded).await;
+    let closed_root = c.new_session(Path::new("/")).await;
+    let held_guarded = c.new_session(&guarded).await;
+    c.call("_acpmux/kill", json!({"sessionId": closed_root, "purge": false})).await;
+    c.busy_with_queued(&held_guarded, "p-held").await;
+    hub.shutdown_all().await;
+    drop(c);
+    drop(hub);
+
+    let hub = durable_hub(&store);
+    hub.resume_queues();
+    let mut c = Client::open(&hub);
+
+    let idle_info = c.call("_acpmux/info", json!({"sessionId": idle_guarded})).await;
+    assert!(
+        idle_info.get("personHold").is_none(),
+        "idle chat with no restored work must not be marked personHold: {idle_info}"
+    );
+    let closed_info = c.call("_acpmux/info", json!({"sessionId": closed_root})).await;
+    assert!(
+        closed_info.get("personHold").is_none(),
+        "closed chat in / must not be marked personHold: {closed_info}"
+    );
+    let held_info = c.call("_acpmux/info", json!({"sessionId": held_guarded})).await;
+    assert_eq!(
+        held_info["personHold"]["folder"],
+        json!(guarded),
+        "chat with queued restored work in a protected folder must remain held: {held_info}"
+    );
+
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&guarded);
+}

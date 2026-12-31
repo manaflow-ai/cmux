@@ -317,8 +317,12 @@ export function GitHubConnectCard({ need, phaseKey }: { need: GitHubConnectNeed;
   const readOnly = useTranscriptReadOnly();
   const offer: GitHubConnectOffer | undefined = readOnly ? undefined : githubConnect;
   const [phase, setPhase] = useState<GitHubConnectPhase>(() => cardPhase(phaseKey));
+  const [prevPhaseKey, setPrevPhaseKey] = useState(phaseKey);
+  if (prevPhaseKey !== phaseKey) {
+    setPrevPhaseKey(phaseKey);
+    setPhase(cardPhase(phaseKey));
+  }
   const set = (next: GitHubConnectPhase) => storePhase(phaseKey, setPhase, next);
-  useEffect(() => setPhase(cardPhase(phaseKey)), [phaseKey]);
   const goOn = () => continueOnce(phaseKey, setPhase, offer);
   // While GitHub's page is open: leaving the page (the browser in front, the app in the background)
   // marks the card, and coming back after that sends Continue once. An event, never a timer.

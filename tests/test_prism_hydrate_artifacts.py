@@ -1029,5 +1029,114 @@ esac
             )
             self.assertNotEqual(r_off.returncode, 0)
 
+    def test_screen_sharing_helper_and_optchat_chief_hydrate_without_cargo(self) -> None:
+        real_art = Path("/opt/cmux/prism/prism-artifact")
+        real_prismd = Path("/opt/cmux/prism/prismd")
+        if not (real_art.is_file() and real_prismd.is_file()):
+            self.skipTest("real prism-artifact/prismd not installed on host")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "scripts" / "dev").mkdir(parents=True)
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "cmux-tui" / "crates" / "cmux-rd-host" / "src").mkdir(parents=True)
+            (repo / "Native" / "OptChat" / "optchat-chief" / "src").mkdir(parents=True)
+
+            shutil.copy2(HYDRATE_PY, repo / "scripts" / "dev" / "prism-hydrate-artifacts.py")
+            for rel in ("scripts/cmux-next/build-screen-sharing-helper.sh", "scripts/cmux-next/build-optchat-chief.sh"):
+                shutil.copy2(REPO_ROOT / rel, repo / rel)
+                os.chmod(repo / rel, 0o755)
+            (repo / "cmux-tui" / "crates" / "cmux-rd-host" / "Cargo.toml").write_text("[package]\nname=\"cmux-rd-host\"\n", encoding="utf-8")
+            (repo / "cmux-tui" / "crates" / "cmux-rd-host" / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+            (repo / "Native" / "OptChat" / "optchat-chief" / "Cargo.toml").write_text("[package]\nname=\"optchat-chief\"\n", encoding="utf-8")
+            (repo / "Native" / "OptChat" / "optchat-chief" / "Cargo.lock").write_text("# lock\n", encoding="utf-8")
+            (repo / "Native" / "OptChat" / "optchat-chief" / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@e.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+            commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+            cas_dir = base / "cas"; ac_dir = base / "ac"
+            cas_dir.mkdir(); ac_dir.mkdir()
+            sock = base / "prismd.sock"
+            proc = subprocess.Popen(
+                [str(real_prismd), "serve", str(cas_dir), "--read-only", "--socket", str(sock), "--ac-cache-dir", str(ac_dir), "--ac-cache-mb", "16"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=5)))
+            for _ in range(50):
+                if sock.exists(): break
+                time.sleep(0.05)
+
+            prism_env = {
+                "PRISM_ARTIFACT_BIN": str(real_art),
+                "PRISM_DAEMON_SOCKET": str(sock),
+                "CMUX_PRISM_ARTIFACT_STORE": str(cas_dir),
+            }
+            cli_env = {**os.environ, **prism_env}
+
+            minimal_bin = base / "minimal-bin"
+            minimal_bin.mkdir()
+            for tool in ("bash", "dirname", "python3", "git", "awk", "cut", "sha256sum", "shasum", "mktemp", "mkdir", "cp", "mv", "rm", "chmod", "grep", "uname", "cmp"):
+                found = shutil.which(tool)
+                if found:
+                    os.symlink(found, minimal_bin / tool)
+
+            # 1. Screen Sharing helper e2e hydration without cargo
+            sh_key = subprocess.check_output(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-screen-sharing-helper.sh"), "--print-key"],
+                cwd=str(repo), text=True,
+            ).strip()
+            sh_src = base / "sh-src"; sh_src.mkdir()
+            (sh_src / "cmux-screen-sharing").write_bytes(b"#!/bin/sh\necho rd-ok\n")
+            os.chmod(sh_src / "cmux-screen-sharing", 0o755)
+            pub_sh = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", "screen-sharing-helper", "--repo", str(repo), "--key", f"{sh_key}-arm64", "--src", str(sh_src), "--json"],
+                env=cli_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pub_sh.returncode, 0, pub_sh.stdout + pub_sh.stderr)
+            self.assertTrue(json.loads(pub_sh.stdout)["stored"])
+
+            sh_cache = base / "sh-cache"
+            r_sh = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-screen-sharing-helper.sh"), "--cached-only", "--print-path"],
+                cwd=str(repo),
+                env={"PATH": str(minimal_bin), "HOME": str(base), "CMUX_NEXT_SCREEN_HELPER_ARCHS": "arm64", "CMUX_NEXT_SCREEN_HELPER_CACHE": str(sh_cache), **prism_env},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_sh.returncode, 0, r_sh.stdout + r_sh.stderr)
+            self.assertIn("from prism-cas", r_sh.stderr)
+            sh_bin = Path(r_sh.stdout.strip())
+            self.assertTrue(sh_bin.is_file() and os.access(sh_bin, os.X_OK))
+            self.assertIn("source=prism-cas", Path(f"{sh_bin}.ref").read_text(encoding="utf-8"))
+
+            # 2. optchat-chief e2e hydration without cargo
+            oc_src = base / "oc-src"; oc_src.mkdir()
+            (oc_src / "optchat-chief").write_bytes(b"#!/bin/sh\necho chief-ok\n")
+            os.chmod(oc_src / "optchat-chief", 0o755)
+            pub_oc = subprocess.run(
+                [sys.executable, "-I", str(HYDRATE_PY), "publish", "--artifact", "optchat-chief", "--repo", str(repo), "--key", f"{commit}-default-arm64", "--src", str(oc_src), "--json"],
+                env=cli_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pub_oc.returncode, 0, pub_oc.stdout + pub_oc.stderr)
+            self.assertTrue(json.loads(pub_oc.stdout)["stored"])
+
+            oc_cache = base / "oc-cache"
+            r_oc = subprocess.run(
+                ["bash", str(repo / "scripts" / "cmux-next" / "build-optchat-chief.sh"), "--cached-only", "--print-path"],
+                cwd=str(repo),
+                env={"PATH": str(minimal_bin), "HOME": str(base), "CMUX_NEXT_OPTCHAT_CHIEF_ARCHS": "arm64", "CMUX_NEXT_OPTCHAT_CHIEF_CACHE": str(oc_cache), **prism_env},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r_oc.returncode, 0, r_oc.stdout + r_oc.stderr)
+            self.assertIn("from prism-cas", r_oc.stderr)
+            oc_bin = Path(r_oc.stdout.strip())
+            self.assertTrue(oc_bin.is_file() and os.access(oc_bin, os.X_OK))
+            self.assertIn("source=prism-cas", Path(f"{oc_bin}.ref").read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main()

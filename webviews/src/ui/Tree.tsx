@@ -14,6 +14,7 @@
 // find the selection, its parent and a typed name by indexes built once per `lines`, not by a scan.
 import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { focusRoute } from "./focusRoute";
 import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
@@ -171,10 +172,36 @@ export function Tree({
   const current = index >= 0 ? items[index] : undefined;
   const selectedLine = current ? model.lineIndex.get(current.key)! : -1;
 
+  useLayoutEffect(() => {
+    if (!autoFocus) return;
+    const node = element.current;
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const focusTree = () => {
+      if (isPageHidden(doc)) return false;
+      focusRoute(node, "system", "Tree autoFocus focuses the tree pre-paint on mount and visible return", {
+        preventScroll: true,
+      });
+      return true;
+    };
+    if (focusTree()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusTree();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [autoFocus]);
+
   useEffect(() => {
     if (!autoFocus) return;
     const focus = () => element.current?.focus({ preventScroll: true });
-    focus();
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
   }, [autoFocus]);

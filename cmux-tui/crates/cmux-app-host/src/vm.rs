@@ -208,27 +208,32 @@ struct CpuWindow {
 
 impl CpuWindow {
     fn new(cpu: CpuBudget) -> Self {
-        let window = (cpu.window.as_nanos().min(u128::from(u64::MAX)) as u64).max(CPU_SLOTS);
+        let window = u64::try_from(cpu.window.as_nanos()).unwrap_or(u64::MAX).max(CPU_SLOTS);
+        let ring_len = usize::try_from(CPU_SLOTS).unwrap_or(0).saturating_add(1);
         Self {
-            budget: cpu.budget.as_nanos().min(u128::from(u64::MAX)) as u64,
+            budget: u64::try_from(cpu.budget.as_nanos()).unwrap_or(u64::MAX),
             // Rounded up, so the ring never covers less than the window.
             slot: window.div_ceil(CPU_SLOTS),
-            ring: vec![(u64::MAX, 0); CPU_SLOTS as usize + 1],
+            ring: vec![(u64::MAX, 0); ring_len],
         }
     }
 
     /// Charges VM time from `start` to `end` (nanoseconds on the VM clock) to the slots it covers.
     /// Only the last ring's span of a longer entry is kept: the rest is older than the window.
     fn charge(&mut self, start: u64, end: u64) {
-        let mut at = start.max(end.saturating_sub(self.slot.saturating_mul(CPU_SLOTS + 1)));
+        let ring_slots = CPU_SLOTS.saturating_add(1);
+        let mut at = start.max(end.saturating_sub(self.slot.saturating_mul(ring_slots)));
         while at < end {
-            let slot = at / self.slot;
+            let Some(slot) = at.checked_div(self.slot) else { break };
             let until = end.min(slot.saturating_add(1).saturating_mul(self.slot));
-            if let Some(entry) = self.ring.get_mut((slot % (CPU_SLOTS + 1)) as usize) {
+            if let Some(rem) = slot.checked_rem(ring_slots)
+                && let Ok(idx) = usize::try_from(rem)
+                && let Some(entry) = self.ring.get_mut(idx)
+            {
                 if entry.0 != slot {
                     *entry = (slot, 0);
                 }
-                entry.1 = entry.1.saturating_add(until - at);
+                entry.1 = entry.1.saturating_add(until.saturating_sub(at));
             }
             at = until;
         }
@@ -236,7 +241,7 @@ impl CpuWindow {
 
     /// VM time the window has left at `now`.
     fn remaining(&self, now: u64) -> u64 {
-        let current = now / self.slot;
+        let current = now.checked_div(self.slot).unwrap_or(0);
         let oldest = current.saturating_sub(CPU_SLOTS);
         let used = self
             .ring
@@ -682,7 +687,7 @@ impl AppVm {
     /// Moves the VM clock forward by `by`, as if the VM had idled that long (tests drive the CPU
     /// window with it instead of sleeping). Never rewinds; entry deadlines move with the clock.
     pub fn advance_clock(&mut self, by: Duration) {
-        let by = by.as_nanos().min(u128::from(u64::MAX)) as u64;
+        let by = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
         let _ = self
             .gate
             .skipped
@@ -744,7 +749,7 @@ impl AppVm {
             return Err(VmError::Fatal { reason, entry: name.to_string() });
         }
         let start = self.now();
-        let mut allowed = self.limits.entry_deadline.as_nanos().min(u128::from(u64::MAX)) as u64;
+        let mut allowed = u64::try_from(self.limits.entry_deadline.as_nanos()).unwrap_or(u64::MAX);
         self.window_bound = false;
         if let Some(left) = self.cpu.as_ref().map(|cpu| cpu.remaining(start)) {
             if left == 0 {
@@ -870,7 +875,8 @@ impl Drop for AppVm {
 
 /// The VM clock: nanoseconds since `base`, plus any time skipped by [`AppVm::advance_clock`].
 fn clock(base: Instant, skipped: &AtomicU64) -> u64 {
-    (base.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64)
+    u64::try_from(base.elapsed().as_nanos())
+        .unwrap_or(u64::MAX)
         .saturating_add(skipped.load(Ordering::Relaxed))
 }
 

@@ -68,7 +68,7 @@ impl Motion {
     /// Reads an `animation` value; `Err` names what is wrong.
     pub fn parse(value: &Value) -> Result<Self, String> {
         if let Some(name) = value.as_str() {
-            return known(MOTION_TOKENS, name).map(Self::Token).ok_or_else(|| {
+            return known_motion_token(name).map(Self::Token).ok_or_else(|| {
                 format!("unknown motion token {name:?} (one of {})", MOTION_TOKENS.join(" "))
             });
         }
@@ -92,7 +92,7 @@ impl Motion {
                 finite(fields.get("duration"), "duration")?.ok_or("duration is a number")?;
             let curve = match fields.get("curve") {
                 None | Some(Value::Null) => CURVES.first().copied().unwrap_or("easeOut"),
-                Some(Value::String(name)) => known(CURVES, name).ok_or_else(|| {
+                Some(Value::String(name)) => known_curve(name).ok_or_else(|| {
                     format!("unknown curve {name:?} (one of {})", CURVES.join(" "))
                 })?,
                 Some(_) => return Err("curve is a string".into()),
@@ -161,11 +161,10 @@ impl Loop {
         let fields = value.as_object().ok_or("a loop is {effect, period?, amount?}")?;
         only_keys(fields, &["effect", "period", "amount"])?;
         let name = fields.get("effect").and_then(Value::as_str).ok_or("loop.effect is a string")?;
-        let &(effect, default_period) =
-            LOOP_EFFECTS.iter().find(|(e, _)| *e == name).ok_or_else(|| {
-                let names: Vec<&str> = LOOP_EFFECTS.iter().map(|(e, _)| *e).collect();
-                format!("unknown loop effect {name:?} (one of {})", names.join(" "))
-            })?;
+        let (effect, default_period) = known_loop_effect(name).ok_or_else(|| {
+            let names: Vec<&str> = LOOP_EFFECTS.iter().map(|(e, _)| *e).collect();
+            format!("unknown loop effect {name:?} (one of {})", names.join(" "))
+        })?;
         let period = finite(fields.get("period"), "loop.period")?.unwrap_or(default_period);
         let amount = finite(fields.get("amount"), "loop.amount")?.unwrap_or(1.0);
         Ok(Self {
@@ -209,7 +208,7 @@ impl Transition {
     /// Reads a `transition` value: a kind, or `{kind, motion?}`; `Err` names what is wrong.
     pub fn parse(value: &Value) -> Result<Self, String> {
         let kind = |name: &str| {
-            known(TRANSITIONS, name).ok_or_else(|| {
+            known_transition(name).ok_or_else(|| {
                 format!("unknown transition {name:?} (one of {})", TRANSITIONS.join(" "))
             })
         };
@@ -269,10 +268,75 @@ pub fn normalize_prop(key: &str, value: &Value) -> Option<Result<Value, String>>
     })
 }
 
+#[inline]
+fn is_canonical_motion_fast(value: &Value) -> bool {
+    if let Some(name) = value.as_str() {
+        return known_motion_token(name).is_some();
+    }
+    let Some(fields) = value.as_object() else { return false };
+    if fields.len() == 1
+        && let Some(spring) = fields.get("spring").and_then(Value::as_object)
+        && spring.len() == 2
+        && let (Some(r_val), Some(d_val)) = (spring.get("response"), spring.get("dampingFraction"))
+        && let (Some(r), Some(d)) = (r_val.as_f64(), d_val.as_f64())
+    {
+        return r.is_finite()
+            && d.is_finite()
+            && (TIME_RANGE.0..=TIME_RANGE.1).contains(&r)
+            && (DAMPING_RANGE.0..=DAMPING_RANGE.1).contains(&d)
+            && is_canonical_f64(r_val, r)
+            && is_canonical_f64(d_val, d);
+    }
+    if fields.len() == 2
+        && let (Some(dur_val), Some(curve_val)) = (fields.get("duration"), fields.get("curve"))
+        && let (Some(dur), Some(curve)) = (dur_val.as_f64(), curve_val.as_str())
+    {
+        return dur.is_finite()
+            && (TIME_RANGE.0..=TIME_RANGE.1).contains(&dur)
+            && known_curve(curve).is_some()
+            && is_canonical_f64(dur_val, dur);
+    }
+    false
+}
+
+#[inline]
+fn is_canonical_loop_fast(value: &Value) -> bool {
+    let Some(fields) = value.as_object() else { return false };
+    if fields.len() != 3 {
+        return false;
+    }
+    let (Some(eff), Some(per_val), Some(amt_val)) =
+        (fields.get("effect").and_then(Value::as_str), fields.get("period"), fields.get("amount"))
+    else {
+        return false;
+    };
+    let (Some(per), Some(amt)) = (per_val.as_f64(), amt_val.as_f64()) else {
+        return false;
+    };
+    known_loop_effect(eff).is_some()
+        && per.is_finite()
+        && amt.is_finite()
+        && (LOOP_PERIOD_RANGE.0..=LOOP_PERIOD_RANGE.1).contains(&per)
+        && (LOOP_AMOUNT_RANGE.0..=LOOP_AMOUNT_RANGE.1).contains(&amt)
+        && is_canonical_f64(per_val, per)
+        && is_canonical_f64(amt_val, amt)
+}
+
+#[inline]
+fn is_canonical_transition_fast(value: &Value) -> bool {
+    if let Some(name) = value.as_str() {
+        return known_transition(name).is_some();
+    }
+    let Some(fields) = value.as_object() else { return false };
+    fields.len() == 2
+        && fields.get("kind").and_then(Value::as_str).is_some_and(|k| known_transition(k).is_some())
+        && fields.get("motion").is_some_and(is_canonical_motion_fast)
+}
+
 fn sanitize_prop_in_place(prop_key: &'static str, value: &mut Value) -> Result<(), String> {
     match prop_key {
         "animation" => {
-            if value.as_str().is_some_and(|name| known(MOTION_TOKENS, name).is_some()) {
+            if is_canonical_motion_fast(value) {
                 return Ok(());
             }
             let parsed = Motion::parse(value)?;
@@ -282,6 +346,9 @@ fn sanitize_prop_in_place(prop_key: &'static str, value: &mut Value) -> Result<(
             Ok(())
         }
         "loop" => {
+            if is_canonical_loop_fast(value) {
+                return Ok(());
+            }
             let parsed = Loop::parse(value)?;
             if !parsed.is_canonical(value) {
                 *value = parsed.to_value();
@@ -289,7 +356,7 @@ fn sanitize_prop_in_place(prop_key: &'static str, value: &mut Value) -> Result<(
             Ok(())
         }
         "transition" => {
-            if value.as_str().is_some_and(|name| known(TRANSITIONS, name).is_some()) {
+            if is_canonical_transition_fast(value) {
                 return Ok(());
             }
             let parsed = Transition::parse(value)?;
@@ -299,7 +366,7 @@ fn sanitize_prop_in_place(prop_key: &'static str, value: &mut Value) -> Result<(
             Ok(())
         }
         "contentTransition" => {
-            if value.as_str().is_some_and(|name| known(CONTENT_TRANSITIONS, name).is_some()) {
+            if value.as_str().is_some_and(|name| known_content_transition(name).is_some()) {
                 return Ok(());
             }
             Err(format!("{value} is not one of {}", CONTENT_TRANSITIONS.join(" ")))
@@ -437,6 +504,66 @@ fn is_canonical_f64(value: &Value, expected: f64) -> bool {
 
 fn f64_value(n: f64) -> Value {
     Number::from_f64(n).map_or(Value::Null, Value::Number)
+}
+
+#[inline]
+fn known_motion_token(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "smooth" => "smooth",
+        "snappy" => "snappy",
+        "none" => "none",
+        "move" => "move",
+        "appear" => "appear",
+        "disappear" => "disappear",
+        "fade" => "fade",
+        "bouncy" => "bouncy",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_curve(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "easeOut" => "easeOut",
+        "easeInOut" => "easeInOut",
+        "linear" => "linear",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_transition(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "opacity" => "opacity",
+        "slide" => "slide",
+        "scale" => "scale",
+        "move" => "move",
+        "pop" => "pop",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_content_transition(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "numericText" => "numericText",
+        "opacity" => "opacity",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_loop_effect(value: &str) -> Option<(&'static str, f64)> {
+    Some(match value {
+        "pulse" => ("pulse", 1.2),
+        "breathe" => ("breathe", 3.0),
+        "spin" => ("spin", 2.0),
+        "float" => ("float", 3.0),
+        "wiggle" => ("wiggle", 0.6),
+        "bounce" => ("bounce", 0.9),
+        "shimmer" => ("shimmer", 1.6),
+        _ => return None,
+    })
 }
 
 fn known(table: &[&'static str], name: &str) -> Option<&'static str> {

@@ -213,4 +213,65 @@ export function App() {
     expect(built.success).toBe(true);
     expect(compiled.sort()).toEqual(["Badge.tsx:Badge", "entry.tsx:App", "useCounter.ts:useCounter"]);
   });
+
+  test("heavy files (>= 64 KiB) compile identically in parallel worker pool and in-process mode", async () => {
+    const dir = makeTempDir("cmux-rc-heavy-");
+    const srcRoot = path.join(dir, "src");
+    mkdirSync(srcRoot, { recursive: true });
+    writeFileSync(path.join(dir, "bun.lock"), "fixture-lock\n");
+
+    const pad = `// ${"x".repeat(120)}\n`.repeat(600); // > 72 KiB
+    const writeHeavy = (name: string, fn: string) => {
+      writeFileSync(
+        path.join(srcRoot, name),
+        `${pad}export function ${fn}({ n }: { n: number }) { return <span>{n + 1}</span>; }\n`,
+      );
+    };
+    writeHeavy("HeavyA.tsx", "HeavyA");
+    writeHeavy("HeavyB.tsx", "HeavyB");
+    writeFileSync(
+      path.join(srcRoot, "Small.tsx"),
+      "export function Small({ n }: { n: number }) { return <b>{n}</b>; }\n",
+    );
+    const entry = path.join(srcRoot, "entry.tsx");
+    writeFileSync(
+      entry,
+      `import { HeavyA } from "./HeavyA";
+import { HeavyB } from "./HeavyB";
+import { Small } from "./Small";
+export function Root({ n }: { n: number }) {
+  return <div><HeavyA n={n} /><HeavyB n={n} /><Small n={n} /></div>;
+}
+`,
+    );
+
+    const run = async (workers: number) => {
+      const compiled: string[] = [];
+      const res = await build({
+        entryPoints: [entry],
+        bundle: true,
+        write: false,
+        format: "esm",
+        platform: "browser",
+        external: ["react", "react/jsx-runtime", "react/compiler-runtime"],
+        plugins: [
+          reactCompilerPlugin({
+            mode: "babel",
+            srcRoot,
+            cacheDir: "",
+            workers,
+            onCompiled: (id: string) => compiled.push(id),
+          }),
+        ],
+      });
+      compiled.sort();
+      return { code: res.outputFiles[0]!.text, compiled };
+    };
+
+    const single = await run(1);
+    const parallel = await run(4);
+    expect(parallel.code).toBe(single.code);
+    expect(parallel.compiled).toEqual(single.compiled);
+    expect(parallel.compiled).toEqual(["HeavyA.tsx:HeavyA", "HeavyB.tsx:HeavyB", "Small.tsx:Small", "entry.tsx:Root"]);
+  });
 });

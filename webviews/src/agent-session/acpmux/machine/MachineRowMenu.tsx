@@ -1,7 +1,7 @@
 // Session Info's machine row: the top-right 1-click bidirectional machine dropdown (`Move to Cloud` /
 // `Move to Local`), reusing the existing `pane.tabState` (`place`, `moves`, `moveReasons`, `moveTargets`),
 // Cloud v2 bridge moves, and `pane.moveToMachine` RPCs.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { callNative } from "../callNative";
 import { offloadReasonsOf } from "../environments";
 import { useAutoCloudLab } from "../chatDisplay";
@@ -51,9 +51,7 @@ export function MachineRowMenu({
   const place = useCloudV2Place(header.place, session, useAutoCloudLab(), ownChat);
   const sessionPlace = place && (!place.move?.session || place.move.session === session) ? place : undefined;
   const activePending = reconcilePendingMachineMove(pending, session, machine, sessionPlace);
-  useEffect(() => {
-    if (pending !== activePending) setPending(activePending);
-  }, [pending, activePending]);
+  if (pending !== activePending) setPending(activePending);
   const effectivePlace =
     activePending && sessionPlace?.move?.state !== "moving"
       ? syntheticMovingPlace(sessionPlace, session, activePending.direction, activePending.startedMs, machine)

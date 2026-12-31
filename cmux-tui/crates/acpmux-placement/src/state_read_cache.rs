@@ -53,10 +53,11 @@ impl Identity {
         // Every write, chmod or rename moves ctime, and nothing can set it back.
         let newest = self.ctime;
         let stamp = std::time::UNIX_EPOCH
-            + std::time::Duration::new(
+            .checked_add(std::time::Duration::new(
                 newest.0.max(0) as u64,
                 newest.1.clamp(0, 999_999_999) as u32,
-            );
+            ))
+            .unwrap_or(std::time::UNIX_EPOCH);
         read_at.duration_since(stamp).map_or(true, |age| age < window)
     }
 }

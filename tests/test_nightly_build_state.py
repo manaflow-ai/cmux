@@ -7,10 +7,13 @@ starts from an empty DerivedData even on a worker that kept one before. The one
 exception is the dedicated nightly-next builder, which builds each tip on its kept
 DerivedData and starts clean on the rules nightly_build_state.py lists.
 """
+import fcntl
 import json
 import os
+import shlex
 import time
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -79,6 +82,36 @@ class NightlyBuildState(unittest.TestCase):
         self.assertEqual(cas.read_text(), 'content-keyed')
         self.assertEqual(sorted(self.retained().glob('*/DerivedData')), [])
         self.assertEqual(checkout.read_text(), 'kept')
+
+    def test_host_product_handoff_reports_clone_and_copy_without_aliasing(self):
+        host = self.root / 'host'
+        source = host / 'DerivedData/Build/Products/Release/cmux.app/binary'
+        source.parent.mkdir(parents=True)
+        source.write_text('original')
+        destination = self.workspace / 'build-universal/Build/Products/Release/cmux.app/binary'
+
+        def simulate_clone(source_dir, target_dir):
+            state.shutil.copytree(source_dir, target_dir, symlinks=True)
+            return True
+
+        for method in ('clone', 'copy'):
+            with self.subTest(method=method):
+                helper = mock.Mock()
+                if method == 'clone':
+                    helper.clone_directory.side_effect = simulate_clone
+                else:
+                    helper.clone_directory.return_value = False
+                with mock.patch.dict(sys.modules, {'apfs_clone': helper}), mock.patch('builtins.print') as output:
+                    state.finish_host(host, self.workspace, self.home, 'runner')
+                helper.clone_directory.assert_called_once()
+                line = output.call_args.args[0]
+                self.assertRegex(line, rf'^NEXT host product handoff: method={method} cleanup_seconds=\d+\.\d{{3}} '
+                                       r'clone_attempt_seconds=\d+\.\d{3} fallback_copy_seconds=\d+\.\d{3}$')
+                if method == 'clone':
+                    self.assertTrue(line.endswith('fallback_copy_seconds=0.000'))
+                self.assertEqual(destination.read_text(), 'original')
+                destination.write_text('changed by packaging')
+                self.assertEqual(source.read_text(), 'original')
 
     def test_hosted_and_classic_do_not_acquire_next_state(self):
         self.assertFalse(self.prepare(runner='blacksmith-12vcpu-macos-26-1'))
@@ -307,12 +340,14 @@ class DedicatedBuilder(unittest.TestCase):
         # Swift packages from R2 (280-320 s) and compiled cold. No builder label is needed any more.
         nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-3'
         self.assertTrue(state.nightly_only(nightly_only))
-        self.assertTrue(state.nightly_only('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.nightly_only('builder-a-glaeda-nightly-only-xl-3'))
-        self.assertTrue(state.keeps_state('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.dedicated('builder-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('ultra1-glaeda-nightly-only-xl-3'))
+        self.assertTrue(state.nightly_only('host72s-mac-mini-nightly-only-3'))
+        self.assertTrue(state.nightly_only('ultra2-nightly-only-xl-1'))
+        self.assertTrue(state.keeps_state('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.dedicated('ultra2-glaeda-nightly-only-xl-1'))
         self.assertFalse(state.nightly_only('cmux15-glaeda-nightly-only-'))
-        self.assertFalse(state.nightly_only('builder-glaeda-nightly-only-xl-'))
+        self.assertFalse(state.nightly_only('ultra2-glaeda-nightly-only-xl-'))
         self.assertTrue(state.keeps_state(nightly_only))
         self.assertTrue(state.dedicated(nightly_only))
         self.assertFalse(state.dedicated('blacksmith-6vcpu-macos-26-x'))
@@ -348,12 +383,12 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
 
     def test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot(self):
-        """RC builds routed to glaeda-nightly-only-xl-builder (builder-glaeda-nightly-only-xl-K)
+        """RC builds routed to glaeda-nightly-only-xl-builder (ultra2-glaeda-nightly-only-xl-K)
         get warm kept state and the RC host build root instead of compiling cold."""
         github_env = self.root / 'env-rc'
         github_env.write_text('')
         self.outputs.write_text('')
-        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'builder-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
+        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'ultra2-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
                    'GITHUB_WORKSPACE': str(self.workspace), 'HOME': str(self.home)})
         with mock.patch.dict(os.environ, environ), mock.patch.object(state, 'toolchain_identity',
                                                                    return_value='Xcode 27.2'):
@@ -362,7 +397,27 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
         self.assertTrue((self.workspace / 'build-universal').is_symlink())
-        self.assertIn('rc-builder-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
+        self.assertIn('rc-ultra2-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
+
+    def test_notices_cache_keeps_origin_tag_stamps(self):
+        """The notices' origin-tag stamps survive between jobs, so a warm nightly reads no github.com for a
+        source tag it verified before (RFD 0265 drill, 2026-12-16); checkouts and stray files still go."""
+        runner = 'rc-builder-nightly-only-2'
+        cache = self.home / state.STATE_ROOT / state.state_key(runner) / state.NOTICES_CACHE
+        (cache / 'origin-tags').mkdir(parents=True)
+        (cache / 'origin-tags/cmux-rbh-src-e03f9bf4b4b').write_text('e03f9bf4b4b4753351864ca5bb97e1c5c0adf074\n')
+        (cache / 'origin-tags/planted').mkdir()
+        (cache / 'registry/src').mkdir(parents=True)
+        (cache / 'cmux-src-0123').mkdir()
+        (cache / 'cmux-src-0123/.cargo').mkdir()
+        (cache / 'stray.txt').write_text('x')
+        self.assertEqual(state.notices_cache(self.home, runner), cache)
+        self.assertEqual((cache / 'origin-tags/cmux-rbh-src-e03f9bf4b4b').read_text(),
+                         'e03f9bf4b4b4753351864ca5bb97e1c5c0adf074\n')
+        self.assertFalse((cache / 'origin-tags/planted').exists())
+        self.assertTrue((cache / 'registry/src').is_dir())
+        self.assertFalse((cache / 'cmux-src-0123').exists())
+        self.assertFalse((cache / 'stray.txt').exists())
 
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
@@ -487,7 +542,8 @@ class HostBuildRoot(unittest.TestCase):
     compilation cache keys and the kept DerivedData are the same whichever slot builds."""
     SCRIPTS = ('scripts/ci/nightly-steps/app-host-build-root.sh', 'scripts/ci/canonical-build-root.sh',
                'scripts/ci/apfs_clone.py', 'scripts/ci/sync_tree.py', 'scripts/cmux-next/host_build_lock.py',
-               'scripts/ci/nightly_build_state.py', 'scripts/ci/ci_process_tree.py', 'scripts/ci/builder_products.py')
+               'scripts/ci/nightly_build_state.py', 'scripts/ci/ci_process_tree.py', 'scripts/ci/builder_products.py',
+               'scripts/ci/host_headline.py')
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -534,9 +590,10 @@ class HostBuildRoot(unittest.TestCase):
         self.git(self.origin, 'add', '-A')
         self.git(self.origin, 'commit', '-qm', 'x')
 
-    def build(self, slot, succeed=True, hold=None, status=None):
+    def build(self, slot, succeed=True, hold=None, status=None, flags=None):
         """One Release build step on SLOT: take the root, 'compile', hand the products over. A build that does not
-        succeed records xcodebuild's STATUS as app-build-release.sh does (fail_host_build), or nothing."""
+        succeed records xcodebuild's STATUS as app-build-release.sh does (fail_host_build), or nothing. FLAGS, when
+        given, are the xcodebuild settings app-build-release.sh holds before it takes the root; they are printed after."""
         workspace = self.slots[slot]
         self.git(workspace, 'pull', '-q', '--ff-only')
         # The earlier step linked the slot's own kept state (nightly_build_state.py prepare).
@@ -551,8 +608,11 @@ class HostBuildRoot(unittest.TestCase):
         (workspace / '.spm-cache').symlink_to(slot_dd.parent / 'SourcePackages')
         script = (
             'set -euo pipefail\n'
-            'source scripts/ci/nightly-steps/app-host-build-root.sh\n'
-            'echo "root=$host_root"\n'
+            + (f'notary_test_flags=({" ".join(shlex.quote(f) for f in flags)})\n' if flags is not None else '')
+            + 'source scripts/ci/nightly-steps/app-host-build-root.sh\n'
+            + ("printf 'flag=%s\\n' \"${notary_test_flags[@]}\"; echo \"cache=${host_root_compilation_cache:-YES}\"\n"
+               if flags is not None else '')
+            + 'echo "root=$host_root"\n'
             'kept=no; [[ -f "$derived_data/Build/Intermediates.noindex/a.o" ]] && kept=yes\n'
             'echo "kept=$kept"\n'
             'mkdir -p "$derived_data/Build/Intermediates.noindex" "$derived_data/Build/Products/Release/cmux.app"\n'
@@ -574,6 +634,8 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn(f'root={self.host}', first)
         self.assertIn('NEXT Release build: clean', first)
         self.assertIn('kept=no', first)
+        self.assertRegex(first, r'NEXT host product cleanup: mode=(clean|missing) bundle_candidates=0 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(first, r'NEXT host product handoff: method=(clone|copy)')
         # The workspace gets its own copy of the products; the slot's own DerivedData is gone.
         products = self.slots['1'] / 'build-universal/Build/Products/Release/cmux.app/binary'
         self.assertEqual(products.read_text(), 'app\n')
@@ -588,6 +650,73 @@ class HostBuildRoot(unittest.TestCase):
         second = self.build('2')
         self.assertIn('NEXT Release build: incremental', second)
         self.assertIn('kept=yes', second)
+        self.assertRegex(second, r'NEXT host product cleanup: mode=incremental bundle_candidates=1 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(second, r'NEXT host product handoff: method=(clone|copy)')
+
+    def test_the_host_root_has_swift_compare_file_contents_not_times(self):
+        """Each slot's checkout has its own file times and swift-driver compares times: every nightly compiled every
+        Swift file on a kept DerivedData (runs 49876653763 and 49880672575, 504-536 s). The host root's build hashes
+        contents, in the one OTHER_SWIFT_FLAGS, and builds without the compilation cache, whose replays the driver
+        never records as built. A slot in its own tree keeps the cache."""
+        out = self.build('1', flags=['OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A', 'build'])
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A -enable-incremental-file-hashing\nflag=build\ncache=NO\n', out)
+        self.commit({'Sources/a.swift': 'let a = 2\n'})
+        out = self.build('2', flags=['build'])
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing\nflag=build\ncache=NO\n', out)
+        # A slot that cannot take the root builds in its own tree with its settings as they were.
+        busy = self.root / 'busy'
+        busy.mkdir()
+        (busy / 'lock').write_text('')
+        with open(busy / 'lock') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            out = self.build('1', flags=['build'], hold=busy)
+        self.assertIn('flag=build\n', out)
+        self.assertNotIn('file-hashing', out)
+        self.assertIn('cache=YES\n', out)
+
+    def test_the_host_root_keeps_unchanged_files_times_across_slots(self):
+        """Each slot's checkout gives every file its own time. A host root cloned from it looked entirely edited to
+        clang and to swift-driver's explicit-module planning, so every incremental nightly rebuilt the C modules and
+        planned every Swift module again. The kept tree keeps an unchanged file's time; a changed file is newer than
+        any earlier build."""
+        self.build('1')
+        unchanged = self.host / 'src/Package.resolved'
+        edited = self.host / 'src/Sources/a.swift'
+        os.utime(unchanged, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        os.utime(edited, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        inode = unchanged.stat().st_ino
+        self.commit({'Sources/a.swift': 'let a = 2\n'})
+        # The other slot's checkout carries a time of its own, older than the host's last build, for the edit too.
+        self.git(self.slots['2'], 'pull', '-q', '--ff-only')
+        for name in ('Package.resolved', 'Sources/a.swift'):
+            os.utime(self.slots['2'] / name, ns=(1_500_000_000_000_000_000, 1_500_000_000_000_000_000))
+        before = time.time_ns()
+        out = self.build('2')
+        self.assertIn('identical kept with their times', out)
+        self.assertEqual(unchanged.stat().st_mtime_ns, 1_600_000_000_000_000_000)
+        self.assertEqual(unchanged.stat().st_ino, inode)
+        self.assertEqual(edited.read_text(), 'let a = 2\n')
+        self.assertGreaterEqual(edited.stat().st_mtime_ns, before - 2_000_000_000)
+        self.assertIn('kept=yes', out)
+
+    def test_the_host_root_excludes_background_rust_target_and_node_modules(self):
+        self.build('1')
+        unchanged = self.host / 'src/Package.resolved'
+        os.utime(unchanged, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        inode = unchanged.stat().st_ino
+        rcgu = self.slots['2'] / 'cmux-tui/target/client-app/release/deps/cmux.rcgu.o'
+        rcgu.parent.mkdir(parents=True, exist_ok=True)
+        rcgu.write_text('obj')
+        nm = self.slots['2'] / 'webviews/node_modules/pkg/index.js'
+        nm.parent.mkdir(parents=True, exist_ok=True)
+        nm.write_text('js')
+        out = self.build('2')
+        self.assertNotIn('in-place sync failed', out)
+        self.assertIn('identical kept with their times', out)
+        self.assertEqual(unchanged.stat().st_mtime_ns, 1_600_000_000_000_000_000)
+        self.assertEqual(unchanged.stat().st_ino, inode)
+        self.assertFalse((self.host / 'src/cmux-tui/target').exists())
+        self.assertFalse((self.host / 'src/webviews/node_modules').exists())
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
@@ -794,7 +923,7 @@ class HostBuildRoot(unittest.TestCase):
     def test_rc_track_uses_isolated_derived_data_and_seeds_packages_from_nightly_next(self):
         """RC keeps its own incremental DerivedData (different ARCHS/defines/icon from nightly-next) while sharing
         the notices crate cache, seeding SourcePackages from nightly-next, and sharing the R2 compilation cache key."""
-        nightly_only = 'builder-mac-mini-glaeda-nightly-only-6'
+        nightly_only = 'test-mac-mini-glaeda-nightly-only-6'
         self.assertTrue(state.prepare(self.slots['1'], self.home, nightly_only, 'rc', 'Xcode 26.6'))
         derived = self.slots['1'] / 'build-universal'
         self.assertTrue(derived.is_symlink())
@@ -825,12 +954,142 @@ class HostBuildRoot(unittest.TestCase):
             out_file = self.root / f'out-{track}.txt'
             out_file.write_text('')
             env = {'PATH': f'{fake_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
-                   'RUNNER_NAME': 'builder-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
+                   'RUNNER_NAME': 'cmux7s-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
                    'CACHE_KEY_TRACK': track, 'GITHUB_OUTPUT': str(out_file)}
             subprocess.run(['bash', str(ROOT / 'scripts/ci/nightly-steps/app-compilation-cache-key.sh')],
                            env=env, check=True, stdin=subprocess.DEVNULL, timeout=30)
             keys[track] = out_file.read_text().strip()
         self.assertEqual(keys['nightly-next'], keys['rc'])
+
+    def test_bidirectional_cross_channel_apfs_clonefile_seeding(self):
+        """nightly-next <-> rc <-> release bidirectionally APFS-clone SourcePackages, CompilationCache, and DerivedData
+        with stale .app and XCBuildData stripped and full write isolation."""
+        fleet_root = self.root / 'fleet-xcode-bidir'
+        nn_root = fleet_root / 'nightly-next'
+        rc_root = fleet_root / 'rc'
+        (nn_root / 'SourcePackages' / 'checkouts' / 'pkg').mkdir(parents=True)
+        (nn_root / 'SourcePackages' / 'checkouts' / 'pkg' / 'a.swift').write_text('pkg-from-nn')
+        (nn_root / 'SourcePackages' / 'workspace-state.json').write_text('{"stale": true}')
+        (nn_root / 'CompilationCache' / 'v1').mkdir(parents=True)
+        (nn_root / 'CompilationCache' / 'v1' / 'cas.bin').write_bytes(b'cas-nn')
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'XCBuildData').mkdir(parents=True)
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'XCBuildData' / 'build.db').write_text('stale')
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build').mkdir(parents=True)
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').write_bytes(b'obj-nn')
+        (nn_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app').mkdir(parents=True)
+        (nn_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app' / 'Info.plist').write_text('nn')
+        (rc_root / 'src').mkdir(parents=True)
+        # Initialize minimal git repo in rc_root/src
+        subprocess.run(['git', 'init', '-q'], cwd=rc_root / 'src', check=True)
+        subprocess.run(['git', 'config', 'user.email', 'ci@example.com'], cwd=rc_root / 'src', check=True)
+        subprocess.run(['git', 'config', 'user.name', 'CI'], cwd=rc_root / 'src', check=True)
+        (rc_root / 'src' / 'README.md').write_text('hi')
+        subprocess.run(['git', 'add', 'README.md'], cwd=rc_root / 'src', check=True)
+        subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=rc_root / 'src', check=True)
+        empty_ws = self.root / 'empty-bidir-ws'
+        empty_ws.mkdir()
+
+        # 1. Forward: nightly-next -> rc (real macOS APFS clonefile when on darwin)
+        clone_patch = (mock.patch.object(state, '_apfs_clone_tree', side_effect=lambda s, d: (shutil.copytree(s, d, symlinks=True), True)[1]) if sys.platform != 'darwin' else mock.patch.object(state, 'prune_reason', return_value=''))
+        with clone_patch, mock.patch.object(state, 'prune_reason', return_value=''), mock.patch.object(state, 'input_key', return_value='k1'):
+            mode, why = state.prepare_host(rc_root, empty_ws, 'Xcode 27.2')
+        if True:
+            self.assertEqual(mode, 'incremental')
+            self.assertIn('seeded DerivedData from nightly-next', why)
+            self.assertEqual((rc_root / 'CompilationCache' / 'v1' / 'cas.bin').read_bytes(), b'cas-nn')
+            self.assertEqual((rc_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').read_bytes(), b'obj-nn')
+            self.assertFalse((rc_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app').exists())
+            self.assertFalse((rc_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'XCBuildData').exists())
+            # Donor intact & write-isolated
+            (rc_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').write_bytes(b'obj-rc')
+            self.assertEqual((nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').read_bytes(), b'obj-nn')
+            self.assertTrue((nn_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app' / 'Info.plist').is_file())
+
+            # 2. Reverse: rc -> fresh release host root (and rc -> fresh nightly-next!)
+            rel_root = fleet_root / 'release'
+            (rel_root / 'src').mkdir(parents=True)
+            subprocess.run(['git', 'init', '-q'], cwd=rel_root / 'src', check=True)
+            subprocess.run(['git', 'config', 'user.email', 'ci@example.com'], cwd=rel_root / 'src', check=True)
+            subprocess.run(['git', 'config', 'user.name', 'CI'], cwd=rel_root / 'src', check=True)
+            (rel_root / 'src' / 'README.md').write_text('hi')
+            subprocess.run(['git', 'add', 'README.md'], cwd=rel_root / 'src', check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=rel_root / 'src', check=True)
+            with clone_patch, mock.patch.object(state, 'prune_reason', return_value=''), mock.patch.object(state, 'input_key', return_value='k2'):
+                mode_rel, why_rel = state.prepare_host(rel_root, empty_ws, 'Xcode 27.2')
+            self.assertEqual(mode_rel, 'incremental')
+            self.assertIn('seeded DerivedData from rc', why_rel)
+            self.assertEqual((rel_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').read_bytes(), b'obj-rc')
+            self.assertEqual((rel_root / 'SourcePackages' / 'checkouts' / 'pkg' / 'a.swift').read_text(), 'pkg-from-nn')
+
+
+class CrossTierHostSeeding(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_rc_shared_host_root_seeds_from_one_job_host_root_and_respects_lock(self):
+        """RC builds in /Users/Shared/.../xcode/rc while nightly-next-build/prebuild keep warm state in
+        $HOME/Library/Caches/cmux-nightly-next/one-job/host: cross-tier APFS seeding must bridge them,
+        and skip any sibling whose lock is currently held by a live compile."""
+        import fcntl, shutil
+        fake_home = self.root / "cross-tier-home"
+        one_job_host = fake_home / state.STATE_ROOT / state.ONE_JOB_STATE / state.HOST_ROOT_NAME
+        (one_job_host / "SourcePackages" / "checkouts" / "pkg").mkdir(parents=True)
+        (one_job_host / "SourcePackages" / "checkouts" / "pkg" / "a.swift").write_text("pkg-from-one-job")
+        (one_job_host / "CompilationCache" / "v1").mkdir(parents=True)
+        (one_job_host / "CompilationCache" / "v1" / "cas.bin").write_bytes(b"cas-one-job")
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "XCBuildData").mkdir(parents=True)
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "XCBuildData" / "build.db").write_text("stale")
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "App.build").mkdir(parents=True)
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "App.build" / "main.o").write_bytes(b"obj-one-job")
+        (one_job_host / "DerivedData" / "Build" / "Products" / "Release" / "cmux.app").mkdir(parents=True)
+        (one_job_host / "DerivedData" / "Build" / "Products" / "Release" / "cmux.app" / "Info.plist").write_text("nn")
+        lock_file = one_job_host / "lock"
+        lock_file.write_text("")
+
+        def make_rc_root(name: str) -> Path:
+            rc_root = self.root / name / "rc"
+            (rc_root / "src").mkdir(parents=True)
+            subprocess.run(["git", "init", "-q"], cwd=rc_root / "src", check=True)
+            subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=rc_root / "src", check=True)
+            subprocess.run(["git", "config", "user.name", "CI"], cwd=rc_root / "src", check=True)
+            (rc_root / "src" / "README.md").write_text("hi")
+            subprocess.run(["git", "add", "README.md"], cwd=rc_root / "src", check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=rc_root / "src", check=True)
+            return rc_root
+
+        empty_ws = self.root / "empty-cross-tier-ws"
+        empty_ws.mkdir()
+        clone_patch = (
+            mock.patch.object(state, "_apfs_clone_tree", side_effect=lambda s, d: (shutil.copytree(s, d, symlinks=True), True)[1])
+            if sys.platform != "darwin"
+            else mock.patch.object(state, "prune_reason", return_value="")
+        )
+
+        # 1. When one-job/host lock is held by a live compile, RC skips it without blocking.
+        rc_locked = make_rc_root("shared-locked")
+        with open(lock_file, "r+", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                with mock.patch.dict(os.environ, {"HOME": str(fake_home)}),                      clone_patch, mock.patch.object(state, "prune_reason", return_value=""),                      mock.patch.object(state, "input_key", return_value="k-locked"):
+                    mode_locked, why_locked = state.prepare_host(rc_locked, empty_ws, "Xcode 27.2")
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+        self.assertEqual(mode_locked, "clean")
+        self.assertIn("no earlier build on this builder", why_locked)
+
+        # 2. When one-job/host is quiescent, RC seeds DerivedData, CompilationCache, and SourcePackages from it.
+        rc_seeded = make_rc_root("shared-seeded")
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}),              clone_patch, mock.patch.object(state, "prune_reason", return_value=""),              mock.patch.object(state, "input_key", return_value="k-seeded"):
+            mode, why = state.prepare_host(rc_seeded, empty_ws, "Xcode 27.2")
+        self.assertEqual(mode, "incremental", f"expected seeded RC build from one-job/host, got {mode}: {why}")
+        self.assertIn("seeded DerivedData from one-job", why)
+        self.assertEqual((rc_seeded / "DerivedData" / "Build" / "Intermediates.noindex" / "App.build" / "main.o").read_bytes(), b"obj-one-job")
+        self.assertEqual((rc_seeded / "CompilationCache" / "v1" / "cas.bin").read_bytes(), b"cas-one-job")
+        self.assertEqual((rc_seeded / "SourcePackages" / "checkouts" / "pkg" / "a.swift").read_text(), "pkg-from-one-job")
+        self.assertFalse((rc_seeded / "DerivedData" / "Build" / "Products" / "Release" / "cmux.app").exists())
+        self.assertFalse((rc_seeded / "DerivedData" / "Build" / "Intermediates.noindex" / "XCBuildData").exists())
 
 
 class EarlyOneJobRelease(unittest.TestCase):
@@ -930,5 +1189,138 @@ class EarlyOneJobRelease(unittest.TestCase):
         self.assertIn('release', pack)
 
 
-if __name__ == '__main__':
-    unittest.main()
+def _NBS_available_cpus():
+    import math as _math
+    import os as _os
+    try:
+        cpus = len(_os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = _os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max", encoding="utf-8") as fh:
+            parts = fh.read().strip().split()
+        if len(parts) == 2 and parts[0] != "max":
+            quota, period = int(parts[0]), int(parts[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, _math.ceil(quota / period)))
+    except (OSError, ValueError):
+        try:
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", encoding="utf-8") as fq:
+                quota = int(fq.read().strip())
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="utf-8") as fp:
+                period = int(fp.read().strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, _math.ceil(quota / period)))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _NBS_worker_run(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    unittest.TestSuite([cls(method_name)]).run(result)
+    return (
+        [(str(t), err) for t, err in result.errors],
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), reason) for t, reason in result.skipped],
+        [(str(t), err) for t, err in result.expectedFailures],
+        [str(t) for t in result.unexpectedSuccesses],
+    )
+
+
+def _NBS_run_parallel_main():
+    import multiprocessing as _mp
+    import os as _os
+    import threading as _threading
+    import time as _time
+    if (
+        sys.platform != "linux"
+        or not set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        or _os.environ.get("TEST_NIGHTLY_BUILD_STATE_SERIAL") == "1"
+        or sys.modules.get(__name__) is None
+        or "fork" not in _mp.get_all_start_methods()
+        or _mp.current_process().daemon
+        or _threading.active_count() != 1
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    parallel_work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                parallel_work.append((name, method_name))
+    workers = min(8, _NBS_available_cpus(), len(parallel_work))
+    if len(parallel_work) < 2 or workers < 2:
+        return False
+    t0 = _time.monotonic()
+    outcomes = []
+    ctx = _mp.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for outcome in pool.imap_unordered(_NBS_worker_run, parallel_work):
+            outcomes.append(outcome)
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: forked test workers terminate immediately on abort
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: every forked test worker already yielded its outcome
+    failures = []
+    errors = []
+    skipped = 0
+    expected_failures = 0
+    unexpected_successes = []
+    for w_errors, w_failures, w_skipped, w_xfail, w_xpass in outcomes:
+        errors.extend(w_errors)
+        failures.extend(w_failures)
+        skipped += len(w_skipped)
+        expected_failures += len(w_xfail)
+        unexpected_successes.extend(w_xpass)
+    total = len(outcomes)
+    elapsed_total = _time.monotonic() - t0
+    for case_id, detail in errors:
+        sys.stderr.write(f"\nERROR: {case_id}\n{detail}\n")
+    for case_id, detail in failures:
+        sys.stderr.write(f"\nFAIL: {case_id}\n{detail}\n")
+    for case_id in unexpected_successes:
+        sys.stderr.write(f"\nUNEXPECTED SUCCESS: {case_id}\n")
+    sys.stderr.write("\n----------------------------------------------------------------------\n")
+    sys.stderr.write(f"Ran {total} tests in {elapsed_total:.3f}s\n\n")
+    if errors or failures or unexpected_successes:
+        parts = []
+        if failures:
+            parts.append(f"failures={len(failures)}")
+        if errors:
+            parts.append(f"errors={len(errors)}")
+        if unexpected_successes:
+            parts.append(f"unexpected successes={len(unexpected_successes)}")
+        if skipped:
+            parts.append(f"skipped={skipped}")
+        if expected_failures:
+            parts.append(f"expected failures={expected_failures}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+    else:
+        infos = []
+        if skipped:
+            infos.append(f"skipped={skipped}")
+        if expected_failures:
+            infos.append(f"expected failures={expected_failures}")
+        suffix = f" ({', '.join(infos)})" if infos else ""
+        sys.stderr.write(f"OK{suffix}\n")
+    sys.stderr.flush()
+    if errors or failures or unexpected_successes:
+        sys.exit(1)
+    return True
+
+
+if __name__ == "__main__":
+    if not _NBS_run_parallel_main():
+        unittest.main()

@@ -117,7 +117,7 @@ pub fn resolve(
                     if first_hit.is_none() {
                         first_hit = Some(c);
                     }
-                    hit_count += 1;
+                    hit_count = hit_count.saturating_add(1);
                 }
             }
             if machine.is_some() && !saw_machine {

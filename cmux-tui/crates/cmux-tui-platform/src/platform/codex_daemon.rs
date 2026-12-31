@@ -88,7 +88,7 @@ fn process_arguments(pid: u32) -> Option<Vec<String>> {
 fn parent_process_id(pid: u32) -> Option<u32> {
     let stat = crate::process_resources::stat_line(format!("/proc/{pid}/stat")).ok()?;
     // Fields after the parenthesized command name are state(3) ppid(4).
-    let fields = stat.get(stat.rfind(')')? + 1..)?;
+    let fields = stat.get(stat.rfind(')')?.checked_add(1)?..)?;
     fields.split_whitespace().nth(1)?.parse().ok()
 }
 

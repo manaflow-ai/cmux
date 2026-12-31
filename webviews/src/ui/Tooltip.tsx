@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 // Tooltips over Base UI Tooltip. A tooltip only repeats a control's accessible name (rule 4): the
 // control carries `aria-label`, the tooltip is the sighted hint. It opens on hover and on keyboard
 // focus, and Escape closes it. It looks like the native tooltip and the title tooltip
@@ -123,9 +124,25 @@ export function Tooltip({
   useLayoutEffect(() => {
     if (!popup || wraps) return;
     const doc = popup.ownerDocument;
-    const scale = tooltipScale(doc);
-    const view = doc.documentElement.clientWidth;
-    fitTooltipWidth(popup, Math.min(UI_TOOLTIP_MAX_WIDTH * scale, Math.max(0, view - 2 * UI_TOOLTIP_EDGE * scale)));
+    const fit = () => {
+      if (isPageHidden(doc) || !popup.isConnected) return false;
+      const scale = tooltipScale(doc);
+      const view = doc.documentElement.clientWidth;
+      fitTooltipWidth(popup, Math.min(UI_TOOLTIP_MAX_WIDTH * scale, Math.max(0, view - 2 * UI_TOOLTIP_EDGE * scale)));
+      return true;
+    };
+    if (fit()) return undefined;
+    let stopVisibility: (() => void) | undefined;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (fit()) {
+        stopVisibility?.();
+        stopVisibility = undefined;
+      }
+    }, doc);
+    return () => {
+      stopVisibility?.();
+    };
   }, [popup, wraps, label, detail, shortcut]);
   // A hover card is the one hover card material (glass/hoverCardGlass.ts), as AnchoredCard's link
   // cards are: the App's popover glass under the page, and what it covers blurred in place, so

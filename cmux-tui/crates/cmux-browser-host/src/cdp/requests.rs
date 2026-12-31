@@ -147,8 +147,10 @@ impl Inner {
             session,
             request_id: text(&params["requestId"]),
             target,
-            url: text(&params["request"]["url"]),
-            method: text(&params["request"]["method"]),
+            url: text(params.get("request").and_then(|r| r.get("url")).unwrap_or(&Value::Null)),
+            method: text(
+                params.get("request").and_then(|r| r.get("method")).unwrap_or(&Value::Null),
+            ),
             headers: params["request"].get("headers").cloned().unwrap_or(json!({})),
             network_id: text(&params["networkId"]),
             kind: match params["resourceType"].as_str() {

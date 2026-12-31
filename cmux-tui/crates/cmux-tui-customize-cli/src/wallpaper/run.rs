@@ -89,9 +89,9 @@ fn print_done(global: &GlobalArgs, plan: &Plan) -> i32 {
 /// write at that revision (`if_revision`), so a change made between the read and the write is
 /// never overwritten. On a conflict it reads and plans once more.
 fn run_recent(global: &GlobalArgs, request: &Request) -> i32 {
-    let mut tries = 0;
+    let mut tries: u32 = 0;
     loop {
-        tries += 1;
+        tries = tries.saturating_add(1);
         let settings = configured(global);
         let Some(revision) = settings.revision else {
             return fail(
@@ -174,7 +174,7 @@ fn list_recent(global: &GlobalArgs) -> i32 {
     }
     println!("Recent backgrounds (cmux wallpaper recent N; back is 1):");
     for (index, id) in choices.iter().enumerate() {
-        println!("  {:>2}  {id}", index + 1);
+        println!("  {:>2}  {id}", index.saturating_add(1));
     }
     0
 }

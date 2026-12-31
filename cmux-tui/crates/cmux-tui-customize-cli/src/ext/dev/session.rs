@@ -395,49 +395,52 @@ impl Session {
         // It names the folder, so the pass reads only it (an older daemon reads all).
         let asked =
             self.daemon.send(json!({ "cmd": "apps-reload-local", "folders": [&folder] }))?;
-        self.daemon.wait(Instant::now() + PICKUP_DEADLINE, |value| {
-            if value.get("id").and_then(Value::as_str) == Some(asked.as_str()) {
-                if value.field("ok").as_bool() != Some(true) {
-                    return None;
-                }
-                let data = value.field("data");
-                if data.field("safeMode").as_bool() == Some(true) {
-                    return Some(Err(Problem::message(
-                        "cmux is in safe mode: it reloads no extension until safe mode ends",
-                    )));
-                }
-                let refused =
-                    data.field("rejected").as_array().into_iter().flatten().find_map(|r| {
-                        (r.field("dir").as_str() == Some(folder.as_str()))
-                            .then(|| r.field("issue").as_str().unwrap_or("refused").to_owned())
-                    });
-                return Some(match refused {
-                    Some(issue) => {
-                        Err(Problem { file: Some(V1.into()), ..Problem::message(issue) })
+        self.daemon.wait(
+            Instant::now().checked_add(PICKUP_DEADLINE).unwrap_or_else(Instant::now),
+            |value| {
+                if value.get("id").and_then(Value::as_str) == Some(asked.as_str()) {
+                    if value.field("ok").as_bool() != Some(true) {
+                        return None;
                     }
-                    None => Ok(()),
-                });
-            }
-            let event = value.get("event").and_then(Value::as_str)?;
-            let app = value.get("app").and_then(Value::as_str);
-            match event {
-                "apps-changed"
-                    if app == Some(id)
-                        && value.field("transaction").as_str() == Some("local-reload") =>
-                {
-                    Some(Ok(()))
+                    let data = value.field("data");
+                    if data.field("safeMode").as_bool() == Some(true) {
+                        return Some(Err(Problem::message(
+                            "cmux is in safe mode: it reloads no extension until safe mode ends",
+                        )));
+                    }
+                    let refused =
+                        data.field("rejected").as_array().into_iter().flatten().find_map(|r| {
+                            (r.field("dir").as_str() == Some(folder.as_str()))
+                                .then(|| r.field("issue").as_str().unwrap_or("refused").to_owned())
+                        });
+                    return Some(match refused {
+                        Some(issue) => {
+                            Err(Problem { file: Some(V1.into()), ..Problem::message(issue) })
+                        }
+                        None => Ok(()),
+                    });
                 }
-                "apps-reload-failed" if app == Some(id) => {
-                    Some(Err(load_problem(value.field("reason").as_str().unwrap_or(""))))
+                let event = value.get("event").and_then(Value::as_str)?;
+                let app = value.get("app").and_then(Value::as_str);
+                match event {
+                    "apps-changed"
+                        if app == Some(id)
+                            && value.field("transaction").as_str() == Some("local-reload") =>
+                    {
+                        Some(Ok(()))
+                    }
+                    "apps-reload-failed" if app == Some(id) => {
+                        Some(Err(load_problem(value.field("reason").as_str().unwrap_or(""))))
+                    }
+                    "apps-log" if app == Some("cmux/supervisor") => {
+                        let message = value.field("message").as_str().unwrap_or("");
+                        let issue = message.strip_prefix(&folder)?.strip_prefix(": ")?;
+                        Some(Err(Problem { file: Some(V1.into()), ..Problem::message(issue) }))
+                    }
+                    _ => None,
                 }
-                "apps-log" if app == Some("cmux/supervisor") => {
-                    let message = value.field("message").as_str().unwrap_or("");
-                    let issue = message.strip_prefix(&folder)?.strip_prefix(": ")?;
-                    Some(Err(Problem { file: Some(V1.into()), ..Problem::message(issue) }))
-                }
-                _ => None,
-            }
-        })
+            },
+        )
     }
 
     /// Mounts `interface` once and waits for its first scene (loaded: its op
@@ -449,7 +452,7 @@ impl Session {
         mut context: Value,
         preview: bool,
     ) -> Result<Result<Value, Problem>, Stop> {
-        self.probes += 1;
+        self.probes = self.probes.saturating_add(1);
         let mount_id = format!("ext-dev-probe-{}-{}", std::process::id(), self.probes);
         if preview {
             context.set("preview", json!(true));
@@ -458,30 +461,33 @@ impl Session {
             "cmd": "apps-mount", "app": id, "interface": interface,
             "mount_id": mount_id, "context": context,
         }))?;
-        let result = self.daemon.wait(Instant::now() + PROBE_DEADLINE, |value| {
-            if value.get("id").and_then(Value::as_str) == Some(request.as_str()) {
-                if value.field("ok").as_bool() == Some(true) {
+        let result = self.daemon.wait(
+            Instant::now().checked_add(PROBE_DEADLINE).unwrap_or_else(Instant::now),
+            |value| {
+                if value.get("id").and_then(Value::as_str) == Some(request.as_str()) {
+                    if value.field("ok").as_bool() == Some(true) {
+                        return None;
+                    }
+                    let message = value.field("error").as_str().unwrap_or("the mount was refused");
+                    return Some(Err(Problem::message(message.to_string())));
+                }
+                if value.field("mount_id").as_str() != Some(mount_id.as_str()) {
                     return None;
                 }
-                let message = value.field("error").as_str().unwrap_or("the mount was refused");
-                return Some(Err(Problem::message(message.to_string())));
-            }
-            if value.field("mount_id").as_str() != Some(mount_id.as_str()) {
-                return None;
-            }
-            match value.field("event").as_str()? {
-                "apps-scene" => Some(Ok(value.field("ops").clone())),
-                // A widget whose render throws stays mounted and goes stale (let it crash):
-                // the probe reports its error rather than waiting out the deadline.
-                "apps-widget-health" if value.field("stale").as_bool() == Some(true) => {
-                    Some(Err(load_problem(value.field("reason").as_str().unwrap_or(""))))
+                match value.field("event").as_str()? {
+                    "apps-scene" => Some(Ok(value.field("ops").clone())),
+                    // A widget whose render throws stays mounted and goes stale (let it crash):
+                    // the probe reports its error rather than waiting out the deadline.
+                    "apps-widget-health" if value.field("stale").as_bool() == Some(true) => {
+                        Some(Err(load_problem(value.field("reason").as_str().unwrap_or(""))))
+                    }
+                    "apps-mount-failed" => {
+                        Some(Err(load_problem(value.field("reason").as_str().unwrap_or(""))))
+                    }
+                    _ => None,
                 }
-                "apps-mount-failed" => {
-                    Some(Err(load_problem(value.field("reason").as_str().unwrap_or(""))))
-                }
-                _ => None,
-            }
-        });
+            },
+        );
         // A failed mount is gone already; the daemon answers that unmount
         // with an error, which changes nothing.
         let _ = self.daemon.call(json!({ "cmd": "apps-unmount", "mount_id": mount_id }));
@@ -665,7 +671,7 @@ pub(crate) fn running(global: &GlobalArgs, options: &DevOptions) -> Outcome {
 /// do not hold the reload back). Returns why the loop stops when a wake said
 /// so, else `None`: one reload is due.
 pub(crate) fn settle(daemon: &mut Daemon) -> Option<(&'static str, i32)> {
-    let mut quiet_at = Instant::now() + DEBOUNCE;
+    let mut quiet_at = Instant::now().checked_add(DEBOUNCE).unwrap_or_else(Instant::now);
     loop {
         let left = quiet_at.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -673,7 +679,9 @@ pub(crate) fn settle(daemon: &mut Daemon) -> Option<(&'static str, i32)> {
         }
         match daemon.next_wake_within(left) {
             None => return None,
-            Some(Wake::Files) => quiet_at = Instant::now() + DEBOUNCE,
+            Some(Wake::Files) => {
+                quiet_at = Instant::now().checked_add(DEBOUNCE).unwrap_or_else(Instant::now);
+            }
             Some(Wake::Interrupt) => return Some(("stopped", exit::OK)),
             Some(Wake::DaemonGone) => return Some(("the cmux daemon went away", exit::NO_DAEMON)),
             Some(Wake::Installed(installed)) => super::super::daemon::print_installed(installed),

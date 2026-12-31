@@ -248,12 +248,15 @@ impl Shadow {
         }
         let class = shadow::class_of(&start.script);
         let predicted = inner.table.predict(&start.repo, &class, &start.script, start.background);
-        let heavy_running = inner
-            .flights
-            .values()
-            .filter(|f| f.start.session == start.session && f.ended.is_none())
-            .filter(|f| matches!(f.verdict.decision, Decision::Grow | Decision::RunVm))
-            .count() as u32;
+        let heavy_running = u32::try_from(
+            inner
+                .flights
+                .values()
+                .filter(|f| f.start.session == start.session && f.ended.is_none())
+                .filter(|f| matches!(f.verdict.decision, Decision::Grow | Decision::RunVm))
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
         let situation =
             Situation { agent_vm: shadow::AGENT_VM_START, heavy_running, fork_p95_ms: None };
         let verdict = shadow::decide(&predicted, &situation);
@@ -338,7 +341,7 @@ impl Shadow {
             inner.file = open_append(&self.path).ok().map(|f| (f, size));
         }
         let Some((file, written)) = inner.file.as_mut() else { return };
-        if *written + line.len() as u64 > FILE_CAP {
+        if written.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX)) > FILE_CAP {
             let _ = crate::home_fs::rename(&self.path, self.path.with_extension("jsonl.1"));
             match open_append(&self.path) {
                 Ok(fresh) => {
@@ -349,7 +352,7 @@ impl Shadow {
             }
         }
         if file.write_all(line.as_bytes()).is_ok() {
-            *written += line.len() as u64;
+            *written = written.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
         }
     }
 }
@@ -533,7 +536,7 @@ fn attribute(flights: &mut HashMap<(String, String), Flight>, procs: &Procs) {
             children.get(root).into_iter().flatten().map(|c| (*c, None)).collect();
         let mut seen = 0usize;
         while let Some((pid, owner)) = stack.pop() {
-            seen += 1;
+            seen = seen.saturating_add(1);
             if seen > 1 << 16 {
                 break;
             }
@@ -570,13 +573,13 @@ fn measure(f: &mut Flight, procs: &Procs) {
     if f.start.agent_pid.is_none() || f.began_ticks.is_none() {
         return;
     }
-    f.samples += 1;
+    f.samples = f.samples.saturating_add(1);
     let mut cpu = 0u64;
     let mut rss = 0u64;
     for (pid, start) in &f.procs {
         let Some(p) = procs.rows.get(pid).filter(|p| p.start == *start) else { continue };
-        cpu += p.cpu;
-        rss += p.rss_bytes;
+        cpu = cpu.saturating_add(p.cpu);
+        rss = rss.saturating_add(p.rss_bytes);
         for inode in procs.sockets.get(pid).into_iter().flatten() {
             if let Some(port) = procs.listening.get(inode) {
                 f.ports.insert(*port);
@@ -604,19 +607,34 @@ fn clock_ticks() -> f64 {
 fn boot_ticks_now() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/uptime").ok()?;
     let secs: f64 = text.split_whitespace().next()?.parse().ok()?;
-    Some(((secs * clock_ticks()) as u64).saturating_sub(2))
+    Some(crate::clock_text::f64_to_u64_sat(secs * clock_ticks()).saturating_sub(2))
 }
 
 /// One `/proc/<pid>/stat` line read: the fields after the command name (which may hold spaces
 /// and parentheses, so the last `)` ends it).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_stat(text: &str, page: u64) -> Option<Proc> {
-    let rest = text.get(text.rfind(')')? + 1..)?;
-    let f: Vec<&str> = rest.split_whitespace().collect();
-    // f[0] is field 3 (state): field n is f[n - 3].
-    let n = |i: usize| f.get(i - 3).and_then(|v| v.parse::<u64>().ok());
-    let cpu = n(14)? + n(15)? + n(16)? + n(17)?;
-    Some(Proc { ppid: n(4)? as u32, start: n(22)?, cpu, rss_bytes: n(24)? * page })
+    let rest = text.get(text.rfind(')')?.saturating_add(1)..)?;
+    // Zero-alloc single-pass scan over `/proc/<pid>/stat` fields after `)`: index 0 is field 3.
+    let (mut ppid, mut utime, mut stime, mut cutime, mut cstime, mut start, mut rss) =
+        (None, None, None, None, None, None, None);
+    for (idx, tok) in rest.split_whitespace().enumerate() {
+        match idx {
+            1 => ppid = tok.parse::<u32>().ok(),
+            11 => utime = tok.parse::<u64>().ok(),
+            12 => stime = tok.parse::<u64>().ok(),
+            13 => cutime = tok.parse::<u64>().ok(),
+            14 => cstime = tok.parse::<u64>().ok(),
+            19 => start = tok.parse::<u64>().ok(),
+            21 => {
+                rss = tok.parse::<u64>().ok();
+                break;
+            }
+            _ => {}
+        }
+    }
+    let cpu = utime?.saturating_add(stime?).saturating_add(cutime?).saturating_add(cstime?);
+    Some(Proc { ppid: ppid?, start: start?, cpu, rss_bytes: rss?.saturating_mul(page) })
 }
 
 /// Listening TCP sockets in a `/proc/net/tcp` or `tcp6` table: inode to local port.

@@ -34,7 +34,12 @@ fn cmux_space() -> Vec<f64> {
             serde_json::from_str::<Value>(&SCENE_SCALE.inflate())
                 .ok()
                 .and_then(|scale| {
-                    scale["space"].as_array()?.iter().map(|step| step["px"].as_f64()).collect()
+                    scale
+                        .get("space")?
+                        .as_array()?
+                        .iter()
+                        .map(|step| step.get("px").and_then(Value::as_f64))
+                        .collect()
                 })
                 .unwrap_or_default()
         })
@@ -203,9 +208,10 @@ impl System {
                     Some(n) => n
                         .as_f64()
                         .filter(|n| n.fract() == 0.0 && *n >= 0.0)
-                        .map(|n| n as u64)
+                        .map(crate::host::f64_to_u64_sat)
                         .filter(|n| range.contains(n))
-                        .map(|n| Some(n as usize))
+                        .and_then(|n| usize::try_from(n).ok())
+                        .map(Some)
                         .ok_or_else(|| {
                             format!("limits.{key} must be {} to {}", range.start(), range.end())
                         }),
@@ -233,9 +239,22 @@ impl System {
 
     /// The two roles nearest an off-scale size, as a fix names them.
     pub(super) fn nearest_roles(&self, size: f64) -> String {
-        let mut roles: Vec<&Role> = self.roles.iter().collect();
-        roles.sort_by(|a, b| (a.size - size).abs().total_cmp(&(b.size - size).abs()));
-        roles.iter().take(2).map(|r| r.call()).collect::<Vec<_>>().join(" or ")
+        let mut first: Option<(&Role, f64)> = None;
+        let mut second: Option<(&Role, f64)> = None;
+        for role in &self.roles {
+            let dist = (role.size - size).abs();
+            if first.is_none_or(|(_, d)| dist.total_cmp(&d).is_lt()) {
+                second = first;
+                first = Some((role, dist));
+            } else if second.is_none_or(|(_, d)| dist.total_cmp(&d).is_lt()) {
+                second = Some((role, dist));
+            }
+        }
+        match (first, second) {
+            (Some((a, _)), Some((b, _))) => format!("{} or {}", a.call(), b.call()),
+            (Some((a, _)), None) => a.call(),
+            _ => String::new(),
+        }
     }
 
     /// The step of the spacing scale nearest `value`: the larger one on a tie, so a gap never
@@ -251,12 +270,18 @@ impl System {
 
     /// The scale as a fix prints it: `SPACE: 0 2 4 ...` for cmux's, `space: ...` for a person's.
     pub(super) fn scale_text(&self) -> String {
-        let steps = self.space.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" ");
+        use std::fmt::Write as _;
+        let mut out = String::with_capacity(self.space.len().saturating_mul(4).saturating_add(16));
         if self.name == "cmux" {
-            format!("SPACE: {steps}")
+            out.push_str("SPACE:");
         } else {
-            format!("{} space: {steps}", self.name)
+            out.push_str(&self.name);
+            out.push_str(" space:");
         }
+        for step in &self.space {
+            let _ = write!(out, " {step}");
+        }
+        out
     }
 }
 

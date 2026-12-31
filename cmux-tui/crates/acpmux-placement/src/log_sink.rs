@@ -138,7 +138,7 @@ impl Sink {
             }
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
                 self.shared.queued_bytes.fetch_sub(len, Ordering::AcqRel);
-                self.shared.dropped.fetch_add(dropped + 1, Ordering::AcqRel);
+                self.shared.dropped.fetch_add(dropped.saturating_add(1), Ordering::AcqRel);
                 self.shared.dropped_total.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -162,8 +162,8 @@ fn write_lines<W: Write>(rx: Receiver<Queued>, mut out: W, shared: &Shared) {
                 batch.extend_from_slice(&dropped_line(dropped));
             }
             batch.extend_from_slice(&line);
-            lines += 1;
-            bytes += line.len();
+            lines = lines.saturating_add(1);
+            bytes = bytes.saturating_add(line.len());
             if batch.len() < BATCH_BYTES {
                 next = rx.try_recv().ok();
             }
@@ -215,7 +215,7 @@ pub fn flush(budget: Duration) -> bool {
 }
 
 fn flush_shared(shared: &Shared, budget: Duration) -> bool {
-    let deadline = Instant::now() + budget;
+    let deadline = Instant::now().checked_add(budget).unwrap_or_else(Instant::now);
     let target = shared.queued.load(Ordering::Acquire);
     let mut guard = shared.wake_lock();
     while shared.written.load(Ordering::Acquire) < target {

@@ -46,6 +46,7 @@ export interface UpdateSpan {
   to: string;
 }
 
+const SWALLOW = () => undefined;
 let cachedHashKey: string | undefined;
 let cachedHashParams: URLSearchParams | undefined;
 
@@ -122,31 +123,29 @@ export function parseSheetLinks(hash: string): SheetLinks {
 
 /** Orders release versions (`1.2.3`, `1.0.0-nightly.42`): numbers first, a prerelease before its release. */
 export function compareVersions(a: string, b: string): number {
-  const split = (v: string) => {
-    const dash = v.indexOf("-");
-    const core = dash < 0 ? v : v.slice(0, dash);
-    const pre = dash < 0 ? undefined : v.slice(dash + 1);
-    return { core: core.split(".").map((n) => Number(n) || 0), pre };
-  };
-  const x = split(a);
-  const y = split(b);
-  for (let i = 0; i < Math.max(x.core.length, y.core.length); i++) {
-    const d = (x.core[i] ?? 0) - (y.core[i] ?? 0);
+  if (a === b) return 0;
+  const da = a.indexOf("-");
+  const db = b.indexOf("-");
+  const ca = (da < 0 ? a : a.slice(0, da)).split(".");
+  const cb = (db < 0 ? b : b.slice(0, db)).split(".");
+  for (let i = 0, len = Math.max(ca.length, cb.length); i < len; i += 1) {
+    const d = (Number(ca[i]) || 0) - (Number(cb[i]) || 0);
     if (d) return d;
   }
-  if (x.pre === y.pre) return 0;
-  if (x.pre === undefined) return 1;
-  if (y.pre === undefined) return -1;
-  const px = x.pre.split(".");
-  const py = y.pre.split(".");
-  for (let i = 0; i < Math.max(px.length, py.length); i++) {
-    const [s, t] = [px[i], py[i]];
+  const pa = da < 0 ? undefined : a.slice(da + 1);
+  const pb = db < 0 ? undefined : b.slice(db + 1);
+  if (pa === pb) return 0;
+  if (pa === undefined || pb === undefined) return pa === undefined ? 1 : -1;
+  const px = pa.split(".");
+  const py = pb.split(".");
+  for (let i = 0, len = Math.max(px.length, py.length); i < len; i += 1) {
+    const s = px[i];
+    const t = py[i];
     if (s === t) continue;
-    if (s === undefined) return -1;
-    if (t === undefined) return 1;
-    const [n, m] = [Number(s), Number(t)];
-    if (Number.isFinite(n) && Number.isFinite(m)) return n - m;
-    return s < t ? -1 : 1;
+    if (s === undefined || t === undefined) return s === undefined ? -1 : 1;
+    const n = Number(s);
+    const m = Number(t);
+    return Number.isFinite(n) && Number.isFinite(m) ? n - m : s < t ? -1 : 1;
   }
   return 0;
 }
@@ -163,6 +162,7 @@ export const CHANGELOG_PAGE_CACHED_LIST_FIRST = true;
 export class ChangelogStore {
   private snapshot: ChangelogSnapshot;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private readonly cache = new Map<string, ReleaseNotes>();
   private readonly pending = new Map<string, Promise<ReleaseNotes | undefined>>();
   private generation = 0;
@@ -186,14 +186,20 @@ export class ChangelogStore {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = (): ChangelogSnapshot => this.snapshot;
 
   private set(next: Partial<ChangelogSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...next };
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 1) return this.listeners.values().next().value!();
+    if (this.listeners.size < 2) return;
+    const snap = (this.listenersSnapshot ??= Array.from(this.listeners));
+    for (let i = 0; i < snap.length; i += 1) if (this.listeners.has(snap[i]!)) snap[i]!();
   }
 
   /** Loads the list, then the span's newest notes, else the running build's (or the newest listed).
@@ -213,12 +219,7 @@ export class ChangelogStore {
   private async loadCachedThenFresh(span?: UpdateSpan): Promise<void> {
     if (!this.client) return;
     this.latestSpan = span;
-    let cached: ListResult | undefined;
-    try {
-      cached = await this.client.call<ListResult>(ChangelogOps.list, { cached: true });
-    } catch {
-      cached = undefined;
-    }
+    const cached = await this.client.call<ListResult>(ChangelogOps.list, { cached: true }).catch(SWALLOW);
     if (!cached?.builds?.length) return this.load(span);
     await this.showList(cached);
     this.refreshed = this.revalidate();
@@ -300,11 +301,16 @@ export class ChangelogStore {
   async setSpan(span: UpdateSpan | undefined): Promise<void> {
     this.latestSpan = span;
     if (!this.listed) return;
-    const inSpan = span ? this.snapshot.builds.filter((b) => within(b.shortVersion, span)) : [];
-    const newest = [...inSpan].sort((a, b) => compareVersions(b.shortVersion, a.shortVersion))[0];
-    this.set({ span, inSpan: inSpan.map((b) => b.build) });
-    // The update's section reads every build of the span at once (the index keeps at most 50).
-    for (const b of inSpan) void this.ensure(b.build);
+    const inSpanIds: string[] = [];
+    let newest: IndexEntry | undefined;
+    for (let i = 0; span && i < this.snapshot.builds.length; i += 1) {
+      const b = this.snapshot.builds[i]!;
+      if (!within(b.shortVersion, span)) continue;
+      inSpanIds.push(b.build);
+      if (!newest || compareVersions(b.shortVersion, newest.shortVersion) > 0) newest = b;
+    }
+    this.set({ span, inSpan: inSpanIds });
+    for (let i = 0; i < inSpanIds.length; i += 1) void this.ensure(inSpanIds[i]!);
     await this.select(newest?.build ?? (this.snapshot.current || this.snapshot.builds[0]?.build));
   }
 
@@ -359,12 +365,8 @@ export class ChangelogStore {
 
   /** Whether the host lists Install (none on a DEV build, or a host without the op). */
   private async readInstallable(): Promise<void> {
-    try {
-      const answer = await this.client?.call<{ installs?: boolean }>(ChangelogOps.installable, {});
-      if (answer?.installs === true) this.set({ installs: true });
-    } catch {
-      // An older host: no Install.
-    }
+    const answer = await this.client?.call<{ installs?: boolean }>(ChangelogOps.installable, {}).catch(SWALLOW);
+    if (answer?.installs === true) this.set({ installs: true });
   }
 
   /** Install this version: the host downloads `build`, checks its signature and team, keeps it and

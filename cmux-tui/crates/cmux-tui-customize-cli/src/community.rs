@@ -169,24 +169,33 @@ pub fn link_reference_at(link: &str, kind: &str) -> Result<String, String> {
 
 /// `%XX` escapes (and `+` as a space, which no reference has) taken out; None
 /// for a bad escape or text that is not UTF-8.
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
+        b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
+        b'A'..=b'F' => Some(b.wrapping_sub(b'A').wrapping_add(10)),
+        _ => None,
+    }
+}
+
 fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
+    let mut rest = text.as_bytes();
+    let mut out = Vec::with_capacity(rest.len());
+    while let Some((&byte, tail)) = rest.split_first() {
         match byte {
             b'%' => {
-                let hex = text.get(at + 1..at + 3)?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
-                at += 3;
+                let (&hi, after_hi) = tail.split_first()?;
+                let (&lo, after_lo) = after_hi.split_first()?;
+                out.push((hex_nibble(hi)? << 4) | hex_nibble(lo)?);
+                rest = after_lo;
             }
             b'+' => {
                 out.push(b' ');
-                at += 1;
+                rest = tail;
             }
             _ => {
                 out.push(byte);
-                at += 1;
+                rest = tail;
             }
         }
     }

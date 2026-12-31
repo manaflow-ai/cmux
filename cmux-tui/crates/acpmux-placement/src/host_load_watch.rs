@@ -211,7 +211,7 @@ impl Watch {
                 at: s.at,
                 state: "rise",
                 oom_kills: now,
-                rise: now - before,
+                rise: now.saturating_sub(before),
             });
         }
         self.oom_kills = Some(now);
@@ -261,8 +261,8 @@ impl Watch {
         else {
             return;
         };
-        let stalls = now.alloc_stalls - before.alloc_stalls;
-        let refaults = now.refaults - before.refaults;
+        let stalls = now.alloc_stalls.saturating_sub(before.alloc_stalls);
+        let refaults = now.refaults.saturating_sub(before.refaults);
         let stalled_now = stalls > 0 || refaults >= self.lines.refault_pages;
         let window = (1u32 << STALL_WINDOW) - 1;
         self.stall_bits = ((self.stall_bits << 1) | u32::from(stalled_now)) & window;
