@@ -79,7 +79,7 @@ NIGHTLY_JIT = "cmux-need-secret-nightly"
 # The two thin trunk watchers wait more than they work, so they take the one-job VM, never an XL slot, and never plain
 # cmux-linux on a trunk run (tests/test_ci_nightly_jobs_own_label.py): the queued-leg watch (cmux#79422) and the
 # rerun-only clear of a stale linux-cross red (cmux#76781, which pull request reruns still clear on the shared pool).
-NIGHTLY_JIT_JOBS = {"cmux-next-daemon-tests", "mark-tree-commits", "queued-leg-watch", "clear-linux-cross"}
+NIGHTLY_JIT_JOBS = {"mark-tree-commits"}
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
 LANE_BUILD = "cmux-need-l"
@@ -102,7 +102,10 @@ FROZEN_LABEL_JOBS = {"publish"}
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
                         "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
-                        "stop-linux-legs-on-compile-red", "linux-retry-plan")
+                        "stop-linux-legs-on-compile-red", "linux-retry-plan",
+                        # Moved off cmux-need-secret-nightly onto cmux-need-xl: daemon-tests peaks at 47.5-62.5 GiB
+                        # and poisoned match_need for Nightly Next secret jobs; watchers hold no release signing keys.
+                        "cmux-next-daemon-tests", "queued-leg-watch", "clear-linux-cross")
 # Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
 # feat-cmux-next's keep-feat-channel and supersede-feat-runs queued 25-31 min on cmux-linux behind PR gate jobs). Every
 # other one-label job of this workflow takes the same nightly pin; a re-run and any other branch keep cmux-linux.

@@ -21,7 +21,7 @@ CALLER = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 RETRY_MAC = "glaeda-side-std-xcode-26.6"
 RETRY_LINUX = "cmux-need-xl"
 # The build legs' retry: the nightly's on-demand one-job JIT label, off the spot pool (cmuxterm-hq#36618).
-RETRY_LINUX_BUILD = "cmux-need-secret-nightly"
+RETRY_LINUX_BUILD = "cmux-need-xl"
 
 
 def runs_on() -> str:

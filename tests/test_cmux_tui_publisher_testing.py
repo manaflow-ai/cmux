@@ -119,9 +119,9 @@ class WiringTests(unittest.TestCase):
         # The nightly path takes the one-job JIT label; anything else takes cmux-linux. #66718 dropped the
         # overflow variable from this job's runs-on, so the pool the deferral reads names the same labels.
         runs_on = gate_runs_on(self.WORKFLOW)
-        self.assertTrue(runs_on.endswith("&& 'cmux-need-secret-nightly' || 'cmux-linux' }}"), runs_on)
+        self.assertTrue(runs_on.endswith("&& 'cmux-need-xl' || 'cmux-linux' }}"), runs_on)
         pool = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "format('{0},cmux-need-secret-nightly', 'cmux-linux') }}")
+                "format('{0},cmux-need-xl', 'cmux-linux') }}")
         pools = [line.strip() for line in self.WORKFLOW.splitlines() if line.lstrip().startswith("DAEMON_POOL: ")]
         self.assertEqual(pools, [f"DAEMON_POOL: {pool}"] * 2)
 

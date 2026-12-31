@@ -707,7 +707,7 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(verdict["needs"], "compile")
         # The compile job waits on nothing, never on another verdict.
         self.assertIsNone(compile_job.get("needs"))
-        self.assertEqual(workflow_jobs.single_runs_on(verdict), "cmux-need-secret-nightly")
+        self.assertEqual(workflow_jobs.single_runs_on(verdict), "cmux-need-gate-control")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
         # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
         self.assertEqual(compile_job["permissions"], {"actions": "write", "contents": "read", "statuses": "write"})
