@@ -30,6 +30,9 @@ public final class WorkspaceLanes {
         /// True once the store has applied the daemon's events up to the create's
         /// reply: the workspace is listed then, or was closed again since.
         var settled: @MainActor () -> Bool = { false }
+        /// Gets the key once `close` has ended, for a create that a close took while it was in flight
+        /// (`closeNewestCreate`'s `closed`).
+        var closed: @MainActor (String) -> Void = { _ in }
 
         init(key: String, close: @escaping @MainActor (String) async -> Void) {
             self.key = key
@@ -65,6 +68,7 @@ public final class WorkspaceLanes {
                 if entry.closeWhenCreated {
                     self?.drop(entry, from: lane)
                     await entry.close(id)
+                    entry.closed(entry.key)
                 }
                 return id
             } catch {
@@ -87,19 +91,26 @@ public final class WorkspaceLanes {
     /// any (`listed` says whether the store lists a workspace; `taken` gets its
     /// key, whose pending row goes). True when it did, so the caller must not
     /// also close the shown workspace.
-    public func closeNewestCreate(in window: String, listed: (String) -> Bool, taken: (String) -> Void = { _ in }) -> Bool {
+    ///
+    /// `closed` gets the key once the close of a create the daemon makes or has made has ended, whatever the
+    /// daemon answered (the caller hid the workspace at the press and lists what is left of it then). It never
+    /// runs for a create that had not started: that one is cancelled and closes nothing, and its `create` throws
+    /// `CancellationError`. Nor for one whose `body` then fails: its `create` throws that error.
+    public func closeNewestCreate(in window: String, listed: (String) -> Bool, taken: (String) -> Void = { _ in },
+                                  closed: @escaping @MainActor (String) -> Void = { _ in }) -> Bool {
         prune(window, listed: listed)
         guard let newest = creates[window]?.last(where: { !$0.closeWhenCreated }) else { return false }
-        taken(newest.key)
+        let key = newest.key
+        taken(key)
         if !newest.started {
             drop(newest, from: window)
             newest.cancelled = true
         } else if !newest.created {
             newest.closeWhenCreated = true
+            newest.closed = closed
         } else {
             drop(newest, from: window)
-            let key = newest.key
-            run(in: window) { await newest.close(key); return nil }
+            run(in: window) { await newest.close(key); closed(key); return nil }
         }
         return true
     }
