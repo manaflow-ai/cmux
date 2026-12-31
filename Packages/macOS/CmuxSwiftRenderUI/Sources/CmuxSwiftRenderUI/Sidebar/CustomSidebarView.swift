@@ -18,6 +18,7 @@ public struct CustomSidebarView: View {
     private let dataContext: [String: SwiftValue]
     private let dispatch: SidebarActionDispatch
     private let contentInsets: CustomSidebarContentInsets
+    private let clock: any Clock<Duration>
 
     /// Creates a sidebar bound to a file, a live data context, and an action
     /// dispatch.
@@ -40,12 +41,14 @@ public struct CustomSidebarView: View {
         dataContext: [String: SwiftValue],
         dispatch: SidebarActionDispatch,
         contentInsets: CustomSidebarContentInsets = .zero,
-        interpreter: any SidebarInterpreting = InProcessSidebarInterpreter()
+        interpreter: any SidebarInterpreting = InProcessSidebarInterpreter(),
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         _model = State(initialValue: CustomSidebarModel(fileURL: fileURL, sourceOverride: sourceOverride, interpreter: interpreter))
         self.dataContext = dataContext
         self.dispatch = dispatch
         self.contentInsets = contentInsets
+        self.clock = clock
     }
 
     public var body: some View {
@@ -66,6 +69,12 @@ public struct CustomSidebarView: View {
         // tick's result is discarded rather than published stale.
         .task(id: SwiftRenderTrigger(sourceRevision: model.sourceRevision, dataContext: dataContext)) {
             await model.renderSwift(dataContext: dataContext)
+            while model.readsClock {
+                do { try await clock.sleep(for: .seconds(1)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                await model.renderSwift(dataContext: dataContext, clockOnly: true)
+            }
         }
     }
 }

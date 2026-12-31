@@ -17,7 +17,7 @@ import Testing
         defer { harness.tearDown() }
         let panel = try #require(harness.singlePanePanel(tmuxPaneID: 11))
         let snapshot = harness.workspace.customSidebarWorkspaceSnapshot(
-            index: 0, selectedId: harness.workspace.id, unreadCount: 0
+            index: 0, selectedId: harness.workspace.id, unreadCount: 0, agentIndex: .init(records: [])
         )
         let tab = try #require(snapshot.surfaces.first)
         #expect(tab.panelId != panel.id)
@@ -36,7 +36,7 @@ import Testing
         let mirror = try #require(harness.windowMirror)
         mirror.noteRemoteActivePane(22)
         let updated = try #require(harness.workspace.customSidebarWorkspaceSnapshot(
-            index: 0, selectedId: harness.workspace.id, unreadCount: 0
+            index: 0, selectedId: harness.workspace.id, unreadCount: 0, agentIndex: .init(records: [])
         ).surfaces.first)
         #expect(updated.panelId == tab.panelId)
         #expect(updated.surfaceId == mirror.panel(forPane: 22)?.id)
@@ -48,7 +48,7 @@ import Testing
         defer { manager.tabs.forEach { $0.teardownAllPanels() } }
         let workspace = try #require(manager.selectedWorkspace)
         let tab = try #require(workspace.customSidebarWorkspaceSnapshot(
-            index: 0, selectedId: workspace.id, unreadCount: 0
+            index: 0, selectedId: workspace.id, unreadCount: 0, agentIndex: .init(records: [])
         ).surfaces.first)
         let surfaceID = try #require(tab.surfaceId)
         #expect(workspace.panels[surfaceID] != nil)
@@ -61,7 +61,7 @@ import Testing
         defer { manager.tabs.forEach { $0.teardownAllPanels() } }
         let workspace = try #require(manager.selectedWorkspace)
         let panelId = try #require(workspace.customSidebarWorkspaceSnapshot(
-            index: 0, selectedId: workspace.id, unreadCount: 0
+            index: 0, selectedId: workspace.id, unreadCount: 0, agentIndex: .init(records: [])
         ).surfaces.first?.panelId)
 
         let service = AgentChatTranscriptService(
@@ -83,7 +83,8 @@ import Testing
         }
 
         let snapshot = workspace.customSidebarWorkspaceSnapshot(
-            index: 0, selectedId: workspace.id, unreadCount: 0
+            index: 0, selectedId: workspace.id, unreadCount: 0,
+            agentIndex: .init(records: service.sessionRecords(workspaceID: nil))
         )
         let tab = try #require(snapshot.surfaces.first)
         let agent = try #require(snapshot.agents.first)
