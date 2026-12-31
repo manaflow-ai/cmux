@@ -144,3 +144,5 @@ nonisolated extension WorkspaceActivityName.Tab {
         }
     }
 }
+
+// warm-slot 1-5 file probe

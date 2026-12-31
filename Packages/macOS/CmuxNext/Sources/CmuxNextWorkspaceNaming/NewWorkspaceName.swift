@@ -126,3 +126,5 @@ public nonisolated struct NewWorkspaceName {
         return line.isEmpty ? nil : String(line.prefix(maxLength))
     }
 }
+
+// warm-slot 1-5 file probe
