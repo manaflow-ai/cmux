@@ -35,10 +35,13 @@ public final class TerminalFindController {
     public internal(set) var invalidPattern: String?
     /// Older rows are still being read: ``total`` only grows.
     public internal(set) var isSearching = false
-    /// Matches come from the daemon's whole-history search, not Ghostty's screen search. False
-    /// for a terminal with no daemon or one too old to serve `terminal-find`, which also have
-    /// no case, whole-word or regex options.
+    /// Matches come from the daemon's whole-history search, not Ghostty's search: a query with a
+    /// case, whole-word or regex toggle on. False for a plain query, and for a terminal with no
+    /// daemon or one too old to serve `terminal-find`, which also have no toggles.
     public internal(set) var searchesHistory = false
+    /// A daemon match is shown as the terminal's text selection (``select(_:)``). Not reset with the
+    /// results: a close that keeps the selection (a socket or CLI run) leaves it on screen.
+    @ObservationIgnored var historySelectionShown = false
 
     /// What the count label shows.
     public var count: TerminalFindCount {
@@ -139,7 +142,10 @@ public final class TerminalFindController {
         resetResults()
         target?.endSearch()
         guard restoringFocus, let target else { return }
-        if !target.isSelectionPinned { target.clearSelection() }
+        if !target.isSelectionPinned {
+            target.clearSelection()
+            historySelectionShown = false
+        }
         target.focusTerminal()
     }
 
@@ -190,14 +196,29 @@ public final class TerminalFindController {
     }
 
     func search(_ text: String) {
+        let wasHistory = searchesHistory
+        // The daemon's last match is a text selection; Ghostty's highlights replace it. Only one the
+        // daemon made: the user's own selection stays.
+        if historySelectionShown, !historyActive {
+            historySelectionShown = false
+            if let target, !target.isSelectionPinned { target.clearSelection() }
+        }
         resetResults()
+        // Ends Ghostty's search: with a toggle on, its highlights would mark matches the toggle excludes;
+        // after one, a reveal's fallback may have left it searching this needle, which it does not report again.
+        if historyActive || wasHistory { target?.setSearchNeedle("") }
         if historyActive { return searchHistory() }
         revealPending = !text.isEmpty
         target?.setSearchNeedle(text)
     }
 
-    /// Whether this search goes to the daemon.
-    var historyActive: Bool { target?.historyFind != nil && !historyUnavailable }
+    /// Whether this search goes to the daemon: only one with a case, whole-word or regex toggle on,
+    /// which Ghostty's search cannot do. A plain search is Ghostty's own, so Ghostty draws every match
+    /// and the selected one in the theme's search colors (`search-background`,
+    /// `search-selected-background` and their foregrounds) exactly as Ghostty does, over any cell a
+    /// program painted. The daemon's reveal is a text selection in the selection colors, which over
+    /// agent TUIs read as a stray selection, and left the other matches unmarked.
+    var historyActive: Bool { target?.historyFind != nil && !historyUnavailable && !options.isPlain }
 
     func resetResults() {
         searchGeneration += 1
