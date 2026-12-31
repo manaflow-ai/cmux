@@ -188,7 +188,10 @@ pub fn cli_join_daemon() -> bool {
     if let (Some(before), Some(trace)) = (before, std::env::var_os(JOIN_TRACE_ENV)) {
         // The kernel's own answer after the write, not ours: `/proc/self/cgroup` again.
         let line = join_trace_line(moved, before.as_deref(), own_cgroup().as_deref());
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(trace) {
+        // Through `home_fs`: a trace file under the home is opened in the folder the daemon
+        // holds; anywhere else it goes by path, as before.
+        if let Ok(mut f) = crate::home_fs::OpenOptions::new().create(true).append(true).open(trace)
+        {
             let _ = std::io::Write::write_all(&mut f, line.as_bytes());
         }
     }
