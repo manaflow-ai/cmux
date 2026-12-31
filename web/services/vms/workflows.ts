@@ -383,6 +383,17 @@ export type VmProviderStatusReconcileResult = {
   /** Paused rows whose machine woke without a recorded resume and was paused again. */
   readonly repaused: number;
   readonly skippedNoGetStatus: boolean;
+  /** Present when the caller requests team-network revocation reconciliation. */
+  readonly teamTunnelReconciliation?: TeamTunnelReconciliationResult;
+};
+
+export type TeamTunnelReconciliationResult = {
+  readonly checked: number;
+  readonly detached: number;
+  /** Teams whose membership or provider check failed, including failed detaches. */
+  readonly failed: number;
+  /** The pass ended before every active team could be checked. */
+  readonly incomplete: boolean;
 };
 
 /** A VM control-plane program: typed failures, live services provided by {@link vmWorkflowRuntime}. */
@@ -549,53 +560,87 @@ function reconcileTeamTunnelAttachments(
   pageSize = 50,
   budgetMs = 60_000,
   now: () => number = Date.now,
-): Effect.Effect<void, never> {
+): Effect.Effect<TeamTunnelReconciliationResult, never> {
   const reconcileTeam = (owner: { readonly teamId: string; readonly provider: ProviderId }) =>
     Effect.gen(function* () {
       const network = yield* providers.getNetwork!(owner.provider, networkSlugForTeam(owner.teamId));
-      if (!network) return;
+      if (!network) return { detached: 0, failed: 0 };
       const membersResult = yield* listTeamMemberIdsWithTimeout(directory, owner.teamId, timeoutMs);
-      if ("error" in membersResult) return;
+      if ("error" in membersResult) {
+        yield* Effect.logWarning("Cloud team membership reconciliation skipped", {
+          teamId: owner.teamId,
+          operation: "listTeamMemberIds",
+          reason: membersResult.error,
+        });
+        return { detached: 0, failed: 1 };
+      }
       const members = membersResult.memberIds ? new Set(membersResult.memberIds) : null;
       // Tunnels with no row are skipped inside detachNetworkTunnels; failed
       // detaches are retried by the next run.
-      yield* detachNetworkTunnels({
+      const result = yield* detachNetworkTunnels({
         repo: { findTunnelsByProviderTunnelIds: repo.findTunnelsByProviderTunnelIds! },
         providers: { listNetworkTunnelIds: providers.listNetworkTunnelIds!, detachTunnelNetwork: providers.detachTunnelNetwork! },
         provider: owner.provider,
         networkId: network.id,
         select: (row) => members === null || row.revokedAt !== null || !members.has(row.userId),
       });
-    }).pipe(Effect.catchAll(() => Effect.void));
+      return { detached: result.detached.length, failed: result.failed.length > 0 ? 1 : 0 };
+    }).pipe(Effect.catchAll((error) => Effect.logWarning("Cloud team tunnel reconciliation failed", {
+      teamId: owner.teamId,
+      operation: error.operation,
+      errorType: error._tag,
+    }).pipe(Effect.as({ detached: 0, failed: 1 }))));
   return Effect.gen(function* () {
     const startedAt = now();
+    let checked = 0;
+    let detached = 0;
+    let failed = 0;
+    let incomplete = false;
     let after: { teamId: string; provider: ProviderId } | undefined;
     for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
       if (now() - startedAt >= budgetMs) {
+        incomplete = true;
         yield* Effect.logInfo("Cloud team tunnel reconciliation budget exhausted", {
           skippedTeamsInPage: 0,
           remainingPagesUnread: true,
         });
         break;
       }
-      const page = yield* repo.listActiveTeamVmOwners!({ limit: pageSize, after }).pipe(Effect.catchAll(() => Effect.succeed([])));
+      const pageResult = yield* repo.listActiveTeamVmOwners!({ limit: pageSize, after }).pipe(Effect.either);
+      if (Either.isLeft(pageResult)) {
+        incomplete = true;
+        yield* Effect.logWarning("Cloud team tunnel owner listing failed", {
+          operation: pageResult.left.operation,
+          errorType: pageResult.left._tag,
+        });
+        break;
+      }
+      const page = pageResult.right;
       if (page.length === 0) break;
       for (const [index, owner] of page.entries()) {
         if (now() - startedAt >= budgetMs) {
+          incomplete = true;
           // Count only fetched teams; further pages remain unread for the next run.
           yield* Effect.logInfo("Cloud team tunnel reconciliation budget exhausted", {
             skippedTeamsInPage: page.length - index,
             remainingPagesUnread: page.length === pageSize,
           });
-          return;
+          return { checked, detached, failed, incomplete };
         }
-        yield* reconcileTeam(owner);
+        const result = yield* reconcileTeam(owner);
+        checked += 1;
+        detached += result.detached;
+        failed += result.failed;
       }
       if (page.length < pageSize) break;
       after = page[page.length - 1];
       if (!after) break;
+      if (pageNumber === 99) incomplete = true;
     }
-  }).pipe(Effect.catchAllCause(() => Effect.void));
+    return { checked, detached, failed, incomplete };
+  }).pipe(Effect.catchAllCause((cause) => Effect.logWarning("Cloud team tunnel reconciliation interrupted", {
+    causeType: cause._tag,
+  }).pipe(Effect.as({ checked: 0, detached: 0, failed: 0, incomplete: true }))));
 }
 
 export function reconcileVmProviderStatuses(input: {
@@ -643,6 +688,7 @@ export function reconcileVmProviderStatuses(input: {
         skipped: 0,
         repaused: 0,
         skippedNoGetStatus: true,
+        ...(input.teamDirectory ? { teamTunnelReconciliation: { checked: 0, detached: 0, failed: 0, incomplete: true } } : {}),
       };
     }
 
@@ -679,15 +725,13 @@ export function reconcileVmProviderStatuses(input: {
       );
     }
     const tally = (kind: ProviderStatusReconcileOutcome) => outcomes.filter((outcome) => outcome === kind).length;
-    if (
+    const teamTunnelReconciliation = (
       input.teamDirectory && repo.listActiveTeamVmOwners && repo.findTunnelsByProviderTunnelIds &&
       providers.getNetwork && providers.listNetworkTunnelIds && providers.detachTunnelNetwork
-    ) {
-      yield* reconcileTeamTunnelAttachments(
+    ) ? yield* reconcileTeamTunnelAttachments(
         repo, providers, input.teamDirectory, input.directoryTimeoutMs,
         input.teamNetworkPageSize, input.teamReconcileBudgetMs, input.now,
-      );
-    }
+      ) : input.teamDirectory ? { checked: 0, detached: 0, failed: 0, incomplete: true } : undefined;
     return {
       checked: candidates.length,
       updated: tally("updated"),
@@ -695,6 +739,7 @@ export function reconcileVmProviderStatuses(input: {
       skipped: tally("skipped"),
       repaused: tally("repaused"),
       skippedNoGetStatus: false,
+      ...(teamTunnelReconciliation ? { teamTunnelReconciliation } : {}),
     };
   });
 }
