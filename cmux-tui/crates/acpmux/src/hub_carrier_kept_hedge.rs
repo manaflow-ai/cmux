@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use super::{CircuitLane, HubCarrier, HubStream, Path, ServiceRefusal, mux};
+use super::{CircuitLane, HubCarrier, HubStream, Path, ServiceRefusal, capacity, mux};
 
 /// How long a dial's OPEN on a kept circuit may hear nothing at all (not the answer, not the
 /// PONG to the PING behind it) before a fresh circuit opens beside it. A round trip to a relay
@@ -153,10 +153,6 @@ impl HubCarrier {
                 KEPT_HEDGE.as_millis()
             ));
         }
-        tracing::info!(
-            "hub carrier: a kept circuit heard nothing {}ms into a dial; opening a fresh one beside it",
-            KEPT_HEDGE.as_millis()
-        );
         let fresh = self.fresh_beside(old, slot.clone(), daemon, lane, path);
         tokio::pin!(fresh);
         tokio::select! {
@@ -214,7 +210,34 @@ impl HubCarrier {
         if kept.live.as_ref().is_some_and(|live| !Arc::ptr_eq(live, old) && !live.is_closed()) {
             return Ok(Fresh::Already);
         }
-        let (circuit, said, stages) = self.open_kept(daemon, lane, path).await?;
+        if matches!(path, Path::Relay)
+            && self.capacity.remaining(daemon, lane, Instant::now()).is_some()
+        {
+            return Err(capacity::COOLDOWN_ACTIVE_ERR.into());
+        }
+        tracing::info!(
+            "hub carrier: a kept circuit heard nothing {}ms into a dial; opening a fresh one beside it",
+            KEPT_HEDGE.as_millis()
+        );
+        let (circuit, said, stages) = match self.open_kept(daemon, lane, path).await {
+            Ok(opened) => {
+                if matches!(path, Path::Relay) {
+                    self.capacity.record_success(daemon, lane);
+                }
+                opened
+            }
+            Err(e) => {
+                if matches!(path, Path::Relay) && capacity::capacity_refusal(&e) {
+                    self.capacity.record_refusal(
+                        daemon,
+                        lane,
+                        &capacity::CAPACITY_WAITS,
+                        Instant::now(),
+                    );
+                }
+                return Err(e);
+            }
+        };
         let circuit = Loose(Some(circuit));
         match crate::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {

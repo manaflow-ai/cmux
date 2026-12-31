@@ -191,6 +191,8 @@ pub(crate) struct Mux {
     /// when to try moving it back onto the first in its dial order, with the wait after that
     /// (`hub_carrier_kept_fallback.rs`). `None`: it rides the first, nothing to move.
     rehome: Mutex<Option<(Instant, Duration)>>,
+    /// Whether `consent_required` has already been logged at INFO on this circuit.
+    consent_refusal_logged: AtomicBool,
 }
 
 /// The most early bytes a stream open carries behind its OPEN ([`Mux::open`]): well inside a
@@ -231,6 +233,7 @@ impl Mux {
             far_pausing: AtomicBool::new(false),
             far_closed: AtomicBool::new(false),
             rehome: Mutex::new(None),
+            consent_refusal_logged: AtomicBool::new(false),
         })
     }
 
@@ -281,15 +284,6 @@ impl Mux {
 
     pub(crate) fn is_held(&self) -> bool {
         self.held.load(Ordering::SeqCst)
-    }
-
-    /// How long the circuit has had no stream (since its last one ended, or it opened); zero
-    /// while it is held.
-    pub(crate) fn quiet_for(&self) -> Duration {
-        if self.streams() > 0 || self.is_held() {
-            return Duration::ZERO;
-        }
-        self.quiet_since.lock().unwrap_or_else(|e| e.into_inner()).elapsed()
     }
 
     /// Whether the far machine closed the circuit ([`Mux::far_closed`]'s field).
@@ -346,6 +340,9 @@ impl Mux {
             return;
         }
         let streams = std::mem::take(&mut *self.streams.lock().unwrap_or_else(|e| e.into_inner()));
+        if !streams.is_empty() {
+            *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        }
         for entry in streams.into_values() {
             entry.credit.close();
         }
@@ -511,7 +508,7 @@ impl Mux {
         let refuse = |refusal: ServiceRefusal| {
             let mux = self.clone();
             async move {
-                tracing::info!("hub carrier: a kept circuit's stream was refused: {refusal}");
+                mux.log_stream_refusal(&refusal);
                 let _ = mux.send(ANSWER, id, &service_answer(&Err(refusal))).await;
                 mux.remove(id);
             }
@@ -936,10 +933,6 @@ impl Mux {
                 }
             }
         });
-    }
-
-    fn quiet_since(&self) -> Instant {
-        *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

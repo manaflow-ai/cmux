@@ -85,3 +85,39 @@ async fn a_circuit_this_machine_closed_was_not_closed_by_the_far_machine() {
     assert!(mux.is_closed());
     assert!(!mux.far_closed());
 }
+
+#[tokio::test]
+async fn preserve_quiet_carries_idle_age_across_reopen() {
+    let owner = Arc::new(());
+    let (mux, _push) = dialer(&owner).await;
+    mux.preserve_quiet(Duration::from_secs(120));
+    assert!(
+        mux.quiet_for() >= Duration::from_secs(119),
+        "reopened circuit must retain previous idle duration instead of resetting to 0"
+    );
+    mux.hold();
+    assert_eq!(mux.quiet_for(), Duration::ZERO, "held circuits never idle out");
+}
+
+#[tokio::test]
+async fn consent_required_stream_refusal_logs_info_only_once_per_circuit() {
+    let owner = Arc::new(());
+    let (mux, _push) = dialer(&owner).await;
+    assert!(!mux.consent_refusal_logged.load(std::sync::atomic::Ordering::Relaxed));
+
+    let other = super::ServiceRefusal::new("service.off", "off");
+    mux.log_stream_refusal(&other);
+    assert!(
+        !mux.consent_refusal_logged.load(std::sync::atomic::Ordering::Relaxed),
+        "non-consent refusal must not suppress consent_required first-log"
+    );
+
+    let consent = super::ServiceRefusal::new(
+        crate::machine_record::CONSENT_REQUIRED,
+        "this machine's owner has not granted control from elsewhere",
+    );
+    mux.log_stream_refusal(&consent);
+    assert!(mux.consent_refusal_logged.load(std::sync::atomic::Ordering::Relaxed));
+    mux.log_stream_refusal(&consent);
+    assert!(mux.consent_refusal_logged.load(std::sync::atomic::Ordering::Relaxed));
+}
