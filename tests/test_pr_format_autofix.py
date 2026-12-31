@@ -197,5 +197,57 @@ class WorkflowSecurityContractTests(unittest.TestCase):
         self.assertNotIn("pr comment", text)
 
 
+class WorkflowRunsOnEveryPullRequestTests(unittest.TestCase):
+    """Leo, 2026-12-01: "this is not an experiment. dont do off by default"."""
+
+    OPT_OUT = "no-format-autofix"
+
+    def setUp(self) -> None:
+        self.text = WORKFLOW.read_text(encoding="utf-8")
+        self.doc = yaml.safe_load(self.text)
+        self.on = self.doc.get("on") or self.doc[True]
+        self.jobs = self.doc["jobs"]
+
+    def test_every_pull_request_push_triggers_it(self) -> None:
+        types = self.on["pull_request"]["types"]
+        for action in ("opened", "synchronize", "reopened", "ready_for_review"):
+            self.assertIn(action, types)
+
+    def test_format_job_is_not_gated_on_an_opt_in_label(self) -> None:
+        cond = self.jobs["format"]["if"]
+        self.assertNotIn("github.event.label.name == 'autofix'", cond)
+        self.assertIn(f"!contains(github.event.pull_request.labels.*.name, '{self.OPT_OUT}')", cond)
+        self.assertIn(self.OPT_OUT, self.text.split("on:", 1)[0], "the header documents the opt-out label")
+
+    def test_same_repo_patch_is_handed_to_a_trusted_dispatch(self) -> None:
+        job = self.jobs["dispatch-push"]
+        cond = job["if"]
+        self.assertIn("github.event_name == 'pull_request'", cond)
+        self.assertIn("needs.format.outputs.same_repo == 'true'", cond)
+        self.assertIn("needs.format.outputs.has_patch == 'true'", cond)
+        self.assertIn("needs.format.outputs.already_autofix != 'true'", cond)
+        self.assertIn("vars.CMUX_PR_FORMAT_AUTOFIX_PUSH", cond)
+        self.assertEqual(job["permissions"], {"actions": "write"})
+        script = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("actions/workflows/pr-format-autofix.yml/dispatches", script)
+        self.assertIn("inputs[head_sha]", script)
+        self.assertNotIn("secrets.", json.dumps(job))
+        # Only the dispatch job may hold actions: write; the job that reads PR files stays read-only.
+        for name, other in self.jobs.items():
+            if name != "dispatch-push":
+                self.assertNotIn("actions", other.get("permissions", {}), name)
+
+    def test_dispatched_run_formats_only_the_head_it_was_asked_for(self) -> None:
+        self.assertIn("head_sha", self.on["workflow_dispatch"]["inputs"])
+        meta = next(s for s in self.jobs["format"]["steps"] if s.get("id") == "meta")
+        self.assertIn("EXPECT_HEAD", meta["run"])
+
+    def test_push_stays_on_workflow_dispatch_and_never_writes_a_base_branch(self) -> None:
+        cond = self.jobs["push"]["if"]
+        self.assertIn("github.event_name == 'workflow_dispatch'", cond)
+        self.assertIn("needs.format.outputs.head_ref != 'main'", cond)
+        self.assertIn("needs.format.outputs.head_ref != 'feat-cmux-next'", cond)
+
+
 if __name__ == "__main__":
     unittest.main()
