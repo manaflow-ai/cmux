@@ -96,7 +96,9 @@ final class SubagentRowsMemo {
                     keep = row
                     from = starts[row]
                 default:
-                    keep = starts[row] == first ? row : row + 1
+                    // A message with reasoning in its text is several rows from one item
+                    // (InlineThoughts): made again from the first of them.
+                    keep = starts[row] == first ? (starts.firstIndex(of: first) ?? row) : row + 1
                 }
             }
             // A run of calls just before can take the changed items in (a removed answer between
