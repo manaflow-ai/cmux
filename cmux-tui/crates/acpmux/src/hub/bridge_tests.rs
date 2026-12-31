@@ -1605,9 +1605,8 @@ async fn until_seen(n: usize, what: &str, f: impl Fn() -> usize) {
     }
 }
 
-/// What Claude Code writes when a turn hits the account's weekly limit, its reset three days
-/// out (Leo's chat, 2026-12-09: "You've hit your weekly limit · resets Dec 14 at 3pm
-/// (America/Los_Angeles)", `usage_limit_reached`, no retry-after).
+/// A Claude weekly limit three days out, with the year Claude includes across New Year
+/// (#91886) or just the month and day. Neither form supplies a Retry-After header.
 #[cfg(unix)]
 fn weekly_limit_line(with_year: bool) -> Value {
     let reset = chrono::Utc::now().with_timezone(&chrono_tz::America::Los_Angeles)
