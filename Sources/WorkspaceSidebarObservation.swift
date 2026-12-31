@@ -221,6 +221,7 @@ private struct SidebarObservationState: Equatable {
     let panelDirectoryDisplayLabels: [UUID: String]
     let directoryChangeRevision: UInt64
     let statusEntries: [String: SidebarStatusEntry]
+    let remoteTmuxReconnectingStatus: SidebarStatusEntry?
     let agentUsage: [String: SidebarAgentUsage]
     let metadataBlocks: [String: SidebarMetadataBlock]
     let logEntries: [SidebarLogEntry]
@@ -360,8 +361,8 @@ extension Workspace {
                 sidebarMetadata.panelDirectoryDisplayLabelsPublisher,
                 sidebarMetadata.agentUsagePublisher
             )
-            .combineLatest(directoryChangeRevision)
-            .compactMap { [weak self] values, directoryChangeRevision -> SidebarObservationState? in
+            .combineLatest(directoryChangeRevision, $remoteTmuxReconnectingStatus)
+            .compactMap { [weak self] values, directoryChangeRevision, remoteTmuxReconnectingStatus -> SidebarObservationState? in
                 guard let self else { return nil }
                 let (groupedFields, listeningPorts, panelDirectoryDisplayLabels, agentUsage) = values
                 let workspaceFields = groupedFields.0
@@ -376,6 +377,7 @@ extension Workspace {
                     panelDirectoryDisplayLabels: panelDirectoryDisplayLabels,
                     directoryChangeRevision: directoryChangeRevision,
                     statusEntries: metadataFields.0,
+                    remoteTmuxReconnectingStatus: remoteTmuxReconnectingStatus,
                     agentUsage: agentUsage,
                     metadataBlocks: metadataFields.1,
                     logEntries: metadataFields.2,
