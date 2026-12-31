@@ -295,12 +295,28 @@ export default agentPaneEntry({
       note: "Pending prompts in the transcript render as normal right-aligned UserBubbles (inline images inside the bubble, visible annotation chips, Stop & send ⌘↩ under the right edge, no Queued header).",
       snapshot: queuedNormalBubbles(),
       play: async (ctx) => {
+        const queued = [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-queued")];
+        if (queued.length !== 2) throw new Error(`expected two queued prompt rows, found ${queued.length}`);
+        for (const id of ["q-inline-img", "q-ann-only"]) {
+          if (!ctx.document.querySelector(`.acpmux-queued[data-prompt-id="${id}"]`))
+            throw new Error(`missing queued prompt row ${id}`);
+        }
         if (ctx.document.querySelector(".acpmux-queued-status"))
           throw new Error("queued prompt should not show a Queued header");
         if (!ctx.document.querySelector('[data-prompt-id="q-inline-img"] .cv-user__bubble .cv-user__inline-image'))
           throw new Error("inline image should render inside the normal user bubble");
         if (!ctx.document.querySelector('[data-prompt-id="q-ann-only"] .cv-user .cv-annotation-chip'))
           throw new Error("annotation-only queued prompt should show a visible annotation chip");
+        const stopAndSend = ctx.document.querySelector<HTMLButtonElement>(".cv-user__send-now.cv-user__stop-send");
+        if (!stopAndSend) throw new Error("non-steering queued prompt should offer Stop & send");
+        if (stopAndSend.dataset.pendingState !== "queued")
+          throw new Error("Stop & send should identify the queued pending state");
+        if (!(stopAndSend.textContent?.includes("Stop") && stopAndSend.textContent.includes("send")))
+          throw new Error("Stop & send control should expose its visible localized label");
+        if (!ctx.document.querySelector(".cv-worked--live .cv-worked__time"))
+          throw new Error("queued prompts should retain the live work clock");
+        if (ctx.document.querySelector(".acpmux-queued-card"))
+          throw new Error("legacy queued card should not render with normal queued bubbles");
         await ctx.hover({ selector: '[data-prompt-id="q-inline-img"] .cv-user__bubble' });
       },
     },
