@@ -55,7 +55,7 @@ import Testing
         line.layoutSubtreeIfNeeded()
         // A capsule (Lawrence 2026-11-17): the layer's corner clip rounds both ends.
         #expect(line.layer?.cornerRadius == 1
-                && line.layer?.maskedCorners == SidebarGroupLineShape.capCorners(flipped: line.layer?.contentsAreFlipped() == true,
+                && line.layer?.maskedCorners == SidebarGroupLineShape.capCorners(flipped: line.isFlipped,
                                                                                 joined: GroupLineView.joinsBar)
                 && line.layer?.masksToBounds == true && line.railShape.path != nil,
                 "the line is a clipped capsule")
