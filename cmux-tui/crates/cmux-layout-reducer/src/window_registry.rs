@@ -123,6 +123,11 @@ pub fn merged(ids: &[String], adding: &[String], rank: &HashMap<&str, usize>) ->
     items.into_iter().map(|(_, element)| element.clone()).collect()
 }
 
+/// Whether `window` owns `workspace`: lists it, not as a guest.
+fn owns(window: &Window, workspace: &str) -> bool {
+    !window.guests.contains(workspace) && window.workspace_ids.iter().any(|id| id == workspace)
+}
+
 fn rank_of(live: &[String]) -> HashMap<&str, usize> {
     let mut rank = HashMap::with_capacity(live.len());
     for (index, id) in live.iter().enumerate() {
@@ -558,6 +563,34 @@ impl Registry {
         changes
     }
 
+    /// The Move action: [`Registry::move_into`], then the windows that owned a moved workspace and
+    /// now own none close too, even while they still list guests of their shared space, as a
+    /// gather's givers do. A view, which never owned one, is no giver and stays.
+    pub fn move_workspaces(
+        &mut self,
+        workspace_ids: &[String],
+        id: &str,
+        anchor: Option<&str>,
+    ) -> Changes {
+        let givers: Vec<String> = self
+            .windows
+            .iter()
+            .filter(|w| w.id != id && workspace_ids.iter().any(|ws| owns(w, ws)))
+            .map(|w| w.id.clone())
+            .collect();
+        let mut changes = self.move_into(workspace_ids, id, anchor);
+        if changes.moved.is_empty() {
+            return changes;
+        }
+        for giver in givers {
+            if self.window(&giver).is_some_and(|w| w.owned_ids().is_empty()) {
+                self.remove(&giver);
+                changes.emptied.push(giver);
+            }
+        }
+        changes
+    }
+
     /// Brings membership in line with the daemons: drops `dead` workspaces, orders each window like
     /// `live`, and gives orphans to their `placements` window (an open one takes it, an
     /// unregistered one opens with it, behind the others when in `behind`); other orphans go to the
@@ -895,7 +928,7 @@ impl Registry {
                 Changes::default()
             }
             Action::Move { id, workspace_ids, anchor } => {
-                self.move_into(&workspace_ids, &id, anchor.as_deref())
+                self.move_workspaces(&workspace_ids, &id, anchor.as_deref())
             }
             Action::Reconcile { live, dead, placements, held, behind, fallback_window } => {
                 self.reconcile(&live, &dead, &placements, &held, &behind, &fallback_window)

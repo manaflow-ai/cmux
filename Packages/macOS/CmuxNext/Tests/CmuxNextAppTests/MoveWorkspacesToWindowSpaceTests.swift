@@ -66,7 +66,10 @@ struct MoveWorkspacesToWindowSpaceTests {
             #expect(services.registry.perform("moveWorkspaceToWindow", invocation: Self.moveInvocation("k0", to: target, origin: .cli)))
         }
 
-        #expect(services.windows.registry.value.window(source.state.id)?.workspaceIDs == ["k1"])
+        // Shared spaces (#44275): the source stays on room 0, so it still lists k0, now as a guest of the target.
+        let left = services.windows.registry.value.window(source.state.id)
+        #expect(left?.ownedIDs == ["k1"])
+        #expect(left?.guests == ["k0"])
         #expect(target.state.profileID == GatherWindowsTests.rooms[1], "the run switched the window's space")
         #expect(target.state.workspaceID == "k3", "the run changed the window's selection")
     }
