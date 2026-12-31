@@ -6,7 +6,7 @@ import * as FiberRef from "effect/FiberRef";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
-import { hasProviderGuestUnresponsiveCause, isProviderHangCause } from "./drivers/types";
+import { hasProviderGuestUnresponsiveCause, isProviderHangCause, providerAnswerOf } from "./drivers/types";
 import { VmDatabaseError, VmOperationDeadlineError, type VmWorkflowError } from "./errors";
 import { VM_PROVIDER_CREATE_TIMEOUT_MS } from "./operationTimeouts";
 import { scrubErrorForLog } from "../observability/report";
@@ -308,18 +308,7 @@ function summarizeCause(cause: Cause.Cause<unknown>): string {
  * continuation logged nothing about why the provider refused.
  */
 function providerAnswerDetail(cause: Cause.Cause<unknown>): Record<string, unknown> {
-  let current: unknown = Cause.squash(cause);
-  for (let depth = 0; depth < 8 && current && typeof current === "object"; depth += 1) {
-    const record = current as { status?: unknown; code?: unknown; cause?: unknown };
-    if (typeof record.status === "number") {
-      return {
-        providerStatus: record.status,
-        ...(typeof record.code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(record.code) ? { providerCode: record.code } : {}),
-      };
-    }
-    current = record.cause;
-  }
-  return {};
+  return providerAnswerOf(Cause.squash(cause)) ?? {};
 }
 
 /** A failed continuation's log fields: its scrubbed cause and the provider's answer. */
