@@ -264,9 +264,15 @@ out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" CMUX_SOURCE_CACHE_URL="file://$cach
 grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial mirror was not skipped: $out"
 
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
-# A dot after ls-remote starts a saved filename (feat-parity-check.sh). The optional
-# group keeps the no-space form of the operator visible too.
-pattern='^[^#]*ls-remote([^.#][^#]*)?(\|\| *true|2> */dev/null *\|)'
+pattern='^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)'
+# Ignore only the two complete reads of the parity check's saved exit code and output.
+# Keep the filename and line number from grep -Hn for every other match.
+without_saved_reads() {
+  local src='^scripts/ci/feat-parity-check\.sh:[0-9]+:[[:blank:]]*'
+  grep -Ev -e "$src"'ls_rc="\$\(cat "\$lg_dir/ls-remote\.rc" 2>/dev/null \|\| echo 1\)"$' \
+           -e "$src"'refs="\$\(cat "\$lg_dir/ls-remote\.out" 2>/dev/null \|\| true\)"$' || [[ $? == 1 ]]
+}
+
 # The command can be on the previous line. The redirect is then the only
 # mention of ls-remote on the line that hides the failure.
 remote_read='git -C repo ls-remote'
@@ -275,12 +281,10 @@ continued="$remote_read origin "$'\\\n'"  > $capture"
 for command in "$remote_read||true" "$remote_read origin > $capture || true" \
     "$remote_read origin 2>/dev/null | head" "$continued || true" \
     "$continued 2>/dev/null | head" "refs=\"\$($continued || true)\""; do
-  grep -qE "$pattern" <<< "$command" || fail "missed a hidden remote failure: $command"
+  hit="$(grep -nE "$pattern" <<< "$command" || true)"
+  [[ -n "$hit" && -n "$(without_saved_reads <<< "scripts/ci/feat-parity-check.sh:$hit")" ]] \
+    || fail "missed a hidden remote failure: $command"
 done
-if grep -qE "$pattern" <<< "cat dir/ls-remote.rc 2>/dev/null || echo 1
-cat dir/ls-remote.out 2>/dev/null || true"; then
-  fail "reading a saved result is local"
-fi
-swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE "$pattern") || true)"
+swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -HnE "$pattern" || true) | without_saved_reads)"
 [[ -z "$swallowed" ]] || fail "these read a remote and swallow its failure (use remote_refs from scripts/cmux-next/lib/origin-net.sh):" "$swallowed"
 echo "origin-net: ok"
