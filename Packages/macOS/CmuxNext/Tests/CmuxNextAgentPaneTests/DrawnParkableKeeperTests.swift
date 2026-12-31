@@ -88,7 +88,7 @@ struct DrawnParkableKeeperTests {
             if page === pages[0] {
                 // Complete the oldest picture last, after the budget is already full.
                 for _ in 0..<100 where !newer.allSatisfy(\.isHidden) { await Task.yield() }
-                #expect(newer.allSatisfy(\.isHidden))
+                #expect(newer.allSatisfy { $0.isHidden })
             }
             return picture
         }
@@ -110,7 +110,7 @@ struct DrawnParkableKeeperTests {
         for page in pages.dropLast() { try #require(AgentPageDrawnParking.park(page)) }
         let pictured = pages.prefix(count)
         for _ in 0..<100 where !pictured.allSatisfy(\.isHidden) { await Task.yield() }
-        try #require(pictured.allSatisfy(\.isHidden))
+        try #require(pictured.allSatisfy { $0.isHidden })
 
         try #require(AgentPageDrawnParking.park(pages[count + AgentPageDrawnParking.limit]))
         for _ in 0..<100 where !pages[count].isHidden { await Task.yield() }
