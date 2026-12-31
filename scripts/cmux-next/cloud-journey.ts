@@ -3514,7 +3514,58 @@ export const JOURNAL_FIELD = `function field(name,   r) { if (match($0, "\\"" na
 /** The daemon.log lines that say why acpmux stopped or handed over (acpmux daemon.rs, take_over.rs, exe_swap.rs). */
 const ACPMUX_STOP_WORDS = /stopping|hand over|handed over|update: |SIGTERM|asked this daemon to stop/;
 
-export const GUEST_CARRIER_TIMELINE = [
+// A later identify probe can push the chat's Register out of the eight-line
+// tail (run 52907004890). From the same 400 rows keep only fixed kinds and
+// times for the latest matching grant admission. Require the same stderr
+// stream as well as PID (which may be reused). On ambiguous order or a
+// truncated record, keep only the ordinary tail. A historical registration
+// says nothing about whether the relay still holds that slot or woke a VM.
+export const guestCarrierJournal = (machine: string) =>
+  String.raw`awk -v expected="${/^vm_[a-z0-9_-]+$/i.test(machine) ? machine : ""}" '${JOURNAL_FIELD}
+{
+  if ($0 !~ /^[{].*[}]$/) ambiguous = 1
+  m = field("MESSAGE")
+  if (tolower(m) !~ /carrier|session host|relay|regist/) next
+  ts = field("__MONOTONIC_TIMESTAMP")
+  line[++n] = sprintf("journal %.0f %s", ts / 1000, m)
+  exited = m ~ /^cmux-host: session host [0-9]+ exited after [0-9]+ ms$/
+  if (expected == "" || (!exited && m !~ /^cmux-tui: (carrier grants |relay registration on )/)) next
+  if (ts !~ /^[0-9]+$/ || ts + 0 > 9007199254740991 || ts + 0 < previous) ambiguous = 1
+  previous = ts + 0
+  # The session host inherits the agent stderr stream (linux/spawn.rs).
+  if (exited) { sender = ""; next }
+  if (m ~ /^cmux-tui: carrier grants /) {
+    first = last = failed = renewal = 0
+    sender = m == ("cmux-tui: carrier grants admitted for " expected) ? field("_PID") : ""
+    stream = field("_STREAM_ID")
+    invocation = field("_SYSTEMD_INVOCATION_ID")
+    next
+  }
+  if (sender !~ /^[1-9][0-9]*$/ || field("_PID") != sender) next
+  if (length(stream) != 32 || stream !~ /^[a-f0-9]+$/ || field("_STREAM_ID") != stream) next
+  if (field("_SYSTEMD_INVOCATION_ID") != invocation) next
+  if (!sub(/^cmux-tui: relay registration on [^ ]+: /, "", m)) next
+  if (m ~ /^registered( again, [0-9]+ ms after the drop,)? on slot [^ ]+ after [0-9]+ ms( and [0-9]+ failed attempts?)?$/) {
+    if (!first) first = n
+    last = n
+    kind[n] = "relay_registered"
+  } else if (m ~ /^attempt [0-9]+ failed, retrying in [0-9]+ ms:/) {
+    failed = n
+    kind[n] = "relay_attempt_failed"
+  } else if (m ~ /^renewing the registration failed, retrying in [0-9]+ ms:/) {
+    renewal = n
+    kind[n] = "relay_renewal_failed"
+  }
+  time[n] = ts / 1000
+}
+END {
+  for (i = 1; i <= n; i++) {
+    if (!ambiguous && (i == first || i == last || i == failed || i == renewal)) printf "mono %s %.0f\n", kind[i], time[i]
+    if (i > n - 8) print line[i]
+  }
+}'`;
+
+const guestCarrierTimelineCommand = (machine = "") => [
   `echo "guest_now $(date +%s%3N) $(awk '{ printf "%.0f", $1 * 1000 }' /proc/uptime)"`,
   "for f in /var/lib/cmux/bound.json /var/lib/cmux/carrier.json /run/cmux/carrier-grant.json; do",
   '  t=$(date -r "$f" +%s%3N 2>/dev/null || sudo -n date -r "$f" +%s%3N 2>/dev/null) && echo "wall $(basename "$f") $t"',
@@ -3527,7 +3578,7 @@ export const GUEST_CARRIER_TIMELINE = [
   "{ sudo -n journalctl -b -o json --no-pager 2>/dev/null || journalctl -b -o json --no-pager 2>/dev/null; } | head -n 4000 \\",
   `  | awk '${JOURNAL_FIELD} { rt = field("__REALTIME_TIMESTAMP"); mo = field("__MONOTONIC_TIMESTAMP"); if (rt == "" || mo == "") next; bw = (rt - mo) / 1000; if (!n || bw - last > 500 || last - bw > 500) { printf "clock %.0f %.0f\\n", rt / 1000, bw; last = bw; n++ } }'`,
   "{ sudo -n journalctl -b -u cmux-host.service -o json --no-pager -n 400 2>/dev/null || journalctl -b -u cmux-host.service -o json --no-pager -n 400 2>/dev/null; } \\",
-  `  | awk '${JOURNAL_FIELD} { m = field("MESSAGE"); if (tolower(m) ~ /carrier|session host|relay|regist/) line[++n] = sprintf("journal %.0f %s", field("__MONOTONIC_TIMESTAMP") / 1000, m) } END { for (i = (n > 8 ? n - 7 : 1); i <= n; i++) print line[i] }'`,
+  `  | ${guestCarrierJournal(machine)}`,
   'log="$HOME/.acpmux/daemon.log"; [ -r "$log" ] || log=$(ls -d /home/*/.acpmux/daemon.log 2>/dev/null | head -n 1)',
   'if [ -n "$log" ]; then',
   '  { tail -n 4000 "$log" 2>/dev/null || sudo -n tail -n 4000 "$log" 2>/dev/null; } | sed "s/\\x1b\\[[0-9;]*m//g" \\',
@@ -3536,6 +3587,8 @@ export const GUEST_CARRIER_TIMELINE = [
   "fi",
   "true",
 ].join("\n");
+
+export const GUEST_CARRIER_TIMELINE = guestCarrierTimelineCommand();
 
 /** Samples the guest's processes for 180 s; each `daemon restart|shutdown` with its parents goes to /tmp/restart-watch. */
 const GUEST_RESTART_WATCH = [
@@ -3638,6 +3691,8 @@ function readGuestTimeline(stdout: string, answeredAt: number, before: number, a
   const rel = (mono: number) => Math.round(mid - (upNow - mono) - answeredAt);
   const out = [{ name: "guest boot", ms: rel(0) } as { name: string; text?: string; ms: number }, ...events.flatMap((e) => {
     const mono = e.mono ?? (e.wall !== undefined ? toMono(e.wall) : NaN);
+    // The journal is read after guest_now. Allow the whole read and /proc/uptime's centisecond rounding.
+    if (e.name.startsWith("relay_") && (mono < 0 || mono > upNow + (after - before) + 10)) return [];
     return Number.isFinite(mono) ? [{ name: e.name, ...(e.text ? { text: e.text } : {}), ms: rel(mono) }] : [];
   })];
   const step = clock.length > 1 ? Math.round(clock[clock.length - 1].boot - clock[0].boot) : 0;
@@ -7674,7 +7729,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     else {
       try {
         const before = Date.now();
-        const r = await bounded(machineExec(GUEST_CARRIER_TIMELINE, FACTS_READ_MS), FACTS_READ_MS + 5_000, "guest carrier timeline");
+        const r = await bounded(machineExec(guestCarrierTimelineCommand(id), FACTS_READ_MS), FACTS_READ_MS + 5_000, "guest carrier timeline");
         const after = Date.now();
         if (r.code !== 0) throw new Error(`exit ${r.code} ${r.stderr.slice(-120)}`);
         const timeline = guestTimelineFacts(r.stdout, createAnsweredAt ?? before, before, after, createSentAt ?? createAnsweredAt ?? before);

@@ -1699,6 +1699,108 @@ describe("guest carrier timeline", () => {
     }
   });
 
+  // Run only the existing journal pipeline. No guest, system journal or privileged command.
+  const stream = "a".repeat(32);
+  function journalRow(ms: number, pid: string, message: string, sender = stream) {
+    return JSON.stringify({
+      __MONOTONIC_TIMESTAMP: String(ms * 1000), _PID: pid, _STREAM_ID: sender, MESSAGE: "cmux-tui: " + message,
+    });
+  }
+  function relayFacts(rows: Array<[number, string, string] | string>) {
+    const input = rows.map(row => typeof row === "string" ? row : journalRow(...row)).join("\n") + "\n";
+    const filter = journey.guestCarrierJournal("vm_test");
+    const r = spawnSync("sh", ["-c", filter], { input, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    const out = "guest_now 20000 10000\n" + r.stdout;
+    const facts = journey.guestTimelineFacts(out, 15000, 19950, 20050);
+    expect(facts.uncertainty_ms).toBe(50);
+    expect(JSON.stringify(facts)).not.toMatch(/PRIVATE|vm_test|example/);
+    return facts.events;
+  }
+
+  const admitted = "carrier grants admitted for vm_test";
+  const relay = "relay registration on relay+do://example: ";
+  const registered = relay + "registered on slot PRIVATE after 624 ms";
+  test("failure facts keep registration and retry times even after eight unrelated messages", () => {
+    const rows: Array<[number, string, string]> = [
+      [100, "4", admitted], [200, "4", registered],
+      [210, "4", registered], [250, "4", relay + "attempt 1 failed, retrying in 5000 ms: PRIVATE"],
+      [300, "4", relay + "attempt 2 failed, retrying in 5000 ms: PRIVATE"],
+      [5500, "4", relay + "registered again, 5200 ms after the drop, on slot PRIVATE after 5400 ms and 1 failed attempt"],
+      [5700, "4", relay + "renewing the registration failed, retrying in 5000 ms: PRIVATE"],
+    ];
+    for (let i = 0; i < 12; i++) rows.push([6000 + i, "4", "carrier ticket: issued"]);
+    const events = relayFacts(rows);
+    expect(events.slice(0, 5)).toEqual([
+      { event: "guest boot", ms: -5000 }, { event: "relay_registered", ms: -4800 },
+      { event: "relay_attempt_failed", ms: -4700 }, { event: "relay_registered", ms: 500 },
+      { event: "relay_renewal_failed", ms: 700 },
+    ]);
+    expect(events.slice(5)).toEqual(Array.from({ length: 8 }, (_, i) => ({ event: "journal:carrier", ms: 1004 + i })));
+  });
+
+  test("relay evidence requires a matching admission, sender and time in the retained journal", () => {
+    const cases: Array<Array<[number, string, string]>> = [
+      [[100, "4", registered]],
+      [[100, "4", admitted + "2"], [200, "4", registered]],
+      [[100, "4", admitted], [200, "5", registered]],
+      [[100, "", admitted], [200, "", registered]],
+      [[200, "4", admitted], [100, "4", registered]],
+      [[100, "4", admitted], [200, "4", registered], [300, "4", "carrier grants refused (PRIVATE)"]],
+      [[100, "4", admitted], [200, "4", relay + "attempt failed: registered on slot PRIVATE"]],
+    ];
+    for (const rows of cases) expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("a reused PID cannot carry a grant into a new journal stream", () => {
+    const grant = journalRow(100, "4", admitted);
+    const ack = journalRow(200, "4", registered, "b".repeat(32));
+    for (const rows of [[grant, ack], [journalRow(100, "4", admitted, ""), journalRow(200, "4", registered, "")]]) {
+      expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+    }
+  });
+
+  test("a session host exit closes the inherited stderr stream's grant until the next admission", () => {
+    const exit = journalRow(300, "4", "session host 42 exited after 100 ms").replace("cmux-tui:", "cmux-host:");
+    const events = relayFacts([
+      [100, "4", admitted], [200, "4", registered], exit, [400, "4", registered],
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4800 }]);
+    expect(relayFacts([[100, "4", admitted], exit, [400, "4", admitted], [500, "4", registered]])
+      .filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4500 }]);
+  });
+
+  test("a different service invocation cannot inherit an admission", () => {
+    const grant = JSON.parse(journalRow(100, "4", admitted));
+    const ack = JSON.parse(journalRow(200, "4", registered));
+    const events = relayFacts([
+      JSON.stringify({ ...grant, _SYSTEMD_INVOCATION_ID: "c".repeat(32) }),
+      JSON.stringify({ ...ack, _SYSTEMD_INVOCATION_ID: "d".repeat(32) }),
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("an older grant cannot supersede a newer grant and malformed or truncated rows cannot prove registration", () => {
+    const grant = journalRow(100, "4", admitted);
+    const ack = journalRow(200, "4", registered);
+    const other = journalRow(300, "4", admitted + "2");
+    for (const rows of [
+      [grant, ack, other], [other, grant, ack], [grant, ack, journalRow(150, "4", registered)],
+      [grant, ack.slice(0, -1)], [grant, other.slice(0, -1), ack], [grant, journalRow(NaN, "4", registered)],
+      [grant, journalRow(1e14, "4", registered)], [grant, journalRow(12000, "4", registered)],
+      [grant, ...Array(400).fill(journalRow(150, "4", "carrier ticket: issued")), ack].slice(-400),
+    ]) expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("the newest matching admission starts fresh and the journal stays in boot-clock order", () => {
+    const events = relayFacts([
+      [100, "4", admitted], [200, "4", registered], [300, "4", admitted + "2"],
+      [400, "5", admitted], [450, "4", registered], [500, "5", registered],
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4500 }]);
+    expect(events.map(e => e.ms)).toEqual([-5000, -4900, -4800, -4700, -4600, -4550, -4500, -4500]);
+  });
+
   test("the journal field reader reads a message past its escaped quotes", () => {
     const line = '{"__MONOTONIC_TIMESTAMP":"5900000","MESSAGE":"carrier \\"relay:0\\" registered","X":"y"}';
     const r = spawnSync("awk", [`${JOURNAL_FIELD} { print field("MESSAGE") "|" field("__MONOTONIC_TIMESTAMP") "|" field("missing") }`], { input: `${line}\n`, encoding: "utf8" });
