@@ -143,59 +143,16 @@ async fn peer_table_route_host_and_cidr_longest_prefix() {
     let key_host32 = [3u8; 32];
     let key_v6 = [4u8; 32];
 
-    table.insert(
-        WgPeer {
-            public_key: key_cidr16,
-            preshared_key: None,
-            allowed_ips: vec![IpNetwork::new(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 0)), 16).unwrap()],
-            route: None,
-            candidates: Vec::new(),
-            persistent_keepalive: None,
-        },
-        &[],
-        now,
-        false,
-    );
-    table.insert(
-        WgPeer {
-            public_key: key_cidr24,
-            preshared_key: None,
-            allowed_ips: vec![IpNetwork::new(IpAddr::V4(Ipv4Addr::new(10, 1, 2, 0)), 24).unwrap()],
-            route: None,
-            candidates: Vec::new(),
-            persistent_keepalive: None,
-        },
-        &[],
-        now,
-        false,
-    );
-    table.insert(
-        WgPeer {
-            public_key: key_host32,
-            preshared_key: None,
-            allowed_ips: vec![IpNetwork::new(IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)), 32).unwrap()],
-            route: None,
-            candidates: Vec::new(),
-            persistent_keepalive: None,
-        },
-        &[],
-        now,
-        false,
-    );
     let v6_addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 9);
-    table.insert(
-        WgPeer {
-            public_key: key_v6,
-            preshared_key: None,
-            allowed_ips: vec![IpNetwork::new(IpAddr::V6(v6_addr), 128).unwrap()],
-            route: None,
-            candidates: Vec::new(),
-            persistent_keepalive: None,
-        },
-        &[],
-        now,
-        false,
-    );
+    for (key, address, prefix) in [
+        (key_cidr16, IpAddr::V4(Ipv4Addr::new(10, 1, 0, 0)), 16),
+        (key_cidr24, IpAddr::V4(Ipv4Addr::new(10, 1, 2, 0)), 24),
+        (key_host32, IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)), 32),
+        (key_v6, IpAddr::V6(v6_addr), 128),
+    ] {
+        let network = IpNetwork::new(address, prefix).unwrap();
+        table.insert(WgPeer::for_route_test(key, network), &[], now, false);
+    }
 
     assert_eq!(table.route(IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3))), Some(key_host32));
     assert_eq!(table.route(IpAddr::V4(Ipv4Addr::new(10, 1, 2, 4))), Some(key_cidr24));
@@ -252,19 +209,7 @@ fn bench_wave175_hot_paths() {
             key[0] = i;
             let net = IpNetwork::new(IpAddr::V4(Ipv4Addr::new(10, 42, 0, i)), 32).unwrap();
             networks.push((key, net));
-            table.insert(
-                WgPeer {
-                    public_key: key,
-                    preshared_key: None,
-                    allowed_ips: vec![net],
-                    route: None,
-                    candidates: Vec::new(),
-                    persistent_keepalive: None,
-                },
-                &[],
-                now,
-                false,
-            );
+            table.insert(WgPeer::for_route_test(key, net), &[], now, false);
         }
         let target = IpAddr::V4(Ipv4Addr::new(10, 42, 0, 57));
         let route_iters = 2_000_000usize;

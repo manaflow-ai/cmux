@@ -92,6 +92,20 @@ pub struct WgPeer {
     pub persistent_keepalive: Option<u16>,
 }
 
+#[cfg(test)]
+impl WgPeer {
+    pub(crate) fn for_route_test(public_key: [u8; 32], network: IpNetwork) -> Self {
+        Self {
+            public_key,
+            preshared_key: None,
+            allowed_ips: vec![network],
+            route: None,
+            candidates: Vec::new(),
+            persistent_keepalive: None,
+        }
+    }
+}
+
 impl fmt::Debug for WgPeer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         use base64::Engine;
