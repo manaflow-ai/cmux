@@ -28,6 +28,17 @@ public actor SavedHostsStore {
         return document
     }
 
+    /// Loads, then applies `change` (``update(_:)``): nil when it landed, else why not.
+    public func write(_ change: @Sendable (inout SavedHostsDocument) -> Void) async -> (any Error)? {
+        do {
+            try await load()
+            try await update(change)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
     /// Applies `change` to the latest document and writes it when it
     /// changed. A revision conflict (another window saved first) reloads and
     /// reapplies, at most three times.
