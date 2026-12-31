@@ -137,23 +137,21 @@ await requireBrowserLane("new-tab-field-on-art.test.ts", async () => {
         const menuRow = await metrics("#item", "#menu");
         expect(tokens.height).toBe(menuRow.height);
         // The suggestions take the New Tab box's corner (CMUX-652: "match the border radius of the composer
-        // palette with the text input"), and a row is concentric with it with the least padding: the list's padding
-        // is 6 of the corner's 20 and the row's corner the rest, half the row, a pill (Lucas 2026-11-20). The row's
-        // height stays the popup row's.
+        // palette with the text input"). Since the one-card composer (#57406, Lucas 2026-11-25, measured from the
+        // newtab-composer-lab "Unified Card") the card's corner is 22 px at Default, and its suggestions are the lab's
+        // own rows: 30 px tall at a 14 px radius in a 6 px list padding (screen.css "Suggestions"), not a menu's
+        // rows, nor the 2026-11-20 pill concentric with a 20 px corner.
         const corner = (id: string) => page.$eval(id, (node) => getComputedStyle(node).borderTopLeftRadius);
         const suggestion = await metrics("#row", "#rows");
-        expect(suggestion.height).toBe(tokens.height);
+        expect(suggestion.height, "the card's suggestion row").toBe("30px");
         const popoverCorner = parseFloat(await corner(".nt-popover"));
         expect(popoverCorner, "the suggestions' corner is the box's").toBeCloseTo(
           parseFloat(await corner(".nt-box")),
           2,
         );
-        const row = parseFloat(suggestion.height);
-        const rowCorner = parseFloat(suggestion.radius);
-        const inset = parseFloat(suggestion.inset);
-        expect(inset, "the list's padding is 6 of the corner's 20").toBeCloseTo((popoverCorner * 6) / 20, 1);
-        expect(inset + rowCorner, "padding and row corner make the popover's corner").toBeCloseTo(popoverCorner, 1);
-        expect(rowCorner, "the row's corner is half the row, a pill").toBeCloseTo(row / 2, 1);
+        expect(popoverCorner, "the card's corner at Default").toBeCloseTo(22, 2);
+        expect(suggestion.inset, "the list's padding").toBe("6px");
+        expect(suggestion.radius, "the row's corner").toBe("14px");
         // The Console template's field has the popup corner, and so do its suggestions (a portal: the popover's own
         // class says the template).
         await page.evaluate(() => {
@@ -219,7 +217,10 @@ await requireBrowserLane("new-tab-field-on-art.test.ts", async () => {
               [t, lines] as const,
             );
             expect(drawn.popover, `density ${t}, ${lines} line(s)`).toBeCloseTo(drawn.box, 3);
-            expect(drawn.box, `density ${t}, ${lines} line(s): Default's 20 px times the zoom`).toBeCloseTo(20 * t, 2);
+            expect(drawn.box, `density ${t}, ${lines} line(s): Default's 22 px (#57406) times the zoom`).toBeCloseTo(
+              22 * t,
+              2,
+            );
             expect(drawn.lone.height, `density ${t}: a lone row's popover holds two corners`).toBeGreaterThanOrEqual(
               2 * drawn.lone.corner - 0.01,
             );
