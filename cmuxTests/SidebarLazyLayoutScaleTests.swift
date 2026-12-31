@@ -90,7 +90,7 @@ final class SidebarLazyLayoutScaleTests {
         func tearDown() {
             window.contentView = nil
             window.close()
-            UserDefaults(suiteName: defaultsSuiteName)?
+            UserDefaults(testSuiteName: defaultsSuiteName)?
                 .removePersistentDomain(forName: defaultsSuiteName)
         }
     }
@@ -106,7 +106,7 @@ final class SidebarLazyLayoutScaleTests {
         // the probes would never fire. Same pattern as
         // WorkspaceContentViewVisibilityTests.
         let defaultsSuiteName = "SidebarLazyLayoutScaleTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.removePersistentDomain(forName: defaultsSuiteName)
         defaults.set(
             CmuxExtensionSidebarSelection.defaultProviderId,

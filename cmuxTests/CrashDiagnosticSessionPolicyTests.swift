@@ -399,7 +399,7 @@ struct CrashDiagnosticSessionPolicyTests {
     @Test
     func pendingCrashChoosesLatestReportAcrossCrashDirectories() throws {
         let defaultsSuiteName = "CrashDiagnosticSessionPolicyTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defer {
             UserDefaults.standard.removePersistentDomain(forName: defaultsSuiteName)
         }
@@ -442,7 +442,7 @@ struct CrashDiagnosticSessionPolicyTests {
     @Test
     func crashOnlyPrimarySnapshotRemovalMarkerPersistsUntilCleared() throws {
         let defaultsSuiteName = "CrashDiagnosticSessionPolicyTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defer {
             UserDefaults.standard.removePersistentDomain(forName: defaultsSuiteName)
         }
@@ -466,7 +466,7 @@ struct CrashDiagnosticSessionPolicyTests {
     @Test
     func crashOnlyPrimarySnapshotRemovalMarkerSkipsNoOpDefaultsWrites() throws {
         let defaultsSuiteName = "CrashDiagnosticSessionPolicyTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defer {
             UserDefaults.standard.removePersistentDomain(forName: defaultsSuiteName)
         }
@@ -735,7 +735,7 @@ extension CrashDiagnosticSessionPolicyTests {
         // Isolated defaults: the empty-snapshot path clears the crash-only
         // marker and legacy geometry keys, which must not touch shared state.
         let suiteName = "cmux.tests.snapshot-persistence.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let writer = SessionSnapshotPersistenceWriter(store: store, queue: queue, defaults: defaults)
 

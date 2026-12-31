@@ -10,7 +10,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("a UI-test launch resolves flags from the local override, not a cached rollout value")
     func featureFlagsPinnedToLocalValuesIgnoreRemoteValues() async throws {
         let suiteName = "cmux.feature.flags.pinned.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let flagKey = CmuxFeatureFlags.appKitSidebarListFlag.key
         defaults.set(true, forKey: "cmux.flags.remote.\(flagKey)")
@@ -33,7 +33,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("a normal launch lets a cached rollout value outrank a local override")
     func featureFlagsNotPinnedPreferRemoteValues() throws {
         let suiteName = "cmux.feature.flags.unpinned.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let flagKey = CmuxFeatureFlags.appKitSidebarListFlag.key
         defaults.set(true, forKey: "cmux.flags.remote.\(flagKey)")
@@ -52,7 +52,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("feature flag control plane starts its injected remote loader")
     func featureFlagControlPlaneStartsInjectedRemoteLoader() async throws {
         let suiteName = "cmux.feature.flags.loader.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let probe = FeatureFlagRemoteLoaderProbe()
         let flags = CmuxFeatureFlags(
@@ -71,7 +71,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("feature flag control plane uses a stable anonymous rollout identity and targeting context")
     func featureFlagControlPlaneRespectsTelemetryConsent() throws {
         let suiteName = "cmux.feature.flags.identity.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let identityKey = "cmux.flags.releaseControlDistinctID"
 
@@ -110,7 +110,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("feature flag control plane sends no persistent identity after telemetry opt-out")
     func featureFlagControlPlaneHonorsTelemetryOptOut() throws {
         let suiteName = "cmux.feature.flags.optout.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let request = try #require(CmuxFeatureFlags.postHogControlPlaneRequest(
@@ -184,7 +184,7 @@ struct PostHogAnalyticsPropertiesTests {
             $0.key == "sidebar-appkit-list-experiment"
         })
         let suiteName = "cmux.feature.flags.precedence.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -231,7 +231,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("Mobile Pairing button defaults hidden without a flag value")
     func tailscalePairingButtonDefaultsHidden() throws {
         let suiteName = "cmux.feature.flags.mobile-connect.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -251,7 +251,7 @@ struct PostHogAnalyticsPropertiesTests {
             $0.key == "sidebar-appkit-list-experiment"
         })
         let suiteName = "cmux.feature.flags.remote.controlled.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -272,7 +272,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("Simulator defaults enabled and accepts a remote disable")
     func simulatorFeatureFlagKillSwitch() throws {
         let suiteName = "cmux.feature.flags.simulator.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -294,7 +294,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test("Mobile terminal Files chip defaults enabled and accepts a remote disable")
     func mobileTerminalFilesChipFeatureFlagKillSwitch() throws {
         let suiteName = "cmux.feature.flags.mobile-terminal-files-chip.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -320,7 +320,7 @@ struct PostHogAnalyticsPropertiesTests {
             $0.defaultWhenUnavailable
         })
         let suiteName = "cmux.feature.flags.omitted-disable.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let remoteCacheKey = "cmux.flags.remote.\(flag.key)"
         defaults.set(false, forKey: remoteCacheKey)
@@ -349,7 +349,7 @@ struct PostHogAnalyticsPropertiesTests {
     func missingRefreshClearsCachedEnableForDefaultOffFlag() throws {
         let flag = try #require(CmuxFeatureFlags.allFlags.first { !$0.defaultWhenUnavailable })
         let suiteName = "cmux.feature.flags.missing-enable.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -379,7 +379,7 @@ struct PostHogAnalyticsPropertiesTests {
             $0.key == "workspace-todo-controls-enabled-release"
         })
         let suiteName = "cmux.workspace.todo.controls.flag.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -408,7 +408,7 @@ struct PostHogAnalyticsPropertiesTests {
         #expect(!flag.defaultWhenUnavailable)
 
         let suiteName = "cmux.feature.flags.conversation-sidebar.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         var remoteValues: [String: Any] = [:]
@@ -457,7 +457,7 @@ struct PostHogAnalyticsPropertiesTests {
     func featureFlagOverridePersistenceRoundTrip() throws {
         let flag = try #require(CmuxFeatureFlags.allFlags.first { $0.defaultWhenUnavailable })
         let suiteName = "cmux.feature.flags.persistence.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -484,7 +484,7 @@ struct PostHogAnalyticsPropertiesTests {
             $0.key == "sidebar-appkit-list-experiment"
         })
         let suiteName = "cmux.feature.flags.notifications.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -604,7 +604,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test
     func activeEventCaptureFlushesBeforeShutdown() throws {
         let suiteName = "cmux.posthog.analytics.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -654,7 +654,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test
     func activeFlushDoesNotBlockMainThreadWhenSDKFlushBlocks() throws {
         let suiteName = "cmux.posthog.analytics.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -869,7 +869,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test
     func captureCrashExceptionCapturesOncePerCrashArtifact() throws {
         let suiteName = "cmux.posthog.crash.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let crashURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-crash-capture-\(UUID().uuidString).ghosttycrash")
@@ -921,7 +921,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test(arguments: [false, true])
     func nativeCrashWithoutAppContextUsesPreviousLaunchIdentity(olderArtifact: Bool) throws {
         let suiteName = "cmux.posthog.native.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set([
             "started_at": Date(timeIntervalSince1970: 900),
@@ -966,7 +966,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test
     func captureCrashExceptionSkipsUnderXCTestEvenWhenTelemetryIsEnabled() throws {
         let suiteName = "cmux.posthog.crash.xctest.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let crashURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-crash-capture-xctest-\(UUID().uuidString).ghosttycrash")
@@ -1002,7 +1002,7 @@ struct PostHogAnalyticsPropertiesTests {
     @Test
     func captureCrashExceptionSkipsWhenTelemetryNeverStarted() throws {
         let suiteName = "cmux.posthog.crash.disabled.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let crashURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-crash-capture-disabled-\(UUID().uuidString).ghosttycrash")

@@ -13,7 +13,7 @@ struct CmuxMainStartupTests {
     @Test
     func exceptionCrashPolicyDefaultsToFatalAndPreservesExplicitOverrides() throws {
         let suiteName = "CmuxMainStartupTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         CmuxMain.installCrashOnExceptionsPolicy(defaults: defaults)

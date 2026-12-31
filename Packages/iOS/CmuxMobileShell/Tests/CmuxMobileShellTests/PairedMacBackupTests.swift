@@ -1184,7 +1184,7 @@ private let backupRouteDisclosureDate = Date(timeIntervalSince1970: 2_000_000_00
         #expect(MobilePairedMacBackup.resolved(environment: ["CMUX_MOBILE_PAIRED_MAC_BACKUP": "1"], defaults: .standard, isDebugBuild: false).isEnabled)
         #expect(!MobilePairedMacBackup.resolved(environment: ["CMUX_MOBILE_PAIRED_MAC_BACKUP": "0"], defaults: .standard, isDebugBuild: true).isEnabled)
         // No override → build flavor decides.
-        let empty = UserDefaults(suiteName: "paired-mac-backup-flag-test-\(UUID().uuidString)")!
+        let empty = UserDefaults(testSuiteName: "paired-mac-backup-flag-test-\(UUID().uuidString)")!
         #expect(MobilePairedMacBackup.resolved(environment: [:], defaults: empty, isDebugBuild: true).isEnabled)
         #expect(!MobilePairedMacBackup.resolved(environment: [:], defaults: empty, isDebugBuild: false).isEnabled)
     }

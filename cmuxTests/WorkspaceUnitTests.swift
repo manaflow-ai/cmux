@@ -688,7 +688,7 @@ final class WorkspaceRenameShortcutDefaultsTests: XCTestCase {
         // neither depends on nor changes the shared settings other tests read
         // (tab order, hidden tabs, and feature opt-ins all shift the digits).
         let suiteName = "cmux.rightSidebarDigitDefaults.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: RightSidebarBetaFeatureSettings.feedEnabledKey)
 
@@ -1474,7 +1474,7 @@ final class KeyboardShortcutSettingsFileStoreTests: XCTestCase {
 
     private func makeIsolatedSettingsFileDefaults() throws -> (UserDefaults, String) {
         let suiteName = "KeyboardShortcutSettingsFileStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, suiteName)
     }
@@ -3455,7 +3455,7 @@ final class WorkspaceCustomDescriptionTests: XCTestCase {
 final class WorkspacePlacementSettingsTests: XCTestCase {
     func testCurrentPlacementDefaultsToAfterCurrentWhenUnset() {
         let suiteName = "WorkspacePlacementSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -3466,7 +3466,7 @@ final class WorkspacePlacementSettingsTests: XCTestCase {
 
     func testCurrentPlacementReadsStoredValidValueAndFallsBackForInvalid() {
         let suiteName = "WorkspacePlacementSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -3529,7 +3529,7 @@ final class WorkspacePlacementSettingsTests: XCTestCase {
 final class WorkspaceSwitcherOrderSettingsTests: XCTestCase {
     func testCurrentOrderDefaultsToSidebarWhenUnset() {
         let suiteName = "WorkspaceSwitcherOrderSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -3543,7 +3543,7 @@ final class WorkspaceSwitcherOrderSettingsTests: XCTestCase {
 
     func testCurrentOrderReadsRecentAndFallsBackForInvalidValues() {
         let suiteName = "WorkspaceSwitcherOrderSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -3567,7 +3567,7 @@ final class WorkspaceSwitcherOrderSettingsTests: XCTestCase {
 final class WorkspaceWorkingDirectoryInheritanceSettingsTests: XCTestCase {
     func testDefaultsToEnabledWhenUnset() {
         let suiteName = "WorkspaceWorkingDirectoryInheritanceSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -3578,7 +3578,7 @@ final class WorkspaceWorkingDirectoryInheritanceSettingsTests: XCTestCase {
 
     func testReadsStoredBooleanValue() {
         let suiteName = "WorkspaceWorkingDirectoryInheritanceSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -3792,7 +3792,7 @@ final class WorkspaceCreationWorkingDirectoryInheritanceTests: XCTestCase {
         _ body: (UserDefaultsSettingsClient) throws -> Void
     ) throws {
         let suiteName = "WorkspaceCreationWorkingDirectoryInheritanceTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         if let value {
@@ -4344,7 +4344,7 @@ final class WorkspaceTabColorSettingsTests: XCTestCase {
 
     func testPaletteFallsBackToBuiltInDefaultsWhenUnset() {
         let suiteName = "WorkspaceTabColorSettingsTests.BuiltInPalette.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4355,7 +4355,7 @@ final class WorkspaceTabColorSettingsTests: XCTestCase {
 
     func testSetColorRoundTripFallsBackWhenResetToBase() {
         let suiteName = "WorkspaceTabColorSettingsTests.SetColor.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4384,7 +4384,7 @@ final class WorkspaceTabColorSettingsTests: XCTestCase {
 
     func testAddCustomColorCreatesNamedEntriesAndDeduplicatesByHex() {
         let suiteName = "WorkspaceTabColorSettingsTests.NamedCustomColors.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4411,7 +4411,7 @@ final class WorkspaceTabColorSettingsTests: XCTestCase {
 
     func testPaletteDictionaryCanRemoveBuiltInEntriesAndAddNamedOnes() {
         let suiteName = "WorkspaceTabColorSettingsTests.DictionaryPalette.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4431,7 +4431,7 @@ final class WorkspaceTabColorSettingsTests: XCTestCase {
 
     func testLegacyKeysStillResolveIntoEffectivePalette() {
         let suiteName = "WorkspaceTabColorSettingsTests.LegacyKeys.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4453,7 +4453,7 @@ final class WorkspaceTabColorSettingsTests: XCTestCase {
 
     func testResetClearsNewAndLegacyStorage() {
         let suiteName = "WorkspaceTabColorSettingsTests.Reset.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4562,7 +4562,7 @@ final class WorkspaceTabColorSettingsTests: XCTestCase {
 final class WorkspaceAutoReorderSettingsTests: XCTestCase {
     func testDefaultIsEnabled() {
         let suiteName = "WorkspaceAutoReorderSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4573,7 +4573,7 @@ final class WorkspaceAutoReorderSettingsTests: XCTestCase {
 
     func testDisabledWhenSetToFalse() {
         let suiteName = "WorkspaceAutoReorderSettingsTests.Disabled.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4585,7 +4585,7 @@ final class WorkspaceAutoReorderSettingsTests: XCTestCase {
 
     func testEnabledWhenSetToTrue() {
         let suiteName = "WorkspaceAutoReorderSettingsTests.Enabled.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4600,7 +4600,7 @@ final class WorkspaceAutoReorderSettingsTests: XCTestCase {
 final class SidebarWorkspaceDetailSettingsTests: XCTestCase {
     func testDefaultPreferencesWhenUnset() {
         let suiteName = "SidebarWorkspaceDetailSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -4627,7 +4627,7 @@ final class SidebarWorkspaceDetailSettingsTests: XCTestCase {
 
     func testStoredPreferencesOverrideDefaults() {
         let suiteName = "SidebarWorkspaceDetailSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -8158,7 +8158,7 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
 
     func testForkConversationDefaultSettingFallsBackToRight() throws {
         let suiteName = "cmux.forkConversationDefault.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         XCTAssertEqual(

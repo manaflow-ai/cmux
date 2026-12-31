@@ -185,7 +185,7 @@ struct WorkspaceSidebarObservationTests {
     @Test func customTitleChangeRefreshesTheCachedSidebarRow() throws {
         let workspace = Workspace()
         let suiteName = "WorkspaceSidebarObservationTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         let settings = SidebarTabItemSettingsSnapshot(defaults: defaults)
         let cache = SidebarRowSnapshotCache()
         let factory = SidebarWorkspaceSnapshotFactory(

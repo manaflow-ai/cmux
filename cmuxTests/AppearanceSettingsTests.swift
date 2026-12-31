@@ -76,7 +76,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testBundleIconPersistenceMirrorsSmokeLaunchArgumentToDefaults() {
         let suiteName = "AppearanceSettingsTests.BundleIconPersistence.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -224,7 +224,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testResolvedModeDefaultsToSystemWhenUnset() {
         let suiteName = "AppearanceSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -275,7 +275,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testColorSchemePreferenceUsesSystemLightWhenSystemStyleIsUnset() {
         let suiteName = "AppearanceSettingsTests.SystemLight.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -297,7 +297,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testSplitGhosttyThemeUsesStoredDarkModeWhenAppAppearanceIsStaleLight() {
         let suiteName = "AppearanceSettingsTests.SplitThemeStoredDark.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -321,7 +321,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testSplitGhosttyThemeUsesStoredLightModeWhenAppAppearanceIsStaleDark() {
         let suiteName = "AppearanceSettingsTests.SplitThemeStoredLight.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -345,7 +345,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testSplitGhosttyThemeUsesSystemLightWhenAppAppearanceIsStaleDark() {
         let suiteName = "AppearanceSettingsTests.SplitThemeSystemLight.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -370,7 +370,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testSplitGhosttyThemeUsesSystemDarkWhenAppAppearanceIsStaleLight() {
         let suiteName = "AppearanceSettingsTests.SplitThemeSystemDark.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -404,7 +404,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testSelectingDarkModeAppliesRuntimeAppearanceAndSynchronizesTerminalTheme() {
         let suiteName = "AppearanceSettingsTests.SelectDark.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -443,7 +443,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testSelectingSystemModeClearsRuntimeAppearanceOverrideForSystemFollow() {
         let suiteName = "AppearanceSettingsTests.SelectSystem.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -479,7 +479,7 @@ final class AppearanceSettingsTests: XCTestCase {
 
     func testDefaultsObserverAppliesLiveAppearanceWhenStoredModeChanges() {
         let suiteName = "AppearanceSettingsTests.DefaultsObserver.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }

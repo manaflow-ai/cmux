@@ -66,7 +66,7 @@ final class RightSidebarCommandPaletteTests: XCTestCase {
             "RightSidebarCommandPaletteTests.existing.\(UUID().uuidString)",
         ]
         let defaults = try suiteNames.map { suiteName -> UserDefaults in
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+            let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
             defaults.removePersistentDomain(forName: suiteName)
             return defaults
         }

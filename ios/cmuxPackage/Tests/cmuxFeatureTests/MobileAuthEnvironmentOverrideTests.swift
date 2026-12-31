@@ -50,7 +50,7 @@ private struct OfflineReachabilityStub: ReachabilityProviding {
     }
 
     private func makeComposition(bundle: Bundle) throws -> MobileAuthComposition {
-        let defaults = try #require(UserDefaults(suiteName: "cmux-auth-env-tests-\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(testSuiteName: "cmux-auth-env-tests-\(UUID().uuidString)"))
         return MobileAuthComposition(
             environment: [:],
             bundle: bundle,
@@ -276,7 +276,7 @@ private struct OfflineReachabilityStub: ReachabilityProviding {
     // MARK: - Project-switch detection (stale cross-project auth state)
 
     private func freshDefaults() throws -> UserDefaults {
-        try #require(UserDefaults(suiteName: "cmux-auth-env-switch-\(UUID().uuidString)"))
+        try #require(UserDefaults(testSuiteName: "cmux-auth-env-switch-\(UUID().uuidString)"))
     }
 
     @Test func firstLaunchOfPlainBuildStoresProjectWithoutRequestingClear() throws {

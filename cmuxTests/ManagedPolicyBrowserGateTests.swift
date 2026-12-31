@@ -166,7 +166,7 @@ struct ManagedPolicyBrowserGateTests {
 
     @Test func browserTunnelPolicyIsLoopbackOnlyUntilOptIn() throws {
         let suite = "cmux.tests.browser-tunnel.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(MobileHostBrowserTunnel.policy(defaults: defaults).allowsNonLoopbackHosts == false)
         #expect(MobileHostBrowserTunnel.policy(defaults: defaults).evaluate(host: "10.0.0.2", port: 80) == .deny)

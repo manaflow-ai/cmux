@@ -60,7 +60,7 @@ struct TerminalLinkLocationAndDockTests {
 
     private func makeDefaults() -> UserDefaults {
         let suiteName = "terminal-link-location-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set(false, forKey: BrowserAvailabilitySettings.disabledKey)
         defaults.set(true, forKey: BrowserLinkOpenSettings.openTerminalLinksInCmuxBrowserKey)

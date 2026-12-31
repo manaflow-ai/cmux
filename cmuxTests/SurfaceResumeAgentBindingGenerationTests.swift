@@ -68,7 +68,7 @@ struct SurfaceResumeAgentBindingGenerationTests {
     @Test("An agent binding without a restorable generation does not launch")
     func agentBindingWithoutRestorableGenerationDoesNotLaunch() throws {
         let defaultsName = "cmux-binding-without-generation-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -190,7 +190,7 @@ struct SurfaceResumeAgentBindingGenerationTests {
     @Test("A restored Grok binding relaunches through cmux restore across generations")
     func restoredGrokBindingUsesRestoreVerbAcrossGenerations() throws {
         let defaultsName = "cmux-grok-binding-generation-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -355,7 +355,7 @@ struct SurfaceResumeAgentBindingGenerationTests {
         }
 
         let defaultsName = "cmux-binding-generation-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

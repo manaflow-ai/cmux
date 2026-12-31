@@ -46,7 +46,7 @@ import Testing
 
     @Test func recentsPutTheLastPickFirstThenFillWithDefaults() throws {
         let suite = "imet.recents.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let recents = ConversationReactionRecents(defaults: defaults)
         #expect(recents.emoji == ConversationReactionRecents.defaults)

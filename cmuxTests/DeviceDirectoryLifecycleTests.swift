@@ -19,7 +19,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("My Devices never falls back to presence or pairing without authenticated opt-in", arguments: [false, true], [false, true])
     func undiscoverablePresenceStaysHidden(savedPairing: Bool, hasDiscoveryClient: Bool) async throws {
         let suite = "DeviceDirectoryOptIn-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let peer = SurfaceDeviceInstanceID(deviceID: "peer", tag: "test")
         let pairing = UnpairedDevices()
@@ -43,7 +43,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("A missing service URL retries and subscribes when configuration becomes available")
     func unavailableServiceRecovers() async throws {
         let suite = "DeviceDirectoryLifecycle-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let sleeps = AsyncStream<Void>.makeStream()
         let subscriptions = AsyncStream<URL>.makeStream()
@@ -80,7 +80,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("Stopping during missing-URL backoff cancels the retry")
     func stopCancelsUnavailableServiceRetry() async throws {
         let suite = "DeviceDirectoryStop-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let sleeps = AsyncStream<Void>.makeStream()
         defer { sleeps.continuation.finish() }
@@ -105,7 +105,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("An empty presence snapshot still publishes the live transition")
     func emptySnapshotPublishesLiveState() throws {
         let suite = "DeviceDirectoryLive-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = makeDirectory(defaults: defaults, clock: SidebarTestManualClock(), serviceURL: { nil })
         let recorded = PresenceRecorder()
@@ -130,7 +130,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("A cancelled registry read cannot publish over its replacement", .timeLimit(.minutes(5)))
     func cancelledRegistryReadCannotPublish() async throws {
         let suite = "DeviceDirectoryRegistry-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let requests = AsyncStream<CheckedContinuation<AuthenticatedSessionSnapshot, any Error>>.makeStream()
         defer { requests.continuation.finish() }
@@ -161,7 +161,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("Cancelling the current registry refresh releases its busy state", .timeLimit(.minutes(5)))
     func cancelledCurrentRegistryReadCanRetry() async throws {
         let suite = "DeviceDirectoryCancel-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let requests = AsyncStream<CheckedContinuation<AuthenticatedSessionSnapshot, any Error>>.makeStream()
         defer { requests.continuation.finish() }
@@ -191,7 +191,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("Ownership snapshots cannot admit Macs without discovery consent, including after reconnect", arguments: [false, true])
     func ownershipSnapshotsCannotAdmitUndiscoverablePeers(includeNewOwner: Bool) throws {
         let suite = "DeviceDirectoryReconnect-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = makeDirectory(
             defaults: defaults, clock: SidebarTestManualClock(), teamID: "shared-team", serviceURL: { nil }
@@ -262,7 +262,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("A team switch keeps every My Devices row, provider, and directory")
     func teamSwitchKeepsRows() async throws {
         let suite = "DevicesTeamSwitch-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let clock = SidebarTestManualClock()
         let harness = TeamSwitchHarness()
@@ -293,7 +293,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("When the account directory is off, a team switch rebuilds its team scope")
     func teamSwitchRebuildsWithoutAccountDirectory() async throws {
         let suite = "DevicesTeamSwitchOff-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let clock = SidebarTestManualClock()
         let harness = TeamSwitchHarness()
@@ -316,7 +316,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("An account switch or sign-out still clears every row and provider")
     func accountSwitchClearsRows() async throws {
         let suite = "DevicesAccountSwitch-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let clock = SidebarTestManualClock()
         let harness = TeamSwitchHarness()
@@ -380,7 +380,7 @@ struct DeviceDirectoryLifecycleTests {
     @Test("Cloud availability stops directory work and re-enables it once without an open sidebar")
     func cloudGateOwnsRegistryLifetime() async throws {
         let suite = "DevicesRegistryGate-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let center = NotificationCenter()
         let clock = SidebarTestManualClock()

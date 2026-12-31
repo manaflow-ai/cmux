@@ -25,7 +25,7 @@ struct BrowserLinkHoverURLTests {
     @Test("Hover URLs show unless browser.showLinkHoverURL is off")
     func settingDefaultsToOn() throws {
         let suiteName = "BrowserLinkHoverURLTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         #expect(BrowserLinkHoverURL.isEnabled(defaults: defaults))
 

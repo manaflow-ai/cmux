@@ -85,7 +85,7 @@ extension AgentRestoreLiveOwnerAdmissionTests {
         let defaultsName = "cmux-issue-11043-\(UUID().uuidString)"
         let defaults: UserDefaults
         do {
-            defaults = try #require(UserDefaults(suiteName: defaultsName))
+            defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         } catch {
             try? FileManager.default.removeItem(at: root)
             throw error

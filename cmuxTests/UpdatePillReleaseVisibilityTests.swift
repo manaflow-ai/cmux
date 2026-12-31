@@ -195,7 +195,7 @@ struct BrowserInsecureHTTPSettingsTests {
     @Test
     func testAddAllowedHostPersistsToDefaultsAndUnblocksHTTP() throws {
         let suiteName = "BrowserInsecureHTTPSettingsTests.Persist.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             Issue.record("Failed to create isolated UserDefaults suite")
             return
         }
@@ -289,7 +289,7 @@ struct TitlebarControlsSizingPolicyTests {
     @MainActor
     func testLayoutModelOnlyRecomputesForTitlebarInputs() async {
         let suiteName = "TitlebarControlsLayoutModel-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let notificationCenter = NotificationCenter()
         var computationCount = 0
@@ -438,7 +438,7 @@ struct TitlebarControlsSizingPolicyTests {
     @Test
     func testTitlebarControlsDefaultStyleIsClassic() {
         let suiteName = "TitlebarControlsDefaultStyleIsClassic-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         checkEqual(TitlebarControlsStyle.defaultStyle, .classic)

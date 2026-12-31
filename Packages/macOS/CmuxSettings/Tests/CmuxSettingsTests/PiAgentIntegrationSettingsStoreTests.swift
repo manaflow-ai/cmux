@@ -3,7 +3,7 @@ import Testing
 @testable import CmuxSettings
 
 private func makePiScratchDefaults() -> UserDefaults {
-    UserDefaults(suiteName: "cmux.tests.pi.\(UUID().uuidString)")!
+    UserDefaults(testSuiteName: "cmux.tests.pi.\(UUID().uuidString)")!
 }
 
 @Suite("Pi agent integration settings")

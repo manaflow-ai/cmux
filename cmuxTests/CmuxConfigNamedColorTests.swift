@@ -18,7 +18,7 @@ final class CmuxConfigNamedColorTests: XCTestCase {
 
     func testDecodeWorkspaceCommandAcceptsNamedColor() throws {
         let suiteName = "cmux-config-named-color-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         WorkspaceTabColorSettings.persistPaletteMap(["Indigo": "#283593"], defaults: defaults)
 
@@ -39,7 +39,7 @@ final class CmuxConfigNamedColorTests: XCTestCase {
 
     func testDecodeWorkspaceCommandRejectsUnknownNamedColor() {
         let suiteName = "cmux-config-unknown-color-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let json = """

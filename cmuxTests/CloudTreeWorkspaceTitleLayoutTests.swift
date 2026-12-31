@@ -72,7 +72,7 @@ struct CloudTreeWorkspaceTitleLayoutTests {
             machineActions: machineActions,
             nodeActions: nodeActions,
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-layout-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-layout-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )

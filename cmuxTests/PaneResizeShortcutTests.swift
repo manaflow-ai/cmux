@@ -122,7 +122,7 @@ struct PaneResizeShortcutTests {
         body: (KeyboardShortcutSettingsFileStore, UserDefaults) throws -> Void
     ) throws {
         let suite = "PaneResizeShortcutTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(suite).json")
         defer {
             defaults.removePersistentDomain(forName: suite)

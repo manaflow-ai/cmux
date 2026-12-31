@@ -153,7 +153,7 @@ final class WorkspaceActivityReorderControllerTests: XCTestCase {
 
     func testNotificationOrderingFollowsTheMode() throws {
         let suiteName = "WorkspaceActivityReorderControllerTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let fixture = makeFixture()
         let key = SettingCatalog().app.reorderOnNotification

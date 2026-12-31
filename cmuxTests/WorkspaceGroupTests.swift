@@ -18,7 +18,7 @@ struct WorkspaceGroupTests {
 
     private func makeTabManager() -> TabManager {
         let suiteName = "cmux.workspace-group-tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         let manager = TabManager(
             autoWelcomeIfNeeded: false,

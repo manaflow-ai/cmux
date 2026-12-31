@@ -14,7 +14,7 @@ struct TabManagerTitleUpdateStalenessTests {
     @Test
     func pendingTitleUpdateIgnoredAfterTerminalRespawnReusesPanelId() async throws {
         let suiteName = "TabManagerTitleRespawnReuse.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -67,7 +67,7 @@ struct TabManagerTitleUpdateStalenessTests {
     @Test
     func pendingTitleUpdateIgnoredAfterHibernationRetainsTerminalSurface() async throws {
         let suiteName = "TabManagerTitleHibernation.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -120,7 +120,7 @@ struct TabManagerTitleUpdateStalenessTests {
     @Test
     func delayedGhosttyTitleIgnoredAfterSourceLifecycleAdvances() async throws {
         let suiteName = "TabManagerTitleDispatcherHibernation.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -197,7 +197,7 @@ struct TabManagerTitleUpdateStalenessTests {
     @Test
     func queuedTitleNotificationIgnoredAfterTerminalRespawnReusesPanelId() async throws {
         let suiteName = "TabManagerTitleQueuedRespawnReuse.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

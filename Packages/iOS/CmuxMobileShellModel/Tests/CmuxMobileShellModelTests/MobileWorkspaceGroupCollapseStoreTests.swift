@@ -14,7 +14,7 @@ import Testing
 @Suite struct MobileWorkspaceGroupCollapseStoreTests {
     private func makeDefaults() -> UserDefaults {
         let suite = "MobileWorkspaceGroupCollapseStoreTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return defaults
     }

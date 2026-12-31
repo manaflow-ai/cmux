@@ -108,7 +108,7 @@ struct CloudTreeAvailabilityTests {
     @Test
     func testCloudTreeExpansionStoreDefaultsToExpandedAndPersistsMachineCollapse() {
         let suite = "CloudTreeExpansionStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudTreeExpansionStore(defaults: defaults)
         let nodes = CloudTreeNodeBuilder.nodes(

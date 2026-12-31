@@ -214,7 +214,7 @@ struct RemoteTmuxNotificationLifecycleTests {
         )
 
         let defaultsName = "remote-tmux-projected-link-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.removePersistentDomain(forName: defaultsName)
         defaults.set(false, forKey: BrowserAvailabilitySettings.disabledKey)
         defaults.set(true, forKey: BrowserLinkOpenSettings.openTerminalLinksInCmuxBrowserKey)

@@ -201,7 +201,7 @@ struct FileEditorWordWrapShortcutTests {
     @Test("Palette and editor use the same persisted word-wrap setting")
     func paletteUsesSharedPreference() throws {
         let suite = "cmux-wrap-palette-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = FilePreviewWordWrapSettings(defaults: defaults)
         let editor = SavingTextView.makeFilePreviewTextView(wordWrapSettings: settings)
@@ -227,7 +227,7 @@ struct FileEditorWordWrapShortcutTests {
     private func withSettings(_ body: (FilePreviewWordWrapSettings) throws -> Void) rethrows {
         let defaults = UserDefaults.standard
         let suite = "cmux-word-wrap-\(UUID().uuidString)"
-        let isolatedDefaults = UserDefaults(suiteName: suite)!
+        let isolatedDefaults = UserDefaults(testSuiteName: suite)!
         let settings = FilePreviewWordWrapSettings(defaults: isolatedDefaults)
         defer { isolatedDefaults.removePersistentDomain(forName: suite) }
         let store = KeyboardShortcutSettings.installIsolatedTestFileStore(prefix: "cmux-wrap-shortcut")

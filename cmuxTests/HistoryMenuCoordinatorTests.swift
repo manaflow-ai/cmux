@@ -28,7 +28,7 @@ private extension HistoryMenuActions {
 struct HistoryMenuCoordinatorTests {
     private func withPaneHistoryManager(_ body: (TabManager) throws -> Void) throws {
         let suiteName = "HistoryMenuCoordinatorTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         settings.set(true, for: SettingCatalog().app.focusHistoryIncludesPanesAndTabs)

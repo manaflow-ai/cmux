@@ -177,7 +177,7 @@ actor RetryDelayRecorder {
         tokenProvider: any TokenProviding = FakeTokenProvider()
     ) -> (PushRegistrationService, UserDefaults) {
         let suite = "push-test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RecordingURLProtocol.self]
         let service = PushRegistrationService(
@@ -207,7 +207,7 @@ actor RetryDelayRecorder {
         sessionSnapshotClock: any Clock<Duration> = ContinuousClock(),
         pendingUnregisterStoreURL: URL? = nil
     ) -> (PushRegistrationService, UserDefaults) {
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         seedDefaults(defaults)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PushRegistrationURLProtocol.self]

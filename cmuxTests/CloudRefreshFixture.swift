@@ -26,7 +26,7 @@ struct CloudRefreshFixture {
         fixtureTeams: Bool = false,
         requestBudget: CloudRequestBudget = .live
     ) async throws -> Self {
-        let defaults = try #require(UserDefaults(suiteName: "CloudRefreshFixture.\(UUID())"))
+        let defaults = try #require(UserDefaults(testSuiteName: "CloudRefreshFixture.\(UUID())"))
         let auth = AuthCoordinator(
             client: authClient ?? CloudRefreshAuthClient(),
             sessionCache: CMUXAuthSessionCache(keyValueStore: defaults, key: "session"),

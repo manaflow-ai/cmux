@@ -104,7 +104,7 @@ struct RendererRealizationPlannerTests {
 
     @Test func defaultFiveTabBaselineReclaimsFourHiddenRenderers() throws {
         let suiteName = "RendererRealizationPlannerTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -131,7 +131,7 @@ struct RendererRealizationPlannerTests {
 
     @Test func defaultFiveTabBaselineSchedulesTheIdleDeadline() throws {
         let suiteName = "RendererRealizationPlannerTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

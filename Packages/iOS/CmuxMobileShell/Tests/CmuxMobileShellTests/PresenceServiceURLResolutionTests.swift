@@ -9,7 +9,7 @@ import Testing
 struct PresenceServiceURLResolutionTests {
     private func emptyDefaults() -> UserDefaults {
         let suite = "presence-url-test-\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: suite)!
+        let d = UserDefaults(testSuiteName: suite)!
         d.removePersistentDomain(forName: suite)
         return d
     }

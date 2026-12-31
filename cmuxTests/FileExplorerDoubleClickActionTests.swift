@@ -20,7 +20,7 @@ import Testing
 @Suite struct FileExplorerDoubleClickActionTests {
     private func makeDefaults() -> UserDefaults {
         let suiteName = "cmux-file-explorer-double-click-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

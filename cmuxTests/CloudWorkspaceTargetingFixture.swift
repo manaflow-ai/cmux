@@ -58,7 +58,7 @@ final class CloudWorkspaceTargetingFixture {
     }
 
     init() {
-        defaults = UserDefaults(suiteName: suite)!
+        defaults = UserDefaults(testSuiteName: suite)!
         let input = Input()
         self.input = input
         pins = CloudMachinePinStore(defaults: defaults, scopeProvider: { input.scope })

@@ -237,7 +237,7 @@ final class CloudSidebarOrderingFixture {
     let window: NSWindow
 
     init(transferRegistry: TabDragTransferRegistry? = nil) {
-        defaults = UserDefaults(suiteName: defaultsName)!
+        defaults = UserDefaults(testSuiteName: defaultsName)!
         provider = CloudPlacementTestProvider(machine: machine)
         self.transferRegistry = transferRegistry ?? TabDragTransferRegistry()
         catalog = SurfaceCatalog(sidebarOrganization: CloudSidebarOrganizationStore(defaults: defaults))

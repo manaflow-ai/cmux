@@ -117,7 +117,7 @@ final class FileExplorerStateModePersistenceTests: XCTestCase {
 
     func testInjectedDefaultsOwnCustomSidebarAvailabilityAndPersistence() throws {
         let suiteName = "FileExplorerStateModePersistenceTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let customSidebarsKey = BetaFeaturesCatalogSection().customSidebars.userDefaultsKey

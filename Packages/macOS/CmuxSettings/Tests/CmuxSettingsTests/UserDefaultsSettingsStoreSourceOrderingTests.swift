@@ -31,7 +31,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func rejectsOlderMutationSourceAfterSupersededDeliveryBufferEvictsIt() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let staleOwnerID = UUID()
         let otherOwnerID = UUID()
@@ -60,7 +60,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func rejectsOlderMutationSourceAfterNewerSourceFromAnotherOwner() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let staleSource = UserDefaultsSettingsMutationSource(
             ownerID: UUID(),
@@ -83,7 +83,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func acceptsEqualOrderMutationSourcesInsteadOfDroppingLaterWrite() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let firstSource = UserDefaultsSettingsMutationSource(
             ownerID: UUID(),
@@ -106,7 +106,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func rejectsOlderSameOwnerMutationSourceWhenLogicalOrderTies() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let ownerID = UUID()
         let olderSource = UserDefaultsSettingsMutationSource(
@@ -130,7 +130,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func rejectsOlderSameOwnerMutationAfterEqualOrderWriteFromDifferentOwner() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let firstOwnerID = UUID()
         let secondOwnerID = UUID()
@@ -161,7 +161,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func rejectsOlderMutationSourceAfterSourceLessWrite() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let staleSource = UserDefaultsSettingsMutationSource(
             ownerID: UUID(),
@@ -179,7 +179,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func rejectsOlderMutationSourceAfterResetAll() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let staleSource = UserDefaultsSettingsMutationSource(
             ownerID: UUID(),
@@ -198,7 +198,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
 
     @Test func unrelatedNotificationAfterResetAllDoesNotRejectNewerSource() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let stream = await store.valueEvents(for: key)
         var iterator = stream.makeAsyncIterator()
@@ -212,7 +212,7 @@ struct UserDefaultsSettingsStoreSourceOrderingTests {
         let source = UserDefaultsSettingsMutationSource()
         NotificationCenter.default.post(
             name: UserDefaults.didChangeNotification,
-            object: UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
+            object: UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
         )
 
         let acceptedSource = await store.set("#AFTER", for: key, source: source)

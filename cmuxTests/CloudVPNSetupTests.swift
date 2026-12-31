@@ -194,7 +194,7 @@ struct CloudVPNSetupTests {
                 renameTerminal: { _, _ in }, selectLocalWorkspace: { _ in }, copyToPasteboard: { _ in },
                 copyPortLink: { _ in }, refresh: {}),
             expansionStore: CloudTreeExpansionStore(
-                defaults: try #require(UserDefaults(suiteName: "vpn-setup-\(UUID())"))),
+                defaults: try #require(UserDefaults(testSuiteName: "vpn-setup-\(UUID())"))),
             tabDragTransferRegistry: { nil })
         let settings = HostSettingsActions(
             configFileURL: root.appendingPathComponent("cmux.json"),

@@ -562,7 +562,7 @@ final class WindowAppearanceSnapshotTests: XCTestCase {
             )
         )
         let snapshot = resolver.currentFromUserDefaults(
-            defaults: UserDefaults(suiteName: "cmux.tests.omitted-ambient")!
+            defaults: UserDefaults(testSuiteName: "cmux.tests.omitted-ambient")!
         )
 
         XCTAssertEqual(

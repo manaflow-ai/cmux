@@ -69,7 +69,7 @@ struct CloudNativeLayoutProjectionTests {
         live.register(viewer)
         let catalog = SurfaceCatalog(live: live)
         let defaultsName = "DeviceProjectionClose-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let auth = makeDeviceTestAuth(defaults: defaults)
         let record = DeviceDirectoryRecord(instance: instance, deviceName: "Source", platform: "mac",
@@ -423,7 +423,7 @@ struct CloudNativeLayoutProjectionTests {
     )
     func deviceLinkRoutesResizeEvents(topic: String) async throws {
         let defaultsName = "DeviceLinkResize-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let record = DeviceDirectoryRecord(instance: .init(deviceID: "resize-owner", tag: "test"), deviceName: "Source",
             platform: "mac", bundleID: nil, presenceState: .online, isPaired: false, lastSeenAt: nil, routes: [],

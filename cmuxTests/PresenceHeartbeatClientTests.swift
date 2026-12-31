@@ -17,7 +17,7 @@ import Testing
     @MainActor
     @Test func iPhonePairingPublishesPresenceWithoutMacIncomingAccess() {
         let suiteName = "presence-iphone-only-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: MobileHostService.listeningEnabledDefaultsKey)
         #expect(MobileHostService.isListeningEnabled(defaults: defaults))
@@ -161,7 +161,7 @@ import Testing
     // not compile and no unit test in the target can run in CI.
     @MainActor
     @Test func productionPresenceIgnoresStagingEnvironment() {
-        let defaults = UserDefaults(suiteName: "presence-prod-origin-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "presence-prod-origin-\(UUID().uuidString)")!
         #expect(PresenceHeartbeatClient.resolvedServiceURL(
             environment: [
                 "CMUX_AUTH_ENVIRONMENT": "production",
@@ -174,7 +174,7 @@ import Testing
     @MainActor
     @Test func explicitPresenceEnableCannotOverridePairingOptOut() {
         let suiteName = "presence-pairing-gate-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(true, forKey: PresenceSettings.enabledKey)

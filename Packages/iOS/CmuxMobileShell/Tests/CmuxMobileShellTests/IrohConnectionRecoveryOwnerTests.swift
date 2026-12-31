@@ -836,7 +836,7 @@ extension ReconnectRouteSelectionTests {
             pairedMacStore: pairedStore,
             identityProvider: StaticIdentityProvider(userID: "user-1"),
             reachability: AlwaysOnlineReachability(),
-            pairingHintDefaults: UserDefaults(suiteName: "iroh-recovery-owner-\(UUID().uuidString)")!,
+            pairingHintDefaults: UserDefaults(testSuiteName: "iroh-recovery-owner-\(UUID().uuidString)")!,
             diagnosticLog: diagnosticLog
         )
         return RecoveryOwnerFixture(

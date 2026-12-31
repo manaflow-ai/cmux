@@ -6,7 +6,7 @@ import Testing
 struct UserDefaultsSettingsStoreNotificationTests {
     @Test func observedDirectDefaultsWriteRejectsOlderPendingSource() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let staleSource = UserDefaultsSettingsMutationSource(
             ownerID: UUID(),
@@ -19,7 +19,7 @@ struct UserDefaultsSettingsStoreNotificationTests {
         let initial = await iterator.next()
         #expect(initial?.value == key.defaultValue)
 
-        UserDefaults(suiteName: suiteName)!.set("#EXTERNAL", forKey: key.userDefaultsKey)
+        UserDefaults(testSuiteName: suiteName)!.set("#EXTERNAL", forKey: key.userDefaultsKey)
         let external = await iterator.next()
         #expect(external?.value == "#EXTERNAL")
         #expect(external?.mutationSource == nil)
@@ -33,7 +33,7 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func observedDirectDefaultsOverwriteWithSupersededSourceRejectsOlderPendingSource() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let recorder = UserDefaultsSettingsEventRecorder<String>()
         let firstSource = UserDefaultsSettingsMutationSource(
@@ -56,7 +56,7 @@ struct UserDefaultsSettingsStoreNotificationTests {
         }
         defer {
             task.cancel()
-            UserDefaults(suiteName: suiteName)!.removePersistentDomain(forName: suiteName)
+            UserDefaults(testSuiteName: suiteName)!.removePersistentDomain(forName: suiteName)
         }
 
         await waitForEventCount(1, in: recorder)
@@ -82,8 +82,8 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func directDefaultsNotificationRejectsOlderPendingSourceBeforeDrain() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
-        let externalDefaults = UserDefaults(suiteName: suiteName)!
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
+        let externalDefaults = UserDefaults(testSuiteName: suiteName)!
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let staleSource = UserDefaultsSettingsMutationSource(
             ownerID: UUID(),
@@ -110,8 +110,8 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func delayedDefaultsNotificationDoesNotRejectSourceCreatedAfterKnownValue() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
-        let externalDefaults = UserDefaults(suiteName: suiteName)!
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
+        let externalDefaults = UserDefaults(testSuiteName: suiteName)!
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let stream = await store.valueEvents(for: key)
         var iterator = stream.makeAsyncIterator()
@@ -134,8 +134,8 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func valuesStreamRecordsBackingNotificationWatermark() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
-        let externalDefaults = UserDefaults(suiteName: suiteName)!
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
+        let externalDefaults = UserDefaults(testSuiteName: suiteName)!
         let key = SettingCatalog().workspaceColors.selectionColorHex
         var iterator = store.values(for: key).makeAsyncIterator()
 
@@ -163,8 +163,8 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func queuedDirectDefaultsNotificationDoesNotRejectNewerPendingSource() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
-        let externalDefaults = UserDefaults(suiteName: suiteName)!
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
+        let externalDefaults = UserDefaults(testSuiteName: suiteName)!
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let recorder = UserDefaultsSettingsEventRecorder<String>()
         let task = Task {
@@ -263,7 +263,7 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func sameValueBackingNotificationRejectsOlderPendingSource() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        nonisolated(unsafe) let backingDefaults = UserDefaults(suiteName: suiteName)!
+        nonisolated(unsafe) let backingDefaults = UserDefaults(testSuiteName: suiteName)!
         let store = UserDefaultsSettingsStore(defaults: backingDefaults)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let staleSource = UserDefaultsSettingsMutationSource(
@@ -293,8 +293,8 @@ struct UserDefaultsSettingsStoreNotificationTests {
     @Test func sameValueBackingNotificationSurvivesUnrelatedDefaultsNoise() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
         let noiseSuiteName = "cmux.tests.noise.\(UUID().uuidString)"
-        nonisolated(unsafe) let backingDefaults = UserDefaults(suiteName: suiteName)!
-        nonisolated(unsafe) let noiseDefaults = UserDefaults(suiteName: noiseSuiteName)!
+        nonisolated(unsafe) let backingDefaults = UserDefaults(testSuiteName: suiteName)!
+        nonisolated(unsafe) let noiseDefaults = UserDefaults(testSuiteName: noiseSuiteName)!
         let store = UserDefaultsSettingsStore(defaults: backingDefaults)
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let recorder = UserDefaultsSettingsEventRecorder<String>()
@@ -354,7 +354,7 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func valueEventsDrainSupersededSourceAfterBackingSameValueNotification() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        nonisolated(unsafe) let backingDefaults = UserDefaults(suiteName: suiteName)!
+        nonisolated(unsafe) let backingDefaults = UserDefaults(testSuiteName: suiteName)!
         let store = UserDefaultsSettingsStore(defaults: backingDefaults)
         let key = SettingCatalog().app.appearance
         let recorder = UserDefaultsSettingsEventRecorder<AppearanceMode>()
@@ -391,7 +391,7 @@ struct UserDefaultsSettingsStoreNotificationTests {
 
     @Test func repeatedBackingSameValueNotificationsDoNotReplaySupersededSource() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        nonisolated(unsafe) let backingDefaults = UserDefaults(suiteName: suiteName)!
+        nonisolated(unsafe) let backingDefaults = UserDefaults(testSuiteName: suiteName)!
         let store = UserDefaultsSettingsStore(defaults: backingDefaults)
         let key = SettingCatalog().app.appearance
         let recorder = UserDefaultsSettingsEventRecorder<AppearanceMode>()
@@ -441,7 +441,7 @@ struct UserDefaultsSettingsStoreNotificationTests {
         // Keep both writes in one actor turn so observation sees the overwrite
         // before it can consume the local mutation source.
         store.set("#LOCAL", for: key, source: source)
-        let externalDefaults = UserDefaults(suiteName: suiteName)!
+        let externalDefaults = UserDefaults(testSuiteName: suiteName)!
         externalDefaults.set("#EXTERNAL", forKey: key.userDefaultsKey)
         NotificationCenter.default.post(
             name: UserDefaults.didChangeNotification,

@@ -27,7 +27,7 @@ struct CloudTreeNativeDragOwnershipTests {
             machineActions: Self.machineActions,
             nodeActions: Self.nodeActions,
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-drag-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-drag-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { transferRegistry }
         )
@@ -90,7 +90,7 @@ struct CloudTreeNativeDragOwnershipTests {
             machineActions: Self.machineActions,
             nodeActions: Self.nodeActions,
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-drag-active-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-drag-active-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { transferRegistry }
         )
@@ -140,7 +140,7 @@ struct CloudTreeNativeDragOwnershipTests {
             machineActions: Self.machineActions,
             nodeActions: Self.nodeActions,
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-drag-boundary-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-drag-boundary-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { transferRegistry }
         )
@@ -202,7 +202,7 @@ struct CloudTreeNativeDragOwnershipTests {
             machineActions: Self.machineActions,
             nodeActions: Self.nodeActions,
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-drag-unknown-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-drag-unknown-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { transferRegistry }
         )
@@ -264,7 +264,7 @@ struct CloudTreeNativeDragOwnershipTests {
             machineActions: Self.machineActions,
             nodeActions: Self.nodeActions,
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-hover-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-hover-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -311,7 +311,7 @@ struct CloudTreeNativeDragOwnershipTests {
             machineActions: Self.machineActions,
             nodeActions: Self.nodeActions,
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-hover-key-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-hover-key-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )

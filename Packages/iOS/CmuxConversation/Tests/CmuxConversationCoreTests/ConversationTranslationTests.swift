@@ -152,7 +152,7 @@ import Testing
 
     @Test func automaticTranslationPersistsPerConversation() async throws {
         let suite = "cmux.translation.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let (backend, store, _, _) = try await makeStore()
         let first = ConversationTranslations(store: store, targetLanguage: english, defaults: defaults, detect: Self.detect)

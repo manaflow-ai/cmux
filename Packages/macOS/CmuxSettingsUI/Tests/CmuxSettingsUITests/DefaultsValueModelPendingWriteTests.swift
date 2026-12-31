@@ -11,7 +11,7 @@ struct DefaultsValueModelPendingWriteTests {
 
     @Test func observedExternalValueDoesNotCancelQueuedLocalWrite() async {
         let suiteName = "defaults-value-model-pending-write-\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, continuation) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
         let model = DefaultsValueModel(

@@ -117,7 +117,7 @@ struct SettingCatalogTests {
         let entry = try #require(SettingCatalog().all.first { $0.id == "app.equalizeSplitsOnDividerDoubleClick" })
         #expect(entry.userDefaultsDefaultValue as? Bool == true)
         let suite = "divider-double-click-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         guard case .userDefaults(let key, _, _) = entry.kind else {
             Issue.record("Expected a defaults setting")

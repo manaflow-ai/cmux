@@ -24,7 +24,7 @@ final class GhosttyWorkspaceActionTestHarness {
 
     init() throws {
         app = try #require(AppDelegate.shared)
-        defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         CloseTabWarningStore(defaults: defaults).setWarnsBeforeClosingTab(true)
         manager = TabManager(
             autoWelcomeIfNeeded: false,

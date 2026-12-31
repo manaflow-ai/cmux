@@ -45,7 +45,7 @@ struct ManagedCapabilityPolicyGateTests {
 
     @Test func liftingThePolicyRestoresRemoteConnectionsWithoutARelaunch() throws {
         let suite = "ManagedCapabilityPolicyGateTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let resolver = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { store, key in
             store.object(forKey: key)
@@ -59,7 +59,7 @@ struct ManagedCapabilityPolicyGateTests {
 
     @Test func aRetainedConfigurationCannotRedialUnderThePolicy() throws {
         let suite = "ManagedCapabilityPolicyGateTests.reconnect.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let resolver = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { store, key in
             store.object(forKey: key)
@@ -96,7 +96,7 @@ struct ManagedCapabilityPolicyGateTests {
     }
     @Test func theObserverEndsLiveRemoteConnectionsOnActivationOnly() throws {
         let suite = "ManagedCapabilityPolicyGateTests.observer.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let resolver = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { store, key in
             store.object(forKey: key)
@@ -334,7 +334,7 @@ struct ManagedCapabilityPolicyGateTests {
 
     @Test func settingsVisiblePoliciesPostChangeSignalsAndReapplyComputerUse() throws {
         let suite = "ManagedCapabilityPolicyGateTests.visible.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let resolver = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { store, key in
             store.object(forKey: key)
@@ -503,7 +503,7 @@ struct ManagedCapabilityPolicyGateTests {
     /// account after a re-arm.
     @Test func concurrentPolicyTransitionsDrainInOrder() async throws {
         let suite = "ManagedCapabilityPolicyGateTests.irohRace.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let resolver = ManagedDevicePolicy(
             defaults: defaults,
@@ -531,7 +531,7 @@ struct ManagedCapabilityPolicyGateTests {
 
     @Test func liftingIrohPolicyDoesNotSpawnAnEndpointWithoutAnAccount() async throws {
         let suite = "ManagedCapabilityPolicyGateTests.iroh.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let resolver = ManagedDevicePolicy(
             defaults: defaults,

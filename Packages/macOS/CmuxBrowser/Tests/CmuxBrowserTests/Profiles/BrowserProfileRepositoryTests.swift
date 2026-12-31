@@ -76,7 +76,7 @@ private func makeRepository(
     files: FakeFileRemover = FakeFileRemover(),
     bundleIdentifier: String = "ai.manaflow.cmux.test"
 ) -> (BrowserProfileRepository, UserDefaults) {
-    let defaults = UserDefaults(suiteName: suiteName)!
+    let defaults = UserDefaults(testSuiteName: suiteName)!
     defaults.removePersistentDomain(forName: suiteName)
     let repo = BrowserProfileRepository(
         defaults: defaults,

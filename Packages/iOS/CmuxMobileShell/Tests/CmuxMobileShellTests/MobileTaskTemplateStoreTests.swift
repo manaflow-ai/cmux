@@ -874,7 +874,7 @@ import CmuxMobileShellModel
 
     private static func defaults() -> UserDefaults {
         let suiteName = "MobileTaskTemplateStoreTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

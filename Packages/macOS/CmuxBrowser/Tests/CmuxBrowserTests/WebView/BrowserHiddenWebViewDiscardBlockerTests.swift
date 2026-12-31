@@ -91,7 +91,7 @@ struct BrowserHiddenWebViewDiscardBlockerTests {
 
     private func makeManager(hiddenAt: Date?) -> (BrowserHiddenWebViewDiscardManager, BlockerDelegate, () -> Void) {
         let suiteName = "cmux-hidden-webview-blockers-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         let manager = BrowserHiddenWebViewDiscardManager(policyDefaults: defaults)
         let delegate = BlockerDelegate(hiddenAt: hiddenAt)

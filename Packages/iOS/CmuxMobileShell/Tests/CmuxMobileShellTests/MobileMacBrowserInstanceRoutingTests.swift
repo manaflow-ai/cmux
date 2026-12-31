@@ -167,7 +167,7 @@ import Testing
         let defaults: UserDefaults
 
         init() throws {
-            defaults = try #require(UserDefaults(suiteName: suiteName))
+            defaults = try #require(UserDefaults(testSuiteName: suiteName))
             shell = MobileShellComposite(
                 runtime: BrowserTunnelRuntime(probe: probe),
                 connectionState: .connected,

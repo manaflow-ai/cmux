@@ -8,7 +8,7 @@ import Testing
 @Suite struct MobileWorkspaceSortStoreTests {
     private func makeDefaults() -> UserDefaults {
         let suite = "MobileWorkspaceSortStoreTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return defaults
     }

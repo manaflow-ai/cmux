@@ -6,7 +6,7 @@ import Testing
 struct WorkspaceAutoReorderModeTests {
     private func makeDefaults() throws -> UserDefaults {
         let suiteName = "cmux-auto-reorder-mode-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

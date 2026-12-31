@@ -428,7 +428,7 @@ struct DockControlDefinitionDecodingTests {
     @MainActor
     func terminalTitleBurstsUseConfiguredCoalescingDelay() throws {
         let defaultsName = "DockTitleCoalescing.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.removePersistentDomain(forName: defaultsName)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
 
@@ -485,7 +485,7 @@ struct DockControlDefinitionDecodingTests {
     @MainActor
     func pendingTerminalTitleIsRejectedAfterHibernationLifecycleAdvance() throws {
         let defaultsName = "DockTitleHibernation.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.removePersistentDomain(forName: defaultsName)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
 

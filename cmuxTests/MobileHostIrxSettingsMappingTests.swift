@@ -338,7 +338,7 @@ struct MobileHostV2ConfigurationTests {
     ) throws {
         let identifier = "com.cmuxterm.configuration-test.\(UUID().uuidString)"
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(identifier + ".bundle")
-        let defaults = try #require(UserDefaults(suiteName: identifier))
+        let defaults = try #require(UserDefaults(testSuiteName: identifier))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer {
             defaults.removePersistentDomain(forName: identifier)

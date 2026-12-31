@@ -177,7 +177,7 @@ import Testing
                 resolvedColorScheme: terminalScheme
             )
         )
-        let snapshot = resolver.currentFromUserDefaults(defaults: UserDefaults(suiteName: "cmux.tests.omitted-ambient")!)
+        let snapshot = resolver.currentFromUserDefaults(defaults: UserDefaults(testSuiteName: "cmux.tests.omitted-ambient")!)
 
         #expect(snapshot.resolvedColorScheme == terminalScheme)
     }
@@ -186,7 +186,7 @@ import Testing
     /// background, so a light terminal theme never sits beside dark chrome.
     @Test func sidebarMatchesTerminalBackgroundUntilTheUserOptsOut() throws {
         let suiteName = "cmux.tests.match-terminal-default"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let resolver = WindowAppearanceResolver(

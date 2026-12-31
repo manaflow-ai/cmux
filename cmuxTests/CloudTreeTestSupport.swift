@@ -84,6 +84,6 @@ struct CoderouterSetupWorkspacePersistenceTests {
 
     private func makeDefaults() -> (UserDefaults, String) {
         let suiteName = "cmux.coderouter-tests.\(UUID().uuidString)"
-        return (UserDefaults(suiteName: suiteName)!, suiteName)
+        return (UserDefaults(testSuiteName: suiteName)!, suiteName)
     }
 }

@@ -6,7 +6,7 @@ import Testing
 struct UserDefaultsSettingsStoreTests {
     private func makeStore() -> (UserDefaultsSettingsStore, SettingCatalog) {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         return (store, SettingCatalog())
     }
 
@@ -130,7 +130,7 @@ struct UserDefaultsSettingsStoreTests {
 
     @Test func valueEventsDoNotReuseMutationSourceForExternalWrite() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().app.appearance
         let stream = await store.valueEvents(for: key)
         var iterator = stream.makeAsyncIterator()
@@ -145,7 +145,7 @@ struct UserDefaultsSettingsStoreTests {
         #expect(tagged?.value == .dark)
         #expect(tagged?.mutationSource == source)
 
-        UserDefaults(suiteName: suiteName)!.set(
+        UserDefaults(testSuiteName: suiteName)!.set(
             AppearanceMode.light.encodeForUserDefaults(),
             forKey: key.userDefaultsKey
         )
@@ -172,7 +172,7 @@ struct UserDefaultsSettingsStoreTests {
         }
 
         await waitForEventCount(1, in: recorder)
-        let otherDefaults = UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
+        let otherDefaults = UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
         NotificationCenter.default.post(
             name: UserDefaults.didChangeNotification,
             object: otherDefaults
@@ -215,11 +215,11 @@ struct UserDefaultsSettingsStoreTests {
 
     @Test func valueEventsMarkIncludedSourceSupersededWhenValueWasOverwritten() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         let key = SettingCatalog().app.appearance
         let source = UserDefaultsSettingsMutationSource()
         await store.set(.dark, for: key, source: source)
-        UserDefaults(suiteName: suiteName)!.set(
+        UserDefaults(testSuiteName: suiteName)!.set(
             AppearanceMode.system.encodeForUserDefaults(),
             forKey: key.userDefaultsKey
         )
@@ -442,7 +442,7 @@ struct UserDefaultsSettingsStoreTests {
     @Test func migratesLegacyKey() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
         do {
-            let setup = UserDefaults(suiteName: suiteName)!
+            let setup = UserDefaults(testSuiteName: suiteName)!
             setup.set("dark", forKey: "legacyAppearance")
         }
 
@@ -454,7 +454,7 @@ struct UserDefaultsSettingsStoreTests {
         )
 
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!,
+            defaults: UserDefaults(testSuiteName: suiteName)!,
             migrating: [AnySettingKey(migrating)]
         )
 
@@ -465,21 +465,21 @@ struct UserDefaultsSettingsStoreTests {
     @Test func migratesLegacyTitleCoalescingDelayKey() async {
         let suiteName = "cmux.tests.\(UUID().uuidString)"
         do {
-            let setup = UserDefaults(suiteName: suiteName)!
+            let setup = UserDefaults(testSuiteName: suiteName)!
             setup.set(250, forKey: "terminal.titleUpdates.coalescingMilliseconds")
         }
 
         let catalog = SettingCatalog()
         let key = catalog.terminal.titleUpdateCoalescingMilliseconds
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!,
+            defaults: UserDefaults(testSuiteName: suiteName)!,
             migrating: [AnySettingKey(key)]
         )
 
         let value = await store.value(for: key)
         #expect(value == 250)
 
-        let verify = UserDefaults(suiteName: suiteName)!
+        let verify = UserDefaults(testSuiteName: suiteName)!
         #expect(verify.object(forKey: "terminal.titleUpdates.coalescing.delayMilliseconds") as? Int == 250)
         #expect(verify.object(forKey: "terminal.titleUpdates.coalescingMilliseconds") == nil)
     }
@@ -492,7 +492,7 @@ struct UserDefaultsSettingsStoreTests {
         // place for manual recovery.
         let suiteName = "cmux.tests.\(UUID().uuidString)"
         do {
-            let setup = UserDefaults(suiteName: suiteName)!
+            let setup = UserDefaults(testSuiteName: suiteName)!
             setup.set(true, forKey: "legacyAppearance")
         }
 
@@ -504,7 +504,7 @@ struct UserDefaultsSettingsStoreTests {
         )
 
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!,
+            defaults: UserDefaults(testSuiteName: suiteName)!,
             migrating: [AnySettingKey(migrating)]
         )
 
@@ -512,7 +512,7 @@ struct UserDefaultsSettingsStoreTests {
         #expect(value == .system, "type-incompatible legacy value must not be migrated")
 
         // The legacy key should remain untouched so admins can recover.
-        let verify = UserDefaults(suiteName: suiteName)!
+        let verify = UserDefaults(testSuiteName: suiteName)!
         #expect(verify.object(forKey: "legacyAppearance") as? Bool == true)
         #expect(verify.object(forKey: "appearanceMode") == nil)
     }

@@ -113,7 +113,7 @@ struct WorkspaceTodoSidebarModelTests {
     @Test
     func workspaceTodoControlsGateDefaultsOffAndAllowsLocalOrRemoteOptIn() throws {
         let suiteName = "cmux.workspace.todo.controls.setting.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }

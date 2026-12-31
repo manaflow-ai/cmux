@@ -85,7 +85,7 @@ import Testing
 
     @Test func rapidConsentRevocationAndReenableDiscardsOldWindowAndIncident() async throws {
         let suite = "feed-perf-tests-" + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let center = NotificationCenter()
         let consent = UserDefaultsAnalyticsConsentProvider(defaults: defaults)

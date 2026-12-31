@@ -48,7 +48,7 @@ struct SessionContentWidthSettingsFileStoreTests {
     @Test
     func settingsFileStoreReloadAppliesCanonicalTerminalGuardrailSetting() throws {
         let suiteName = "cmux-session-content-width-guardrail-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let directoryURL = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directoryURL) }
@@ -80,7 +80,7 @@ struct SessionContentWidthSettingsFileStoreTests {
     @Test
     func settingsFileStoreAppliesCanonicalIntegrationHooks() throws {
         let suiteName = "cmux-session-content-width-integrations-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let directoryURL = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directoryURL) }
@@ -208,7 +208,7 @@ struct SessionContentWidthSettingsFileStoreTests {
     @MainActor
     func canonicalSidebarAndIntegrationEditsApplyThroughWatcher() async throws {
         let suite = "cmux-catalog-live-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -246,7 +246,7 @@ struct SessionContentWidthSettingsFileStoreTests {
     @MainActor
     func cmuxJSONFontSettingsOverrideGhosttyAliasesThroughWatcher() async throws {
         let suite = "cmux-font-live-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -325,7 +325,7 @@ struct SessionContentWidthSettingsFileStoreTests {
     @Test
     func cmuxJSONMigrationLeavesGhosttyTerminalFontDefaultAtThirteen() throws {
         let suite = "cmux-font-default-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

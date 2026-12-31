@@ -19,7 +19,7 @@ struct SidebarCompactAgentStatusTests {
     }
 
     private static func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "SidebarCompactAgentStatusTests.\(UUID().uuidString)")!
+        UserDefaults(testSuiteName: "SidebarCompactAgentStatusTests.\(UUID().uuidString)")!
     }
 
     private static let openPR = Glyph.Input.PullRequest(label: "PR", number: 12, status: .open)

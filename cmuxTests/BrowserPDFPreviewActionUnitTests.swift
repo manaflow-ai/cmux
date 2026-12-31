@@ -238,7 +238,7 @@ private final class BrowserPDFPreviewDownloadHarness {
         try FileManager.default.createDirectory(at: downloadsDirectory, withIntermediateDirectories: true)
         fileManager = BrowserPDFPreviewDownloadFileManager(downloadsDirectory: downloadsDirectory)
         defaultsSuiteName = "cmux.pdf.preview.\(UUID().uuidString)"
-        guard let scopedDefaults = UserDefaults(suiteName: defaultsSuiteName) else {
+        guard let scopedDefaults = UserDefaults(testSuiteName: defaultsSuiteName) else {
             throw CocoaError(.fileWriteUnknown)
         }
         defaults = scopedDefaults

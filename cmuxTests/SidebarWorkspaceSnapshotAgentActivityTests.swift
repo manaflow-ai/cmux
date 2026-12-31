@@ -15,7 +15,7 @@ extension SidebarWorkspaceSnapshotTests {
             $0.key == "sidebar-workspace-agent-spinner-experiment"
         })
         let suiteName = "cmux.feature.flags.sidebar-workspace-agent-spinner.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }

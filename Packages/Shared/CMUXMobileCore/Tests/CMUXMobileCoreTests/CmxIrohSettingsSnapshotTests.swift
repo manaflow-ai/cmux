@@ -7,7 +7,7 @@ import Testing
 struct CmxIrohSettingsSnapshotTests {
     @Test func pathPreferenceReadsKnownValuesAndDefaultsUnknownValues() throws {
         let suiteName = "CmxIrohSettingsSnapshotTests.path-preference.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         #expect(CmxIrohPathPreference.stored(in: defaults) == .automatic)

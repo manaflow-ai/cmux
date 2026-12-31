@@ -88,7 +88,7 @@ struct CmxIrohIdentityRepositoryTests {
     @Test("concurrent identity loads share one persisted identity")
     func concurrentIdentityLoadsAreSerialized() async throws {
         let suiteName = "CmxIrohIdentityRepositoryTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = TestControllableSecureIdentityStore()
         let entropy = TestIdentityEntropy()
@@ -119,7 +119,7 @@ struct CmxIrohIdentityRepositoryTests {
     @Test("deactivation waits for an in-flight identity write")
     func deactivationFencesInFlightIdentityWrite() async throws {
         let suiteName = "CmxIrohIdentityRepositoryTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = TestControllableSecureIdentityStore()
         let repository = CmxIrohIdentityRepository(

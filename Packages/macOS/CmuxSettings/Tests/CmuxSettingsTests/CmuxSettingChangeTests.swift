@@ -158,7 +158,7 @@ struct CmuxSettingChangeTests {
     @Test("UserDefaults-backed settings are read in their cmux.json form")
     func userDefaultsLiveValues() throws {
         let suiteName = "cmux.settings.live-values.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let live = CmuxSettingLiveValues.userDefaults(suiteName: suiteName)
 

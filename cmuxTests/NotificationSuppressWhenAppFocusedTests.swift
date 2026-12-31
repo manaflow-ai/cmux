@@ -72,7 +72,7 @@ extension AgentNotificationRegressionTests {
     @Test
     func testSuppressWhenAppFocusedDefaultsOff() throws {
         let suiteName = "cmux-suppress-when-app-focused-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         #expect(!TerminalNotificationStore.isSuppressWhenAppFocusedEnabled(defaults: defaults))

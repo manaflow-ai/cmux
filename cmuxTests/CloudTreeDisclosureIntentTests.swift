@@ -154,7 +154,7 @@ struct CloudTreeDisclosureIntentTests {
 
     @Test func nestedBatchesAndNetNoOpsDoNotWrite() throws {
         let name = "cloud-disclosure-batch-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let store = CloudTreeExpansionStore(defaults: defaults)
         let section = CloudTreeNode(id: "section", kind: .cloudMachinesSection(canCreateMachine: false))

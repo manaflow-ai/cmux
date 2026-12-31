@@ -135,7 +135,7 @@ struct RestoredAgentNotificationPruneTests {
         nonAgentNotifications: [(body: String, isRead: Bool)] = []
     ) throws -> (Workspace, UUID) {
         let suiteName = "cmux-restored-agent-notifications-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(false, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

@@ -1224,8 +1224,8 @@ import Testing
     @Test func persistedRevocationsRetainEveryPendingPeer() async {
         let suiteName = "cmux.cloud-system-vpn.pending-revocation-retention"
         let key = "pending-revocations-test"
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let store = UserDefaultsCloudSystemVPNPendingRevocationStore(
             suiteName: suiteName,
             key: key
@@ -1256,7 +1256,7 @@ import Testing
             )
         }
 
-        let persisted = UserDefaults(suiteName: suiteName)?.array(forKey: key) as? [[String: String]]
+        let persisted = UserDefaults(testSuiteName: suiteName)?.array(forKey: key) as? [[String: String]]
         #expect(persisted?.count == 5160)
         #expect(await store.load(scope: "scope-large").count == 5000)
         #expect(await store.load(scope: "scope-large").first?.teamID == "team-large")
@@ -1273,7 +1273,7 @@ import Testing
     @Test func legacyPersistedRevocationsMigrateWithoutDroppingPeers() async {
         let suiteName = "cmux.cloud-system-vpn.pending-revocation-legacy"
         let key = "pending-revocations-legacy-test"
-        let defaults = UserDefaults(suiteName: suiteName)
+        let defaults = UserDefaults(testSuiteName: suiteName)
         defaults?.removePersistentDomain(forName: suiteName)
         defer { defaults?.removePersistentDomain(forName: suiteName) }
         defaults?.set(

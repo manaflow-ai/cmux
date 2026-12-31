@@ -227,7 +227,7 @@ private extension SidebarNewLocalWorkspaceTests {
             try "{}".write(to: config, atomically: true, encoding: .utf8)
             let defaultsSuite = "SidebarNewLocalWorkspaceTests.\(UUID().uuidString)"
             suiteName = defaultsSuite
-            defaults = try #require(UserDefaults(suiteName: defaultsSuite))
+            defaults = try #require(UserDefaults(testSuiteName: defaultsSuite))
             store = CmuxConfigStore(globalConfigPath: config.path, localConfigPath: nil, startFileWatchers: false)
             store.loadAll()
             let localDirectory = root.path

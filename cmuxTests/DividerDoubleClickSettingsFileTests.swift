@@ -13,7 +13,7 @@ struct DividerDoubleClickSettingsFileTests {
     @Test(arguments: [true, false])
     func parsesAndReloadsDividerDoubleClickSetting(enabled: Bool) throws {
         let suite = "divider-double-click-file-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

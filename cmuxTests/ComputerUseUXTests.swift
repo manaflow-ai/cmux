@@ -337,7 +337,7 @@ struct ComputerUseUXTests {
         )
         let catalog = SettingCatalog()
         let defaultsSuite = "cmux-cua-onboarding-ingress-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuite))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuite))
         defer { defaults.removePersistentDomain(forName: defaultsSuite) }
         let appCoordinator = ComputerUseUXCoordinator(
             liveAgentIndex: SharedLiveAgentIndex(),
@@ -974,7 +974,7 @@ struct ComputerUseUXTests {
     /// onboarding explanation instead of mid-session with none.
     @Test @MainActor func replacingTheInstalledHelperInvalidatesDirectCaptureReady() throws {
         let suiteName = "cmux.tests.directCapture.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let key = ComputerUseOnboardingStore.legacyCompletionKey
         defaults.set(true, forKey: key)

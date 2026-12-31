@@ -10,7 +10,7 @@ struct CloudBannerCoreTests {
     @Test("isDismissed observes changes made by the store")
     func dismissalQueryInvalidatesObservation() async {
         let suiteName = "cloud-banner-observation-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = CloudBannerDismissalStore(defaults: defaults)
@@ -32,7 +32,7 @@ struct CloudBannerCoreTests {
     @Test("separate clients preserve persisted dismissals")
     func clientsReadModifyWriteTheCurrentMap() {
         let suiteName = "cloud-banner-core-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let first = CloudBannerDismissalStore(defaults: defaults)

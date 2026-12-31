@@ -7,7 +7,7 @@ import Testing
     /// Builds a scoped defaults suite so tests never touch `.standard`.
     private func makeDefaults(_ name: String) throws -> UserDefaults {
         let suiteName = "MobileDisplaySettingsTests.\(name)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

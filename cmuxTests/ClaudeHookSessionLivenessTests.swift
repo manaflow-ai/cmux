@@ -80,7 +80,7 @@ struct ClaudeHookSessionLivenessTests {
         var fixture = try makeFixture(prefix: "cmux-claude-snapshot-restore")
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let defaultsName = "cmux-claude-snapshot-restore-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let source = Workspace(id: fixture.workspaceId, agentSessionAutoResumeDefaults: defaults)
@@ -176,7 +176,7 @@ struct ClaudeHookSessionLivenessTests {
         let fixture = try makeFixture(prefix: "cmux-claude-quit-cached-index")
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let defaultsName = "cmux-claude-quit-cached-index-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let source = Workspace(id: fixture.workspaceId, agentSessionAutoResumeDefaults: defaults)

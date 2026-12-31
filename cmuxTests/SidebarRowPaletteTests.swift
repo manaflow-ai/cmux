@@ -9,7 +9,7 @@ import Testing
 struct SidebarRowPaletteTests {
     @Test(arguments: [false, true])
     func selectedBackgroundUsesTheSameEmphasisAndContrastStateAsSelectionChrome(colorSchemeIsDark: Bool) {
-        let defaults = UserDefaults(suiteName: "SidebarRowPaletteTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "SidebarRowPaletteTests.\(UUID().uuidString)")!
         defaults.set(true, forKey: SettingCatalog().workspaceColors.subtleSelection.userDefaultsKey)
         let settings = SidebarTabItemSettingsSnapshot(defaults: defaults)
         #expect(settings.subtleSelection)

@@ -1281,7 +1281,7 @@ final class TabManagerPullRequestProbeTests: XCTestCase {
         }
 
         let settingsSuiteName = "cmux-tests-tab-manager-background-git-\(UUID().uuidString)"
-        let settingsDefaults = try XCTUnwrap(UserDefaults(suiteName: settingsSuiteName))
+        let settingsDefaults = try XCTUnwrap(UserDefaults(testSuiteName: settingsSuiteName))
         settingsDefaults.removePersistentDomain(forName: settingsSuiteName)
         defer { settingsDefaults.removePersistentDomain(forName: settingsSuiteName) }
 
@@ -1674,7 +1674,7 @@ final class TabManagerWarnBeforeClosingWorkspaceTests: XCTestCase {
 
     private func makeManager(warnBeforeClosingWorkspace: Bool?) -> TabManager {
         let suiteName = "TabManagerWarnBeforeClosingWorkspaceTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
         if let warnBeforeClosingWorkspace {
@@ -1955,7 +1955,7 @@ final class TabManagerCloseDontAskAgainTests: XCTestCase {
 
     private func makeManager() -> TabManager {
         let suiteName = "TabManagerCloseDontAskAgainTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
         self.defaults = defaults

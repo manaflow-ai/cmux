@@ -48,7 +48,7 @@ import CmuxSettings
     @Test(arguments: [SocketControlMode.cmuxOnly, .off])
     func forcedRestrictiveModeWinsOverDefaultsAndEnvironment(mode: SocketControlMode) throws {
         let suiteName = "SocketControlSettingsTests.forced.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(SocketControlMode.allowAll.rawValue, forKey: SocketControlSettings.appStorageKey)
         let policy = ManagedDevicePolicy(
@@ -79,7 +79,7 @@ import CmuxSettings
 
     @Test func malformedForcedModeFailsClosedAndProfileRemovalRestoresUserMode() throws {
         let suiteName = "SocketControlSettingsTests.malformed.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(SocketControlMode.allowAll.rawValue, forKey: SocketControlSettings.appStorageKey)
         let policy = ManagedDevicePolicy(

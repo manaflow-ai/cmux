@@ -54,7 +54,7 @@ struct GhosttyAppearanceSyncColorSchemeTests {
     @Test
     func nilSystemAppearanceUsesLiveEffectiveAppearanceAfterLaunchWhenDefaultsAreStale() throws {
         let suiteName = "GhosttyAppearanceSyncColorSchemeTests.Live.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(AppearanceMode.system.rawValue, forKey: AppearanceSettings.appearanceModeKey)
         defaults.set("Dark", forKey: "AppleInterfaceStyle")
@@ -78,7 +78,7 @@ struct GhosttyAppearanceSyncColorSchemeTests {
     @Test
     func nilSystemAppearanceFallsBackBeforeLaunchWithoutReadingLiveEffectiveAppearance() throws {
         let suiteName = "GhosttyAppearanceSyncColorSchemeTests.BeforeLaunch.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(AppearanceMode.system.rawValue, forKey: AppearanceSettings.appearanceModeKey)
         defaults.set("Dark", forKey: "AppleInterfaceStyle")
@@ -102,7 +102,7 @@ struct GhosttyAppearanceSyncColorSchemeTests {
     @Test
     func explicitAppearanceModeIgnoresPassedAndLiveEffectiveAppearance() throws {
         let suiteName = "GhosttyAppearanceSyncColorSchemeTests.Explicit.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(AppearanceMode.light.rawValue, forKey: AppearanceSettings.appearanceModeKey)
         defaults.set("Dark", forKey: "AppleInterfaceStyle")

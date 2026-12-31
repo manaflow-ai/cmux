@@ -42,7 +42,7 @@ final class CloudWorkspaceRowOpenFixture {
     lazy var container = CloudTreeContainerView(coordinator: coordinator)
 
     init() throws {
-        defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         base = try CloudWorkspaceCreationSidebarFixture()
         base.manager.window = nil
         base.catalog.unregister(machine: base.provider.machine)

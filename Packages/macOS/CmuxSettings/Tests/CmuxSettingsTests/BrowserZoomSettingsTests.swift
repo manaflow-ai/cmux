@@ -16,7 +16,7 @@ struct BrowserZoomSettingsTests {
 
     @Test func currentReadsConfiguredUserDefaultsValue() {
         let suiteName = "BrowserZoomSettingsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

@@ -16,7 +16,7 @@ struct MobileHostServiceSettingsTests {
     @Test("Mac discovery and hosting never enable the iOS pairing setting", arguments: [false, true], [false, true])
     func macPreferencesDoNotEnablePhonePairing(discovery: Bool, incoming: Bool) throws {
         let suiteName = "MobileHostServiceSettingsTests.mac-isolation.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: BetaFeaturesCatalogSection().cloudMachines.userDefaultsKey)
         defaults.set(discovery, forKey: DevicesCatalogSection().discoveryEnabled.userDefaultsKey)
@@ -29,7 +29,7 @@ struct MobileHostServiceSettingsTests {
     @Test(arguments: [BuildFlavor.dev, .nightly, .stable])
     func pairingRequiresExplicitOptInAndPreservesHistoricalChoice(buildFlavor: BuildFlavor) throws {
         let suiteName = "MobileHostServiceSettingsTests.v2.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         #expect(!MobileHostService.isListeningEnabled(defaults: defaults, buildFlavor: buildFlavor))
         defaults.set(true, forKey: "cmuxMobilePairingHostEnabled")
@@ -46,7 +46,7 @@ struct MobileHostServiceSettingsTests {
 
     @Test func configuredPortDefaultsToCatalogDefaultWhenUnset() throws {
         let suiteName = "MobileHostServiceSettingsTests.Port.Default.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let expected = SettingCatalog().mobile.iOSPairingPort.defaultValue
@@ -55,7 +55,7 @@ struct MobileHostServiceSettingsTests {
 
     @Test func configuredPortHonorsValidOverride() throws {
         let suiteName = "MobileHostServiceSettingsTests.Port.Valid.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(9000, forKey: MobileHostService.portDefaultsKey)
@@ -65,7 +65,7 @@ struct MobileHostServiceSettingsTests {
     @Test(arguments: [0, -1, 70000, 65536])
     func configuredPortFallsBackForOutOfRangeOverride(invalidPort: Int) throws {
         let suiteName = "MobileHostServiceSettingsTests.Port.Invalid.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(invalidPort, forKey: MobileHostService.portDefaultsKey)
@@ -131,7 +131,7 @@ struct MobileHostMacScopedMutationAuthorizationTests {
 struct MobileHostV2LifecycleTests {
     private func withDefaults(_ body: (UserDefaults) async throws -> Void) async throws {
         let name = "MobileHostV2LifecycleTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         try await body(defaults)
     }
@@ -263,7 +263,7 @@ struct MobilePairingAuthDeadlineRecoveryTests {
     @Test("Team loading can finish after the pairing deadline", arguments: [false, true], [false, true])
     func teamScopeRecoversAfterDeadline(duringBootstrap: Bool, closeBeforeRecovery: Bool) async throws {
         let suite = "MobilePairingAuthDeadlineRecoveryTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let session = CMUXAuthSessionCache(keyValueStore: defaults, key: "session")
         session.setHasTokens(true)

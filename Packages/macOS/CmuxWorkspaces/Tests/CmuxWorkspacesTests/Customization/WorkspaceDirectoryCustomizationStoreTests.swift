@@ -8,7 +8,7 @@ struct WorkspaceDirectoryCustomizationStoreTests {
     @Test("persists normalized directory identity across store instances")
     func persistenceAndNormalization() throws {
         let suiteName = "WorkspaceDirectoryCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -35,7 +35,7 @@ struct WorkspaceDirectoryCustomizationStoreTests {
     @Test("field updates preserve siblings and clearing both keeps an explicit tombstone")
     func updatesAndClears() throws {
         let suiteName = "WorkspaceDirectoryCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -67,7 +67,7 @@ struct WorkspaceDirectoryCustomizationStoreTests {
     @Test("batch color updates preserve each directory label")
     func batchColorUpdates() throws {
         let suiteName = "WorkspaceDirectoryCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -102,7 +102,7 @@ struct WorkspaceDirectoryCustomizationStoreTests {
     @Test("batch reads normalize requested roots and preserve explicit tombstones")
     func batchReads() throws {
         let suiteName = "WorkspaceDirectoryCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -131,7 +131,7 @@ struct WorkspaceDirectoryCustomizationStoreTests {
     @Test("retention keeps the most recently mutated workspace roots")
     func boundedRetention() throws {
         let suiteName = "WorkspaceDirectoryCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -153,7 +153,7 @@ struct WorkspaceDirectoryCustomizationStoreTests {
     @Test("legacy dictionary payloads migrate without losing customization")
     func legacyPayloadMigration() throws {
         let suiteName = "WorkspaceDirectoryCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let storageKey = "test.customizations"

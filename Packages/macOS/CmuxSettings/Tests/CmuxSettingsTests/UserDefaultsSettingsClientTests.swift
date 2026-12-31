@@ -9,7 +9,7 @@ import Testing
 struct UserDefaultsSettingsClientTests {
     private func makeDefaults() throws -> UserDefaults {
         let suiteName = "cmux-settings-client-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

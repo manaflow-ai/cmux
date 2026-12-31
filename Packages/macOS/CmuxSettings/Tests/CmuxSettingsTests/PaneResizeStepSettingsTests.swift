@@ -6,7 +6,7 @@ struct PaneResizeStepSettingsTests {
     @Test(arguments: [Int.min, 0, 1, 20, 200, 201, Int.max])
     func readsCurrentClampedValueWithoutMutatingPreferences(value: Int) throws {
         let suite = "PaneResizeStepSettingsTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = PaneResizeStepSettings(defaults: defaults)
         #expect(settings.currentPixels() == 20)

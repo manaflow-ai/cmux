@@ -51,7 +51,7 @@ import Testing
         )
         let browserStore = BrowserSurfaceStore()
         let displaySettings = MobileDisplaySettings(
-            defaults: UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
         )
         let toasts = ToastCenter()
         let model = WorkspaceDetailHarnessModel(workspace: initialWorkspace)
@@ -107,7 +107,7 @@ import Testing
             simulatorStreamStore: simulatorStore
         )
         let displaySettings = MobileDisplaySettings(
-            defaults: UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
         )
         let toasts = ToastCenter()
         let model = WorkspaceDetailHarnessModel(workspace: initialWorkspace)

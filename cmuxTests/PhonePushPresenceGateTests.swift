@@ -367,7 +367,7 @@ import Testing
 
     private func withScratchDefaults(_ body: (UserDefaults) -> Void) throws {
         let suiteName = "PhonePushPresenceGateTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         body(defaults)
     }

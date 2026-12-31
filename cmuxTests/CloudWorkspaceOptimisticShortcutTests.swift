@@ -26,7 +26,7 @@ struct CloudWorkspaceOptimisticShortcutTests {
         fixture.provider.info.remoteWorkspaces = [existing]
         fixture.catalog.updateMachine(fixture.provider.info, from: fixture.provider)
         let suite = "optimistic-cloud-name-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let entered = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
@@ -70,7 +70,7 @@ struct CloudWorkspaceOptimisticShortcutTests {
         }
         defer { manager.window = fixture.window; context.window = fixture.window; withExtendedLifetime(keyWindow) {} }
         let suite = "optimistic-cloud-shortcut-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let pins = CloudMachinePinStore(defaults: defaults, scopeProvider: { "scope" })
         let providerEntered = AsyncStream<Void>.makeStream()
@@ -160,7 +160,7 @@ struct CloudWorkspaceOptimisticShortcutTests {
         context.window = keyWindow
         defer { manager.window = fixture.window; context.window = fixture.window; withExtendedLifetime(keyWindow) {} }
         let suite = "optimistic-cloud-failure-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let operations = CloudWorkspaceOperationController(isAvailable: { true })
         fixture.app.cloudWorkspaceOperationController = operations

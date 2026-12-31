@@ -1759,7 +1759,7 @@ final class CmuxWebViewContextMenuTests: XCTestCase {
 final class BrowserDevToolsButtonDebugSettingsTests: XCTestCase {
     private func makeIsolatedDefaults() -> UserDefaults {
         let suiteName = "BrowserDevToolsButtonDebugSettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             fatalError("Failed to create defaults suite")
         }
         defaults.removePersistentDomain(forName: suiteName)
@@ -1861,7 +1861,7 @@ final class BrowserDevToolsButtonDebugSettingsTests: XCTestCase {
 final class BrowserThemeSettingsTests: XCTestCase {
     private func makeIsolatedDefaults() -> UserDefaults {
         let suiteName = "BrowserThemeSettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             fatalError("Failed to create defaults suite")
         }
         defaults.removePersistentDomain(forName: suiteName)
@@ -1906,7 +1906,7 @@ final class BrowserDefaultZoomRegressionTests: XCTestCase {
 
     private func makeIsolatedDefaults() -> UserDefaults {
         let suiteName = "BrowserDefaultZoomRegressionTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             fatalError("Failed to create defaults suite")
         }
         defaults.removePersistentDomain(forName: suiteName)
@@ -5336,7 +5336,7 @@ final class BrowserSearchEngineTests: XCTestCase {
 
     func testCurrentSearchConfigurationUsesCustomProvider() throws {
         let suiteName = "BrowserSearchEngineTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -5386,7 +5386,7 @@ final class BrowserSearchEngineTests: XCTestCase {
 final class BrowserSearchSettingsTests: XCTestCase {
     func testCurrentSearchSuggestionsEnabledDefaultsToTrueWhenUnset() {
         let suiteName = "BrowserSearchSettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -5400,7 +5400,7 @@ final class BrowserSearchSettingsTests: XCTestCase {
 
     func testCurrentSearchSuggestionsEnabledHonorsExplicitValue() {
         let suiteName = "BrowserSearchSettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -5493,7 +5493,7 @@ final class BrowserLinkOpenSettingsTests: XCTestCase {
     override func setUp() {
         super.setUp()
         suiteName = "BrowserLinkOpenSettingsTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        defaults = UserDefaults(testSuiteName: suiteName)
         defaults.removePersistentDomain(forName: suiteName)
     }
 
@@ -6064,7 +6064,7 @@ final class BrowserHostWhitelistTests: XCTestCase {
     override func setUp() {
         super.setUp()
         suiteName = "BrowserHostWhitelistTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        defaults = UserDefaults(testSuiteName: suiteName)
         defaults.removePersistentDomain(forName: suiteName)
     }
 

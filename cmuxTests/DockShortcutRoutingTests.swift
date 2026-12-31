@@ -2111,7 +2111,7 @@ extension DockShortcutRoutingTests {
         let appDelegate = AppDelegate()
         appDelegate.notificationStore = TerminalNotificationStore.shared
         let suiteName = "DockShortcutRoutingTests.paneHistory.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         settings.set(true, for: SettingCatalog().app.focusHistoryIncludesPanesAndTabs)
         let manager = TabManager(

@@ -139,7 +139,7 @@ import Testing
             isSignedIn: true,
             pairingCode: pairingCode,
             reachability: AlwaysOnlineReachability(),
-            pairingHintDefaults: UserDefaults(suiteName: "pairing-deadline-\(UUID().uuidString)")!
+            pairingHintDefaults: UserDefaults(testSuiteName: "pairing-deadline-\(UUID().uuidString)")!
         )
     }
 }

@@ -173,7 +173,7 @@ struct WindowTitleTemplateTests {
         // Exercise the importer in its own domain while keeping the exact
         // configured-value assertion below.
         let suiteName = "cmux.auto-naming-agent-test.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let autoNamingAgentKey = AutomationCatalogSection().autoNamingAgent.userDefaultsKey
 
@@ -519,7 +519,7 @@ struct WindowTitleTemplateTests {
 
     private func isolatedDefaults() throws -> UserDefaults {
         let suiteName = "cmux.WindowTitleTemplateTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

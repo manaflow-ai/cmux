@@ -102,7 +102,7 @@ extension HostAccountFlow {
         client: TeamChangeAuthClient,
         billingPlanClient: BillingPlanClient = BillingPlanClient()
     ) async throws -> HostAccountFlow {
-        let defaults = try #require(UserDefaults(suiteName: "HostAccountFlowTeamChangeTests.\(UUID())"))
+        let defaults = try #require(UserDefaults(testSuiteName: "HostAccountFlowTeamChangeTests.\(UUID())"))
         let anchor = AuthPresentationContextProvider()
         let coordinator = AuthCoordinator(
             client: client,
