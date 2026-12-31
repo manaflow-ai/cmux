@@ -35,21 +35,6 @@ if [ -n "$cache" ] && [ -x "$cache/bun" ] && [ "$("$cache/bun" --version 2>/dev/
   echo "bun $want from $cache"
   exit 0
 fi
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bun_prism="$script_dir/bun_prism_cache.py"
-if [ -f "$bun_prism" ] && command -v python3 >/dev/null 2>&1; then
-  prism_dest="$bin/bun"
-  if [ -n "$cache" ] && mkdir -p "$cache" 2>/dev/null; then
-    prism_dest="$cache/bun"
-  fi
-  if python3 -I "$bun_prism" restore --version "$want" --os "$os" --arch "$arch" --dest "$prism_dest" >/dev/null 2>&1       && [ -x "$prism_dest" ] && [ "$("$prism_dest" --version 2>/dev/null)" = "$want" ]; then
-    if [ "$prism_dest" != "$bin/bun" ]; then
-      ln -sf "$prism_dest" "$bin/bun"
-    fi
-    echo "bun $want from prism-cas"
-    exit 0
-  fi
-fi
 base="${ENSURE_BUN_DIST:-https://github.com/oven-sh/bun/releases/download}/bun-v$want"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"; ln -sf bun "$bin/bunx" 2>/dev/null || true' EXIT
@@ -94,9 +79,6 @@ got="$("$tmp/x/$name/bun" --version)"
 if [ "$got" != "$want" ]; then
   echo "::error::ensure-bun: the downloaded bun reports '${got:-nothing}', not $want"
   exit 1
-fi
-if [ -f "$bun_prism" ] && command -v python3 >/dev/null 2>&1; then
-  python3 -I "$bun_prism" store --version "$want" --os "$os" --arch "$arch" --src "$tmp/x/$name/bun" --zip-sha256 "$actual" >/dev/null 2>&1 || true
 fi
 if [ -n "$cache" ] && mkdir -p "$cache" 2>/dev/null; then
   cp "$tmp/x/$name/bun" "$cache/bun.$$" && mv -f "$cache/bun.$$" "$cache/bun" && ln -sf "$cache/bun" "$bin/bun" || cp "$tmp/x/$name/bun" "$bin/bun"

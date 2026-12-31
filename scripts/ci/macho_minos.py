@@ -54,7 +54,6 @@ Pure Python (stdlib only): it runs on a Linux build host as well as on a Mac.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -334,20 +333,14 @@ def too_new_imports(slice_info: dict, floor_exports: set[bytes]) -> list[tuple[s
     return sorted(found)
 
 
-_MACHO_MAGIC_BYTES = frozenset((
-    struct.pack(">I", FAT_MAGIC),
-    struct.pack(">I", FAT_MAGIC_64),
-    struct.pack("<I", MH_MAGIC_64),
-    struct.pack("<I", MH_MAGIC),
-))
-
-
 def inspect(path: Path) -> list[dict] | None:
     """Parsed slices, or None when the file is not a Mach-O."""
     try:
         with path.open("rb") as handle:
             head = handle.read(8)
-            if len(head) < 8 or head[:4] not in _MACHO_MAGIC_BYTES:
+            magics = (FAT_MAGIC, FAT_MAGIC_64, MH_MAGIC_64, MH_MAGIC)
+            if len(head) < 8 or (struct.unpack(">I", head[:4])[0] not in magics[:2]
+                                 and struct.unpack("<I", head[:4])[0] not in magics[2:]):
                 return None
             handle.seek(0)
             data = handle.read()
@@ -374,112 +367,59 @@ def scan(app: Path, floor: str, floor_exports: set[bytes] | None = None) -> dict
     declared = bundle_floor(app)
     if declared and parse_version(declared) > want:
         offenders.append({"file": "Contents/Info.plist", "problem": f"LSMinimumSystemVersion {declared} > {floor}"})
-    # Preserve exact DFS ordering while inspecting candidate files concurrently.
-    ordered_items: list[tuple[bool, str, Path]] = []
-    inspect_paths: list[Path] = []
-    stack = [(os.fspath(app), "")]
-    while stack:
-        cur_dir, rel_prefix = stack.pop()
-        subdirs: list[tuple[str, str]] = []
-        file_entries: list[tuple[str, str]] = []
-        try:
-            with os.scandir(cur_dir) as entries:
-                for entry in entries:
-                    if entry.is_symlink():
-                        continue
-                    if entry.is_dir(follow_symlinks=False):
-                        subdirs.append((entry.path, f"{rel_prefix}{entry.name}/"))
-                    else:
-                        file_entries.append((entry.name, entry.path))
-        except OSError:
-            continue
-        file_entries.sort(key=lambda item: item[0])
-        for name, entry_path in file_entries:
-            path = Path(entry_path)
-            rel = f"{rel_prefix}{name}"
-            is_nested_plist = (
-                name == "Info.plist"
-                and rel.endswith("Contents/Info.plist")
-                and rel != "Contents/Info.plist"
-            )
-            ordered_items.append((is_nested_plist, rel, path))
-            if not is_nested_plist:
-                inspect_paths.append(path)
-        subdirs.sort(key=lambda item: item[1], reverse=True)
-        stack.extend(subdirs)
-
-    if len(inspect_paths) > 1:
-        workers = min(8, len(inspect_paths))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            inspected = list(pool.map(inspect, inspect_paths))
-    else:
-        inspected = [inspect(p) for p in inspect_paths]
-    inspect_iter = iter(inspected)
-
-    for is_nested_plist, rel, path in ordered_items:
-        if is_nested_plist:
-            nested = bundle_floor(path.parent.parent)
-            if nested and parse_version(nested) > want:
-                offenders.append({"file": rel, "problem": f"LSMinimumSystemVersion {nested} > {floor}"})
-            continue
-        slices = next(inspect_iter)
-        if slices is None:
-            continue
-        files.append({"file": rel, "slices": slices})
-        for s in slices:
-            if s["filetype"] in ("object", "dsym"):
+    for root, dirs, names in os.walk(app):
+        dirs.sort()
+        for name in sorted(names):
+            path = Path(root) / name
+            if path.is_symlink():
                 continue
-            if s["minos"] is None:
-                offenders.append({"file": rel, "arch": s["arch"], "problem": "no deployment target (LC_BUILD_VERSION)"})
-            elif s["platform"] not in (PLATFORM_MACOS, PLATFORM_MACCATALYST):
-                offenders.append({"file": rel, "arch": s["arch"], "problem": f"platform {s['platform']} is not macOS"})
-            elif parse_version(s["minos"]) > want:
-                offenders.append({"file": rel, "arch": s["arch"], "problem": f"minos {s['minos']} > {floor}", "sdk": s["sdk"]})
-            for lib in s["strong"]:
-                since = NEWER_THAN_14.get(lib)
-                if since and parse_version(since) > want:
-                    offenders.append({"file": rel, "arch": s["arch"], "problem": f"strong load of {lib} (macOS {since}+)"})
-            if floor_exports is not None:
-                for symbol, lib in too_new_imports(s, floor_exports):
-                    offenders.append({"file": rel, "arch": s["arch"], "symbol": symbol, "library": lib,
-                                      "problem": f"strong import of {symbol} from {lib}, which the floor's system "
-                                                 "libraries do not export (dyld stops before main there): guard it "
-                                                 "with if #available or use an older API"})
-        for s in slices:
-            s.pop("imports", None)
+            rel = str(path.relative_to(app))
+            if name == "Info.plist" and rel.endswith("Contents/Info.plist") and rel != "Contents/Info.plist":
+                nested = bundle_floor(path.parent.parent)
+                if nested and parse_version(nested) > want:
+                    offenders.append({"file": rel, "problem": f"LSMinimumSystemVersion {nested} > {floor}"})
+                continue
+            slices = inspect(path)
+            if slices is None:
+                continue
+            files.append({"file": rel, "slices": slices})
+            for s in slices:
+                if s["filetype"] in ("object", "dsym"):
+                    continue
+                if s["minos"] is None:
+                    offenders.append({"file": rel, "arch": s["arch"], "problem": "no deployment target (LC_BUILD_VERSION)"})
+                elif s["platform"] not in (PLATFORM_MACOS, PLATFORM_MACCATALYST):
+                    offenders.append({"file": rel, "arch": s["arch"], "problem": f"platform {s['platform']} is not macOS"})
+                elif parse_version(s["minos"]) > want:
+                    offenders.append({"file": rel, "arch": s["arch"], "problem": f"minos {s['minos']} > {floor}", "sdk": s["sdk"]})
+                for lib in s["strong"]:
+                    since = NEWER_THAN_14.get(lib)
+                    if since and parse_version(since) > want:
+                        offenders.append({"file": rel, "arch": s["arch"], "problem": f"strong load of {lib} (macOS {since}+)"})
+                if floor_exports is not None:
+                    for symbol, lib in too_new_imports(s, floor_exports):
+                        offenders.append({"file": rel, "arch": s["arch"], "symbol": symbol, "library": lib,
+                                          "problem": f"strong import of {symbol} from {lib}, which the floor's system "
+                                                     "libraries do not export (dyld stops before main there): guard it "
+                                                     "with if #available or use an older API"})
+            for s in slices:
+                s.pop("imports", None)
     return {"app": str(app), "floor": floor, "macho_count": len(files), "offenders": offenders, "files": files}
-
-
-def _stub_install_name(stub: Path) -> str | None:
-    text = stub.read_text(errors="replace")
-    if "usr/lib/swift" not in str(stub) and "$s" not in text:
-        return None
-    for line in text.splitlines():
-        if "install-name:" in line:
-            return line.split("install-name:", 1)[1].strip().strip("'\"")
-    return None
 
 
 def swift_libraries(sdk: Path) -> list[str]:
     """Install names of the SDK's Swift libraries and of its frameworks whose stubs export Swift symbols."""
+    names = set()
     stubs = sorted((sdk / "usr/lib/swift").glob("*.tbd")) + sorted((sdk / "System/Library/Frameworks").glob("*.framework/**/*.tbd"))
-    if len(stubs) > 8:
-        with ThreadPoolExecutor(max_workers=min(8, len(stubs))) as pool:
-            found = pool.map(_stub_install_name, stubs)
-            return sorted({name for name in found if name})
-    return sorted({name for stub in stubs if (name := _stub_install_name(stub))})
-
-
-def _dyld_exports_for(lib: str) -> tuple[bool, set[bytes]]:
-    run = subprocess.run(["dyld_info", "-exports", lib], capture_output=True, text=True)
-    if run.returncode != 0 or "-exports:" not in run.stdout:
-        return False, set()
-    return True, {
-        symbol_hash(word)
-        for line in run.stdout.splitlines()
-        for word in line.split()
-        if word.startswith("_$s")
-    }
+    for stub in stubs:
+        text = stub.read_text(errors="replace")
+        if "usr/lib/swift" not in str(stub) and "$s" not in text:
+            continue
+        for line in text.splitlines():
+            if "install-name:" in line:
+                names.add(line.split("install-name:", 1)[1].strip().strip("'\""))
+                break
+    return sorted(names)
 
 
 def write_floor_exports(out: Path, extra_libraries: list[str] | None = None) -> int:
@@ -491,16 +431,12 @@ def write_floor_exports(out: Path, extra_libraries: list[str] | None = None) -> 
     sdk = Path(subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], check=True, capture_output=True, text=True).stdout.strip())
     libs = sorted(set(swift_libraries(sdk)) | set(extra_libraries or []))
     hashes, present = set(), 0
-    if len(libs) > 1:
-        workers = min(len(libs), max(4, os.cpu_count() or 4), 16)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(_dyld_exports_for, libs))
-    else:
-        results = [_dyld_exports_for(lib) for lib in libs]
-    for ok, lib_hashes in results:
-        if ok:
-            present += 1
-            hashes.update(lib_hashes)
+    for lib in libs:
+        run = subprocess.run(["dyld_info", "-exports", lib], capture_output=True, text=True)
+        if run.returncode != 0 or "-exports:" not in run.stdout:
+            continue
+        present += 1
+        hashes.update(symbol_hash(word) for line in run.stdout.splitlines() for word in line.split() if word.startswith("_$s"))
     if not hashes:
         print("error: dyld_info found no Swift exports", file=sys.stderr)
         return 2

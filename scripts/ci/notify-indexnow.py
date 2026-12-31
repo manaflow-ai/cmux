@@ -11,7 +11,6 @@ A page is sent again only when its lastmod changes, not on every run.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -23,14 +22,8 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-_SCRIPT_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPT_DIR)
-import deadline_http  # noqa: E402
-
 ORIGIN = "https://cmux.com"
 NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
-_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 
 def request(url: str, *, data: bytes | None = None) -> tuple[int, bytes]:
@@ -38,14 +31,14 @@ def request(url: str, *, data: bytes | None = None) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=data, headers=headers)
     for attempt in range(3):
         try:
-            status, body, _ = _HTTP_POOL.request(req, 30.0, follow_redirects=True, raise_errors=True)
-            return status, body
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return response.status, response.read()
         except urllib.error.HTTPError as error:
             if error.code not in (408, 429) and error.code < 500:
                 raise
             if attempt == 2:
                 raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
             if attempt == 2:
                 raise
         time.sleep(2 ** attempt)
@@ -93,37 +86,19 @@ def submit_batches(config: dict, urls: list[str]) -> dict:
     key = config["key"]
     key_location = f"{ORIGIN}/{key}.txt"
     batch_count = (len(urls) + 9_999) // 10_000
-    batches = [urls[index * 10_000 : (index + 1) * 10_000] for index in range(batch_count)]
     submitted = 0
     statuses: list[int] = []
-
-    def _send(batch: list[str]) -> int:
+    for index in range(batch_count):
+        batch = urls[index * 10_000 : (index + 1) * 10_000]
         payload = {"host": "cmux.com", "key": key, "keyLocation": key_location, "urlList": batch}
-        status, _ = request(endpoint, data=json.dumps(payload).encode("utf-8"))
-        return status
-
-    if batch_count > 1:
-        with ThreadPoolExecutor(max_workers=min(4, batch_count)) as pool:
-            futs = [pool.submit(_send, batch) for batch in batches]
-            for index, (batch, fut) in enumerate(zip(batches, futs)):
-                try:
-                    status = fut.result()
-                except Exception as error:
-                    raise RuntimeError(
-                        f"IndexNow batch {index + 1}/{batch_count} failed after {submitted} URLs: {error}"
-                    ) from error
-                submitted += len(batch)
-                statuses.append(status)
-    else:
-        for index, batch in enumerate(batches):
-            try:
-                status = _send(batch)
-            except Exception as error:
-                raise RuntimeError(
-                    f"IndexNow batch {index + 1}/{batch_count} failed after {submitted} URLs: {error}"
-                ) from error
-            submitted += len(batch)
-            statuses.append(status)
+        try:
+            status, _ = request(endpoint, data=json.dumps(payload).encode("utf-8"))
+        except Exception as error:
+            raise RuntimeError(
+                f"IndexNow batch {index + 1}/{batch_count} failed after {submitted} URLs: {error}"
+            ) from error
+        submitted += len(batch)
+        statuses.append(status)
     return {"submitted": submitted, "batches": batch_count, "status": statuses[-1] if statuses else 0}
 
 
@@ -155,13 +130,10 @@ def run(config: dict, state_path: Path | None = None) -> dict:
     if not isinstance(lookback, int) or lookback <= 0:
         raise ValueError("lookbackHours must be a positive integer")
     key_location = f"{ORIGIN}/{key}.txt"
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_key = pool.submit(request, key_location)
-        f_sitemap = pool.submit(request, f"{ORIGIN}/sitemap.xml")
-        _, deployed_key = f_key.result()
-        if deployed_key.decode("utf-8").strip() != key:
-            raise ValueError("Deployed IndexNow key does not match the configured public key")
-        _, sitemap = f_sitemap.result()
+    _, deployed_key = request(key_location)
+    if deployed_key.decode("utf-8").strip() != key:
+        raise ValueError("Deployed IndexNow key does not match the configured public key")
+    _, sitemap = request(f"{ORIGIN}/sitemap.xml")
     entries = select_entries(sitemap, lookback)
     already = load_state(state_path)
     urls = list(dict.fromkeys(url for url, modified in entries if (url, modified) not in already))

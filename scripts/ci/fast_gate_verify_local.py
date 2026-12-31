@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import hashlib
 import http.client
@@ -390,19 +389,6 @@ def _prism_script_arg(argv: list[str]) -> str:
     return argv[1] if len(argv) > 1 else ""
 
 
-_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
-
-
-def _sha256_file_hex(path: Path) -> str:
-    with path.open("rb") as fh:
-        if _HAS_FILE_DIGEST:
-            return hashlib.file_digest(fh, "sha256").hexdigest()
-        h = hashlib.sha256()
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-        return h.hexdigest()
-
-
 def _prism_base_overlay_digest(repo: Path) -> str:
     """Digest ci-stable overlay state (scripts/ci and tests) applied by staged_tests.lay_base on BASE."""
     h = hashlib.sha256()
@@ -410,37 +396,26 @@ def _prism_base_overlay_digest(repo: Path) -> str:
         h.update(Path(__file__).resolve().read_bytes())
     except OSError:
         return ""
-    ordered: list[tuple[str, Path]] = []
     for rel_dir in ("scripts/ci", "tests"):
         root_dir = repo / rel_dir
         if not root_dir.is_dir():
             continue
+        files: list[Path] = []
         for dirpath, dirnames, filenames in os.walk(root_dir):
             dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
             for fn in sorted(filenames):
                 if fn.endswith(".pyc"):
                     continue
-                fp = Path(dirpath) / fn
-                if fp.is_symlink() or not fp.is_file():
-                    continue
-                ordered.append((fp.relative_to(repo).as_posix(), fp))
-
-    def _hash_one(item: tuple[str, Path]) -> tuple[str, str | None]:
-        rel, fp = item
-        try:
-            return rel, _sha256_file_hex(fp)
-        except OSError:
-            return rel, None
-
-    if len(ordered) > 8:
-        with ThreadPoolExecutor(max_workers=min(8, len(ordered))) as pool:
-            digests = list(pool.map(_hash_one, ordered))
-    else:
-        digests = [_hash_one(item) for item in ordered]
-    for rel, dig in digests:
-        if dig is None:
-            return ""
-        h.update(rel.encode("utf-8") + b"\0" + dig.encode("ascii") + b"\n")
+                files.append(Path(dirpath) / fn)
+        for fp in files:
+            if fp.is_symlink() or not fp.is_file():
+                continue
+            rel = fp.relative_to(repo).as_posix()
+            try:
+                dig = hashlib.sha256(fp.read_bytes()).hexdigest()
+            except OSError:
+                return ""
+            h.update(rel.encode("utf-8") + b"\0" + dig.encode("ascii") + b"\n")
     return h.hexdigest()
 
 
@@ -632,17 +607,9 @@ def main(argv: list[str] | None = None) -> int:
     head_sha = ""
     head_keys: dict[str, str] = {}
     head_hits: dict[str, tuple[int, str]] = {}
-    if prism_sock:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            f_clean = pool.submit(_prism_repo_is_clean, repo)
-            f_merge = pool.submit(_prism_git, repo, "rev-parse", "--verify", f"{args.merge}^{{commit}}")
-            f_head = pool.submit(_prism_git, repo, "rev-parse", "--verify", "HEAD^{commit}")
-            is_clean = f_clean.result()
-            merge_sha = f_merge.result() or ""
-            actual_head = f_head.result() or ""
-    else:
-        is_clean, merge_sha, actual_head = False, "", ""
-    if is_clean:
+    if prism_sock and _prism_repo_is_clean(repo):
+        merge_sha = _prism_git(repo, "rev-parse", "--verify", f"{args.merge}^{{commit}}") or ""
+        actual_head = _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}") or ""
         if merge_sha and merge_sha == actual_head:
             head_sha = actual_head
             head_keys = _prism_build_check_keys(repo, head_sha, chosen_names, by_name, inputs, mode="head")
@@ -657,21 +624,15 @@ def main(argv: list[str] | None = None) -> int:
 
     failed: dict[str, str] = {}
     pending_head_writes: list[tuple[str, int, str]] = []
-    uncached_head = [name for name in chosen if name not in head_hits]
-    head_outcomes: dict[str, tuple[int, str]] = dict(head_hits)
-    if len(uncached_head) > 1:
-        with ThreadPoolExecutor(max_workers=min(4, len(uncached_head))) as pool:
-            for name, outcome in zip(uncached_head, pool.map(lambda n: run_check(by_name[n], repo), uncached_head)):
-                head_outcomes[name] = outcome
-    elif len(uncached_head) == 1:
-        only = uncached_head[0]
-        head_outcomes[only] = run_check(by_name[only], repo)
     for name, hits in chosen.items():
         more = f" (+{len(hits) - 3})" if len(hits) > 3 else ""
         print(f"static checks: {name} (selected by {', '.join(hits[:3])}{more})", flush=True)
-        code, output = head_outcomes[name]
-        if name not in head_hits and name in head_keys and code != 124 and code < 128:
-            pending_head_writes.append((name, code, output))
+        if name in head_hits:
+            code, output = head_hits[name]
+        else:
+            code, output = run_check(by_name[name], repo)
+            if name in head_keys and code != 124 and code < 128:
+                pending_head_writes.append((name, code, output))
         if code != 0:
             failed[name] = output
             print(output.rstrip())
@@ -727,23 +688,13 @@ def main(argv: list[str] | None = None) -> int:
             tree = Path(tmp) / "base"
             made = base_worktree(repo, args.base, patterns, tree)
             try:
-                if made:
-                    if len(missing_base) > 1:
-                        with ThreadPoolExecutor(max_workers=min(4, len(missing_base))) as pool:
-                            base_results = list(pool.map(lambda n: run_check(by_name[n], tree), missing_base))
-                    else:
-                        base_results = [run_check(by_name[n], tree) for n in missing_base]
-                    pending_base_writes: list[tuple[str, int, str]] = []
-                    for name, (bcode, bout) in zip(missing_base, base_results):
+                for name in missing_base:
+                    if made:
+                        bcode, bout = run_check(by_name[name], tree)
                         base_codes[name] = bcode
                         if name in base_keys and bcode != 124 and bcode < 128:
-                            pending_base_writes.append((name, bcode, bout))
-                    if pending_base_writes and prism_sock:
-                        with _PrismUnixSession(prism_sock, timeout=_PRISM_IO_TIMEOUT_S) as session:
-                            for name, bcode, bout in pending_base_writes:
-                                _prism_ac_put(prism_sock, base_keys[name], name, bcode, bout, session=session)
-                else:
-                    for name in missing_base:
+                            _prism_ac_put(prism_sock, base_keys[name], name, bcode, bout)
+                    else:
                         base_codes[name] = 0
             finally:
                 if made:

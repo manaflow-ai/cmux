@@ -21,8 +21,6 @@ autofix can archive has step 1e4.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-import os
 import re
 import sys
 from pathlib import Path
@@ -107,8 +105,6 @@ def suites_in(source: str) -> set[str]:
     """The type names in one Swift file whose own trait, or a trait of a test inside them, asks for a display.
     A trait inside a `@Suite(...)` attribute belongs to the declaration after it; any other (a `@Test(...)`'s,
     however many lines it spans) to the innermost type whose body holds it."""
-    if ".enabled(" not in source and ".disabled(" not in source:
-        return set()
     code, literals = lex(source)
     bodies: list[tuple[int, int, str]] = []
     for decl in DECL.finditer(code):
@@ -134,86 +130,19 @@ def suites_in(source: str) -> set[str]:
     return found
 
 
-def _scan_target_swift(target_dir: str, package: str, target: str, rows: set[str]) -> None:
-    stack = [target_dir]
-    while stack:
-        cur = stack.pop()
-        try:
-            with os.scandir(cur) as entries:
-                for entry in entries:
-                    name = entry.name
-                    if name.startswith(".build"):
-                        continue
-                    if entry.is_dir(follow_symlinks=False):
-                        stack.append(entry.path)
-                    elif name.endswith(".swift") and entry.is_file(follow_symlinks=False):
-                        try:
-                            with open(entry.path, "rb") as fh:
-                                raw = fh.read()
-                        except OSError:
-                            continue
-                        if b".enabled(" not in raw and b".disabled(" not in raw:
-                            continue
-                        for suite in suites_in(raw.decode("utf-8", errors="replace")):
-                            rows.add(f"{package} {target}.{suite}")
-        except OSError:
-            continue
-
-
 def display_suites(root: Path) -> list[str]:
     """`PACKAGE TARGET.SUITE` for every display suite under root/Packages/*/Tests/TARGET, sorted."""
-    packages_dir = root / "Packages"
-    if not packages_dir.is_dir():
-        return []
-    targets: list[tuple[str, str, str]] = []
-    stack: list[tuple[str, str]] = [(str(packages_dir), "Packages")]
-    while stack:
-        cur_dir, rel = stack.pop()
-        has_manifest = False
-        tests_dir: str | None = None
-        subdirs: list[tuple[str, str]] = []
-        try:
-            with os.scandir(cur_dir) as entries:
-                for entry in entries:
-                    name = entry.name
-                    if name == "Package.swift":
-                        if entry.is_file():
-                            has_manifest = True
-                        continue
-                    if name.startswith(".build") or name in (".git", ".swiftpm", "node_modules", "Sources"):
-                        continue
-                    if name == "Tests":
-                        if entry.is_dir(follow_symlinks=False):
-                            tests_dir = entry.path
-                        continue
-                    if entry.is_dir(follow_symlinks=False):
-                        subdirs.append((entry.path, f"{rel}/{name}"))
-        except OSError:
+    rows = set()
+    for path in sorted((root / "Packages").glob("**/Tests/*/**/*.swift")):
+        parts = path.relative_to(root).parts
+        if ".build" in parts or any(part.startswith(".build") for part in parts):
             continue
-        if has_manifest and tests_dir is not None:
-            try:
-                with os.scandir(tests_dir) as target_entries:
-                    for t_entry in target_entries:
-                        if not t_entry.name.startswith(".build") and t_entry.is_dir(follow_symlinks=False):
-                            targets.append((t_entry.path, rel, t_entry.name))
-            except OSError:
-                pass
-        stack.extend(subdirs)
-
-    def _scan_one_target(item: tuple[str, str, str]) -> set[str]:
-        target_path, pkg_rel, target_name = item
-        local_rows: set[str] = set()
-        _scan_target_swift(target_path, pkg_rel, target_name, local_rows)
-        return local_rows
-
-    rows: set[str] = set()
-    if len(targets) > 1:
-        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-            for chunk in pool.map(_scan_one_target, targets):
-                rows.update(chunk)
-    else:
-        for item in targets:
-            _scan_target_swift(item[0], item[1], item[2], rows)
+        tests = parts.index("Tests")
+        package, target = "/".join(parts[:tests]), parts[tests + 1]
+        if not (root / package / "Package.swift").is_file():
+            continue
+        for suite in suites_in(path.read_text(encoding="utf-8", errors="replace")):
+            rows.add(f"{package} {target}.{suite}")
     return sorted(rows)
 
 

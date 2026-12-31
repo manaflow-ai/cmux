@@ -22,20 +22,15 @@ Usage: [LINT_BASE_BRANCHES="main ..."] lint_base_cancel.py [WORKFLOW_DIR_OR_FILE
 """
 from __future__ import annotations
 
-import contextlib
 import fnmatch
 import json
-import multiprocessing
-import os
 import pathlib
 import re
 import sys
-import threading
 
 import yaml
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+import os
 
 # The repository's base branches: a repo whose only base is main sets LINT_BASE_BRANCHES=main.
 BASE_BRANCHES = tuple(b for b in os.environ.get("LINT_BASE_BRANCHES", "main feat-cmux-next nightly-next").split() if b)
@@ -53,15 +48,12 @@ KNOWN_OK = {
 }
 
 
-_BASE_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-class _Loader(_BASE_SAFE_LOADER):
+class _Loader(yaml.SafeLoader):
     pass
 
 
 def _construct_mapping(loader, node, deep=False):
-    mapping = _Loader.__mro__[1].construct_mapping(loader, node, deep=deep)
+    mapping = yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
     mapping["__line__"] = node.start_mark.line + 1
     return mapping
 
@@ -69,14 +61,7 @@ def _construct_mapping(loader, node, deep=False):
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 # YAML 1.1 reads a bare `on` as True; keep it a string.
 _Loader.yaml_implicit_resolvers = {k: [(t, r) for t, r in v if t != "tag:yaml.org,2002:bool"]
-                                   for k, v in _Loader.__mro__[1].yaml_implicit_resolvers.items()}
-
-
-class _CallerLoader(_BASE_SAFE_LOADER):
-    pass
-
-
-_CallerLoader.yaml_implicit_resolvers = _Loader.yaml_implicit_resolvers
+                                   for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()}
 
 
 # ---------------------------------------------------------------- GitHub expression evaluation
@@ -294,7 +279,7 @@ RUN_ID = "987654321987"
 
 def interpolate(raw, ctx):
     """A string with ${{ }} pieces (a concurrency group) as GitHub renders it."""
-    return gh_expressions.EXPRESSION.sub(lambda m: gstr(Parser(tokenize(m.group(1)), ctx).parse()), str(raw))
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: gstr(Parser(tokenize(m.group(1)), ctx).parse()), str(raw), flags=re.S)
 
 
 def evaluate(raw, ctx):
@@ -304,7 +289,7 @@ def evaluate(raw, ctx):
     if raw is None:
         return False
     s = str(raw).strip()
-    m = gh_expressions.STRIPPED.fullmatch(s)
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", s, re.S)
     if not m:
         return truthy(s) and s.lower() != "false"
     return truthy(Parser(tokenize(m.group(1)), ctx).parse())
@@ -401,102 +386,22 @@ def load(path: pathlib.Path):
     return doc if isinstance(doc, dict) else None
 
 
-@contextlib.contextmanager
-def _managed_fork_pool(workers: int):
-    pool = multiprocessing.get_context("fork").Pool(processes=workers)
-    try:
-        yield pool
-    except BaseException:
-        pool.terminate()
-        pool.join()  # bounded: pool workers terminated above
-        raise
-    else:
-        pool.close()
-        pool.join()  # bounded: pool closed after all slices finished
-
-
-_POOL_FILES: list[pathlib.Path] = []
-_POOL_CALLERS: dict[str, list[dict]] = {}
-
-
-def _can_fork_pool(n_items: int, fn_name: str, fn_obj: object, *, min_items: int = 24) -> int:
-    workers = min(os.cpu_count() or 1, 8)
-    if (
-        n_items >= min_items
-        and workers >= 2
-        and sys.platform != "win32"
-        and threading.active_count() == 1
-        and not multiprocessing.current_process().daemon
-        and getattr(sys.modules.get(__name__), fn_name, None) is fn_obj
-    ):
-        return workers
-    return 1
-
-
-def _callers_slice(bounds: tuple[int, int]) -> list[tuple[str, dict]]:
-    start, end = bounds
-    files = _POOL_FILES
-    pairs: list[tuple[str, dict]] = []
-    for i in range(start, end):
-        f = files[i]
-        try:
-            text = f.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if "./.github/workflows/" not in text:
-            continue
-        try:
-            doc = yaml.load(text, Loader=_CallerLoader)
-        except yaml.YAMLError:
-            continue
-        if not isinstance(doc, dict):
+def callers_of(files):
+    """callee file name -> the docs of the workflows that call it (`uses: ./.github/workflows/<name>`)."""
+    out = {}
+    for f in files:
+        doc = load(f)
+        if not doc:
             continue
         for job_id, job in (doc.get("jobs") or {}).items():
             uses = job.get("uses") if isinstance(job, dict) else None
             if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
-                pairs.append((uses.rsplit("/", 1)[1], doc))
-    return pairs
-
-
-def callers_of(files):
-    """callee file name -> the docs of the workflows that call it (`uses: ./.github/workflows/<name>`)."""
-    files = list(files)
-    if not files:
-        return {}
-    global _POOL_FILES
-    prev_files = _POOL_FILES
-    _POOL_FILES = files
-    try:
-        n_items = len(files)
-        workers = _can_fork_pool(n_items, "_callers_slice", _callers_slice, min_items=32)
-        if workers >= 2:
-            chunk = max(8, (n_items + workers * 2 - 1) // (workers * 2))
-            slices = [(i, min(i + chunk, n_items)) for i in range(0, n_items, chunk)]
-            try:
-                out: dict[str, list[dict]] = {}
-                with _managed_fork_pool(workers) as pool:
-                    for pairs in pool.map(_callers_slice, slices):
-                        for callee, doc in pairs:
-                            out.setdefault(callee, []).append(doc)
-                return out
-            except (OSError, ValueError):
-                pass
-        out = {}
-        for callee, doc in _callers_slice((0, n_items)):
-            out.setdefault(callee, []).append(doc)
-        return out
-    finally:
-        _POOL_FILES = prev_files
+                out.setdefault(uses.rsplit("/", 1)[1], []).append(doc)
+    return out
 
 
 def lint_file(path: pathlib.Path, callers=()):
     text = path.read_text()
-    if "cancel-in-progress" not in text and "\\x" not in text and "\\u" not in text:
-        try:
-            yaml.load(text, Loader=_BASE_SAFE_LOADER)
-        except yaml.YAMLError as err:
-            return [f"{path}: unreadable YAML ({err.__class__.__name__})"]
-        return []
     lines = text.splitlines()
     try:
         doc = yaml.load(text, Loader=_Loader)
@@ -534,94 +439,16 @@ def lint_file(path: pathlib.Path, callers=()):
     return problems
 
 
-def _lint_slice(bounds: tuple[int, int]) -> list[str]:
-    start, end = bounds
-    files = _POOL_FILES
-    calls = _POOL_CALLERS
-    out: list[str] = []
-    for i in range(start, end):
-        f = files[i]
-        out.extend(lint_file(f, calls.get(f.name, ())))
-    return out
-
-
-def lint_files(files: list[pathlib.Path], calls: dict[str, list[dict]]) -> list[str]:
-    if not files:
-        return []
-    global _POOL_FILES, _POOL_CALLERS
-    prev_files = _POOL_FILES
-    prev_callers = _POOL_CALLERS
-    _POOL_FILES = files
-    _POOL_CALLERS = calls
-    try:
-        n_items = len(files)
-        workers = _can_fork_pool(n_items, "_lint_slice", _lint_slice, min_items=24)
-        if workers >= 2:
-            chunk = max(4, (n_items + workers * 2 - 1) // (workers * 2))
-            slices = [(i, min(i + chunk, n_items)) for i in range(0, n_items, chunk)]
-            try:
-                problems: list[str] = []
-                with _managed_fork_pool(workers) as pool:
-                    for part in pool.map(_lint_slice, slices):
-                        problems.extend(part)
-                return problems
-            except (OSError, ValueError):
-                pass
-        return _lint_slice((0, n_items))
-    finally:
-        _POOL_FILES = prev_files
-        _POOL_CALLERS = prev_callers
-
-
-def _load_prism_cache():
-    try:
-        import lint_base_cancel_prism_cache  # noqa: E402
-        return lint_base_cancel_prism_cache
-    except Exception:
-        return None
-
-
 def main(argv):
     targets = [pathlib.Path(a) for a in argv] or [pathlib.Path(".github/workflows")]
-    prism = _load_prism_cache()
-    prism_sock = ""
-    prism_digest = None
-    prism_meta = None
-    if prism is not None and not prism.is_cache_disabled():
-        try:
-            prism_sock = prism.resolve_prismd_socket()
-            if prism_sock:
-                this_file = pathlib.Path(__file__).resolve()
-                prism_digest, prism_meta = prism.compute_ac_key(
-                    targets=targets,
-                    base_branches=BASE_BRANCHES,
-                    script_path=this_file,
-                    gh_expressions_path=this_file.with_name("gh_expressions.py"),
-                )
-                if prism_digest and prism_meta is not None:
-                    cached = prism.ac_get_verdict(prism_sock, prism_digest, prism_meta)
-                    if cached is not None:
-                        print(
-                            f"lint_base_cancel: {cached['file_count']} workflow(s), 0 cancel a running base build",
-                            file=sys.stderr,
-                        )
-                        return 0
-        except Exception:
-            prism_sock = ""
-            prism_digest = None
-            prism_meta = None
-
     files = []
     for t in targets:
         files += sorted(list(t.glob("*.yml")) + list(t.glob("*.yaml"))) if t.is_dir() else [t]
     calls = callers_of(sorted({g for f in files for g in f.parent.glob("*.y*ml")}))
-    problems = lint_files(files, calls)
+    problems = [p for f in files for p in lint_file(f, calls.get(f.name, ()))]
     for p in problems:
         print(p)
     print(f"lint_base_cancel: {len(files)} workflow(s), {len(problems)} cancel a running base build", file=sys.stderr)
-    if not problems and prism is not None and prism_sock and prism_digest and prism_meta is not None:
-        with contextlib.suppress(Exception):
-            prism.ac_put_verdict(prism_sock, prism_digest, prism_meta, len(files))
     return 1 if problems else 0
 
 

@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import hashlib
 import json
@@ -39,8 +38,6 @@ import plistlib
 import re
 import subprocess
 import sys
-import threading
-import uuid
 from pathlib import Path
 
 PORTAL = "https://developer.apple.com/account/resources/profiles/list"
@@ -136,7 +133,7 @@ def profile_content(p: dict, out_dir: Path) -> str:
     content = p.get("attributes", {}).get("profileContent")
     if content:
         return content
-    dest = out_dir / f"download-{p['id']}-{threading.get_ident()}-{uuid.uuid4().hex[:8]}.mobileprovision"
+    dest = out_dir / f"download-{p['id']}.mobileprovision"
     asc_run("profiles", "download", "--id", p["id"], "--output", str(dest))
     try:
         return base64.b64encode(dest.read_bytes()).decode()
@@ -210,92 +207,59 @@ def main() -> int:
     env_lines: list[str] = []
 
     try:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            f_certs = pool.submit(asc, "certificates", "list", "--certificate-type", "IOS_DISTRIBUTION,DISTRIBUTION", "--paginate")
-            f_kcert = pool.submit(keychain_certificate, args.keychain, identity)
-            f_bundles = pool.submit(asc, "bundle-ids", "list", "--paginate")
-            f_profiles = pool.submit(asc, "profiles", "list", "--profile-type", "IOS_APP_STORE", "--paginate")
-            certs = f_certs.result()
-            cert_id = certificate_id(certs, identity, certificate_serial(f_kcert.result()))
-            if not cert_id:
-                fail(f"CI's certificate {identity} is not an active certificate in App Store Connect (revoked or expired). "
-                     "An Admin creates an Apple Distribution certificate and replaces IOS_DISTRIBUTION_CERTIFICATE_BASE64 / _PASSWORD "
-                     "in the release environment; this step then makes the profiles for it.")
-            bundles = f_bundles.result()
-            profiles = f_profiles.result()
+        certs = asc("certificates", "list", "--certificate-type", "IOS_DISTRIBUTION,DISTRIBUTION", "--paginate")
+        cert_id = certificate_id(certs, identity, certificate_serial(keychain_certificate(args.keychain, identity)))
+        if not cert_id:
+            fail(f"CI's certificate {identity} is not an active certificate in App Store Connect (revoked or expired). "
+                 "An Admin creates an Apple Distribution certificate and replaces IOS_DISTRIBUTION_CERTIFICATE_BASE64 / _PASSWORD "
+                 "in the release environment; this step then makes the profiles for it.")
+        bundles = asc("bundle-ids", "list", "--paginate")
+        profiles = asc("profiles", "list", "--profile-type", "IOS_APP_STORE", "--paginate")
         bundle_ids = {b["attributes"]["identifier"]: b["id"] for b in bundles.get("data", [])}
-        for bid, _, _, _ in targets:
+
+        for bid, name, env_name, base in targets:
+            team_bundle = f"{args.team}.{bid}"
             if bid not in bundle_ids:
                 fail(f"no App ID {bid} in App Store Connect")
-
-        profile_list = profiles.get("data", [])
-
-        def _resolve_target(target: tuple[str, str, str, str]) -> tuple[list[str], str | None, str | None]:
-            bid, name, env_name, base = target
-            team_bundle = f"{args.team}.{bid}"
-            logs: list[str] = []
-            chosen, chosen_decoded, stale = None, None, []
-            for item in profile_list:
-                a = item.get("attributes", {})
+            chosen, stale = None, []
+            for p in profiles.get("data", []):
+                a = p.get("attributes", {})
                 if a.get("name") != name:
                     continue
                 if a.get("profileState") != "ACTIVE":
-                    stale.append((item["id"], a.get("profileState", "?")))
+                    stale.append((p["id"], a.get("profileState", "?")))
                     continue
                 if chosen is not None:
                     continue
-                content = profile_content(item, out_dir)
-                decoded = decode_profile(content)
-                why = usable(decoded, identity, team_bundle, args.min_days)
+                content = profile_content(p, out_dir)
+                why = usable(decode_profile(content), identity, team_bundle, args.min_days)
                 if why:
-                    stale.append((item["id"], why))
+                    stale.append((p["id"], why))
                 else:
                     chosen = content
-                    chosen_decoded = decoded
             if chosen is None and not args.regenerate:
                 stale_list = "; ".join(f"{pid} {why}" for pid, why in stale) or "none exists"
-                return logs, (
-                    f"no usable \"{name}\" App Store profile ({stale_list}), and regeneration is off "
-                    f"({REGENERATE_ENV}). An Admin opens {PORTAL}, edits or creates \"{name}\" to include "
-                    f"the certificate with SHA-1 {identity}, and reruns. Nothing was changed or signed."
-                ), None
+                fail(f"no usable \"{name}\" App Store profile ({stale_list}), and regeneration is off "
+                     f"({REGENERATE_ENV}). An Admin opens {PORTAL}, edits or creates \"{name}\" to include "
+                     f"the certificate with SHA-1 {identity}, and reruns. Nothing was changed or signed.")
             if chosen is None:
                 for pid, why in stale:
-                    logs.append(f"\"{name}\" {pid} {why}: deleting it")
-                if len(stale) > 1:
-                    with ThreadPoolExecutor(max_workers=min(4, len(stale))) as del_pool:
-                        list(del_pool.map(lambda row: asc("profiles", "delete", "--id", row[0], "--confirm"), stale))
-                else:
-                    for pid, _ in stale:
-                        asc("profiles", "delete", "--id", pid, "--confirm")
-                logs.append(f"\"{name}\": creating an App Store profile for {bid} with CI's certificate")
+                    print(f"\"{name}\" {pid} {why}: deleting it")
+                    asc("profiles", "delete", "--id", pid, "--confirm")
+                print(f"\"{name}\": creating an App Store profile for {bid} with CI's certificate")
                 created = asc("profiles", "create", "--name", name, "--profile-type", "IOS_APP_STORE",
                               "--bundle", bundle_ids[bid], "--certificate", cert_id)
                 pid = created["data"]["id"]
                 chosen = profile_content(created["data"], out_dir)
-                logs.append(f"::notice::Regenerated \"{name}\" ({pid}) for CI's certificate {identity}")
-                chosen_decoded = decode_profile(chosen)
-            assert chosen_decoded is not None
-            why = usable(chosen_decoded, identity, team_bundle, 0)
+                print(f"::notice::Regenerated \"{name}\" ({pid}) for CI's certificate {identity}")
+            p = decode_profile(chosen)
+            why = usable(p, identity, team_bundle, 0)
             if why:
-                return logs, f"\"{name}\" {why}. Nothing was signed.", None
+                fail(f"\"{name}\" {why}. Nothing was signed.")
             dest = out_dir / f"{base}.mobileprovision"
             dest.write_bytes(base64.b64decode(chosen))
-            logs.append(
-                f"\"{name}\": {chosen_decoded['UUID']}, expires {chosen_decoded['ExpirationDate']:%Y-%m-%d}, "
-                "lists CI's certificate"
-            )
-            return logs, None, f"{env_name}={dest}"
-
-        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
-            resolved = list(pool.map(_resolve_target, targets))
-        for logs, err_msg, env_line in resolved:
-            for line in logs:
-                print(line)
-            if err_msg is not None:
-                fail(err_msg)
-            assert env_line is not None
-            env_lines.append(env_line)
+            print(f"\"{name}\": {p['UUID']}, expires {p['ExpirationDate']:%Y-%m-%d}, lists CI's certificate")
+            env_lines.append(f"{env_name}={dest}")
     except RuntimeError as e:
         fail(f"{e}. If the App Store Connect key may not manage profiles, an Admin opens {PORTAL}, "
              f"edits each \"{args.name}*\" App Store profile to include the certificate with SHA-1 {identity}, and reruns.")

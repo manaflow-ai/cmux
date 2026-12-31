@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -91,8 +90,7 @@ def timing_summary(lines: Iterable[str]) -> dict[str, float]:
 
 
 def parse_log(path: Path) -> dict[str, object]:
-    raw_text = path.read_text(encoding="utf-8", errors="replace")
-    lines = raw_text.splitlines()
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     cache = Counter()
     cache_by_target: dict[str, Counter[str]] = defaultdict(Counter)
     swift_compile_by_target = Counter()
@@ -102,29 +100,30 @@ def parse_log(path: Path) -> dict[str, object]:
 
     for index, raw in enumerate(lines):
         line = raw.strip()
-        if not line:
-            continue
-        if "cacheable" in line or "Cacheable" in line or "CACHEABLE" in line:
-            summary = CACHE_SUMMARY_RE.search(line)
-            if summary:
-                summary_hits += int(summary.group(1))
-                summary_tasks += int(summary.group(2))
-        outcome = CACHE_VALUES.get(line)
-        if outcome is None and (line.startswith(("note:", "Note:", "NOTE:"))):
+        summary = CACHE_SUMMARY_RE.search(line)
+        if summary:
+            summary_hits += int(summary.group(1))
+            summary_tasks += int(summary.group(2))
+        for marker, outcome in CACHE_VALUES.items():
+            if line == marker:
+                cache[outcome] += 1
+                target = nearest_target(lines, index)
+                cache_by_target[target or "<unattributed>"][outcome] += 1
+                break
+        else:
             outcome = "hit" if CACHE_REMARK_HIT_RE.match(line) else "miss" if CACHE_REMARK_MISS_RE.match(line) else None
-        if outcome:
-            cache[outcome] += 1
-            target = nearest_target(lines, index)
-            cache_by_target[target or "<unattributed>"][outcome] += 1
+            if outcome:
+                cache[outcome] += 1
+                target = nearest_target(lines, index)
+                cache_by_target[target or "<unattributed>"][outcome] += 1
 
-        if line.startswith("Swift") and "(in target '" in line:
-            target_match = TARGET_RE.search(line)
-            if target_match:
-                target = target_match.group(1)
-                if SWIFT_COMPILE_RE.match(line):
-                    swift_compile_by_target[target] += 1
-                if SWIFT_EMIT_RE.match(line):
-                    swift_emit_by_target[target] += 1
+        target_match = TARGET_RE.search(line)
+        target = target_match.group(1) if target_match else None
+        if target:
+            if SWIFT_COMPILE_RE.match(line):
+                swift_compile_by_target[target] += 1
+            if SWIFT_EMIT_RE.match(line):
+                swift_emit_by_target[target] += 1
 
     targets: dict[str, object] = {}
     names = set(cache_by_target) | set(swift_compile_by_target) | set(swift_emit_by_target)
@@ -141,10 +140,6 @@ def parse_log(path: Path) -> dict[str, object]:
     if summary_tasks:
         cache["hit"] = summary_hits
         cache["miss"] = max(0, summary_tasks - summary_hits)
-    has_fleet = (
-        bool(CACHE_PLUGIN_SETTING_RE.search(raw_text))
-        and bool(CACHE_REMOTE_SETTING_RE.search(raw_text))
-    )
     return {
         "path": path.name,
         "bytes": path.stat().st_size,
@@ -156,7 +151,12 @@ def parse_log(path: Path) -> dict[str, object]:
         # The command's build-settings echo is the only portable evidence of
         # whether Xcode was given the fleet plugin/socket. Keep the value
         # categorical; never copy the socket path into telemetry.
-        "cache_backend": "fleet" if has_fleet else "local",
+        "cache_backend": (
+            "fleet"
+            if CACHE_PLUGIN_SETTING_RE.search("\n".join(lines))
+            and CACHE_REMOTE_SETTING_RE.search("\n".join(lines))
+            else "local"
+        ),
         "timing_summary_seconds": timing_summary(lines),
         "targets": targets,
     }
@@ -227,23 +227,11 @@ def build_receipt(
     build_log: Path | None = None,
 ) -> dict[str, object]:
     scheme_logs = [build_log] if build_log is not None else sorted(derived_data.glob("*-build.log"))
-    env_sha = os.environ.get("GITHUB_SHA")
-    workers = min(8, 5 + len(scheme_logs))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        f_xcode = pool.submit(command_output, "xcodebuild", "-version")
-        f_sdk_ver = pool.submit(command_output, "xcrun", "--sdk", "macosx", "--show-sdk-version")
-        f_sdk_build = pool.submit(command_output, "xcrun", "--sdk", "macosx", "--show-sdk-build-version")
-        f_rev = None if env_sha else pool.submit(git_output, "rev-parse", "HEAD")
-        f_tree = pool.submit(git_output, "rev-parse", "HEAD^{tree}")
-        f_activity = pool.submit(discover_activity_logs, derived_data)
-        f_schemes = [pool.submit(parse_log, path) for path in scheme_logs]
-        schemes = [f.result() for f in f_schemes]
-        xcode = f_xcode.result()
-        sdk_version = f_sdk_ver.result()
-        sdk_build = f_sdk_build.result()
-        revision = env_sha or f_rev.result()
-        tree_sha = f_tree.result()
-        activity_logs = f_activity.result()
+    schemes = [parse_log(path) for path in scheme_logs]
+
+    xcode = command_output("xcodebuild", "-version")
+    sdk_version = command_output("xcrun", "--sdk", "macosx", "--show-sdk-version")
+    sdk_build = command_output("xcrun", "--sdk", "macosx", "--show-sdk-build-version")
 
     aggregate_values = aggregate(schemes)
     timing = dict(aggregate_values["timing_summary_seconds"])
@@ -272,8 +260,8 @@ def build_receipt(
     return {
         "schema_version": 1,
         "source": {
-            "revision": revision,
-            "tree": tree_sha,
+            "revision": os.environ.get("GITHUB_SHA") or git_output("rev-parse", "HEAD"),
+            "tree": git_output("rev-parse", "HEAD^{tree}"),
         },
         "toolchain": {
             "xcode": xcode,
@@ -290,7 +278,7 @@ def build_receipt(
         "fetch_seconds": fetch_seconds,
         "compile_outcome": compile_outcome,
         "derived_data_log_count": len(schemes),
-        "activity_logs": activity_logs,
+        "activity_logs": discover_activity_logs(derived_data),
         "schemes": schemes,
         "aggregate": aggregate_values,
         "compiler_cache": compiler_cache,

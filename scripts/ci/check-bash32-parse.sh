@@ -54,25 +54,12 @@ SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="${CMUX_PARSE_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$ROOT_DIR"
 
-bash_ver=""
 if [ "$parse" = 1 ]; then
-  bash_ver="$("$PARSE_BASH" -c 'echo "$BASH_VERSION"')"
+  echo "Parsing with $PARSE_BASH: $("$PARSE_BASH" -c 'echo "$BASH_VERSION"')"
 fi
 if [ "$every" = 1 ] && [ $# -gt 0 ]; then
-  if [ "$parse" = 1 ]; then
-    echo "Parsing with $PARSE_BASH: $bash_ver"
-  fi
   echo "::error::--every reads every tracked shell script and takes no FILE" >&2
   exit 2
-fi
-bash32_prism="$SELF_DIR/bash32_parse_prism_cache.py"
-if [ "$every" = 1 ] && [ -f "$bash32_prism" ] && command -v python3 >/dev/null 2>&1; then
-  if python3 -I "$bash32_prism" check --root "$ROOT_DIR" --script "$SELF_DIR/check-bash32-parse.sh" --comsub "$SELF_DIR/bash32_comsub_check.py" --parse "$parse" --bash-version "$bash_ver"; then
-    exit 0
-  fi
-fi
-if [ "$parse" = 1 ]; then
-  echo "Parsing with $PARSE_BASH: $bash_ver"
 fi
 for file in "$@"; do
   if [ ! -f "$file" ]; then
@@ -411,26 +398,13 @@ if [ -n "$parse_pid" ]; then
 fi
 
 if [ "$parse" = 1 ]; then
-  summary_line="Parsed $checked script(s)"
+  echo "Parsed $checked script(s)"
 else
-  summary_line="Checked $checked script(s), not parsed (--no-parse)"
+  echo "Checked $checked script(s), not parsed (--no-parse)"
 fi
-echo "$summary_line"
 if [ "$checked" -eq 0 ]; then
   echo "::error::no script to check under $ROOT_DIR" >&2
   exit 1
-fi
-if [ "$every" = 1 ] && [ "$failed" -eq 0 ] && [ -f "$bash32_prism" ] && command -v python3 >/dev/null 2>&1; then
-  {
-    if [ "$parse" = 1 ]; then
-      echo "Parsing with $PARSE_BASH: $bash_ver"
-    fi
-    while IFS= read -r skip; do
-      echo "Skipped ${skip%%:*}: ${skip#*:}"
-    done <"$work/skips"
-    echo "$summary_line"
-  } >"$work/ac_stdout"
-  python3 -I "$bash32_prism" put --root "$ROOT_DIR" --script "$SELF_DIR/check-bash32-parse.sh" --comsub "$SELF_DIR/bash32_comsub_check.py" --parse "$parse" --bash-version "$bash_ver" --stdout-file "$work/ac_stdout" >/dev/null 2>&1 || true
 fi
 exit "$failed"
 

@@ -33,15 +33,12 @@ from __future__ import annotations
 
 import argparse
 import collections
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import threading
-import uuid
 import tomllib
 from pathlib import Path
 
@@ -87,12 +84,7 @@ def cached_gh(cache: Path, key: str, *args: str) -> str | None:
     except subprocess.CalledProcessError as error:
         print(f"collect: skipped {key}: {(error.stderr or '').strip()[:160]}", file=sys.stderr)
         return None
-    tmp = cache / f".{key}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
-    try:
-        tmp.write_text(text)
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    path.write_text(text)
     return text
 
 
@@ -182,54 +174,27 @@ def collect(since: str, until: str, out: Path, max_runs: int, runs_since: str = 
         for page in range(1, 11):
             data = json.loads(gh("api", f"repos/{REPO}/actions/workflows/{workflow}/runs?status=failure&event=pull_request"
                                         f"&created={created_range(runs_since or since, until)}&per_page=100&page={page}"))
-            eligible_runs: list[tuple[dict, int]] = []
             for run in data.get("workflow_runs", []):
                 pr = by_branch.get(run["head_branch"]) or next(iter({p["number"] for p in run.get("pull_requests") or []} & numbers), None)
                 if not pr or runs_in_workflow >= max_runs:
                     continue
                 runs_read += 1
                 runs_in_workflow += 1
-                eligible_runs.append((run, pr))
-
-            def _read_run_jobs(item: tuple[dict, int]) -> list[dict]:
-                run, _ = item
                 text = cached_gh(cache, f"jobs-{run['id']}.json", "api", f"repos/{REPO}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
-                return json.loads(text)["jobs"] if text else []
-
-            if len(eligible_runs) > 1:
-                with ThreadPoolExecutor(max_workers=min(6, len(eligible_runs))) as pool:
-                    run_jobs_list = list(pool.map(_read_run_jobs, eligible_runs))
-            else:
-                run_jobs_list = [_read_run_jobs(item) for item in eligible_runs]
-
-            failed_job_items: list[tuple[dict, int, dict]] = []
-            for (run, pr), jobs in zip(eligible_runs, run_jobs_list):
+                jobs = json.loads(text)["jobs"] if text else []
                 for job in jobs:
                     if job["conclusion"] != "failure" or any(x in job["name"] for x in NO_TESTS):
                         continue
-                    failed_job_items.append((run, pr, job))
-
-            def _read_job_log(item: tuple[dict, int, dict]) -> str | None:
-                _, _, job = item
-                # this host's glaeda-gh keeps failed jobs' logs: no API read for one its daemon saw
-                log = glaeda_log.cached_job_log(REPO, job["id"])
-                if log is None:
-                    log = cached_gh(cache, f"log-{job['id']}.txt", "api", "--allow-escape-sequences",
-                                    f"repos/{REPO}/actions/jobs/{job['id']}/logs")
-                return log
-
-            if len(failed_job_items) > 1:
-                with ThreadPoolExecutor(max_workers=min(6, len(failed_job_items))) as pool:
-                    logs = list(pool.map(_read_job_log, failed_job_items))
-            else:
-                logs = [_read_job_log(item) for item in failed_job_items]
-
-            for (run, pr, job), log in zip(failed_job_items, logs):
-                if log is None:
-                    continue
-                for f in failures_in_log(log):
-                    failures.append({**f, "pr": pr, "head": run["head_sha"], "workflow": workflow,
-                                     "job": job["name"], "job_id": job["id"], "run_id": run["id"]})
+                    # this host's glaeda-gh keeps failed jobs' logs: no API read for one its daemon saw
+                    log = glaeda_log.cached_job_log(REPO, job["id"])
+                    if log is None:
+                        log = cached_gh(cache, f"log-{job['id']}.txt", "api", "--allow-escape-sequences",
+                                        f"repos/{REPO}/actions/jobs/{job['id']}/logs")
+                    if log is None:
+                        continue
+                    for f in failures_in_log(log):
+                        failures.append({**f, "pr": pr, "head": run["head_sha"], "workflow": workflow,
+                                         "job": job["name"], "job_id": job["id"], "run_id": run["id"]})
             if len(data.get("workflow_runs", [])) < 100:
                 break
     out.write_text(json.dumps({"since": since, "until": until, "prs": sorted(numbers), "failures": failures}, indent=1))
@@ -274,58 +239,18 @@ def tap_kind(workflow: str, job: str, test: str) -> tuple[str, str]:
     return "unknown", test
 
 
-def _batch_subjects(shas: list[str]) -> dict[str, str]:
-    unique = list(dict.fromkeys(shas))
-    if not unique:
-        return {}
-    if git is _DEFAULT_GIT and len(unique) > 1:
-        proc = subprocess.run(
-            ["git", "-C", str(ROOT), "log", "--no-walk", "--format=%H%x09%s", *unique],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
-            found: dict[str, str] = {}
-            for line in proc.stdout.splitlines():
-                h, sep, subj = line.partition("\t")
-                if sep:
-                    found[h] = subj.strip()
-            if len(found) == len(unique):
-                return found
-    return {sha: git("log", "-1", "--format=%s", sha).stdout.strip() for sha in unique}
-
-
 def tap_failures(history: dict, order: list[str]) -> dict:
     """check's input from tap regressions: one failure per candidate commit, judged against its parent."""
-    regs = tap_regressions(list(history["tests"].values()), order)
-    parsed_regs = [(group, reg, *tap_kind(reg["workflow"], reg["job"], reg["test"])) for group, reg in enumerate(regs)]
-    all_shas = [sha for _, reg, _, _ in parsed_regs for sha in reg["candidates"]]
-    grep_queries = list(dict.fromkeys(
-        (test, sha)
-        for _, reg, kind, test in parsed_regs
-        if kind == "python-name"
-        for sha in reg["candidates"]
-    ))
-
-    def _grep_one(item: tuple[str, str]) -> tuple[tuple[str, str], str]:
-        test_name, sha = item
-        hits = git("grep", "-l", "-E", rf"def {test_name}\(", sha, "--", "tests", "scripts", check=False).stdout.split()
-        return item, (hits[0].split(":", 1)[1] if hits else test_name)
-
-    subjects = _batch_subjects(all_shas)
-    if len(grep_queries) > 1:
-        with ThreadPoolExecutor(max_workers=min(8, len(grep_queries))) as pool:
-            grep_map = dict(pool.map(_grep_one, grep_queries))
-    else:
-        grep_map = dict(_grep_one(q) for q in grep_queries)
-
     failures = []
-    for group, reg, kind, test in parsed_regs:
+    for group, reg in enumerate(tap_regressions(list(history["tests"].values()), order)):
+        kind, test = tap_kind(reg["workflow"], reg["job"], reg["test"])
         for sha in reg["candidates"]:
-            subject = subjects[sha]
+            subject = git("log", "-1", "--format=%s", sha).stdout.strip()
             pr = int(m.group(1)) if (m := TAP_PR.search(subject)) else 0
-            name = grep_map[(test, sha)] if kind == "python-name" else test
+            name = test
+            if kind == "python-name":  # the file that defines the test at that commit
+                hits = git("grep", "-l", "-E", rf"def {test}\(", sha, "--", "tests", "scripts", check=False).stdout.split()
+                name = hits[0].split(":", 1)[1] if hits else test
             failures.append({"kind": "python" if kind == "python-name" else kind, "test": name, "pr": pr,
                              "head": sha, "base": f"{sha}^1", "group": group, "candidates": len(reg["candidates"]),
                              "workflow": "rust-workspaces.yml" if reg["workflow"] == "rust workspaces" else reg["workflow"],
@@ -571,18 +496,14 @@ def check(path: Path, metadata: Path, out: Path | None, per_head_metadata: bool 
             base = f.get("base") or git("merge-base", head, f"origin/{BASE_BRANCH}", check=False).stdout.strip()
             files = sorted({x for x in git("diff", "--name-only", "--no-renames", f"{base}...{head}").stdout.splitlines() if x})
             # The plan reads the tree's maps (tests, imports, registries) at the head: from a worktree of it.
-            # head_graph(head) reads git objects directly and can overlap with checkout + affected_tests.plan().
             wt = replay_worktree()
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                f_graph = pool.submit(head_graph, head)
-                subprocess.run(["git", "-C", str(wt), "checkout", "--quiet", "--force", "--detach", head], check=True)
-                plan = affected_tests.plan(wt, base, head, files, 4, False)
-                computed_graph = f_graph.result()
+            subprocess.run(["git", "-C", str(wt), "checkout", "--quiet", "--force", "--detach", head], check=True)
+            plan = affected_tests.plan(wt, base, head, files, 4, False)
             # The saved metadata is one commit's crate graph: a head with other members or edges would
             # be planned against the wrong graph, so its Rust verdicts are unknown, unless
             # --metadata-per-head reads the head's own (`cargo metadata --no-deps` compiles nothing).
             head_meta = meta
-            same_graph = computed_graph == meta_graph(meta)
+            same_graph = head_graph(head) == meta_graph(meta)
             if not same_graph and per_head_metadata:
                 head_meta = head_metadata(wt)
                 same_graph = head_meta is not None

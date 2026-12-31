@@ -66,29 +66,16 @@ cmux_cached_url() {
   printf '%s/%s\n' "$proxy" "${1#https://}"
 }
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-actionlint_prism="$script_dir/actionlint_prism_cache.py"
-prism_allowed=1
-if [[ "${CMUX_TRANSPORT_REWRITE:-1}" == 0 && -z "${CMUX_ACTIONLINT_PRISM_STORE:-}" ]]; then
-  prism_allowed=0
-fi
-from_prism=0
-rm -f "$binary"
-if [[ "$prism_allowed" == 1 && -f "$actionlint_prism" ]] && command -v python3 >/dev/null 2>&1 && python3 -I "$actionlint_prism" restore --version "$ACTIONLINT_VERSION" --sha256 "$ACTIONLINT_SHA256" --dest "$archive" >/dev/null 2>&1 && [[ -f "$archive" ]]; then
-  from_prism=1
-  echo "actionlint from prism-cas" >&2
-else
+rm -f "$archive" "$binary"
+if cached_url="$(cmux_cached_url "$release_url")" &&
+  download "$cached_url" --proto '=http,https' --retry 0; then
+  echo "actionlint through the machine cache" >&2
+elif rm -f "$archive" && ! download "$release_url"; then
+  echo "actionlint release download failed; trying immutable asset API endpoint" >&2
   rm -f "$archive"
-  if cached_url="$(cmux_cached_url "$release_url")" &&
-    download "$cached_url" --proto '=http,https' --retry 0; then
-    echo "actionlint through the machine cache" >&2
-  elif rm -f "$archive" && ! download "$release_url"; then
-    echo "actionlint release download failed; trying immutable asset API endpoint" >&2
-    rm -f "$archive"
-    if ! download "$api_url" --header 'Accept: application/octet-stream'; then
-      echo "actionlint download failed from both pinned GitHub endpoints" >&2
-      exit 1
-    fi
+  if ! download "$api_url" --header 'Accept: application/octet-stream'; then
+    echo "actionlint download failed from both pinned GitHub endpoints" >&2
+    exit 1
   fi
 fi
 
@@ -108,9 +95,6 @@ else
   exit 1
 fi
 
-if [[ "$prism_allowed" == 1 && "$from_prism" == 0 && -f "$actionlint_prism" ]] && command -v python3 >/dev/null 2>&1; then
-  python3 -I "$actionlint_prism" store --version "$ACTIONLINT_VERSION" --sha256 "$ACTIONLINT_SHA256" --src "$archive" >/dev/null 2>&1 || true
-fi
 tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
 test -x "$binary"
 printf '%s\n' "$binary"

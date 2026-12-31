@@ -31,12 +31,8 @@ keys, comments). Sequences stay opaque because nothing under ``steps`` matters t
 from __future__ import annotations
 
 import argparse
-import contextlib
-import multiprocessing
-import os
 import re
 import sys
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Union
@@ -115,8 +111,6 @@ def _is_sequence_item(text: str) -> bool:
 
 
 def _strip_inline_comment(value: str) -> str:
-    if "#" not in value:
-        return value.rstrip()
     quote: Optional[str] = None
     for index, char in enumerate(value):
         if quote:
@@ -476,71 +470,6 @@ def job_grant(
     )
 
 
-
-@contextlib.contextmanager
-def _managed_fork_pool(workers: int):
-    pool = multiprocessing.get_context("fork").Pool(processes=workers)
-    try:
-        yield pool
-    except BaseException:
-        pool.terminate()
-        pool.join()  # bounded: pool workers terminated above
-        raise
-    else:
-        pool.close()
-        pool.join()  # bounded: pool closed after all slices finished
-
-
-_POOL_WORKFLOWS: list[Path] = []
-
-
-def _parse_workflow_slice(bounds: tuple[int, int]) -> list[tuple[int, Optional[dict], Optional[str]]]:
-    start, end = bounds
-    workflows = _POOL_WORKFLOWS
-    out: list[tuple[int, Optional[dict], Optional[str]]] = []
-    for i in range(start, end):
-        try:
-            out.append((i, parse_workflow(workflows[i]), None))
-        except WorkflowSyntaxError as exc:
-            out.append((i, None, str(exc)))
-    return out
-
-
-def _parse_workflows_batch(workflows: list[Path]) -> dict[Path, dict]:
-    n_items = len(workflows)
-    if n_items < 24:
-        return {}
-    workers = min(os.cpu_count() or 1, 8)
-    if not (
-        workers >= 2
-        and sys.platform != "win32"
-        and threading.active_count() == 1
-        and not multiprocessing.current_process().daemon
-        and getattr(sys.modules.get(__name__), "_parse_workflow_slice", None) is _parse_workflow_slice
-    ):
-        return {}
-    global _POOL_WORKFLOWS
-    prev_wfs = _POOL_WORKFLOWS
-    _POOL_WORKFLOWS = workflows
-    try:
-        chunk = max(4, (n_items + workers * 2 - 1) // (workers * 2))
-        slices = [(i, min(i + chunk, n_items)) for i in range(0, n_items, chunk)]
-        try:
-            with _managed_fork_pool(workers) as pool:
-                batches = pool.map(_parse_workflow_slice, slices)
-        except (OSError, ValueError):
-            return {}
-        parsed: dict[Path, dict] = {}
-        for part in batches:
-            for idx, doc, err in part:
-                if err is not None:
-                    raise WorkflowSyntaxError(err)
-                assert doc is not None
-                parsed[workflows[idx]] = doc
-        return parsed
-    finally:
-        _POOL_WORKFLOWS = prev_wfs
-
 def check_workflows_dir(workflows_dir: Path, default_workflow_permissions: str) -> tuple[list[Edge], list[str]]:
     """Return every checked local call and the failures GitHub would raise at startup.
 
@@ -552,7 +481,7 @@ def check_workflows_dir(workflows_dir: Path, default_workflow_permissions: str) 
     failures: list[str] = []
     seen: set[tuple[tuple[str, ...], str, str]] = set()
     workflows = sorted(path for path in workflows_dir.iterdir() if path.suffix in {".yml", ".yaml"} and path.is_file())
-    parsed: dict[Path, dict] = _parse_workflows_batch(workflows)
+    parsed: dict[Path, dict] = {}
     called: set[Path] = set()
 
     def load(path: Path) -> dict:
@@ -642,38 +571,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not args.workflows_dir.is_dir():
         print(f"FAIL: workflows directory not found: {args.workflows_dir}", file=sys.stderr)
         return 2
-
-    prism_sock = ""
-    prism_digest = None
-    prism_meta = None
-    prism_cache = None
-    if not args.verbose:
-        try:
-            script_dir = str(Path(__file__).resolve().parent)
-            if script_dir not in sys.path:
-                sys.path.insert(0, script_dir)
-            import reusable_workflow_perms_prism_cache as prism_cache  # noqa: PLC0415
-
-            prism_sock = prism_cache.resolve_prism_socket()
-            if prism_sock:
-                prism_digest, prism_meta = prism_cache.compute_ac_key(
-                    workflows_dir=args.workflows_dir,
-                    default_workflow_permissions=args.default_workflow_permissions,
-                    script_path=Path(__file__).resolve(),
-                )
-                if prism_digest and prism_meta is not None:
-                    cached = prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta)
-                    if cached is not None:
-                        print(
-                            f"PASS: every local reusable-workflow call stays within its caller's permissions "
-                            f"({cached['sites']} call site(s) in {cached['callers']} caller workflow(s))"
-                        )
-                        return 0
-        except Exception:
-            prism_sock = ""
-            prism_digest = None
-            prism_meta = None
-
     try:
         edges, failures = check_workflows_dir(args.workflows_dir, args.default_workflow_permissions)
     except WorkflowSyntaxError as error:
@@ -700,11 +597,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             file=sys.stderr,
         )
         return 1
-    if prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
-        try:
-            prism_cache.ac_put_verdict(prism_sock, prism_digest, prism_meta, sites, callers)
-        except Exception:
-            pass
     print(
         f"PASS: every local reusable-workflow call stays within its caller's permissions "
         f"({sites} call site(s) in {callers} caller workflow(s))"

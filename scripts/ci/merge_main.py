@@ -37,7 +37,6 @@ failure introduced by this branch, 130 interrupted.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -79,16 +78,11 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 def cmux_remote(repo: Path) -> str:
     """The remote whose fetch URL is manaflow-ai/cmux; origin wins a tie, then the first by name."""
-    # One `git config --get-regexp` instead of `git remote` + N `git remote get-url` forks;
-    # immune to partial-clone `[blob:none]` annotations in `git remote -v`.
+    # Each remote's URL by name, not `git remote -v`: a partial clone adds a "[blob:none]" word to its lines.
     matches: set[str] = set()
-    raw = git(repo, "config", "--get-regexp", r"^remote\..*\.url$", check=False)
-    for line in raw.splitlines():
-        key, sep, url = line.partition(" ")
-        if not sep or not key.startswith("remote.") or not key.endswith(".url"):
-            continue
-        if CMUX_REMOTE_RE.search(url):
-            matches.add(key[len("remote.") : -len(".url")])
+    for name in git(repo, "remote").splitlines():
+        if CMUX_REMOTE_RE.search(git(repo, "remote", "get-url", name)):
+            matches.add(name)
     if not matches:
         raise MergeMainError("no git remote points at github.com/manaflow-ai/cmux; add one or pass --remote")
     return "origin" if "origin" in matches else sorted(matches)[0]
@@ -319,17 +313,13 @@ def merge_main(options: Options, source: last_green_base.VerdictSource | None = 
                guard_command: GuardCommand | None = None, output: Callable[[str], None] = say,
                stamps: Path | None = None) -> int:
     repo = options.repo
+    if not options.dry_run and git(repo, "status", "--porcelain", "--untracked-files=no"):
+        raise MergeMainError("the working tree has uncommitted changes; commit or set them aside first")
+    branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     base_branch = options.base
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        f_dirty = None if options.dry_run else pool.submit(git, repo, "status", "--porcelain", "--untracked-files=no")
-        f_branch = pool.submit(git, repo, "rev-parse", "--abbrev-ref", "HEAD")
-        f_remote = None if options.remote else pool.submit(cmux_remote, repo)
-        if f_dirty is not None and f_dirty.result():
-            raise MergeMainError("the working tree has uncommitted changes; commit or set them aside first")
-        branch = f_branch.result()
-        if branch == base_branch:
-            raise MergeMainError(f"HEAD is {base_branch} itself; run this on a feature branch")
-        remote = options.remote or f_remote.result()
+    if branch == base_branch:
+        raise MergeMainError(f"HEAD is {base_branch} itself; run this on a feature branch")
+    remote = options.remote or cmux_remote(repo)
     ref = f"refs/remotes/{remote}/{base_branch}"
     if options.fetch:
         git(repo, "fetch", "--quiet", "--no-tags", remote, f"+refs/heads/{base_branch}:{ref}")
@@ -353,9 +343,8 @@ def merge_main(options: Options, source: last_green_base.VerdictSource | None = 
             raise MergeMainError(f"{error}\nmain's guard results are unreadable; pass --tip to merge main's"
                                  " tip without them") from error
         output(f"merge-main: {error}; merging main's tip as asked")
-        tip_sha = git(repo, "rev-parse", ref)
-        selection = last_green_base.Selection(tip=tip_sha, chosen=None, candidates=1,
-                                              skipped=[(tip_sha, "unknown")])
+        selection = last_green_base.Selection(tip=git(repo, "rev-parse", ref), chosen=None, candidates=1,
+                                              skipped=[(git(repo, "rev-parse", ref), "unknown")])
     else:
         for line in last_green_base.describe(selection, subject):
             output(line)
