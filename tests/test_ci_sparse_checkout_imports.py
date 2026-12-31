@@ -791,6 +791,27 @@ class SparseCheckoutImportTests(unittest.TestCase):
     def block(self, *lines: str) -> str:
         return "|\n" + "\n".join(" " * 12 + line for line in lines)
 
+    def test_identical_sources_share_a_parse_but_resolve_their_own_siblings(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = f"import shared_sibling  # {root.name}\n"
+            for folder in ("left", "right"):
+                directory = root / "scripts" / folder
+                directory.mkdir(parents=True)
+                (directory / "run.py").write_text(source, encoding="utf-8")
+                (directory / "shared_sibling.py").touch()
+            with mock.patch.object(ast, "parse", wraps=ast.parse) as parse:
+                for folder in ("left", "right"):
+                    script = f"scripts/{folder}/run.py"
+                    self.assertEqual(import_closure(script, root), {f"scripts/{folder}/shared_sibling.py": script})
+                (root / script).write_text("import replacement\n", encoding="utf-8")
+                (root / "scripts/right/replacement.py").touch()
+                self.assertEqual(import_closure(script, root), {"scripts/right/replacement.py": script})
+            sources = [call.args[0] for call in parse.call_args_list]
+            self.assertEqual(sources.count(source), 1)
+
     def test_fixture_reports_a_missing_transitive_import(self) -> None:
         # runner imports helper at load; helper imports deadline_http lazily inside a function.
         self.assertEqual(
