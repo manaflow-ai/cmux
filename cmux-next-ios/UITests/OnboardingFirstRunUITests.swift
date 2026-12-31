@@ -163,6 +163,21 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertTrue(app.buttons["setup.intro.continue"].waitForExistence(timeout: 10), "Back returns to the strip")
     }
 
+    /// Setup's footer Sign out is a 44 pt target on the root and on a pushed page: it was the bare
+    /// text, 52 × 16 pt, on every setup page.
+    @MainActor
+    func testFlowSetupSignOutIsAFullSizeTarget() {
+        for args in [Self.firstRun, Self.at("pairMac")] {
+            let app = launch(args)
+            defer { app.terminate() }
+            let signOut = app.buttons["setup.sign-out"].firstMatch
+            XCTAssertTrue(signOut.wait(for: \.isHittable, toEqual: true, timeout: 20),
+                          "Sign out on setup (\(args))\n\(app.debugDescription)")
+            XCTAssertGreaterThanOrEqual(signOut.frame.height, 44, "Sign out's height (\(args)): \(signOut.frame)")
+            XCTAssertGreaterThanOrEqual(signOut.frame.width, 44, "Sign out's width (\(args)): \(signOut.frame)")
+        }
+    }
+
     /// A team and its Mac count used to overflow the fixed 60-point row.
     @MainActor
     func testFlowIPadSpaceRowsGrowWithAccessibilityText() throws {
