@@ -259,4 +259,43 @@ struct TabReadsTests {
         #expect(freshTries == 1, "the new generation's read was absorbed by the old write")
         #expect(!tab.showsUnread, "the old write rolled the new read back")
     }
+
+    /// Rapid Option-Command-U toggles (`false -> true -> false` and `true -> false -> true`) serialize
+    /// through one writer per tab: an unrelated `applyState` carrying the stale pre-toggle value never
+    /// clears the pending write early, and the daemon receives the latest intent in order without
+    /// flickering or resurrecting a cleared ring.
+    @Test func rapidMarkedUnreadTogglesSerializeAndResistStaleApplyState() async throws {
+        let (_, tab, reads) = try Self.unreadTab()
+        var sent: [Bool] = []
+        var firstContinuation: CheckedContinuation<Void, Never>?
+        let task = reads.setMarkedUnread(true, of: tab) { value in
+            sent.append(value)
+            if sent.count == 1 {
+                await withCheckedContinuation { firstContinuation = $0 }
+            }
+        }
+        // Let the first RPC start and suspend in flight.
+        await Task.yield()
+        #expect(sent == [true])
+        #expect(tab.markedUnread)
+
+        // Rapid second toggle to false while write #1 (`true`) is still in flight.
+        let sameTask = reads.setMarkedUnread(false, of: tab) { value in sent.append(value) }
+        #expect(sameTask == task, "a second toggle while in flight should reuse the serialized per-tab writer")
+        #expect(!tab.markedUnread)
+
+        // Unrelated `applyState` carrying pre-toggle `false` must NOT clear pending write while in flight.
+        tab.applyState(SessionStateMirror.TabRecord(zoom: 1.1, markedUnread: false), progress: nil)
+        #expect(!tab.markedUnread)
+
+        // Write #1 finishes and echoes `true` before write #2 lands: pending `false` still wins!
+        firstContinuation?.resume()
+        tab.applyState(SessionStateMirror.TabRecord(zoom: 1.1, markedUnread: true), progress: nil)
+        #expect(!tab.markedUnread, "stale echo of write #1 resurrected a cleared unread mark")
+
+        await task.value
+        #expect(sent == [true, false], "serialized writer must send true then false in order: \(sent)")
+        tab.applyState(SessionStateMirror.TabRecord(zoom: 1.1, markedUnread: false), progress: nil)
+        #expect(!tab.markedUnread)
+    }
 }
