@@ -146,5 +146,6 @@ export function freestyleGuestFixture(options: {
 
 export const guestCreateOptions = {
   image: "sh-synthetic",
+  network: { id: "vpc-fixture" },
   imageSize: { name: "md", cpu: 2, memoryMb: 8192, storageMb: 32768 },
 } as const;
