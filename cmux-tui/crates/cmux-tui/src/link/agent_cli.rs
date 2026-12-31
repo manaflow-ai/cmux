@@ -172,15 +172,13 @@ const UNTAKEN_FILE: &str = "is not a file a guarded move takes";
 struct Failed {
     code: String,
     error: String,
-    /// Boxed, as `retry_after_seconds` is 32-bit: `Failed` is every call's error, kept under
-    /// clippy's large-error size.
+    /// Boxed to keep the error small.
     transfer_id: Option<Box<str>>,
     /// When a rerun may find the chat free (the source's lease).
     retry_after_seconds: Option<u32>,
-    /// The daemon the failure is about, when it is one side's.
+    answer_lost: bool,
     side: Option<&'static str>,
-    /// The move step that failed (`state`, `gate`, `bulk_sync`, `connect`, `begin`,
-    /// `frozen_sync`, `receive`, `copy`, `finish`, `commit`, `give_back`, `resolve`).
+    /// The move step that failed.
     step: Option<&'static str>,
     /// `sync_conflict`: the paths changed on both sides (boxed: `Failed` is every call's error).
     conflicts: Option<Box<[String]>>,
@@ -193,6 +191,7 @@ impl Failed {
             error: error.into(),
             transfer_id: None,
             retry_after_seconds: None,
+            answer_lost: false,
             side: None,
             step: None,
             conflicts: None,
@@ -215,6 +214,7 @@ impl Failed {
             }
             CallError::Lost(message) => {
                 let mut failed = Self::new(format!("{side}_unreachable"), message.clone());
+                failed.answer_lost = true;
                 failed.side = Some(side);
                 failed
             }

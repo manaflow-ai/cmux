@@ -32,6 +32,7 @@ struct SourceState {
     prepare_keep_turns: Vec<u64>,
     begin_prepares: Vec<Value>,
     began_staged: bool,
+    lose_history_read: bool,
     calls: Vec<String>,
 }
 
@@ -45,6 +46,10 @@ struct TargetState {
     received_bytes: HashMap<String, Vec<u8>>,
     log: Vec<u8>,
     history_installed: bool,
+    lose_history_writes: usize,
+    refuse_history_write: bool,
+    lose_install_reply: bool,
+    during_history: Option<Vec<u8>>,
     stage_count: usize,
     calls: Vec<String>,
 }
@@ -135,6 +140,9 @@ fn handle_source(state: &mut SourceState, req: &Value) -> Value {
             let id = req["transfer_id"].as_str().unwrap_or("");
             let offset = req["offset"].as_u64().unwrap_or(0) as usize;
             let limit = req["limit"].as_u64().unwrap_or(1 << 20) as usize;
+            if id == "pre_h" && offset > 0 && std::mem::take(&mut state.lose_history_read) {
+                return Value::Null;
+            }
             let bytes = match id {
                 "pre_1" => state.tail.clone(),
                 "pre_h" => state.history.clone(),
@@ -185,6 +193,11 @@ fn handle_target(state: &mut TargetState, req: &Value) -> Value {
             let raw = base64::engine::general_purpose::STANDARD
                 .decode(req["data"].as_str().unwrap_or(""))
                 .unwrap_or_default();
+            let history = req["path"] == "events/history.cspb";
+            if history && state.refuse_history_write {
+                // Even a refusal named like a local connection failure is a definitive answer.
+                return json!({"ok": false, "error_code": "target_unreachable", "error": "refused"});
+            }
             let next = if let Some(buf) = state.staged_bytes.get_mut(&id) {
                 buf.extend_from_slice(&raw);
                 buf.len()
@@ -193,6 +206,10 @@ fn handle_target(state: &mut TargetState, req: &Value) -> Value {
                 buf.extend_from_slice(&raw);
                 buf.len()
             };
+            if history && state.lose_history_writes > 0 {
+                state.lose_history_writes -= 1;
+                return Value::Null; // Staged the bytes, lost their acknowledgement.
+            }
             json!({"ok": true, "data": {"next": next}})
         }
         "agent-transfer-stage-finish" => {
@@ -224,7 +241,13 @@ fn handle_target(state: &mut TargetState, req: &Value) -> Value {
             }
             json!({"ok": true, "data": {"session": {"sessionId": SESSION}}})
         }
-        "agent-transfer-history-have" => json!({"ok": true, "data": {"have": 0}}),
+        "agent-transfer-history-have" => {
+            // The destination can take a new turn while it awaits the prefix.
+            if let Some(turn) = state.during_history.take() {
+                state.log.extend(turn);
+            }
+            json!({"ok": true, "data": {"have": []}})
+        }
         "agent-transfer-history" => {
             let stage_id = req["stage_id"].as_str().unwrap_or("");
             if let Some(history) = state.staged_bytes.remove(stage_id) {
@@ -233,6 +256,9 @@ fn handle_target(state: &mut TargetState, req: &Value) -> Value {
                 state.log = combined;
             }
             state.history_installed = true;
+            if state.lose_install_reply {
+                return Value::Null;
+            }
             json!({"ok": true, "data": {"through_seq": 7, "records": 5}})
         }
         _ => json!({"ok": false, "error_code": "agent_transfer.bad_request", "error": cmd}),
@@ -269,6 +295,9 @@ fn serve_conn<S>(
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
             handler(&mut guard, &req)
         };
+        if reply.is_null() {
+            return; // Drop only this connection. Both peers keep their state.
+        }
         reply["id"] = req["id"].clone();
         if writeln!(writer, "{reply}").is_err() {
             return;
@@ -477,4 +506,74 @@ fn unsupported_or_rejecting_target_falls_back_cleanly_to_full_transfer() {
     );
     assert!(world.target.lock().unwrap_or_else(|e| e.into_inner()).staged_bytes.is_empty());
     assert_eq!(world.target.lock().unwrap_or_else(|e| e.into_inner()).log, world.full_source_log());
+}
+
+fn assert_one_move(world: &World, attempts: usize) {
+    let src = world.source.lock().unwrap_or_else(|e| e.into_inner());
+    let dst = world.target.lock().unwrap_or_else(|e| e.into_inner());
+    let count = |name: &str| src.calls.iter().chain(&dst.calls).filter(|c| *c == name).count();
+    assert_eq!(count("source:agent-transfer-begin"), 1);
+    assert_eq!(count("target:agent-transfer-receive"), 1);
+    assert_eq!(count("target:agent-transfer-finish"), 1);
+    assert_eq!(count("source:agent-transfer-commit"), 1);
+    assert_eq!(count("source:agent-transfer-abort"), 0);
+    assert_eq!(count("target:agent-transfer-receive-abort"), 0);
+    assert_eq!(count("target:agent-transfer-history-have"), attempts);
+    assert_eq!(count("source:agent-transfer-history-export"), attempts);
+    let mut after = src.calls.iter().skip_while(|c| *c != "source:agent-transfer-commit").skip(1);
+    assert!(after.all(|c| matches!(
+        c.as_str(),
+        "source:agent-transfer-history-export" | "source:agent-transfer-read"
+    )));
+}
+
+#[test]
+fn interrupted_history_recovers_without_another_move() {
+    for lose_read in [true, false] {
+        let mut source = base_source(FOUR_MIB, None);
+        source.history = vec![b'x'; 1 << 20];
+        source.history.extend_from_slice(b"first turn\nsecond turn\n");
+        source.tail = b"last before move\n".to_vec();
+        source.lose_history_read = lose_read;
+        let turn = b"after move: prompt-971\nreply-971\n";
+        let mut target = base_target();
+        target.during_history = Some(turn.to_vec());
+        target.lose_history_writes = usize::from(!lose_read);
+        let world = World::new(source, target);
+        let (code, answer) = world.run_move(&[], None);
+        assert_eq!(code, 0, "{answer}");
+        assert_eq!(answer["session_id"], SESSION);
+        assert!(answer.get("history_error").is_none(), "{answer}");
+        assert_one_move(&world, 2);
+        assert_eq!(answer["history_through_seq"], 7);
+        let mut expected = world.full_source_log();
+        expected.extend_from_slice(turn);
+        let dst = world.target.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(dst.calls.iter().filter(|c| *c == "target:agent-transfer-history").count(), 1);
+        assert!(dst.log == expected, "history, live tail and new turn must each appear once");
+    }
+}
+
+#[test]
+fn history_recovery_is_bounded_and_never_replays_install_or_refusal() {
+    for (losses, refuse, installed, attempts) in
+        [(2, false, false, 2), (0, true, false, 1), (0, false, true, 1)]
+    {
+        let mut target = base_target();
+        target.lose_history_writes = losses;
+        target.refuse_history_write = refuse;
+        target.lose_install_reply = installed;
+        let source = base_source(FOUR_MIB, None);
+        let tail = source.tail.clone();
+        let world = World::new(source, target);
+        let (code, answer) = world.run_move(&[], None);
+        assert_eq!(code, 0, "{answer}");
+        assert!(answer["history_error"].is_string(), "{answer}");
+        assert_one_move(&world, attempts);
+        let expected = if installed { world.full_source_log() } else { tail };
+        let dst = world.target.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(dst.stage_count, 1 + attempts);
+        assert_eq!(dst.history_installed, installed);
+        assert_eq!(dst.log, expected);
+    }
 }
