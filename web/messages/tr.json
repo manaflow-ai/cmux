@@ -3820,6 +3820,14 @@
       "nameLabel": "Ad: {value}",
       "hostLabel": "Ana makine: {value}",
       "harnessLabel": "Çalıştırıcı: {value}"
+    },
+    "artifact": {
+      "metaTitle": "Yapıtı cmux'ta aç",
+      "metaDescription": "Bir cmux yapıtını (bir ajanın oluşturduğu rapor, ekran görüntüsü veya sayfa) bir bağlantıdan cmux'ta açın; cmux yoksa yükleme seçeneğiyle.",
+      "title": "Yapıtı aç",
+      "intro": "Bu bağlantı bir yapıtı (bir ajanın oluşturduğu rapor, ekran görüntüsü veya sayfa) cmux'ta açar. cmux onu yalnızca bu Mac'in kendi yapıt deposundan açar. Bağlantının kendisi içerik taşımaz.",
+      "fallback": "cmux açılmazsa cmux'u yükleyin ve cmux'ta aç'a yeniden tıklayın. Yapıt yalnızca ona sahip bir Mac'te açılır.",
+      "ignoredParams": "cmux kullanmadığı parametreleri yok sayar: {params}. Yapıt yine de açılır."
     }
   },
   "download": {

@@ -3819,6 +3819,14 @@
       "nameLabel": "Navn: {value}",
       "hostLabel": "Vert: {value}",
       "harnessLabel": "Harness: {value}"
+    },
+    "artifact": {
+      "metaTitle": "Åpne artefakt i cmux",
+      "metaDescription": "Åpne en cmux-artefakt (en rapport, et skjermbilde eller en side en agent har laget) i cmux fra en lenke, med installasjon når cmux ikke er tilgjengelig.",
+      "title": "Åpne artefakt",
+      "intro": "Denne lenken åpner en artefakt (en rapport, et skjermbilde eller en side en agent har laget) i cmux. cmux åpner den bare fra denne Macens eget artefaktlager. Selve lenken inneholder ikke noe innhold.",
+      "fallback": "Hvis cmux ikke åpnes, installer cmux og klikk Åpne i cmux igjen. Artefakten åpnes bare på en Mac som har den.",
+      "ignoredParams": "cmux ignorerer parametere den ikke bruker: {params}. Artefakten åpnes likevel."
     }
   },
   "download": {

@@ -3824,6 +3824,14 @@
       "nameLabel": "Nom : {value}",
       "hostLabel": "Hôte : {value}",
       "harnessLabel": "Harnais : {value}"
+    },
+    "artifact": {
+      "metaTitle": "Ouvrir un artefact dans cmux",
+      "metaDescription": "Ouvrez un artefact cmux (un rapport, une capture d'écran ou une page créée par un agent) dans cmux depuis un lien, avec installation si cmux n'est pas disponible.",
+      "title": "Ouvrir un artefact",
+      "intro": "Ce lien ouvre un artefact (un rapport, une capture d'écran ou une page créée par un agent) dans cmux. cmux l'ouvre uniquement depuis le stockage d'artefacts de ce Mac. Le lien lui-même ne contient aucun contenu.",
+      "fallback": "Si cmux ne s'ouvre pas, installez cmux et cliquez à nouveau sur Ouvrir dans cmux. L'artefact ne s'ouvre que sur un Mac qui le possède.",
+      "ignoredParams": "cmux ignore les paramètres qu'il n'utilise pas : {params}. L'artefact s'ouvre quand même."
     }
   },
   "download": {

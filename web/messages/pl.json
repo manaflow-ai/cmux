@@ -3822,6 +3822,14 @@
       "nameLabel": "Nazwa: {value}",
       "hostLabel": "Host: {value}",
       "harnessLabel": "Środowisko: {value}"
+    },
+    "artifact": {
+      "metaTitle": "Otwórz artefakt w cmux",
+      "metaDescription": "Otwórz artefakt cmux (raport, zrzut ekranu lub stronę utworzoną przez agenta) w cmux z linku, z instalacją, gdy cmux nie jest dostępny.",
+      "title": "Otwórz artefakt",
+      "intro": "Ten link otwiera artefakt (raport, zrzut ekranu lub stronę utworzoną przez agenta) w cmux. cmux otwiera go tylko z magazynu artefaktów tego Maca. Sam link nie zawiera treści.",
+      "fallback": "Jeśli cmux się nie otworzy, zainstaluj cmux i ponownie kliknij Otwórz w cmux. Artefakt otwiera się tylko na Macu, który go ma.",
+      "ignoredParams": "cmux ignoruje parametry, których nie używa: {params}. Artefakt i tak się otworzy."
     }
   },
   "download": {

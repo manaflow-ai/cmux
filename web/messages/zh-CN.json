@@ -3822,6 +3822,14 @@
       "nameLabel": "名称：{value}",
       "hostLabel": "主机：{value}",
       "harnessLabel": "工具：{value}"
+    },
+    "artifact": {
+      "metaTitle": "在 cmux 中打开工件",
+      "metaDescription": "通过链接在 cmux 中打开 cmux 工件（代理生成的报告、截图或页面），未安装 cmux 时可先安装。",
+      "title": "打开工件",
+      "intro": "此链接会在 cmux 中打开一个工件（代理生成的报告、截图或页面）。cmux 只从这台 Mac 自己的工件存储中打开它。链接本身不携带任何内容。",
+      "fallback": "如果 cmux 没有打开，请安装 cmux 后再次点击“在 cmux 中打开”。工件只会在拥有它的 Mac 上打开。",
+      "ignoredParams": "cmux 会忽略它不使用的参数：{params}。工件仍会打开。"
     }
   },
   "download": {
