@@ -127,6 +127,7 @@ export type ChipHostFixture = {
   /** Methods the host refuses (`{ok: false}`), as another machine's host may refuse `media.load` and `video.quickLook`. */
   refused?: string[];
   browsers?: { id: string; name: string; icon?: string }[];
+  cmuxIcon?: string;
   projectIcons?: Record<string, string>;
   projectGlyphs?: Record<string, string>;
   pullRequests?: Record<string, PullRequestFixture>;

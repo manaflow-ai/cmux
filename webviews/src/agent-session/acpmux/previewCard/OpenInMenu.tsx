@@ -10,6 +10,7 @@ import { useT } from "../i18n";
 import { copyText } from "../conversation/clipboard";
 import { ChevronDown, Copy, Globe } from "../conversation/icons";
 import { callChipHost } from "../chips/host";
+import { keptCmuxIcon, takeCmuxIcon } from "./openInMenuIcon";
 
 export type Browser = { id: string; name: string; icon?: string };
 
@@ -30,12 +31,15 @@ export function OpenInMenu({
 }) {
   const t = useT();
   const [browsers, setBrowsers] = useState<Browser[] | undefined>();
+  const [ownIcon, setOwnIcon] = useState(keptCmuxIcon());
   const onOpenChange = (open: boolean) => {
     heard?.(open);
     // The list is asked for on every open: the host's ids from an older list stop working.
     if (open)
       void callChipHost("browser.list", {}).then((reply) => {
-        const list = (reply as { browsers?: Browser[] } | undefined)?.browsers;
+        const answer = reply as { browsers?: Browser[]; cmuxIcon?: unknown } | undefined;
+        const list = answer?.browsers;
+        setOwnIcon(takeCmuxIcon(answer?.cmuxIcon));
         setBrowsers(Array.isArray(list) ? list.filter((entry) => typeof entry.id === "string") : []);
       });
   };
@@ -50,7 +54,14 @@ export function OpenInMenu({
       </MenuButton>
       <MenuPopup align="end" className="acpmux-quick-menu">
         <MenuItem className="acpmux-quick-item" onSelect={() => onOpenInPane(url)}>
-          <Globe size={16} className="acpmux-open-in__icon" />
+          {ownIcon ? (
+            <img className="acpmux-open-in__icon" src={ownIcon} alt="" width={16} height={16} />
+          ) : ownIcon === null ? (
+            <Globe size={16} className="acpmux-open-in__icon" />
+          ) : (
+            // The first open, before the host answers: the slot, never a globe that turns into cmux.
+            <span className="acpmux-open-in__icon acpmux-open-in__icon--pending" aria-hidden="true" />
+          )}
           {t("preview.cmuxBrowser")}
         </MenuItem>
         {browsers?.map((browser) => (

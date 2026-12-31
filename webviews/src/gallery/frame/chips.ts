@@ -52,7 +52,9 @@ export function installChipHost(fixture: ChipHostFixture | undefined): void {
       const answer = fixture.pullRequests?.[url];
       return answer ? { reading: false, ...answer } : { pullRequest: null, reading: false };
     }
-    if (method === "browser.list") return { browsers: fixture.browsers ?? [] };
+    if (method === "browser.list") {
+      return { browsers: fixture.browsers ?? [], ...(fixture.cmuxIcon ? { cmuxIcon: fixture.cmuxIcon } : {}) };
+    }
     return null;
   });
   seedLinkStore({ paths: fixture.paths, sites: fixture.sites, policy: fixture.policy });

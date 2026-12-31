@@ -9,3 +9,9 @@
   flex: none;
   border-radius: 3px;
 }
+
+.acpmux-open-in__icon--pending {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+}

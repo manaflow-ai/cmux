@@ -9,7 +9,10 @@ const browsers: NonNullable<ChipHostFixture["browsers"]> = [
   { id: "firefox", name: "Firefox" },
   { id: "chrome", name: "Google Chrome" },
 ];
-const chipHost: ChipHostFixture = { browsers };
+const chipHost: ChipHostFixture = {
+  browsers,
+  cmuxIcon: "data:image/png;base64,AA==",
+};
 const openMenu: Play = async (ctx) => {
   await ctx.focus({ selector: ".acpmux-open-in" });
   await ctx.press("Enter");
