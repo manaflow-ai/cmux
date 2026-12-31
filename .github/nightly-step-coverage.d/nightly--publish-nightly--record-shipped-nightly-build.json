@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Record shipped NIGHTLY build",
+  "nightly_only": "writes the public shipped-build ledger after the nightly appcast upload; pull requests do not publish a shipped appcast"
+}
