@@ -68,9 +68,10 @@ priority = 50
 # the ordinary writer's progress under the same 48 sessions, joins it for its
 # p95 of 1 s. Two percentile budgets joined too: a keystroke echo's p95 and p99
 # beside a 64 MiB transfer each way (cmux-remote interactive_latency_e2e), and
-# the policy gate's hook round trip p50 (acpmux start_mode), and an overlay
+# the policy gate's hook round trip p50 (acpmux start_mode), an overlay
 # rename's p50 beside 100k names against 10k (cmux-projection, under
-# CMUX_STRESS=1). Add a test
+# CMUX_STRESS=1), and the daemon's stop under load, every one under a second
+# (acpmux stop_under_load, which brings its own busy threads). Add a test
 # only when its subject is latency; a test that fails under load for another
 # reason (a shared resource, a race) gets that cause fixed instead.
 [test-groups]
@@ -91,6 +92,7 @@ filter = '''
 | (binary_id(acpmux::start_mode) & test(=the_policy_gate_round_trip_under_approve_all_is_measured))
 | (binary_id(cmux-projection) & test(=overlay::names_tests::stress_bench_rename_beside_a_build_tree))
 | binary_id(acpmux::stop_watchdog)
+| (binary_id(acpmux::stop_under_load) & test(=a_stop_under_load_takes_under_a_second_whatever_the_home))
 '''
 test-group = 'timing-alone'
 threads-required = 'num-test-threads'
@@ -360,3 +362,16 @@ success-output = "final"
 [[profile.ci.overrides]]
 filter = 'binary_id(acpmux::durable_agents) & test(/^handoff_gap::/)'
 success-output = "final"
+# The stop test (acpmux tests/stop_under_load.rs) prints its STOP-UNDER-LOAD lines (each
+# home's stops: p50, p95 and max, and the requests in flight that read an answer and not
+# the close) on stderr; a fleet step shows them only when a passing test's output is kept. It
+# starts and stops a daemon five times over each of two homes, the god one written first:
+# 300 s is the margin under load; a hang still fails.
+[[profile.default.overrides]]
+filter = 'binary_id(acpmux::stop_under_load)'
+slow-timeout = { period = "60s", terminate-after = 5, grace-period = "5s" }
+
+[[profile.ci.overrides]]
+filter = 'binary_id(acpmux::stop_under_load)'
+success-output = "final"
+slow-timeout = { period = "60s", terminate-after = 5, grace-period = "5s" }
