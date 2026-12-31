@@ -52,6 +52,7 @@ jobs:
       - name: Verify the app's pinned native relay TLS verifier
         run: python3 tests/relay_tls/system_keychain.py --allow-system-keychain --diagnostics --output relay-tls-results
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         if: always()
         with:
           name: relay-tls-results
