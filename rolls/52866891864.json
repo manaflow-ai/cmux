@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52866891864",
+  "recorded_at": "2026-12-31T00:21:50Z",
+  "reason": "cmux-tui d4cc2954a4af changes the image's cmux-tui (pinned 9b71928731b3)",
+  "dry_run": false,
+  "cmux_tui": "d4cc2954a4af1c2842bf69b92d32c63c47a18ea1",
+  "fixes": [
+    {
+      "sha": "d4cc2954a4af1c2842bf69b92d32c63c47a18ea1",
+      "mergedAt": "2026-12-30T23:39:35Z",
+      "subject": "perf(server-core,terminal-sizing): zero-clone sizing publish fast path, zero-alloc session/enrollment parsing, and panic-ratchet burn-down to 0 (#91414)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T00:21:50Z",
+    "snapshot_id": "sh-d744ddc61f224ae284335d885d2c5ab2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52866891864): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "53bedcb5fbb3582fb225ba328c202c1762e09974",
+    "image": "cloud-native-auto-d4cc2954-52866891864-1",
+    "revision": "ci-52866891864-1",
+    "at": "2026-12-31T00:21:50Z"
+  },
+  "rolled_back": false
+}
