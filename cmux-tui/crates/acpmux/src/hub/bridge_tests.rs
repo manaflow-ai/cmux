@@ -1612,14 +1612,15 @@ fn weekly_limit_line(with_year: bool) -> Value {
     let reset = chrono::Utc::now().with_timezone(&chrono_tz::America::Los_Angeles)
         + chrono::Duration::days(3);
     let text = format!(
-        "You've hit your weekly limit · resets {} at 3pm (America/Los_Angeles)",
+        "You've hit your weekly limit · resets {} at 3pm",
         reset.format(if with_year { "%b %-d, %Y" } else { "%b %-d" })
     );
     json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
         "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
         "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
             "stop_sequence": "", "type": "message", "content": [
-                {"type": "text", "text": text}, {"type": "text", "text": "Other time (UTC)"}]}})
+                {"type": "text", "text": text}, {"type": "text", "text": "(America/Los_Angeles)"},
+                {"type": "text", "text": "Other time (UTC)"}]}})
 }
 
 /// A later text block must not move the Los Angeles reset to UTC. Keep both queued

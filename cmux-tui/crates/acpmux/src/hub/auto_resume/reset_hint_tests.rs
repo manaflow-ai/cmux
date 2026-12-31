@@ -295,3 +295,33 @@ fn a_dated_reset_cannot_shorten_a_full_usage_window() {
     let later = "weekly limit · resets Jan 5, 2027 at 10am (-0800)";
     assert_eq!(reset_at(later, Some(&saved), now), Some(reset + 3_600_000));
 }
+
+#[test]
+fn the_reset_zone_can_wrap_across_text_blocks() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    let reset = at(2027, time::Month::January, 5, 17, 0);
+    let saved = serde_json::json!({"windows": [{"usedPercent":100,"resetsAt":reset / 1000}]});
+    for date in ["Jan 5", "Jan 5, 2027"] {
+        let clock = format!("weekly limit · resets {date} at 9am");
+        for gap in ["", " ", "\t", "\n", "\r\n", "\n \n", "\u{a0}", " \r\n\t\u{2009}"] {
+            for zone in ["America/Los_Angeles", "-08:00", "-0800"] {
+                let text = format!("{clock}{gap}({zone})\nOther time (UTC)");
+                assert_eq!(reset_at(&text, None, now), Some(reset), "{text:?}");
+            }
+        }
+        // A later note or punctuation ends the clock. Only whitespace connects a zone.
+        for tail in ["\nOther time (America/Los_Angeles)", ".\n(America/Los_Angeles)"] {
+            let text = format!("{clock}{tail}");
+            assert_eq!(reset_at(&text, None, now), Some(at(2027, time::Month::January, 5, 9, 0)));
+        }
+        for tail in ["(+-08:00)", "(America/Los_Angeles", "(Unknown)", "(-08:5)"] {
+            let text = format!("{clock}\n{tail}\nOther time (UTC)");
+            assert_eq!(reset_at(&text, None, now), None, "{text:?}");
+            assert_eq!(reset_at(&text, Some(&saved), now), Some(reset), "{text:?}");
+        }
+        let earlier = format!("{clock}\n(UTC)");
+        assert_eq!(reset_at(&earlier, Some(&saved), now), Some(reset));
+        let later = format!("{clock}\r\n(-09:00)");
+        assert_eq!(reset_at(&later, Some(&saved), now), Some(reset + 3_600_000));
+    }
+}
