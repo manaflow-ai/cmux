@@ -6,15 +6,15 @@ import { useTranslations } from "next-intl";
 import { POSTHOG_API_HOST, POSTHOG_PROJECT_KEY } from "../../lib/posthog-client";
 import { useRef, useState } from "react";
 import {
-  WAITLIST_EARLY_ACCESS_FLAGS,
   WAITLIST_PLATFORMS,
   type WaitlistPlatform,
   type WaitlistTarget,
 } from "../../lib/download";
+import { waitlistSignupEvent } from "../../lib/waitlist-signup-event";
 import { Modal } from "./modal";
 
 // Pragmatic email check: requires something@something.tld without whitespace.
-// The real validation is PostHog-side; this only catches obvious typos before
+// The real validation is server-side; this only catches obvious typos before
 // we record the signup.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -29,54 +29,29 @@ const SUBMIT_DELAY_MS = 600;
 const VALIDATE_TIMEOUT_MS = 4000;
 
 /**
- * Records a waitlist signup by POSTing the event straight to PostHog's capture
- * endpoint and awaiting delivery, so the UI shows success only when the record
- * is actually accepted (posthog-js `capture` is fire-and-forget). The event
- * `$set`s the email and Early Access enrollment, so the signup persists
- * server-side even if the SDK's own requests are blocked. Returns whether the
- * server accepted it.
+ * Tells PostHog that someone joined the waitlist and for which platforms, with
+ * no email and no person profile. Best-effort: the signup itself is kept by
+ * /api/waitlist in our own database.
  */
-async function recordWaitlistSignup(
-  email: string,
+function countWaitlistSignup(
   platforms: WaitlistPlatform[],
   location: string,
-): Promise<boolean> {
-  // The constants, not `posthog.config`: the form is the visitor asking to be
-  // told, so it works whether or not PostHog runs in this browser.
-  const host = POSTHOG_API_HOST;
-  const token = POSTHOG_PROJECT_KEY;
-  const enrollment = Object.fromEntries(
-    platforms.map((p) => [
-      `$feature_enrollment/${WAITLIST_EARLY_ACCESS_FLAGS[p]}`,
-      true,
-    ]),
-  );
+): void {
+  // The constants, not `posthog.config`: this works whether or not PostHog
+  // runs in this browser, and `/e/` is the capture path posthog-js uses.
+  // Best effort only: nothing here may throw into the submit handler.
+  let body: string;
   try {
-    // `/e/` is the capture endpoint posthog-js itself posts events to (through
-    // the same first-party `api_host` proxy), so this matches the SDK's path
-    // and payload shape rather than inventing a new one.
-    const res = await fetch(`${host.replace(/\/+$/, "")}/e/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      keepalive: true,
-      body: JSON.stringify({
-        api_key: token,
-        event: "cmuxterm_waitlist_signup",
-        properties: {
-          distinct_id: email,
-          email,
-          platforms,
-          location,
-          $set: { email, ...enrollment },
-          $set_once: { waitlist_email: email },
-        },
-        timestamp: new Date().toISOString(),
-      }),
-    });
-    return res.ok;
+    body = JSON.stringify(waitlistSignupEvent(platforms, location, POSTHOG_PROJECT_KEY));
   } catch {
-    return false;
+    return;
   }
+  fetch(`${POSTHOG_API_HOST.replace(/\/+$/, "")}/e/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    keepalive: true,
+    body,
+  }).catch(() => {});
 }
 
 /**
@@ -115,24 +90,27 @@ async function verifyWaitlistEmail(
 }
 
 /**
- * Pings our Slack channel about a signup via the `/api/waitlist` route.
- * Best-effort: the durable record is the PostHog capture above, so a failed
- * notification never blocks or fails the signup.
+ * Records the signup through `/api/waitlist`, which keeps it in our own
+ * database and pings Slack. Success means our database has the signup.
  */
-async function notifyWaitlistSlack(
+async function saveWaitlistSignup(
   email: string,
   platforms: WaitlistPlatform[],
   location: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    await fetch("/api/waitlist", {
+    const res = await fetch("/api/waitlist", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       keepalive: true,
       body: JSON.stringify({ email, platforms, location, notify: true }),
     });
+    const data = (await res.json().catch(() => null)) as {
+      stored?: boolean;
+    } | null;
+    return res.ok && data?.stored === true;
   } catch {
-    // Notification only; ignore failures.
+    return false;
   }
 }
 
@@ -235,24 +213,16 @@ function WaitlistBody({
       setStatus("error");
       return;
     }
-    // Record the signup with an awaited POST to PostHog's capture endpoint
-    // (success only shows on confirmed delivery). The event carries
-    // `distinct_id: email` and `$set`s the email + Early Access enrollment, so
-    // the waitlist person/enrollee is created under that email. We deliberately
-    // do NOT call `posthog.identify`, which would rewrite the visitor's live
-    // session identity to the waitlist email and deanonymize their own
-    // analytics; their browsing stays anonymous. A minimum delay keeps the
-    // spinner pleasant when the request is fast.
+    // Our server keeps the signup (success shows only once it did) and pings
+    // Slack; PostHog then counts it without the email. We do NOT call
+    // `posthog.identify`: the visitor's browsing stays anonymous. A minimum
+    // delay keeps the spinner pleasant when the request is fast.
     const [ok] = await Promise.all([
-      recordWaitlistSignup(trimmed, platforms, location),
+      saveWaitlistSignup(trimmed, platforms, location),
       minSpinner,
     ]);
-    // Ping Slack only after the signup was durably recorded, so the channel
-    // never reports a signup that actually failed. Best-effort, not awaited.
-    if (ok) {
-      void notifyWaitlistSlack(trimmed, platforms, location);
-    }
     setStatus(ok ? "done" : "sendError");
+    if (ok) countWaitlistSignup(platforms, location);
   };
 
   const submitting = status === "submitting";

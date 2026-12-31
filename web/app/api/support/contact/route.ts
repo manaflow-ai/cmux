@@ -199,6 +199,21 @@ async function notifySlack(
   }
 }
 
+const ALLOWED_ANALYTICS_SOURCES = new Set(["support_page"]);
+
+/**
+ * What PostHog receives about a support request: only that one was sent and
+ * from which known form. Untrusted `source` values map to `"other"` so a
+ * direct caller cannot smuggle an email or name into analytics. The topic is
+ * free text, so it stays out too.
+ */
+function supportAnalyticsProperties(ticket: SupportRequest) {
+  const source = ALLOWED_ANALYTICS_SOURCES.has(ticket.source)
+    ? ticket.source
+    : "other";
+  return { source, $process_person_profile: false };
+}
+
 async function capturePostHog(
   ticket: SupportRequest,
 ): Promise<{ ok: true } | { ok: false; error: Error }> {
@@ -209,18 +224,10 @@ async function capturePostHog(
       body: JSON.stringify({
         api_key: POSTHOG_PROJECT_KEY,
         event: "cmux_support_request_submitted",
-        distinct_id: ticket.email,
-        properties: {
-          ...ticket,
-          emailDomain: emailDomain(ticket.email),
-          $set: {
-            email: ticket.email,
-            ...(ticket.name ? { name: ticket.name } : {}),
-          },
-          $set_once: {
-            support_contacted_at: new Date().toISOString(),
-          },
-        },
+        // A fresh id and no person profile: the request itself goes by email,
+        // so PostHog gets only that one was sent, never who sent it or what it says.
+        distinct_id: crypto.randomUUID(),
+        properties: supportAnalyticsProperties(ticket),
         timestamp: new Date().toISOString(),
       }),
     });

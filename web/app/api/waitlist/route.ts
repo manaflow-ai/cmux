@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { env } from "@/app/env";
 import { reportMissingRateLimitRule } from "../../../services/rateLimitObservability";
+import { storeWaitlistSignup } from "../../../services/waitlist/store";
 import {
   recordSpanError,
   setSpanAttributes,
@@ -27,9 +28,8 @@ const waitlistSchema = z.object({
     .min(1)
     .max(WAITLIST_PLATFORMS.length),
   location: z.string().trim().max(64).optional().default(""),
-  // The client calls this route twice: first to validate the email before
-  // recording the signup (`notify: false`), then to fan out the Slack ping
-  // after the durable PostHog capture succeeds (`notify: true`). Defaults to
+  // The client calls this route twice: first to validate the email
+  // (`notify: false`), then to keep the signup and ping Slack (`notify: true`). Defaults to
   // `true` so a caller that omits the flag (e.g. a stale page bundle loaded
   // before this change) keeps the original notify-on-valid behavior.
   notify: z.boolean().optional().default(true),
@@ -38,10 +38,9 @@ const waitlistSchema = z.object({
 /**
  * Gates and announces waitlist signups. It (1) checks that the email's domain
  * can plausibly receive mail (MX/disposable check) so bogus addresses never get
- * recorded, and (2) when `notify` is set, pings Slack. The durable signup record
- * itself lives in PostHog (captured client-side), so a Slack failure never
- * invalidates the signup — but an undeliverable email is rejected before the
- * client records it.
+ * recorded, and (2) when `notify` is set, keeps the signup in our database
+ * (`waitlist_signups`) and pings Slack. PostHog gets only an anonymous count
+ * from the client. An undeliverable email is rejected before anything is kept.
  */
 export async function POST(request: Request) {
   return withApiRouteSpan(
@@ -113,16 +112,18 @@ export async function POST(request: Request) {
         return ok({ valid: false });
       }
 
-      // Email looks deliverable. The validate-only first phase stops here; only
-      // the post-record `notify` call fans out to Slack.
+      // Email looks deliverable. The validate-only first phase stops here; the
+      // `notify` call keeps the signup in our database and fans out to Slack.
       if (!notify) {
         return ok({ valid: true, slack: "skipped" });
       }
 
+      const stored = (await storeWaitlistSignup({ email, platforms, location })) !== null;
+      setSpanAttributes(span, { "cmux.waitlist.stored": stored });
+
       const webhookUrl = env.SLACK_WAITLIST_WEBHOOK_URL;
       if (!webhookUrl) {
-        // Not configured: accept so the client signup flow still succeeds.
-        return ok({ valid: true, slack: "skipped" });
+        return ok({ valid: true, stored, slack: "skipped" });
       }
 
       try {
@@ -144,15 +145,16 @@ export async function POST(request: Request) {
           }),
         });
         if (!res.ok) {
+          // The signup is kept; a Slack failure must not ask the visitor to retry.
           recordSpanError(span, new Error(`slack webhook ${res.status}`));
-          return jsonError("Failed to notify Slack", 502);
+          return ok({ valid: true, stored, slack: "failed" });
         }
       } catch (error) {
         recordSpanError(span, error);
-        return jsonError("Failed to notify Slack", 502);
+        return ok({ valid: true, stored, slack: "failed" });
       }
 
-      return ok({ valid: true, slack: "sent" });
+      return ok({ valid: true, stored, slack: "sent" });
     },
   );
 }
