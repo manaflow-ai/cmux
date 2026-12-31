@@ -1207,7 +1207,8 @@ read -r unused`);
       const opening = chat.openTab("codex");
       clock.mockRestore();
       const error = await opening.then(() => "", (e: Error) => e.message);
-      return { error, requests: readFileSync(requests, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line).cmd) };
+      const commands = readFileSync(requests, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line).cmd);
+      return { error, requests: commands, events: chat.dial.events, late: existsSync(requests + ".late") };
     } finally {
       chat.stop();
       rmSync(dir, { recursive: true, force: true });
@@ -1218,8 +1219,48 @@ read -r unused`);
     for (const before of ["", `echo '{"progress":{"stage":"machine"}}' >&2`]) {
       const got = await firstChatDial(`${before}
 echo '{"ok":true,"route":"carrier"}' >&2`);
-      expect(got).toEqual({ error: "", requests: ["identify", "create-workspace", "new-conversation-tab"] });
+      expect(got.error).toBe("");
+      expect(got.requests).toEqual(["identify", "create-workspace", "new-conversation-tab"]);
     }
+  });
+
+  test.each([
+    '{"ok":false,"error_code":"relay","progress":{"stage":"machine"}}',
+    '{"ok":true,"route":"carrier","progress":null}',
+    '{"progress":"bad"}',
+    '{"ok":true,"route":"other"}',
+    '{"ok":true,"route":"carrier","error_code":"relay"}',
+  ])("first chat rejects a malformed first line even before another status: %s", async (line) => {
+    const got = await firstChatDial(`echo '${line}' >&2
+echo '{"ok":true,"route":"carrier"}' >&2`);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("the client's dial never connected");
+  });
+
+  test("first chat ignores delayed output from a process replaced during redial", async () => {
+    const got = await firstChatDial(`if [ ! -e "$REQUESTS.once" ]; then
+  : > "$REQUESTS.once"
+  (
+    for i in {1..100}; do
+      if [ -e "$REQUESTS.second" ]; then
+        echo '{"progress":{"stage":"desktop"}}' >&2
+        echo '{"ok":true,"route":"carrier"}' >&2
+        echo 'cloud.connect route=carrier machine=vm_x phase=connect outcome=ok ms=1' >&2
+        : > "$REQUESTS.late"
+        break
+      fi
+      sleep 0.01
+    done
+  ) &
+  exit 1
+fi
+: > "$REQUESTS.second"
+echo '{"progress":{"stage":"machine"}}' >&2`);
+    expect(got.late).toBe(true);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("dial 2: machine");
+    expect(got.error).not.toContain("desktop");
+    expect(got.events?.join(" ")).not.toContain("cloud.connect");
   });
 
   test("first chat reports a stalled redial without sending or dumping stderr", async () => {

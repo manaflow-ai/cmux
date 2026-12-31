@@ -365,20 +365,29 @@ export class ClientDial implements DialLike {
       for (let at = rest.indexOf("\n"); at >= 0; at = rest.indexOf("\n")) {
         const line = rest.slice(0, at);
         rest = rest.slice(at + 1);
+        // A subprocess can leave a writer on stderr after the next dial starts.
+        if (this.stopped || this.dials !== dial) continue;
         if (line.startsWith("cloud.connect ")) this.note(line.slice(0, 300));
-        if (said || this.dials !== dial) continue;
+        if (said) continue;
         let status: any;
         try { status = JSON.parse(line); } catch { said = true; continue; }
         // CMUX_CARRIER_PROGRESS puts progress before the one JSON status.
         // Never treat progress, raw stderr or a second status as readiness.
-        if (status?.progress) {
-          const name = status.progress.stage;
+        if (status?.progress !== undefined) {
+          const name = status.progress?.stage;
+          // Only a standalone progress envelope can precede the status.
+          // A malformed line or a mixed refusal consumes the status slot.
+          if (Object.keys(status).length !== 1 || typeof name !== "string" || !name.trim()) {
+            said = true;
+            continue;
+          }
           if (["access", "relay", "machine", "waking", "securing", "desktop", "retrying"].includes(name)) stage(name);
           continue;
         }
         said = true;
-        if (status?.ok === true && this.child === child) this.onDial();
-        else if (status?.ok === false && ["ticket", "relay", "parked_timeout", "handshake", "bad_request"].includes(status.error_code)) {
+        if (status?.ok === true && status.route === "carrier" && status.error_code === undefined && status.error_detail === undefined && this.child === child) {
+          this.onDial();
+        } else if (status?.ok === false && ["ticket", "relay", "parked_timeout", "handshake", "bad_request"].includes(status.error_code)) {
           stage(`failed ${status.error_code}`);
         }
       }
