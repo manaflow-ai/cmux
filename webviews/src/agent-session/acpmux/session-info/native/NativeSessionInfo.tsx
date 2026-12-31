@@ -255,15 +255,18 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const environmentEditor = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
   const cloudSession = props.cloudRepositoryAvailable && machineNow.kind === "cloud" ? summary?.sessionId : undefined;
   const cloud = useCloudRepositories(cloudSession, shown);
-  const activeStops = useMemo(
-    () => [
-      ...props.processes.filter((process) => process.state === "running").map((process) => `process:${process.id}`),
-      ...props.workflows
-        .filter((workflow) => workflow.state === "running" || workflow.state === "pending")
-        .map((workflow) => `workflow:${workflow.id}`),
-    ],
-    [props.processes, props.workflows],
-  );
+  const activeStops = useMemo(() => {
+    const out: string[] = [];
+    for (let i = 0; i < props.processes.length; i += 1) {
+      const process = props.processes[i]!;
+      if (process.state === "running") out.push(`process:${process.id}`);
+    }
+    for (let i = 0; i < props.workflows.length; i += 1) {
+      const workflow = props.workflows[i]!;
+      if (workflow.state === "running" || workflow.state === "pending") out.push(`workflow:${workflow.id}`);
+    }
+    return out;
+  }, [props.processes, props.workflows]);
   const stops = useNativeOperations(activeStops);
   // Each stopped subagent's Resume as it goes, as the page's own rows keep it (ResumeControl.tsx).
   const resumes = useResumeRuns();
@@ -332,15 +335,20 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     ((!local &&
       sessionInfoLists(props.processes, props.transcriptTasks, props.listed).tasks.some((task) => task.toolCallId)) ||
       (props.made?.scheduled?.length ?? 0) > 0);
-  const calls = useMemo(
-    () =>
-      showsCalls
-        ? new Set(
-            props.rows.flatMap((row) => (row.items ?? []).flatMap((item) => (item.tool?.id ? [item.tool.id] : []))),
-          )
-        : undefined,
-    [showsCalls, props.rows],
-  );
+  const calls = useMemo(() => {
+    if (!showsCalls) return undefined;
+    const out = new Set<string>();
+    const rows = props.rows;
+    for (let r = 0; r < rows.length; r += 1) {
+      const items = rows[r]!.items;
+      if (!items) continue;
+      for (let i = 0; i < items.length; i += 1) {
+        const id = items[i]!.tool?.id;
+        if (id) out.add(id);
+      }
+    }
+    return out;
+  }, [showsCalls, props.rows]);
   const { reconnecting, reconnect } = useMcpReconnect(onReconnectMcp);
   // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
   // A Cloud v2 chat's machine is the bridge's word (cloudV2.ts `cloudV2Machine`): its size and whether it is awake.

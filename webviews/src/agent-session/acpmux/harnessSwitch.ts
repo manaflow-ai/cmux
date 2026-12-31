@@ -1245,7 +1245,8 @@ export class HarnessSwitch {
     const typed = error as { errorKind?: unknown; recovery?: unknown } | undefined;
     const recovery =
       typed?.errorKind === "spawn.failed" && typeof typed.recovery === "string" ? typed.recovery : undefined;
-    intent.error = [startErrorMessage(error) || t("switch.unknownError"), recovery].filter(Boolean).join("\n");
+    const baseError = startErrorMessage(error) || t("switch.unknownError");
+    intent.error = recovery ? `${baseError}\n${recovery}` : baseError;
     intent.code = startFailureCode(error);
     // The cause stays under Details and goes to the app's log with the chat, so a start failing for
     // every agent at once is distinguishable (#44964).
@@ -1616,7 +1617,8 @@ export function applySwitch(
   // A held prompt reads as sent: no start status (the Thinking line covers it, conversation/turns.ts).
   // It draws what its send's row and acpmux's echo draw (direct/queue.ts `sentRowContent`): pastes and
   // images from the Enter, not words alone (#66280).
-  const queued: AcpmuxRow[] = intent.queued.map(queuedSwitchRow);
+  const queued: AcpmuxRow[] = [];
+  for (let i = 0; i < intent.queued.length; i += 1) queued.push(queuedSwitchRow(intent.queued[i]!));
   if (!intent.shown || attached)
     return { ...raw, summary, switching, rows: queued.length ? [...raw.rows, ...queued] : raw.rows };
   return {

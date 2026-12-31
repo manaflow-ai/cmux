@@ -176,31 +176,58 @@ function planFitList(list: HTMLElement): string | undefined {
   // The list's own window (a test's DOM has no global one).
   const style = list.ownerDocument.defaultView?.getComputedStyle(list);
   if (!style) return undefined;
-  const items = [...list.children].filter((el) => !el.hasAttribute("hidden"));
+  const children = list.children;
+  const items: Element[] = [];
+  let rowCount = 0;
+  let firstRowItemIndex = -1;
+  let thirdRowEl: Element | undefined;
+  for (let i = 0; i < children.length; i += 1) {
+    const el = children[i]!;
+    if (el.hasAttribute("hidden")) continue;
+    const itemIndex = items.length;
+    items.push(el);
+    if (el.classList.contains("acpmux-queued")) {
+      if (rowCount === 0) firstRowItemIndex = itemIndex;
+      else if (rowCount === 2) thirdRowEl = el;
+      rowCount += 1;
+    }
+  }
   // Ignore hidden-tab 0x0 collapse so the queue keeps its fitted maxHeight across tab switches
   // without breaking unit tests that stub only row rects without clientWidth/clientHeight.
   if (list.style.maxHeight && list.clientWidth <= 0 && list.clientHeight <= 0) {
     const listRect = list.getBoundingClientRect();
-    if (
-      listRect.width <= 0 &&
-      listRect.height <= 0 &&
-      items.every((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.width <= 0 && rect.height <= 0;
-      })
-    ) {
-      return undefined;
+    if (listRect.width <= 0 && listRect.height <= 0) {
+      let allZero = true;
+      for (let i = 0; i < items.length; i += 1) {
+        const rect = items[i]!.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          allZero = false;
+          break;
+        }
+      }
+      if (allZero) return undefined;
     }
   }
   const pad = parseFloat(style.paddingBottom) || 0;
-  const rows = items.filter((el) => el.classList.contains("acpmux-queued"));
-  const opened = list.hasAttribute("data-unfolded") && rows.length > 3;
+  const opened = list.hasAttribute("data-unfolded") && rowCount > 3;
   // Where the list would end after each part: its bottom, or for the last, below the padding (padding under a cut row would show the next row's top).
-  const ends = items.map((el, index) => offsets(list, el).bottom + (index === items.length - 1 ? pad : 0));
-  let cap = opened ? offsets(list, rows[2]).bottom : parseFloat(style.getPropertyValue("--acpmux-queue-max")) || 132;
+  const ends: number[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    ends.push(offsets(list, items[index]!).bottom + (index === items.length - 1 ? pad : 0));
+  }
+  let cap =
+    opened && thirdRowEl
+      ? offsets(list, thirdRowEl).bottom
+      : parseFloat(style.getPropertyValue("--acpmux-queue-max")) || 132;
   // The paused note and next prompt always show whole, even past the cap.
-  if (rows[0]) cap = Math.max(cap, ends[items.indexOf(rows[0])]);
-  const fit = ends.filter((end) => end <= cap + 0.5).at(-1) ?? cap;
+  if (firstRowItemIndex >= 0) cap = Math.max(cap, ends[firstRowItemIndex]!);
+  let fit = cap;
+  for (let i = ends.length - 1; i >= 0; i -= 1) {
+    if (ends[i]! <= cap + 0.5) {
+      fit = ends[i]!;
+      break;
+    }
+  }
   const height = `${fit}px`;
   return list.style.maxHeight !== height ? height : undefined;
 }
@@ -236,8 +263,17 @@ function reveal(list: HTMLElement, row: HTMLElement) {
     const anchor = before && !before.classList.contains("acpmux-queued") ? before : row;
     to = anchor === list.firstElementChild ? 0 : offsets(list, anchor).top;
   } else if (bottom > to + view + 0.5) {
-    const starts = [...list.children].map((el) => offsets(list, el).top);
-    to = starts.find((start) => start >= bottom - view - 0.5) ?? bottom - view;
+    const target = bottom - view - 0.5;
+    let found: number | undefined;
+    const children = list.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const start = offsets(list, children[i]!).top;
+      if (start >= target) {
+        found = start;
+        break;
+      }
+    }
+    to = found ?? bottom - view;
   }
   if (Math.abs(to - list.scrollTop) > 0.5) list.scrollTop = to;
 }
@@ -274,9 +310,13 @@ function heldCap(list: HTMLElement, now: number): number {
 
 /** Row `id` of `list` by prompt id (no selector escaping: an id may hold any character). */
 function rowOf(list: HTMLElement | null | undefined, id: string): HTMLElement | undefined {
-  return [...(list?.querySelectorAll<HTMLElement>(":scope > .acpmux-queued") ?? [])].find(
-    (row) => row.dataset.promptId === id,
-  );
+  if (!list) return undefined;
+  const rows = list.querySelectorAll<HTMLElement>(":scope > .acpmux-queued");
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.dataset.promptId === id) return row;
+  }
+  return undefined;
 }
 
 /** Sets the row's whole text as tooltip only when its one line is cut off. */
@@ -347,7 +387,9 @@ class TranscriptSeenCache {
 
   constructor(chat: string | undefined, queue: AcpmuxSnapshot["queue"]) {
     this.chat = chat;
-    this.ids = new Set(queue.map((entry) => entry.id));
+    const ids = new Set<string>();
+    for (let i = 0; i < queue.length; i += 1) ids.add(queue[i]!.id);
+    this.ids = ids;
   }
 
   commit(chat: string | undefined, queue: AcpmuxSnapshot["queue"]): void {
@@ -1252,8 +1294,21 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   }, []);
   useEffect(() => {
     setLeaving((current) => {
-      const kept = [...current].filter((id) => queue.some((entry) => entry.id === id));
-      return kept.length === current.size ? current : new Set(kept);
+      if (current.size === 0) return current;
+      const queueIds = new Set<string>();
+      for (let i = 0; i < queue.length; i += 1) queueIds.add(queue[i]!.id);
+      let next: Set<string> | undefined;
+      current.forEach((id) => {
+        if (queueIds.has(id)) {
+          if (next) next.add(id);
+        } else if (!next) {
+          next = new Set<string>();
+          current.forEach((prev) => {
+            if (prev !== id && queueIds.has(prev)) next!.add(prev);
+          });
+        }
+      });
+      return next ?? current;
     });
     // The edited prompt left or became a teammate's (authored record arrived): close the editor and
     // return the typed text to the composer.
@@ -1522,7 +1577,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     return () => view.removeEventListener("keydown", onKey);
   }, [canShortcutStopAndSend]);
   // Prompts sent now come first; queued prompts count after them.
-  const steering = shown.filter((entry) => entry.next).length;
+  let steering = 0;
+  for (let i = 0; i < shown.length; i += 1) {
+    if (shown[i]!.next) steering += 1;
+  }
   // A long queue folds to its next prompts; shown rows are always the first, in order.
   const foldable = !inTranscript && shown.length - steering > FOLD_AT;
   const folded = foldable && !unfolded;

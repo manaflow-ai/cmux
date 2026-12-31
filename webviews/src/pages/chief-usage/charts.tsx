@@ -149,6 +149,8 @@ function ChartBox({
 }
 
 /** Horizontal grid lines with their labels on one side. */
+const GRID_SHARES = [0, 0.5, 1] as const;
+
 function Grid({
   plot,
   max,
@@ -162,7 +164,7 @@ function Grid({
 }) {
   return (
     <g className="cu-grid">
-      {[0, 0.5, 1].map((share) => {
+      {GRID_SHARES.map((share) => {
         const y = scaleY(max * share, max, plot);
         return (
           <g key={share}>
@@ -246,10 +248,18 @@ export function TokenChart({
   withCost?: boolean;
 }) {
   const language = strings.language;
-  const tokenMax = niceMax(
-    Math.max(0, ...series.map((point) => point.input + point.output + point.cache_read + point.cache_write)),
-  );
-  const costMax = niceMax(Math.max(0, ...series.map((point) => point.usd)));
+  let maxTokensRaw = 0;
+  let maxCostRaw = 0;
+  const costValues: number[] = [];
+  for (let i = 0; i < series.length; i += 1) {
+    const point = series[i]!;
+    const total = point.input + point.output + point.cache_read + point.cache_write;
+    if (total > maxTokensRaw) maxTokensRaw = total;
+    if (point.usd > maxCostRaw) maxCostRaw = point.usd;
+    if (withCost) costValues.push(point.usd);
+  }
+  const tokenMax = niceMax(maxTokensRaw);
+  const costMax = niceMax(maxCostRaw);
   return (
     <ChartBox
       label={strings.t(withCost ? "chiefUsage.chart.tokens" : "chiefUsage.chart.tokensOnly")}
@@ -258,12 +268,16 @@ export function TokenChart({
       plot={(width) => ({ width, height, left: 44, right: withCost ? 52 : 8, top: 8, bottom: 20 })}
       tooltip={(index) => {
         const point = series[index]!;
-        const rows: TooltipRow[] = [...TOKEN_KINDS].reverse().map((kind) => ({
-          key: kind,
-          label: strings.t(KIND_KEYS[kind]),
-          value: formatTokens(point[kind], language),
-          swatch: `cu-kind-${kind}`,
-        }));
+        const rows: TooltipRow[] = [];
+        for (let i = TOKEN_KINDS.length - 1; i >= 0; i -= 1) {
+          const kind = TOKEN_KINDS[i]!;
+          rows.push({
+            key: kind,
+            label: strings.t(KIND_KEYS[kind]),
+            value: formatTokens(point[kind], language),
+            swatch: `cu-kind-${kind}`,
+          });
+        }
         if (withCost)
           rows.push({
             key: "usd",
@@ -293,16 +307,7 @@ export function TokenChart({
               ))}
             </g>
           ))}
-          {withCost && (
-            <path
-              className="cu-line cu-cost"
-              d={linePath(
-                series.map((point) => point.usd),
-                costMax,
-                plot,
-              )}
-            />
-          )}
+          {withCost && <path className="cu-line cu-cost" d={linePath(costValues, costMax, plot)} />}
           <XAxis series={series} bucket={bucket} plot={plot} language={language} />
         </>
       )}
@@ -325,8 +330,18 @@ export function LineChart({
   height?: number;
 }) {
   const language = strings.language;
-  const values = series.map((point) => (measure === "hit" ? point.hit : point.usd));
-  const max = measure === "hit" ? 1 : niceMax(Math.max(0, ...series.map((point) => point.usd)));
+  const values: (number | null)[] = [];
+  let maxUsd = 0;
+  for (let i = 0; i < series.length; i += 1) {
+    const point = series[i]!;
+    if (measure === "hit") {
+      values.push(point.hit);
+    } else {
+      values.push(point.usd);
+      if (point.usd > maxUsd) maxUsd = point.usd;
+    }
+  }
+  const max = measure === "hit" ? 1 : niceMax(maxUsd);
   const format = (value: number | null) =>
     measure === "hit" ? formatPercent(value, language) : formatUSD(value ?? 0, language);
   const name = strings.t(measure === "hit" ? "chiefUsage.series.hit" : "chiefUsage.series.cost");
@@ -378,9 +393,16 @@ export function BandChart({
   height?: number;
 }) {
   const language = strings.language;
-  const p50 = series.map((point) => point.ms_p50);
-  const p95 = series.map((point) => point.ms_p95);
-  const max = niceMax(Math.max(0, ...p95.map((value) => value ?? 0)));
+  const p50: (number | null)[] = [];
+  const p95: (number | null)[] = [];
+  let maxP95 = 0;
+  for (let i = 0; i < series.length; i += 1) {
+    const point = series[i]!;
+    p50.push(point.ms_p50);
+    p95.push(point.ms_p95);
+    if (point.ms_p95 !== null && point.ms_p95 > maxP95) maxP95 = point.ms_p95;
+  }
+  const max = niceMax(maxP95);
   return (
     <ChartBox
       label={strings.t("chiefUsage.chart.latency")}
