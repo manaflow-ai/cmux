@@ -1,10 +1,12 @@
 """The "Shipped in" comment each release workflow leaves on its PRs."""
 import importlib.util
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from unittest import mock
 
@@ -77,6 +79,43 @@ class PublishedInTests(unittest.TestCase):
         refusal = subprocess.CalledProcessError(1, "gh", stderr="HTTP 403: You have exceeded a secondary rate limit")
         self.assertTrue(module.rate_limited(refusal))
         self.assertFalse(module.rate_limited(subprocess.CalledProcessError(1, "gh", stderr="HTTP 404: Not Found")))
+
+    def test_rate_limit_in_the_batched_read_stops_without_per_pr_retries(self):
+        refusal = subprocess.CalledProcessError(1, "gh", stderr="HTTP 429: API rate limit exceeded for installation")
+        calls = []
+
+        def fake_gh(*args, payload=None):
+            calls.append(args)
+            raise refusal
+
+        with mock.patch.object(module, "gh", side_effect=fake_gh):
+            with self.assertRaises(subprocess.CalledProcessError):
+                module.existing_comments("o/r", [1, 2, 3])
+        self.assertEqual(len(calls), 1, calls)
+
+    def test_rate_limit_in_a_per_pr_retry_stops_the_run(self):
+        refusal = subprocess.CalledProcessError(1, "gh", stderr="HTTP 429: API rate limit exceeded for installation")
+        batch_failures = {
+            "HTTP 500": subprocess.CalledProcessError(1, "gh", stderr="HTTP 500: Internal Server Error"),
+            "malformed response": KeyError("data"),
+        }
+        for label, batch_failure in batch_failures.items():
+            with self.subTest(label):
+                calls = []
+
+                def fake_gh(*args, payload=None, calls=calls, batch_failure=batch_failure):
+                    calls.append(args)
+                    raise batch_failure if len(calls) == 1 else refusal
+
+                argv = ["published_in_comments.py", "--repo", "o/r", "--since", "a", "--head", "b", "--name", "v1", "--url", "https://x", "--pause", "0"]
+                with mock.patch.object(module, "gh", side_effect=fake_gh), \
+                        mock.patch.object(module, "git_subjects", return_value=["x (#3)", "y (#2)", "z (#1)"]), \
+                        mock.patch.object(sys, "argv", argv), \
+                        mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                        mock.patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(module.main(), 0)
+                self.assertEqual(len(calls), 2, calls)  # the failed batch, then the first per-PR read only
+                self.assertIn("rate limited while reading comments; 3 PRs left", stderr.getvalue())
 
     def test_unreadable_span_never_fails_the_release(self):
         with tempfile.TemporaryDirectory() as directory:
