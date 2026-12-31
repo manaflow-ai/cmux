@@ -24,9 +24,11 @@ public struct HomeDebugActions {
         self.homes = homes
     }
 
-    /// Binds `home.saveFlightRecording`, `debug.allThemesPlayground` and, in DEV builds, `home.agentMessagePlayground` (its `style`,
-    /// `expanded`, `team`, `peer` and `dark` arguments switch the playground; none opens it as it is) and
-    /// `home.chiefTeleportPlayground` (its `state` picks the menu shown beside the chips).
+    /// Binds `home.saveFlightRecording`, `debug.allThemesPlayground` and, in DEV builds, `home.chiefThinkingBurstLab`
+    /// (seeded here, not in the Rust catalog: a prototype lab; `style` 1 to 5 zooms into one direction,
+    /// `burstMode` 0 to 2 picks the burst strategy, `dark` forces the appearance; none opens all five side by
+    /// side), `home.agentMessagePlayground` (its `style`, `expanded`, `team`, `peer` and `dark`
+    /// arguments switch the playground; none opens it as it is) and `home.chiefTeleportPlayground`.
     public func bind(into registry: ActionRegistry) {
         let off = flightRecorderOff
         // Both run on the input's turn and finish there (a dump written, a window shown): nothing to wait for.
@@ -37,6 +39,35 @@ public struct HomeDebugActions {
             playground.show()
             return .done
         })
+        // A Debug compile only (a tagged DEV build): NIGHTLY, RC and stable never offer the lab.
+        if DevTools.isDebugBuild {
+            registry.seed([
+                ActionDescriptor(
+                    id: "home.chiefThinkingBurstLab",
+                    title: "Chief Thinking & Burst Lab",
+                    description: "Five directions for Chief's thinking state, tool calls and burst texting, side by side.",
+                    keywords: ["chief", "thinking", "burst", "tools", "glass", "liquid", "lab", "playground", "imessage", "debug"],
+                    category: .window,
+                    symbol: "square.stack.3d.up",
+                    surfaces: [.palette, .menu],
+                    arguments: [
+                        ActionArgument(name: "style", title: "Direction", kind: .int(1...5), isRequired: false),
+                        ActionArgument(name: "burstMode", title: "Burst Mode", kind: .int(0...2), isRequired: false),
+                        ActionArgument(name: "dark", title: "Dark", kind: .bool, isRequired: false),
+                    ],
+                    cliName: "action home-chief-thinking-burst-lab",
+                    isDebugOnly: false
+                ),
+            ])
+            registry.bindEffect("home.chiefThinkingBurstLab", effect: { invocation in
+                ChiefThinkingBurstLabWindow.show(
+                    style: invocation["style"]?.intValue,
+                    burstMode: invocation["burstMode"]?.intValue,
+                    dark: invocation["dark"]?.boolValue
+                )
+                return .done
+            })
+        }
         #if DEBUG
         registry.bindEffect("home.agentMessagePlayground", effect: { [weak homes] invocation in
             HomeAgentMessagePlayground.show(style: invocation["style"]?.intValue, expanded: invocation["expanded"]?.boolValue,

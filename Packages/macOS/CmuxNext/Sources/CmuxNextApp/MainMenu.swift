@@ -69,7 +69,12 @@ enum MainMenu {
         mainMenu.addItem(windowMenu)
         NSApp.windowsMenu = windowMenu.submenu
         // No Debug menu: debug-only actions are Command Palette rows, shown while Internal Developer Mode
-        // is on (`DebugActionGate`).
+        // is on (`DebugActionGate`). The one exception is a Debug compile (a tagged DEV build), where
+        // `HomeDebugActions` seeds the Chief Thinking & Burst Lab: its item is the whole menu. NIGHTLY,
+        // RC and stable never seed it, so they have no Debug menu (`NoDebugMainMenuTests`).
+        if let labItem = registry.makeMenuItem(for: "home.chiefThinkingBurstLab") {
+            mainMenu.addItem(submenu("Debug", items: [labItem]))
+        }
         // Help, last as on every Mac: macOS adds its search field to `NSApp.helpMenu`.
         let helpMenu = submenu(Strings.menuHelp, items: helpPlacements(registry))
         mainMenu.addItem(helpMenu)
