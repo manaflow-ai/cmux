@@ -158,6 +158,17 @@ export function machineGitConfig(text: string): string | null {
   }
   return changed ? out.join("\n") : null;
 }
+/**
+ * A file git is still writing in a repository of this computer (`.tmp-<pid>-pack-…` of a repack, `tmp_pack_…` and
+ * `tmp_obj_…` of a fetch): never shown to the machine. git renames or deletes it when done, so the machine held a name
+ * for bytes that were no longer there: a push there mapped `.tmp-…-pack-….pack` (its `.idx` ends like an index) and
+ * died of SIGBUS reading it (2026-12-07).
+ */
+export const gitTempName = (name: string) => name.startsWith(".tmp-") || name.startsWith("tmp_pack_") || name.startsWith("tmp_obj_") || name.startsWith("tmp_idx_");
+const inGitTemp = (rel: string) => {
+  const at = gitSplit(rel);
+  return at !== null && at.inner.length > 0 && at.inner[0] === "objects" && at.inner.some(gitTempName);
+};
 /** Whether `rel` is a repository's own `config` (`.git/config`, in the folder or below it). */
 const isGitConfig = (rel: string) => {
   const at = gitSplit(rel);
@@ -260,8 +271,12 @@ export class ProjectionSource {
 
   /** One directory's entries by its path from the folder. */
   private async listAt(rel: string, fresh = false): Promise<ProjectedEntry[]> {
-    const entries = await this.listAtRaw(rel, fresh);
-    if (gitSplit(rel)?.inner.length !== 0) return entries;
+    if (inGitTemp(rel)) throw new ProjectionError("ENOENT");
+    const raw = await this.listAtRaw(rel, fresh);
+    const g = gitSplit(rel);
+    // In a repository's objects: what git is still writing is left out.
+    const entries = g && g.inner[0] === "objects" ? raw.filter((e) => !gitTempName(e.n)) : raw;
+    if (g?.inner.length !== 0) return entries;
     // A repository's own directory: its `config` has the size it is served with.
     return entries.map((e) => {
       if (e.n !== "config" || e.t !== "f") return e;
@@ -921,6 +936,7 @@ export class ProjectionSource {
     if (!Number.isSafeInteger(off) || off < 0 || !Number.isSafeInteger(len) || len < 0) throw new ProjectionError("EIO");
     const at = this.locate(path);
     if (!at.name) throw new ProjectionError("EISDIR");
+    if (inGitTemp(path)) throw new ProjectionError("ENOENT");
     const shown = isGitConfig(path) ? this.shownConfig(path) : null;
     if (shown) {
       const part = shown.subarray(Math.min(off, shown.length), Math.min(shown.length, off + Math.min(len, PROJECTION_READ_BYTES)));
