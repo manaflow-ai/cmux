@@ -77,6 +77,13 @@ public enum StandInFate: Equatable, Sendable {
         return pane.tabs.first { $0.surface == surface }
     }
 
+    /// The daemon tab that took stand-in tab `id`'s place, whichever pane lists it (``replacement(ofStandIn:in:)`` asks one pane), nil
+    /// as there: what the app made for a stand-in that left the tree unshown (its terminal view) goes to that tab.
+    public func replacement(ofStandIn id: String) -> TabModel? {
+        guard ProvisionalTab.isProvisional(id), let surface = store.intentLog.replacement(ofStandIn: id) else { return nil }
+        return store.tab(surface: surface)
+    }
+
     /// The stand-in tab id that daemon tab `surface` took the place of (a reply or echo named it), nil for any
     /// other surface: the daemon's tab takes over what the app made for its stand-in (a split's page) instead of
     /// making it again.
