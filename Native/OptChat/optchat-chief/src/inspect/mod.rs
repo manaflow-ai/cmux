@@ -169,10 +169,10 @@ impl Inspector {
 
         self.traces
             .parent()
-            .and_then(|root| std::fs::File::open(root.join("backup.json")).ok())
-            .and_then(|file| {
-                serde_json::from_reader::<_, Report>(std::io::BufReader::new(file)).ok()
-            })
+            .and_then(|root| std::fs::read(root.join("backup.json")).ok())
+            // Serde also accepts a struct's fields as a positional array.
+            .filter(|bytes| bytes.trim_ascii_start().starts_with(b"{"))
+            .and_then(|bytes| serde_json::from_slice::<Report>(&bytes).ok())
             .is_some_and(|report| report.state == "blocked")
     }
 

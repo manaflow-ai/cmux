@@ -9,11 +9,7 @@ public struct ChiefMemoryStatus: Sendable, Equatable, Decodable {
     /// Whether this brain takes changes (an older brain is read-only).
     public var editable: Bool
     private var backupBlocked = false
-
-    /// The last report can outlive the worker. A missing report says nothing about success.
-    public var backupWarning: String? {
-        backupBlocked ? ChiefMemoryStrings.backupBlocked : nil
-    }
+    public var backupWarning: String? { backupBlocked ? ChiefMemoryStrings.backupBlocked : nil }
 
     public init(messages: UInt64, nodesBuilt: UInt64, stale: [String] = [], editable: Bool = true) {
         self.messages = messages
@@ -22,11 +18,7 @@ public struct ChiefMemoryStatus: Sendable, Equatable, Decodable {
         self.editable = editable
     }
 
-    enum CodingKeys: String, CodingKey {
-        case messages, stale, editable
-        case nodesBuilt = "nodes_built"
-        case backupBlocked = "backup_blocked"
-    }
+    enum CodingKeys: String, CodingKey { case messages, stale, editable, nodesBuilt = "nodes_built", backupBlocked = "backup_blocked" }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,6 +26,6 @@ public struct ChiefMemoryStatus: Sendable, Equatable, Decodable {
         nodesBuilt = try c.decodeIfPresent(UInt64.self, forKey: .nodesBuilt) ?? 0
         stale = try c.decodeIfPresent([String].self, forKey: .stale) ?? []
         editable = try c.decodeIfPresent(Bool.self, forKey: .editable) ?? false
-        backupBlocked = try c.decodeIfPresent(Bool.self, forKey: .backupBlocked) ?? false
+        backupBlocked = (try? c.decode(Bool.self, forKey: .backupBlocked)) ?? false
     }
 }
