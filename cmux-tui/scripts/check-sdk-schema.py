@@ -37,6 +37,7 @@ RUNTIME_NAMED_REQUEST_REFS = {
     "TabPlaceRequest": "TabPlace",
     "crate::model::ColumnDock": "ColumnPin",
     "SnapshotHave": "SnapshotRequestHave",
+    "list_workspaces_delta::have::Have": "ListWorkspacesHave",
     "RowMarkerPoint": "RowMarkerPoint",
     "RowHeight": "RowHeight",
     "ExpectAgent": "SendExpectAgent",
