@@ -526,6 +526,9 @@ CMUX_SHIM_EXPORT void cmux_shim_go_forward(int browser_id);
 CMUX_SHIM_EXPORT void cmux_shim_reload(int browser_id);
 // Chrome's Hard Reload: the current entry again, every resource fetched past the cache.
 CMUX_SHIM_EXPORT void cmux_shim_reload_ignore_cache(int browser_id);
+// Browser UI thread only. 1 means the committed chat started reloading, not that isolation is proved.
+// 0 when refused or the fork lacks support; never falls back to an ordinary reload.
+CMUX_SHIM_EXPORT int cmux_shim_reload_isolated_agent_chat(int browser_id);
 CMUX_SHIM_EXPORT void cmux_shim_stop(int browser_id);
 CMUX_SHIM_EXPORT void cmux_shim_set_focus(int browser_id, int focus);
 // Without a handler every focus request wins (CEF's default).

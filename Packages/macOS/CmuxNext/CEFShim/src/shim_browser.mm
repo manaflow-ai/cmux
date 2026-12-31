@@ -132,6 +132,12 @@ void cmux_shim_reload_ignore_cache(int browser_id) {
   if (CefRefPtr<CefBrowser> browser = BrowserById(browser_id)) browser->ReloadIgnoreCache();
 }
 
+int cmux_shim_reload_isolated_agent_chat(int browser_id) {
+  const auto reload = fork_api().browser_reload_isolated_agent_chat;
+  if (stopping() || browser_id <= 0 || !reload) return 0;
+  return reload(browser_id);
+}
+
 int cmux_shim_unresponsive_reply(int browser_id, int terminate) {
   CefRefPtr<CefUnresponsiveProcessCallback> callback = TakeUnresponsiveCallback(browser_id);
   if (!callback) {
