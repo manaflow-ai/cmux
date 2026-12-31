@@ -299,6 +299,8 @@ impl Hub {
                 PeerNotice::Connected | PeerNotice::Disconnected(_) | PeerNotice::Restarting
             );
             let key = (peer.clone(), generation);
+            // A run of changed rows charges this notice only its share of the run's time.
+            let mut lead_us: Option<u64> = None;
             match notice {
                 PeerNotice::Disconnected(reason) => {
                     this.note_peer_drop(&peer, generation, &reason);
@@ -423,11 +425,15 @@ impl Hub {
                             this.warm_peer_copies(p);
                         }
                         stages.run.record(started.elapsed());
-                        // Each joined notice counted as applied, at the run's time.
+                        // Each joined notice counted as applied at its share of the run's time,
+                        // so `busyMs` sums to the time spent: charging every row the whole run
+                        // read up to `CHANGES_PER_HOLD` times the work.
                         let micros =
                             u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                        let (lead, each) = run_shares(micros, labels.len() + 1);
+                        lead_us = Some(lead);
                         for label in labels {
-                            crate::gauges::peer_notices().applied(label, micros, queued);
+                            crate::gauges::peer_notices().applied(label, each, queued);
                         }
                     } else {
                         this.apply_peer_notice(&peer, generation, notice);
@@ -441,11 +447,10 @@ impl Hub {
                 current.mark_settled();
                 this.watches.peer_settled();
             }
-            crate::gauges::peer_notices().applied(
-                label,
-                u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
-                queued,
-            );
+            let us = lead_us.unwrap_or_else(|| {
+                u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
+            });
+            crate::gauges::peer_notices().applied(label, us, queued);
         }
     }
 
@@ -471,6 +476,14 @@ impl Hub {
 const NOTICE_SHARDS: usize = 16;
 /// Each shard's queue; the ingress (`peer_notices`) keeps its own 4096.
 const SHARD_QUEUE: usize = 1024;
+
+/// A run of `rows` changed rows that took `total_us`: (the lead row's share, each other row's
+/// share). The shares add up to `total_us`; the lead takes the remainder.
+fn run_shares(total_us: u64, rows: usize) -> (u64, u64) {
+    let rows = u64::try_from(rows.max(1)).unwrap_or(u64::MAX);
+    let each = total_us / rows;
+    (total_us.saturating_sub(each.saturating_mul(rows.saturating_sub(1))), each)
+}
 
 fn notice_shard(peer: &str) -> usize {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -504,5 +517,28 @@ struct GraceState {
 impl Grace {
     fn lock(&self) -> std::sync::MutexGuard<'_, GraceState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+// Benches of the changed-row and accept paths; declared here so `hub/mod.rs` does not grow.
+#[cfg(test)]
+#[path = "accept_cost_bench.rs"]
+mod accept_cost_bench;
+#[cfg(test)]
+#[path = "changed_row_bench.rs"]
+mod changed_row_bench;
+
+#[cfg(test)]
+mod tests {
+    use super::run_shares;
+
+    #[test]
+    fn a_runs_shares_add_up_to_its_time() {
+        assert_eq!(run_shares(1_000, 1), (1_000, 1_000));
+        assert_eq!(run_shares(1_000, 0), (1_000, 1_000));
+        let (lead, each) = run_shares(1_001, 256);
+        assert_eq!(lead + each * 255, 1_001);
+        assert_eq!(run_shares(10, 256), (10, 0));
+        assert_eq!(run_shares(u64::MAX, 3).0 + run_shares(u64::MAX, 3).1 * 2, u64::MAX);
     }
 }
