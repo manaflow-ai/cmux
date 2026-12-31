@@ -336,6 +336,49 @@ liveCapture.emit({ details: { type: "session.execution.succeeded", data: { sessi
 if (!(await captureLine("child-a")).includes("managed=1")) throw new Error("child session dispatch was not tagged as a subagent");
 liveCapture.emit({ details: { type: "session.execution.succeeded", data: { sessionID: "root-a" } } });
 if ((await captureLine("root-a")).includes("managed=1")) throw new Error("top-level session dispatch was tagged as a subagent");
+
+// A user turn must publish prompt-submit once so the sidebar replaces the
+// previous turn's Idle row. Repeated run signals, a bare busy status after a
+// stop, and the next turn are the boundaries the hook has to get right.
+const captureText = async () => {
+  try { return await fs.readFile(captureFile, "utf8"); } catch (_) { return ""; }
+};
+const promptSubmits = async (sessionID) => (await captureText()).split("\n").filter((line) => line.includes('"session_id":"' + sessionID + '"') && line.includes("opencode prompt-submit"));
+const waitForPromptSubmits = async (sessionID, count) => {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const lines = await promptSubmits(sessionID);
+    if (lines.length >= count) return lines;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("prompt-submit hook count for " + sessionID + " did not reach " + count);
+};
+if ((await promptSubmits("root-a")).length !== 0) throw new Error("a stop published a prompt-submit hook");
+liveCapture.emit({ details: { type: "session.next.prompted", data: { sessionID: "root-a" } } });
+liveCapture.emit({ details: { type: "session.status", data: { sessionID: "root-a", status: { type: "busy" } } } });
+liveCapture.emit({ details: { type: "session.execution.started", data: { sessionID: "root-a" } } });
+liveCapture.emit({ details: { type: "session.next.prompted", data: { sessionID: "root-a" } } });
+const firstTurn = await waitForPromptSubmits("root-a", 1);
+if (!firstTurn[0].includes("args=hooks enqueue opencode prompt-submit")) throw new Error("turn start dispatched the wrong hook");
+await new Promise((resolve) => setTimeout(resolve, 100));
+if ((await promptSubmits("root-a")).length !== 1) throw new Error("one turn published more than one prompt-submit hook");
+liveCapture.emit({ details: { type: "session.execution.succeeded", data: { sessionID: "root-a" } } });
+liveCapture.emit({ details: { type: "session.status", data: { sessionID: "root-a", status: { type: "busy" } } } });
+await new Promise((resolve) => setTimeout(resolve, 100));
+if ((await promptSubmits("root-a")).length !== 1) throw new Error("a bare busy status after a stop opened a turn");
+liveCapture.emit({ details: { type: "session.next.prompted", data: { sessionID: "root-a" } } });
+await waitForPromptSubmits("root-a", 2);
+liveCapture.emit({ details: { type: "session.next.prompted", data: { sessionID: "child-a" } } });
+const childPrompt = await (async () => {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const line = (await promptSubmits("child-a")).find((entry) => entry.includes("managed=1"));
+    if (line) return line;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("subagent prompt-submit was not tagged");
+})();
+if (!childPrompt.includes("opencode prompt-submit")) throw new Error("subagent turn start did not dispatch prompt-submit");
 cleanupCapture();
 try { await fs.unlink(captureFile); } catch (_) {}
 try { await fs.unlink(captureBin); } catch (_) {}
@@ -362,7 +405,7 @@ console.log("PASS");
     capture_script = r'''#!/bin/sh
 p=$(cat)
 managed=$(env | sed -n 's/^CMUX_AGENT_MANAGED_SUBAGENT=//p')
-printf 'session=%s managed=%s\n' "$p" "$managed" >> "$CMUX_TEST_CAPTURE_FILE"
+printf 'args=%s session=%s managed=%s\n' "$*" "$p" "$managed" >> "$CMUX_TEST_CAPTURE_FILE"
 '''
     source = source.replace("__CAPTURE_SCRIPT__", json.dumps(capture_script))
     with tempfile.TemporaryDirectory(prefix="cmux-opencode-v2-package-") as package:
