@@ -129,6 +129,30 @@ fn a_calls_input_sharpens_its_line_but_keeps_its_start() {
     assert_ne!(third["since"], first["since"]);
 }
 
+#[test]
+fn a_pending_update_input_sharpens_its_live_attribution() {
+    let mut run = RunSteps::default();
+    run.tool_call(
+        "t1",
+        "mcp__optchat__tell",
+        &json!({"title": "mcp__optchat__tell"}),
+        None,
+    );
+    let first = activity(&mut run).expect("an activity frame");
+    assert_eq!(first["line"], "Telling an agent");
+
+    run.tool_update(
+        "t1",
+        "mcp__optchat__tell",
+        &json!({"status": "in_progress", "rawInput": {"id": "a7"}}),
+        "",
+        None,
+    );
+    let sharper = activity(&mut run).expect("the update sharpens the activity");
+    assert_eq!(sharper["line"], "Telling a7");
+    assert_eq!(sharper["since"], first["since"]);
+}
+
 fn activity(run: &mut RunSteps) -> Option<serde_json::Value> {
     run.take_live()
         .into_iter()
