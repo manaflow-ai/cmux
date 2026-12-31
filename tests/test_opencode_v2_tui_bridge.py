@@ -47,6 +47,9 @@ const makeContext = (name) => {
 };
 if (!mod.sessionBelongsToTUI(makeContext("a"), "child-a")) throw new Error("TUI A lost its own session");
 if (mod.sessionBelongsToTUI(makeContext("a"), "child-b")) throw new Error("TUI A claimed TUI B session");
+const sharedTabs = makeContext("a");
+sharedTabs.ui.tabs.list = () => ["child-a", "child-b"].map((id) => ({ sessionID: id }));
+if (mod.sessionBelongsToTUI(sharedTabs, "child-b")) throw new Error("shared cwd tab list made TUI A claim TUI B session");
 const closed = { ui: { router: { current: () => fixture.starterClosed.route }, tabs: { enabled: () => true, list: () => [] } }, data: { session: { root: (id) => fixture.roots[id] || id } } };
 if (mod.sessionBelongsToTUI(closed, "child-a")) throw new Error("closed starter surface retained ownership");
 // A parent OpenCode's capture is inherited by an OpenCode it starts.

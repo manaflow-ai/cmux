@@ -82,20 +82,42 @@ function rootFor(ctx, id) {
   try { return ctx?.data?.session?.root?.(id) || id; } catch (_) { return id; }
 }
 
-/** Return true when a session's root is currently visible in this TUI. */
+const tuiRootHistory = new WeakMap();
+
+/** Return the current route and background-tab roots owned by this TUI. */
 function visibleRoots(ctx) {
   const roots = new Set();
+  if (!ctx || typeof ctx !== "object") return roots;
+  let history = tuiRootHistory.get(ctx);
+  if (!history) {
+    history = { routed: new Set() };
+    tuiRootHistory.set(ctx, history);
+  }
   try {
     const route = ctx?.ui?.router?.current?.() || ctx?.ui?.route?.current;
     const routeID = route?.sessionID || route?.sessionId || route?.params?.sessionID || route?.params?.sessionId;
-    if ((route?.type === "session" || route?.name === "session") && routeID) {
-      roots.add(rootFor(ctx, routeID));
+    const routeRoot = (route?.type === "session" || route?.name === "session") && routeID ? rootFor(ctx, routeID) : null;
+    if (route?.type === "home") history.routed.clear();
+    if (routeRoot) {
+      history.routed.add(routeRoot);
+      roots.add(routeRoot);
     }
     if (ctx?.ui?.tabs?.enabled?.() !== false) {
+      const tabRoots = new Set();
       for (const tab of ctx?.ui?.tabs?.list?.() || []) {
         const idForTab = typeof tab === "string" ? tab : tab?.sessionID || tab?.sessionId || tab?.id;
-        if (idForTab) roots.add(rootFor(ctx, idForTab));
+        if (!idForTab) continue;
+        const tabRoot = rootFor(ctx, idForTab);
+        tabRoots.add(tabRoot);
+        // OpenCode 2.x shares cwd/global tabs between TUIs. A tab is local to
+        // this process only after its session was this TUI's own route.
+        if (history.routed.has(tabRoot)) roots.add(tabRoot);
       }
+      for (const routedRoot of history.routed) {
+        if (routedRoot !== routeRoot && !tabRoots.has(routedRoot)) history.routed.delete(routedRoot);
+      }
+    } else {
+      history.routed.clear();
     }
   } catch (_) {}
   return roots;
