@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { createInterface } from "node:readline"
@@ -72,7 +72,7 @@ async function check(ctx: CloudV3AuthContext, calls: string[]) {
   assert.deepEqual(history.getState().frames.map(f => f.seq), [1, 2, 3, 4])
   assert.deepEqual(history.getState().frames.map(f => f.payload), [...first.chunks, ...next.chunks])
   assert.deepEqual(calls, [request.clientMsgId, "fresh"])
-  return { replyMs, guestCalls: calls.length }
+  return { replyMs, guestCalls: calls.length, bunVersion: Bun.version }
 }
 
 const path = process.argv[2]
@@ -116,6 +116,12 @@ try {
       }
     }
     assert(baseUrl, "local mux did not become ready")
+    if (process.platform === "linux") {
+      // A native launcher could exec another image after the initial file check.
+      const running = statSync(`/proc/${server.pid}/exe`, { bigint: true })
+      const supplied = statSync(mux, { bigint: true })
+      assert.deepEqual([running.dev, running.ino], [supplied.dev, supplied.ino], "different running mux image")
+    }
     const vmId = "home-1", tenantId = "owner", epoch = 7
     const registered = await fetch(baseUrl + "/v1/homes/register", {
       method: "POST",

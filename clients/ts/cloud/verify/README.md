@@ -33,11 +33,22 @@ A second client without the first response retries the same intent, loads histor
 and reads the cursor. A new intent with identical text must execute again.
 `replyMs` measures local send to first complete echo reply, excluding startup.
 
-Receipts use `cmux.continuation.v1`, name one component and record the cmux revision,
-runtime, duration and observed evidence. Home also records the platform revision,
-mux the executable SHA-256. Missing inputs, unmatched required tests and failures
-exit nonzero. Use a new path for each run. These write-once local records are
-neither signed attestations nor evidence that a different revision passed.
+Receipts use `cmux.continuation.v2`. Discard v1 results and rerun just the component
+you need. Each record names one component, its runtime and the cmux revision.
+The checker verifies the selected source directories before and after execution.
+For Home that includes the platform checkout because Workerd imports shared
+server code. Cargo build output under `crates/**/target/` is excluded. Installed
+dependencies and ignored files are outside this source check.
+
+Pass the native mux file directly. The checker rejects script launchers and
+on Linux also compares the running child's executable with the supplied file.
+`suppliedExecutableSha256` identifies that file only. It cannot establish which
+source revision built it. These are local, unsigned results.
+
+Use a new output path for each run. Missing inputs, inconsistent counts,
+unmatched required tests and invalid results exit nonzero without creating a
+receipt. Run `python3 tests/test_cloud_continuation_receipts.py` from the cmux
+root to exercise the checker with disposable repositories and synthetic reports.
 
 ## Optional signed-device smoke
 

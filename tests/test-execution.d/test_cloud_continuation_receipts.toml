@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_cloud_continuation_receipts.py"
+lane = "linux-guard"
