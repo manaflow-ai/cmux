@@ -774,6 +774,7 @@ function isCoderouterLandingPath(pathname: string): boolean {
 export const config = {
   matcher: [
     // `.well-known` (the iOS app's AASA file) must not get a locale redirect.
-    "/((?!api|v1|_next|_vercel|agent-page-variant|authorize|handler|\\.well-known).*)",
+    // `connected` is a sign-in's "you're connected, back to cmux" page (app/connected/route.ts), never localized by path.
+    "/((?!api|v1|_next|_vercel|agent-page-variant|authorize|handler|connected|\\.well-known).*)",
   ],
 };

@@ -51,6 +51,12 @@ export const securityHeaderRules = [
     source: "/next/live/chat/:path*",
     headers: sameSiteFrameHeaders,
   },
+  {
+    // A sign-in's landing page (app/connected/route.ts): after the every-route rule, so the
+    // tab never sends a Referer, whatever the route handler's own headers end up merged with.
+    source: "/connected",
+    headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+  },
   ...publicMarketingSources.map((source) => ({
     source,
     headers: publicMarketingCacheHeaders,
