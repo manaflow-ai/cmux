@@ -64,7 +64,9 @@ jobs:
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
-    environment: ci-routing-agent
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: read
     outputs:
