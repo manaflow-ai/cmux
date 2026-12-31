@@ -16,6 +16,7 @@
 //! Prior art: `artifacts_sync.rs` (#27815) polls `/v1/artifacts` and is off by default; a root
 //! linked into the mount is a symlink, which that sync already skips, so nothing syncs twice.
 
+mod backoff;
 pub mod client;
 pub mod engine;
 pub mod link;
