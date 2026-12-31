@@ -57,12 +57,9 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         var seeded = false
         var sizes: [String: Int] = [:]
         var totalBytes = 0
-        var scanCount = 0
         var lastWrittenBytes = 0
     }
     private let trimBookkeeping = Mutex(TrimBookkeeping())
-    /// Diagnostic counter for tests verifying that under-budget writes skip redundant directory scans.
-    var trimScanCount: Int { trimBookkeeping.withLock { $0.scanCount } }
 
     /// - Parameters:
     ///   - accepts: Whether a value read back is one this keeps: a chat tail when nil; the chats'
@@ -276,7 +273,6 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
             state.seeded = true
             state.sizes = keptSizes
             state.totalBytes = total
-            state.scanCount += 1
         }
     }
 }

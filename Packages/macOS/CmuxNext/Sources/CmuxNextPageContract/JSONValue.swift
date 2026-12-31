@@ -173,7 +173,16 @@ public enum JSONValue: Sendable, Hashable, Codable {
     /// Parses strict JSON text (use `JSONC.strip` first for cmux.json).
     public static func parse(_ data: Data) throws -> JSONValue {
         try data.withUnsafeBytes { raw in
-            try parseUTF8(raw.bindMemory(to: UInt8.self))
+            let bytes = raw.bindMemory(to: UInt8.self)
+            // Foundation also accepts UTF-16 and UTF-32, with or without a byte order mark.
+            // Their first ASCII JSON token has a zero byte or starts with a UTF-16/32 BOM.
+            if bytes.count >= 2, bytes[0] == 0 || bytes[1] == 0 ||
+                (bytes[0] == 0xFE && bytes[1] == 0xFF) || (bytes[0] == 0xFF && bytes[1] == 0xFE) {
+                let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+                guard let value = JSONValue(foundation: object) else { throw CocoaError(.propertyListReadCorrupt) }
+                return value
+            }
+            return try parseUTF8(bytes)
         }
     }
 

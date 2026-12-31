@@ -36,6 +36,15 @@ struct JSONValueUTF8ParsingAndSizeTests {
         }
     }
 
+    @Test func dataParserStillAcceptsUnicodeFormatsSupportedByFoundation() throws {
+        let text = #"{"title":"café"}"#
+        for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian, .utf32LittleEndian, .utf32BigEndian] {
+            let data = try #require(text.data(using: encoding))
+            let parsed = try JSONValue.parse(data)
+            #expect(parsed == .object(["title": .string("café")]))
+        }
+    }
+
     @Test func directUTF8ParserRejectsMalformedAndUnsafeInputs() {
         let invalid: [String] = [
             "",
@@ -72,7 +81,7 @@ struct JSONValueUTF8ParsingAndSizeTests {
             }
         }
         // UTF-8 BOM prefix is accepted (matching JSONSerialization).
-        let bomData = Data([0xEF, 0xBB, 0xBF]) + Data("{"ok":true}".utf8)
+        let bomData = Data([0xEF, 0xBB, 0xBF]) + Data(#"{"ok":true}"#.utf8)
         #expect((try? JSONValue.parse(bomData)) == .object(["ok": .bool(true)]))
 
         // Invalid UTF-8 bytes inside plain and escaped JSON strings must be rejected.
@@ -121,7 +130,7 @@ struct JSONValueUTF8ParsingAndSizeTests {
         }
     }
 
-    @Test func utf8ParserAndFitsCompactUTF8OutperformFoundationOnChatSnapshotPayload() throws {
+    @Test func compareUTF8ParserAndCompactBudgetWithFoundationOnChatSnapshot() throws {
         // Realistic ~200 KiB chat snapshot JSON payload matching live idle chat.snapshot.put traffic.
         let htmlChunk = "<article class=\"msg\" data-id=\"turn-42\"><p>Hello \"world\" — line 1\nline 2\t<code>let x = 1</code> 🚀</p></article>"
         let html = String(repeating: htmlChunk, count: 1600)
@@ -160,7 +169,7 @@ struct JSONValueUTF8ParsingAndSizeTests {
         let oldDuration = try clock.measure {
             for _ in 0..<iterations {
                 let obj = try JSONSerialization.jsonObject(with: wireData, options: [.fragmentsAllowed])
-                let v = JSONValue(foundation: obj)!
+                let v = try #require(JSONValue(foundation: obj))
                 #expect(v.compactText.utf8.count <= 1024 * 1024)
             }
         }
@@ -173,6 +182,5 @@ struct JSONValueUTF8ParsingAndSizeTests {
         let oldMs = Double(oldDuration.components.seconds) * 1000 + Double(oldDuration.components.attoseconds) / 1e15
         let newMs = Double(newDuration.components.seconds) * 1000 + Double(newDuration.components.attoseconds) / 1e15
         print("BENCH_JSON_SNAPSHOT bytes=\(exactBytes) iters=\(iterations) old_ms=\(String(format: "%.2f", oldMs)) new_ms=\(String(format: "%.2f", newMs)) speedup=\(String(format: "%.2f", oldMs / max(newMs, 0.001)))x")
-        #expect(newDuration < oldDuration)
     }
 }

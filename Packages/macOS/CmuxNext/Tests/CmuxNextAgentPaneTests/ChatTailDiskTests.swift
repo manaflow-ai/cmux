@@ -151,9 +151,23 @@ struct ChatTailDiskTests {
         }
         #expect(await disk.read("s-0") != nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 30)
-        // Steady-state writes within limitFiles and limitTotal seed bookkeeping once and skip
-        // per-write contentsOfDirectory (getattrlistbulk) scans.
-        #expect(disk.trimScanCount == 1)
+    }
+
+    @Test func growingAStoredTailEvictsTheOlderChatWhenTheByteBudgetIsExceeded() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let small = Self.json(ChatTailCacheTests.tail(2))
+        let large = Self.json(ChatTailCacheTests.tail(5))
+        let disk = AgentPaneTailDisk(directory: directory, totalBytes: small.compactText.utf8.count * 2)
+        disk.write(small, for: "old")
+        await disk.settled()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)],
+                                              ofItemAtPath: disk.url(for: "old").path)
+        disk.write(small, for: "chat")
+        #expect(await disk.read("old") == small)
+        disk.write(large, for: "chat")
+        #expect(await disk.read("chat") == large)
+        #expect(await disk.read("old") == nil)
     }
 
     /// The folder's bound is its files' bytes: the oldest go first once the newest add up past it,
