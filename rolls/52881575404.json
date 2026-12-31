@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52881575404",
+  "recorded_at": "2026-12-31T02:01:40Z",
+  "reason": "cmux-tui bd3b4f15bc9b changes the image's cmux-tui (pinned b0af2e2a9495)",
+  "dry_run": false,
+  "cmux_tui": "bd3b4f15bc9b238af3a657e4fe0f4ec9743b6b65",
+  "fixes": [
+    {
+      "sha": "bd3b4f15bc9b238af3a657e4fe0f4ec9743b6b65",
+      "mergedAt": "2026-12-31T01:33:06Z",
+      "subject": "fix(acpmux): stop hub_carrier kept-circuit reopen, punch churn, and refusal storms (#91845)"
+    },
+    {
+      "sha": "cf2aa31565fe3fb3dc9a2c7ca9d17066a3165adb",
+      "mergedAt": "2026-12-31T01:22:37Z",
+      "subject": "fix(acpmux): close SSH restart stale-token race and skip empty protected holds (#91846)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T02:01:40Z",
+    "snapshot_id": "sh-0161b9a4e9684df3b9fc0d8254de533b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52881575404): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a5880c95963f37ccf8915340cbab3f71bf48a8aa",
+    "image": "cloud-native-auto-bd3b4f15-52881575404-1",
+    "revision": "ci-52881575404-1",
+    "at": "2026-12-31T02:01:40Z"
+  },
+  "rolled_back": false
+}
