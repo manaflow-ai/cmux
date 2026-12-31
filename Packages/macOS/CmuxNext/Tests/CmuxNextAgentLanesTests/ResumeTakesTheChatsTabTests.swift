@@ -8,7 +8,7 @@ import Testing
 @MainActor struct ResumeTakesTheChatsTabTests {
     private static func tab(from page: String?, resumes: Bool = false, isEmpty: Bool = false) -> String? {
         let invocation = ActionInvocation(target: page.map { ActionTargetRef(kind: .tab, id: $0) },
-                                          arguments: resumes ? [AgentPaneModel.resumesHereArgument: .string("true")] : [:])
+                                          arguments: resumes ? [AgentChatSearch.resumesHere: .string("true")] : [:])
         return AgentChatsPalettePage.replacedTab(invocation, key: { "now-" + $0 }, isEmpty: { _ in isEmpty })
     }
 

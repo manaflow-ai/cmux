@@ -110,7 +110,7 @@ final class ChatsOpenCoordinator {
         // agent tab, not an internal page tab: its pane is found by its tab model.
         let page = services.agentTabs.resolve(page)
         let isPage = services.agentTabs.isNewTabPage(page)
-        guard isPage || services.agentTabs.givesPlaceToResumedChat(page), let (slot, model) = services.locateTab(page, onMachine: services.machines.local.machineID),
+        guard isPage || givesPlace(page, services.agentTabs), let (slot, model) = services.locateTab(page, onMachine: services.machines.local.machineID),
               let pane = services.paneController(for: model) else { return false }
         // A page of another machine never becomes a chat of this Mac (cx-k21v): the chat opens in a
         // new workspace of this Mac instead, as before open-here.
@@ -130,6 +130,12 @@ final class ChatsOpenCoordinator {
         }
         NewTabSuccession.begin(replacing: page, in: model, services: services) // the chat takes the page's tab in place
         return services.agentTabs.openTab(in: pane, seed: AgentPaneSeedSource(seed), then: placed)
+    }
+
+    /// Whether chat tab `key` may give its place to a resumed chat: a chat of this Mac's own acpmux. Never
+    /// Chief's or a Chief subagent's, nor a chat that runs on another machine.
+    private func givesPlace(_ key: String, _ tabs: AgentTabStore) -> Bool {
+        tabs.record(for: tabs.tabKey(key)).map { tabs.hostKind($0.record, listedHere: true) } == .local && tabs.peerName(of: key) == nil
     }
 
     /// A new workspace in the active window whose first tab is `seed`'s chat (or `spawn`'s

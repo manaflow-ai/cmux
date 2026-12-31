@@ -12,6 +12,6 @@ extension AgentChatsPalettePage {
     public static func replacedTab(_ invocation: ActionInvocation, key: (String) -> String, isEmpty: (String) -> Bool) -> String? {
         guard let target = invocation.target, target.kind == .tab else { return nil }
         let tab = key(target.id)
-        return invocation[AgentPaneModel.resumesHereArgument]?.stringValue == "true" || isEmpty(tab) ? tab : nil
+        return invocation[AgentChatSearch.resumesHere]?.stringValue == "true" || isEmpty(tab) ? tab : nil
     }
 }

@@ -26,10 +26,7 @@ extension AgentPaneModel {
     /// The command palette pages any agent tab may open: the chats page (Show all, the + menu's
     /// Search chats) and the History search page (the + menu's Search pages). They open the app's own
     /// palette, as Cmd-K does, so they need no gesture credit.
-    static let paletteActions: Set<String> = [searchChatsAction, "history.search"]
-    static let searchChatsAction = "agentPane.searchChats"
-    /// The chats page's argument that has its pick take the tab it was asked from (`/resume`).
-    public static let resumesHereArgument = "resumesHere"
+    static let paletteActions: Set<String> = [AgentChatSearch.action, "history.search"]
     /// The chat folder's actions (the "..." menu's Folder ▸, Session Info, the changed-files card, the worktree
     /// pill): Open in Editor, Open In ▸, Reveal in Finder, Open Terminal Here, Copy Path, on this tab's chat. They
     /// open another app, a tab or write the clipboard, so each spends the person's gesture.
@@ -135,14 +132,11 @@ extension AgentPaneModel {
             let granted = Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()
             if !granted { return Self.transportFailure(.gestureRequired) }
         }
-        var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]
+        var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? AgentChatSearch.arguments(of: id, session: session)
         if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] {
             arguments["route"] = Self.settingsRoute(route, section: section, environment: environment)
         }
         if screenShare || Self.placeActions.contains(id), let session { arguments["session"] = session }
-        // `/resume` names the chat it was typed in: the chat picked opens in that chat's tab. Every other
-        // search (Show all, the + menu) names none and opens its pick through the app's Open Chat path.
-        if id == Self.searchChatsAction, session != nil { arguments[Self.resumesHereArgument] = "true" }
         if let mode { arguments["mode"] = mode }
         if let priority { arguments["priority"] = priority }
         if let queued { arguments["queued"] = String(queued) }

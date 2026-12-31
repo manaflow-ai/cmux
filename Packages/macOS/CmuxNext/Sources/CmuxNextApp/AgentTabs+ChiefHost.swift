@@ -15,12 +15,6 @@ extension AgentTabStore {
         if let s = session(of: scoped.key, machine: scoped.machine), let p = machineLink.events.peerOf(s), !p.isEmpty { return p }
         return views[scoped]?.model.remotePeer.flatMap { $0.isEmpty ? nil : $0 }
     }
-    /// Whether a chat resumed from tab `key` (`/resume`) may take its place: a chat of this Mac's own
-    /// acpmux. Never Chief's or a Chief subagent's, nor a chat that runs on another machine.
-    func givesPlaceToResumedChat(_ key: String) -> Bool {
-        let scoped = resolvedKey(tabKey(key))
-        return record(for: scoped).map { hostKind($0.record, listedHere: true) } == .local && peerName(of: scoped.key, machine: scoped.machine) == nil
-    }
     /// Remote machine ID for `key`: its remote daemon, or its acpmux peer via canonical route identity.
     func remoteMachineID(of key: String, machine: String? = nil) -> String? {
         let scoped = tabKey(key, machine: machine); guard let (record, _) = record(for: scoped), let daemon = daemon(for: scoped) else { return nil }

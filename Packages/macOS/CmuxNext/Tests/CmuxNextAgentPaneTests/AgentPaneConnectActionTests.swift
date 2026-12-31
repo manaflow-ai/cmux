@@ -110,7 +110,7 @@ struct AgentPaneConnectActionTests {
         #expect(await model.respond(to: .runAction("agentPane.searchChats", session: "shown"))["ok"] as? Bool == true)
         #expect(await model.respond(to: .runAction("agentPane.searchChats"))["ok"] as? Bool == true)
         #expect(await model.respond(to: .runAction("agentPane.searchChats", session: "left"))["ok"] as? Bool != true)
-        #expect(ran == [[AgentPaneModel.resumesHereArgument: "true"], [:]])
+        #expect(ran == [[AgentChatSearch.resumesHere: "true"], [:]])
     }
 
     /// An action the app did not run (turned off, or not available for this chat) is a failure, so
