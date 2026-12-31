@@ -97,7 +97,7 @@ function HarnessHealthNoticeView({
   const state = started ? progress : undefined;
   const waiting = state?.phase === "waiting";
   // A restart held for the turn happened when it ended: the card is done.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!waiting || turnRunning) return;
     setDismissed(key);
     setProgress(undefined);
