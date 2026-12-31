@@ -80,13 +80,7 @@ final class ChatsOpenCoordinator {
     private func dispatch(_ plan: AcpmuxChatOpenPlan, key: String, environment: AcpmuxEnvironment, inTerminal: Bool = false,
                           watch: Bool = false, replacing page: String? = nil, reveal: String? = nil) async {
         guard let services else { return }
-        // acpmux answers the chat with its plan (`_acpmux/chat_open`); an older daemon's plan has
-        // none, and the key still names its harness and session id (`harness:sessionId`).
-        let chat = plan.chat
-        let title = chat?.title
-        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
-        let subject = ChatOpenSubject(title: title, harness: chat?.harness ?? parts.first,
-                                      sessionID: chat?.sessionID ?? (parts.count == 2 ? parts[1] : nil), cwd: chat?.cwd, key: key)
+        let subject = ChatOpenSubject(plan.chat, key: key)
         switch ChatOpenRoute.route(plan, chat: subject, inTerminal: inTerminal, watch: watch, reveal: reveal,
                                    openTab: { services.agentTabs.tab(resuming: $0) }) {
         case .needsFolder(let reason):
@@ -94,7 +88,7 @@ final class ChatsOpenCoordinator {
             // Folder there (cx-nn3e.1), never a bare Open panel.
             let seed = AgentPaneSeed(folderNeeded: AgentPaneFolderNeeded(chat: key, reason: reason), pastChat: key, revealTurn: reveal)
             if let page, replace(page, with: seed) { return }
-            createWorkspace(WorkspaceSpawn(name: title), seed: seed)
+            createWorkspace(WorkspaceSpawn(name: subject.title), seed: seed)
         case .reveal(let tab):
             if services.revealTab(tab), let reveal { services.agentTabs.revealTurn(reveal, in: tab) }
         case .newWorkspace(let name, let cwd, let seed, let command, let env):

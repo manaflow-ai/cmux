@@ -19,8 +19,7 @@ extension AgentTabStore {
     /// acpmux. Never Chief's or a Chief subagent's, nor a chat that runs on another machine.
     func givesPlaceToResumedChat(_ key: String) -> Bool {
         let scoped = resolvedKey(tabKey(key))
-        guard let (record, _) = record(for: scoped) else { return false }
-        return hostKind(record, listedHere: true) == .local && peerName(of: scoped.key, machine: scoped.machine) == nil
+        return record(for: scoped).map { hostKind($0.record, listedHere: true) } == .local && peerName(of: scoped.key, machine: scoped.machine) == nil
     }
     /// Remote machine ID for `key`: its remote daemon, or its acpmux peer via canonical route identity.
     func remoteMachineID(of key: String, machine: String? = nil) -> String? {

@@ -714,11 +714,7 @@ final class AgentTabStore {
             let page = resolve(provisional, machine: scoped.machine)
             if isNewTabPage(page), let openHere = pageChats.openHere { openHere(key, page) } else { pageChats.open?(key) }
         }
-        model.onResumeChat = { [weak self] key in
-            guard let self else { return }
-            let page = resolve(provisional, machine: scoped.machine)
-            if let openHere = pageChats.openHere { openHere(key, page) } else { pageChats.open?(key) }
-        }
+        model.onResumeChat = { [weak self] key in self.map { $0.pageChats.openHere?(key, $0.resolve(provisional, machine: scoped.machine)) } }
         model.onOpenChatInTerminal = { [weak self] key in self?.pageChats.openInTerminal?(key) }
         model.onWatchChat = { [weak self] key in self?.pageChats.watch?(key) }
         model.onChatsPage = { [weak self] query in
