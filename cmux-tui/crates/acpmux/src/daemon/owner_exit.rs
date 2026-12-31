@@ -227,28 +227,7 @@ fn test_owner(value: Option<&str>) -> Option<(u32, Option<u64>)> {
     }
 }
 
-/// The kernel's start time of `pid` in its own units (clock ticks since boot on Linux,
-/// microseconds since the epoch on macOS): with the pid it names one process, which a later
-/// process under the same pid does not match. None when it cannot be read (no such process).
-pub fn process_start(pid: u32) -> Option<u64> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        // Field 22 (`starttime`); the command name before it may hold spaces and parentheses.
-        let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let (_, fields) = raw.rsplit_once(')')?;
-        fields.split_whitespace().nth(19)?.parse().ok()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let (sec, usec) = crate::proc_start::start_time(i32::try_from(pid).ok()?)?;
-        sec.checked_mul(1_000_000)?.checked_add(usec)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-    {
-        let _ = pid;
-        None
-    }
-}
+pub use crate::proc_start::process_start;
 
 /// Blocks until `pid` exits, or was already gone, or `still_ours` says once the watch holds the
 /// process that `pid` names another one now. Unsupported where the kernel has no exit event.

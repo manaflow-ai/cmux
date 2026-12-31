@@ -56,6 +56,9 @@ MOVED_BASELINE_PATHS = {
         "cmux-tui/crates/acpmux/src/subsession_worktree.rs",
     "cmux-tui/crates/acpmux-placement/src/placement/registry_queries.rs":
         "cmux-tui/crates/acpmux/src/placement.rs",
+    # The process start-time lookup moved from the daemon into the session crate.
+    "cmux-tui/crates/acpmux-session/src/proc_start.rs":
+        "cmux-tui/crates/acpmux/src/daemon/owner_exit.rs",
 }
 
 

@@ -1,5 +1,6 @@
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::fs::File;
 use std::io::Write;
 
 #[test]

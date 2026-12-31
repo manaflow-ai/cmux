@@ -43,9 +43,9 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 #[cfg(any(test, feature = "protocol-ir"))]
 use schemars::generate::{SchemaGenerator, SchemaSettings};
+use serde_json::Value;
 #[cfg(any(test, feature = "protocol-ir"))]
-use serde_json::Map;
-use serde_json::{Value, json};
+use serde_json::{Map, json};
 
 #[cfg(any(test, feature = "protocol-ir"))]
 use crate::rpc::method;
@@ -913,22 +913,4 @@ fn canonical(value: &Value) -> Value {
     }
 }
 
-/// Add `fields` under `_meta.acpmux` of an object, keeping any `_meta` the
-/// agent sent.
-pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
-    let Some(obj) = v.as_object_mut() else { return };
-    let meta = obj.entry("_meta").or_insert_with(|| json!({}));
-    if !meta.is_object() {
-        *meta = json!({});
-    }
-    let Some(meta) = meta.as_object_mut() else { return };
-    let mux = meta.entry("acpmux").or_insert_with(|| json!({}));
-    if !mux.is_object() {
-        *mux = json!({});
-    }
-    // Moved, not cloned: `fields` is ours, and a clone of each value (a record's subagent events) was
-    // 310 MB of a 1 GB chat's load-time churn (dhat, `annotate_live`), freed at once.
-    if let (Some(dst), Value::Object(src)) = (mux.as_object_mut(), fields) {
-        dst.extend(src);
-    }
-}
+pub(crate) use acpmux_session::merge_mux_meta;

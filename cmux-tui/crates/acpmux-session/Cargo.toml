@@ -1,0 +1,61 @@
+[package]
+name = "acpmux-session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Session transcripts, subagent trees, write journal, workflows, artifacts, adoption, memory, prompts, mailbox/stash, and usage analytics extracted from acpmux"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+default = []
+protocol-ir = ["dep:schemars"]
+test-support = []
+
+[dependencies]
+acpmux-claude-stdio = { path = "../acpmux-claude-stdio" }
+acpmux-placement = { path = "../acpmux-placement" }
+acpmux-rpc = { path = "../acpmux-rpc" }
+acpmux-store = { path = "../acpmux-store" }
+anyhow = "1"
+chrono.workspace = true
+cmux-agent-pane-policy.workspace = true
+cmux-chat-index.workspace = true
+cmux-embed.workspace = true
+cmux-file-lock.workspace = true
+cmux-json.workspace = true
+cmux-local-auth.workspace = true
+cmux-process.workspace = true
+cmux-redact = { path = "../cmux-redact" }
+cmux-tui-util = { workspace = true, features = ["tokio"] }
+cmux-worktree-care.workspace = true
+diffy.workspace = true
+dirs = "6"
+getrandom.workspace = true
+jsonschema.workspace = true
+libc = "0.2"
+memchr.workspace = true
+regex = "1"
+rustc-hash = "2"
+schemars = { version = "1", optional = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2.workspace = true
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1.52", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.20", features = ["v4", "v7"] }
+
+[dev-dependencies]
+acpmux-store = { path = "../acpmux-store", features = ["test-support"] }
+schemars = "1"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1.52", features = ["test-util"] }
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }

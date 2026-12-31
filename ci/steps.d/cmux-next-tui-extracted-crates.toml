@@ -8,7 +8,7 @@ tier = "push"
 land_gate = true
 alone = true
 timeout = 540
-title = "Extracted leaf crate unit tests (cmux-tui-customize-cli, cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio, acpmux-store, acpmux-placement)"
+title = "Extracted leaf crate unit tests (cmux-tui-customize-cli, cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio, acpmux-store, acpmux-placement, acpmux-session)"
 about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core, cmux-tui, or acpmux"
 # cmux-tui-hosts embeds ghostty-next/src/shell-integration/* via packed_str!, which requires the
 # ghostty-next submodule initialized by the zig tool setup (same as wire-lockstep-peers).
@@ -171,6 +171,16 @@ inputs = [
   "cmux-tui/crates/acpmux-placement/src/subsession_worktree/*",
   "cmux-tui/crates/acpmux/data/protected-folders.json",
   "schemas/settings/source/trust.json",
+  "cmux-tui/crates/acpmux-session/*",
+  "cmux-tui/crates/acpmux-session/src/*",
+  "cmux-tui/crates/acpmux-session/src/time_breakdown/*",
+  "cmux-tui/crates/acpmux-session/src/workflow_journal/*",
+  "cmux-tui/crates/acpmux-session/src/workflow_reply/*",
+  "cmux-tui/crates/acpmux-session/src/workflow_runs/*",
+  "cmux-tui/crates/acpmux-session/src/write_journal/*",
+  "cmux-tui/crates/acpmux/src/pricing/prices.json",
+  "cmux-tui/crates/acpmux/src/tool_mention_cases.json",
+  "cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/*",
 ]
 run = '''
 set -euo pipefail
@@ -238,5 +248,8 @@ if [ -f crates/acpmux-store/Cargo.toml ]; then
 fi
 if [ -f crates/acpmux-placement/Cargo.toml ]; then
   run_crate_lib_tests acpmux-placement
+fi
+if [ -f crates/acpmux-session/Cargo.toml ]; then
+  run_crate_lib_tests acpmux-session
 fi
 '''
