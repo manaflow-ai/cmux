@@ -208,5 +208,19 @@ export default agentPaneEntry({
         },
       ),
     },
+    "person-cli-capture": {
+      note: 'The same send from a UI preview capture\'s shell (CMUX_CAPTURE_SHELL_HOME set): acpmux leaves the machine off the send, so the bubble has no "via CLI on" line and no build machine\'s name shows in a rendering. Leo, 2026-12-16: "i need you guys to all be able to do renderings".',
+      snapshot: chat(
+        [
+          user("Land #24927 once its review passes, then report here.", 9),
+          assistant("Sent the order to codex-lane on build-box.", 8.5),
+          summary(8.5, { status: "completed" }),
+        ],
+        {
+          title: "claude-sr2",
+          sessions: [session({ sessionId: SESSION_ID, title: "claude-sr2", name: "claude-sr2" })],
+        },
+      ),
+    },
   },
 });
