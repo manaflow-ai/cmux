@@ -56,10 +56,9 @@ class Receipts(unittest.TestCase):
                 return version or ("v24.22.3" if cmd[0] == "node" else "1.4.4")
             if during:
                 during()
-            if component == "home":
-                return "PASS managed Home schedule " + json.dumps(data)
-            if component == "mux":
-                return json.dumps(data)
+            if component in ("home", "mux"):
+                prefix = "PASS managed Home schedule " if component == "home" else ""
+                return prefix + (data if isinstance(data, str) else json.dumps(data))
             path = next(arg.split("=", 1)[1] for arg in cmd if arg.startswith("--reporter-outfile="))
             Path(path).write_text(data)
             return ""
@@ -118,6 +117,33 @@ class Receipts(unittest.TestCase):
     def test_required_version(self):
         self.check("home", HOME, version="v22.0.1")
         self.check("mux", MUX, version="1.3.0")
+
+    def test_ambiguous_json(self):
+        for component, prefix, result in (("mux", '{"guestCalls":3,', MUX), ("home", '{"starts":2,', HOME)):
+            with self.subTest(component=component):
+                self.check(component, prefix + json.dumps(result)[1:])
+
+    def test_nested_duplicate_key(self):
+        parse = runpy.run_path(str(SCRIPT))["parse_result"]
+        with self.assertRaises(SystemExit):
+            parse('{"observed":{"guestCalls":3,"guestCalls":2}}')
+
+    def test_junit_outcomes_belong_to_cases(self):
+        case = '<testcase file="test/net.test.ts" name="filtered-{}" assertions="0" time="0">{}</testcase>'
+        filtered = "".join(case.format(i, "<skipped/>") for i in range(7))
+        valid = (REPORT.replace('tests="1"', 'tests="8"').replace('skipped="0"', 'skipped="7"')
+                 .replace("</testsuite>", filtered + "</testsuite>"))
+        self.assertEqual(len(self.check("preview", valid, ok=True)["tests"]), 1)
+        for marker in ("<skipped/><skipped/>", "<failure/>", "<error/>"):
+            with self.subTest(orphan=marker):
+                bad = valid.replace("</testsuite>", marker + "</testsuite>")
+                self.check("preview", bad.replace('skipped="7"', 'skipped="9"') if "skipped" in marker else bad)
+        for marker in ("<skipped/><skipped/>", "<skipped/><failure/>", "<skipped/><error/>",
+                       "<skipped><skipped/></skipped>", "<failure/>", "<error/>"):
+            with self.subTest(marker=marker):
+                count = 6 + marker.count("<skipped")
+                bad = valid.replace("<skipped/>", marker, 1)
+                self.check("preview", bad.replace('skipped="7"', f'skipped="{count}"'))
 
     def test_junit_contract(self):
         for source, bad in [('tests="1"', 'tests="0"'), ('failures="0"', 'failures="1"'),

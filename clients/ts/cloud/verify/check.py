@@ -59,6 +59,7 @@ def checked_cases(report, suite):
     tree = ET.parse(report).getroot()
     require(tree.tag == "testsuites" and len(tree), "Empty Bun report")
     passed = {}
+    seen = set()
     for node in tree.iter():
         if node.tag == "skipped":
             continue
@@ -67,24 +68,40 @@ def checked_cases(report, suite):
         file = node.get("file")
         if node.tag == "testcase":
             key = (file, node.get("name"))
+            require(file in suite and node.get("name") and key not in seen, "Invalid test identity")
+            seen.add(key)
             assertions = int(node.get("assertions", -1))
             if len(node):
-                require([c.tag for c in node] == ["skipped"] and assertions == 0, "Non-passing test")
+                # A green Bun report can only mark a single filtered case, never a failure/error.
+                require(len(node) == 1 and node[0].tag == "skipped" and len(node[0]) == 0
+                        and assertions == 0, "Non-passing test or ambiguous outcome")
             else:
-                require(file in suite and assertions > 0 and key not in passed, "Invalid test evidence")
+                require(assertions > 0, "Invalid test evidence")
                 passed[key] = assertions
             continue
+        allowed = {"testsuite"} if node is tree else {"testsuite", "testcase"}
+        require(all(child.tag in allowed for child in node), "Unexpected suite child")
         cases = list(node.iter("testcase"))
-        require(node.tag in ("testsuites", "testsuite") and cases
-                and int(node.get("tests", -1)) == len(cases)
+        successes = sum(len(c) == 0 for c in cases)
+        skipped = sum(c.find("skipped") is not None for c in cases)
+        require(cases and int(node.get("tests", -1)) == len(cases) == successes + skipped
                 and int(node.get("failures", -1)) == int(node.get("errors", 0)) == 0
-                and int(node.get("skipped", -1)) == len(list(node.iter("skipped")))
+                and int(node.get("skipped", -1)) == skipped
                 and int(node.get("assertions", -1)) == sum(int(c.get("assertions", -1)) for c in cases)
                 and (node is tree or all(c.get("file") == file for c in cases)), "Inconsistent Bun report")
     for file, tests in suite.items():
         for title, count in tests.items():
             require(passed.get((file, title), 0) >= count, f"Missing passing test: {title}")
     return [title for _, title in passed]
+
+
+def parse_result(raw):
+    def unique(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), "Duplicate fixture JSON field")
+        return fields
+
+    return json.loads(raw, object_pairs_hook=unique)
 
 
 def home_schedule(data):
@@ -150,13 +167,13 @@ def check(args, tmp):
         marker = "PASS managed Home schedule "
         records = [line[len(marker):] for line in output.splitlines() if line.startswith(marker)]
         require(len(records) == 1, "Expected one Home schedule")
-        result.update(platform=before, fixture="local Workerd", schedule=home_schedule(json.loads(records[0])))
+        result.update(platform=before, fixture="local Workerd", schedule=home_schedule(parse_result(records[0])))
         require(revision(platform, ".", ":!crates/**/target/") == before, "Platform checkout changed")
     else:
         require(args.mux, "mux requires --mux PATH to a local cmux-acpmux-v3-mux executable")
         binary = args.mux.resolve(strict=True)
         digest = executable_digest(binary)
-        observed = json.loads(run("bun", "test/fixtures/continuation-mux.ts", str(binary)))
+        observed = parse_result(run("bun", "test/fixtures/continuation-mux.ts", str(binary)))
         require(type(observed) is dict and observed.keys() == {"guestCalls", "replyMs", "bunVersion"}
                 and type(observed["guestCalls"]) is int and observed["guestCalls"] == 2
                 and type(observed["replyMs"]) is int and observed["replyMs"] >= 0
