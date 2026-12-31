@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52883157370",
+  "recorded_at": "2026-12-31T02:12:54Z",
+  "reason": "cmux-tui 387b9b6c2df9 changes the image's cmux-tui (pinned bd3b4f15bc9b)",
+  "dry_run": false,
+  "cmux_tui": "387b9b6c2df96f40db182271006a1e7d5bb7dc57",
+  "fixes": [
+    {
+      "sha": "387b9b6c2df96f40db182271006a1e7d5bb7dc57",
+      "mergedAt": "2026-12-31T01:43:20Z",
+      "subject": "perf(cmux-tui): auto-enable historyLater for >=4 MiB / forked chats on Move to Cloud & Bring Back Local (Wave 370A) (#91865)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T02:12:54Z",
+    "snapshot_id": "sh-7d62e9b7f2f2457b9068d4e0df5be642",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52883157370): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "00f8abfa08671d0b28b4d0e2df33ae82a6f6d5fd",
+    "image": "cloud-native-auto-387b9b6c-52883157370-1",
+    "revision": "ci-52883157370-1",
+    "at": "2026-12-31T02:12:54Z"
+  },
+  "rolled_back": false
+}
