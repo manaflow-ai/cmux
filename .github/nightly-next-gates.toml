@@ -20,6 +20,12 @@ refusals = ["$golden_reason; the newest older commit with a golden compile is pr
 off = "NIGHTLY_NEXT_GOLDEN=0"
 
 [[gate]]
+id = "red-ancestor"
+passes = "no known compile red stands for the commit: neither the nearest golden verdict on its first-parent line down to nightly-next nor nightly-next's own nightly (nightly-next/tip-compile-red) is red with no commit since touching the failing file's directory"
+refusals = ["$red_hold_reason"]
+off = "NIGHTLY_NEXT_RED_HOLD=0"
+
+[[gate]]
 id = "app-ffi-pin"
 passes = "the commit's pinned CCmuxAppFFI carries every FFI source its Swift calls (check_app_ffi_ops.py --check-modified, the nightly's own first check), or a published release carries them and its app-build-release.sh runs the tip pin"
 refusals = ["$ffi_pin_reason; an older commit whose pin carries its FFI sources is promoted"]

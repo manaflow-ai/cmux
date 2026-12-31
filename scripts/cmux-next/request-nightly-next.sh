@@ -636,6 +636,100 @@ ffi_pin_current() { # <sha>
 # once: its nightly's own Release compile is its compile check, and a red one publishes nothing. Waiting cost 8 min
 # of Mac queue plus a 10-18 min second compile of the same commit before every NIGHTLY (3fc62c3a, 2026-12-08).
 # NIGHTLY_NEXT_GOLDEN_WAIT=1 brings the wait back.
+# nightly tip-compile-red (Leo, 2026-12-15: "maybe preempt some other fialure modes too ... accelerate our checks to fail
+# fast and loud"). Only a commit's own red held it back, and most commits have no verdict of their own (their golden
+# compiles are superseded), so a red parent's children were promoted one after another. 2026-12-12: #81243 (e7423e0d,
+# 21:43Z) broke the CEF shim's Release compile, 7448f6b4's golden compile failed on it at 22:46Z, and nine nightlies
+# (21:57Z-23:56Z) failed the same way until the fix f3e6b583 (#81868, 00:06Z). 2026-12-13: #81610 broke optchat-chief,
+# which no compile before the nightly builds, and six nightlies failed at its bundle step (01:44Z-02:41Z) until
+# e840539a (#81936) touched the Chief. Now a red holds every descendant that has not touched the failing file's
+# directory since:
+#   - nightly-golden/compile: the nearest golden verdict on the commit's first-parent line, down to nightly-next. A
+#     nearer golden success ends it (that commit compiled).
+#   - nightly-next/tip-compile-red: written by a nightly-next build on its own commit when its Release compile or a
+#     bundled crate fails on a compiler error (nightly_golden.py red). Read on the commit and on nightly-next (the
+#     commit a failed nightly leaves there); the golden compile does not build the bundled crates, so only a touch of
+#     the file ends it.
+# A red whose line names no repo file holds only its own commit, as before. Reds below nightly-next are not read.
+# Each status is read once a tick (GH_TICK_CACHE), and each commit's nearest golden verdict is kept, so a red stretch
+# costs one read per commit. NIGHTLY_NEXT_RED_HOLD=0 turns it off.
+TIP_RED_CONTEXT="nightly-next/tip-compile-red"
+red_hold_reason=""
+# compile_reds <sha>: "<golden state>^_<tip-compile-red state>^_<the red's line>" (^_ = the unit separator, so an
+# empty field survives read), one status read, kept for the tick.
+compile_reds() { # <sha>
+  local memo="" out
+  if [[ -n "${GH_TICK_CACHE:-}" ]]; then
+    memo="$GH_TICK_CACHE/compile-reds/$1"
+    if [[ -s "$memo" ]]; then cat "$memo"; return 0; fi
+    # The tick read the walk's statuses in one go (status/<sha>.json); a first-parent commit outside the walk (a merged
+    # line without nightly-next) counts as no verdict rather than a REST read each. nightly-next itself is read.
+    if [[ -d "$GH_TICK_CACHE/status" && ! -s "$GH_TICK_CACHE/status/$1.json" && "$1" != "${promoted:-}" ]]; then
+      printf '\037\037\n'
+      return 0
+    fi
+  fi
+  out="$(gh api "repos/$repo/commits/$1/statuses?per_page=100" --jq '([.[] | select(.context == "nightly-golden/compile")][0] // {}) as $g | ([.[] | select(.context == "'"$TIP_RED_CONTEXT"'")][0] // {}) as $t | [($g.state // ""), ($t.state // ""), (if ($t.state // "") == "failure" then ($t.description // "") elif ($g.state // "") == "failure" then ($g.description // "") else "" end)] | join("\u001f")' 2>/dev/null)" || return 1
+  if [[ -n "$memo" ]]; then mkdir -p "${memo%/*}" && printf '%s\n' "$out" > "$memo"; fi
+  printf '%s\n' "$out"
+}
+# red_unfixed <red sha> <sha> <line> <what>: 0 (sets red_hold_reason) when <line> names a file of <red sha> and no
+# commit in <red sha>..<sha> touched that file's directory.
+red_unfixed() { # <red sha> <sha> <line> <what>
+  local p dirs=""
+  while read -r p; do
+    [[ -n "$p" ]] && git cat-file -e "$1:$p" 2>/dev/null || continue
+    dirs="$dirs${dirs:+ }$(dirname "$p")"
+  done < <(printf '%s\n' "$3" | grep -oE '(^|[[:space:]])[A-Za-z0-9_.+-][A-Za-z0-9_./+-]*\.[A-Za-z0-9]+:[0-9]+' | sed -E 's/^[[:space:]]+//; s/:[0-9]+$//')
+  [[ -n "$dirs" ]] || return 1
+  # shellcheck disable=SC2086 # the directories are repo paths without spaces (the pattern above)
+  [[ -z "$(git log -1 --format=%H "$1..$2" -- $dirs 2>/dev/null)" ]] || return 1
+  red_hold_reason="$4 (${3:0:160}), and no commit since touched $dirs; an older commit that is not red is promoted, and the first commit that touches it is asked"
+  return 0
+}
+red_ancestor_holds() { # <sha>: 0 = held (red_hold_reason says by what), 1 = not held
+  red_hold_reason=""
+  [[ "${NIGHTLY_NEXT_RED_HOLD:-1}" != 0 ]] || return 1
+  local a g t line near="" depth memo_dir="" v
+  local -a seen=()
+  # Its own nightly red, then the one nightly-next's failed nightly left.
+  for a in "$1" ${promoted:+"$promoted"}; do
+    [[ "$a" == "$1" ]] || git merge-base --is-ancestor "$a" "$1" 2>/dev/null || continue
+    IFS=$'\x1f' read -r g t line < <(compile_reds "$a") || continue
+    [[ "$t" == failure ]] || continue
+    if [[ "$a" == "$1" ]]; then
+      red_hold_reason="its own nightly failed to compile (${line:0:160})"
+      return 0
+    fi
+    red_unfixed "$a" "$1" "$line" "nightly-next ${a:0:12}'s nightly failed to compile" && return 0
+  done
+  # The nearest golden verdict on its first-parent line, down to nightly-next.
+  if [[ -n "${GH_TICK_CACHE:-}" ]]; then
+    memo_dir="$GH_TICK_CACHE/nearest-golden"
+    mkdir -p "$memo_dir" 2>/dev/null || memo_dir=""
+  fi
+  depth="${CMUX_NIGHTLY_NEXT_RED_DEPTH:-}"
+  [[ "$depth" =~ ^[0-9]+$ ]] || { if [[ -n "$memo_dir" ]]; then depth=400; else depth=30; fi; }
+  while read -r a; do
+    [[ "$a" =~ ^[0-9a-f]{40}$ ]] || continue
+    if [[ -n "$memo_dir" && -s "$memo_dir/$a" ]]; then near="$(cat "$memo_dir/$a")"; break; fi
+    seen+=("$a")
+    g=""
+    IFS=$'\x1f' read -r g t line < <(compile_reds "$a") || g=""
+    case "$g" in success|failure) near="$a $g"; break ;; esac
+  done < <(if [[ -n "$promoted" ]]; then git rev-list --first-parent -n "$depth" "$1" --not "$promoted^@" 2>/dev/null; else git rev-list --first-parent -n "$depth" "$1" 2>/dev/null; fi)
+  [[ -n "$near" ]] || near=none
+  if [[ -n "$memo_dir" ]]; then
+    for v in ${seen[@]+"${seen[@]}"}; do printf '%s\n' "$near" > "$memo_dir/$v"; done
+  fi
+  [[ "$near" == *" failure" ]] || return 1
+  a="${near%% *}"
+  # Its own golden red: golden_compiled refuses it already.
+  [[ "$a" != "$1" ]] || return 1
+  IFS=$'\x1f' read -r g t line < <(compile_reds "$a") || return 1
+  red_unfixed "$a" "$1" "$line" "the nearest golden compile below it, ${a:0:12}'s, failed"
+}
+
 golden_reason=""
 golden_compiled() { # <sha>: 0 golden, not held to it or not finished, 1 red, 3 not finished (with NIGHTLY_NEXT_GOLDEN_WAIT=1)
   golden_reason=""
@@ -682,6 +776,12 @@ request() { # <sha>
   # it is one status read (in the tick, from the walk's single GraphQL read), while the FFI pin check below
   # walks the FFI crate graph of two trees, and most refused commits in a busy walk have no golden compile yet.
   if ! golden_allows_promotion "$1"; then
+    precheck_refused=1
+    return 1
+  fi
+  # A red it has not fixed (nightly tip-compile-red, above): one status read, from the walk's read in the tick.
+  if red_ancestor_holds "$1"; then
+    echo "not promoting ${1:0:12}: $red_hold_reason"
     precheck_refused=1
     return 1
   fi
