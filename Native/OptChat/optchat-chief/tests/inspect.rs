@@ -55,6 +55,38 @@ fn starts(h: &Harness) -> Vec<Value> {
 }
 
 #[test]
+fn backup_warning_follows_the_last_report_without_exposing_it() {
+    let h = Harness::new(default_script());
+    let report = h.dir.path().join("backup.json");
+    let read = |inspector: &Inspector| {
+        let response = optchat_chief::inspect::tool_answer(
+            inspector,
+            &serde_json::json!({"path": "/api/status"}),
+            1 << 20,
+            false,
+        );
+        assert_eq!(response["status"], 200);
+        assert!(!response.to_string().contains("private-marker"));
+        response["body"]["backup_blocked"] == true
+    };
+
+    let open = inspector(&h);
+    assert!(!read(&open));
+    let blocked = r#"{"state":"blocked","error":"private-marker","repo":"private-marker","text":"private-marker"}"#;
+    std::fs::write(&report, blocked).unwrap();
+    assert!(read(&open));
+    assert!(read(&inspector(&h)));
+    for state in ["ok", "off", "retrying", "held", "unknown"] {
+        std::fs::write(&report, serde_json::json!({"state": state}).to_string()).unwrap();
+        assert!(!read(&open), "{state}");
+    }
+    for invalid in ["{", "{}", r#"{"state":true}"#] {
+        std::fs::write(&report, invalid).unwrap();
+        assert!(!read(&open));
+    }
+}
+
+#[test]
 fn probes_and_review_requests_are_not_memory_nodes_on_the_timeline() {
     use serde_json::json;
     let h = harness(false, 0);
