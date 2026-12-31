@@ -63,6 +63,98 @@ struct SearchIndexAgentSessionTests {
         )
     }
 
+    @MainActor
+    @Test
+    func aPaneContextCarriesTheTitleItsTerminalSet() throws {
+        let workspace = Workspace()
+        defer { workspace.teardownAllPanels() }
+        let panelID = try #require(workspace.focusedPanelId)
+        let panel = try #require(workspace.panels[panelID])
+        #expect(workspace.updatePanelTitle(panelId: panelID, title: "Fix the login redirect"))
+
+        let context = GlobalSearchPanelContext(
+            windowID: windowID,
+            windowTitle: "Window 1",
+            workspace: workspace,
+            workspaceTitle: "api",
+            panel: panel
+        )
+
+        #expect(context.panelTitle == "Fix the login redirect")
+        #expect(context.panelTitle == workspace.panelTitle(panelId: panelID))
+    }
+
+    @MainActor
+    @Test(arguments: [Workspace.CustomTitleSource.user, .auto])
+    func aPaneContextCarriesTheNameOnItsTab(source: Workspace.CustomTitleSource) throws {
+        let workspace = Workspace()
+        defer { workspace.teardownAllPanels() }
+        let panelID = try #require(workspace.focusedPanelId)
+        let panel = try #require(workspace.panels[panelID])
+        workspace.updatePanelTitle(panelId: panelID, title: "lucas@host:~")
+        #expect(workspace.setPanelCustomTitle(panelId: panelID, title: "Billing export", source: source))
+
+        let context = GlobalSearchPanelContext(
+            windowID: windowID,
+            windowTitle: "Window 1",
+            workspace: workspace,
+            workspaceTitle: "api",
+            panel: panel
+        )
+
+        #expect(context.panelTitle == "Billing export")
+        #expect(context.panelTitle == workspace.panelTitle(panelId: panelID))
+    }
+
+    @MainActor
+    @Test
+    func aSessionIsTitledAndFoundByTheNameOnItsTab() async throws {
+        let (directory, index) = try makeIndex()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = Workspace()
+        defer { workspace.teardownAllPanels() }
+        let panelID = try #require(workspace.focusedPanelId)
+        let panel = try #require(workspace.panels[panelID])
+        // The agent's session title lands on the tab; the terminal's own
+        // title stays the agent's name.
+        workspace.updatePanelTitle(panelId: panelID, title: "\u{2733} Claude Code")
+        #expect(workspace.setPanelCustomTitle(
+            panelId: panelID,
+            title: "Small office database backup setup",
+            source: .auto
+        ))
+        let context = GlobalSearchPanelContext(
+            windowID: windowID,
+            windowTitle: "Window 1",
+            workspace: workspace,
+            workspaceTitle: "search test",
+            panel: panel
+        )
+        // A session elsewhere that says the same words more often than this
+        // one's conversation does.
+        try await index.upsert(document(
+            id: "mentioned",
+            panelID: UUID(),
+            kind: .agentSession,
+            title: "infra",
+            text: "small office database backup setup, then the small office database backup setup again. "
+                + String(repeating: "how should the nightly dump be rotated. ", count: 200)
+        ))
+        let transcripts = StubSessionTranscripts(
+            revision: 1,
+            text: "small office database backup setup. "
+                + String(repeating: "how should the nightly dump be rotated. ", count: 200)
+        )
+        let manager = makeCaptureManager(index: index, transcripts: transcripts)
+
+        await manager.refreshPanelContent(for: context, index: index)
+
+        let hits = try await index.search("small office database backup setup", limit: 10)
+        #expect(hits.first?.panelID == panelID)
+        #expect(hits.first?.kind == .agentSession)
+        #expect(hits.first?.title == "Small office database backup setup")
+    }
+
     @Test
     func aPunctuatedQueryMatchesAsAPhraseNotAsLooseTokens() async throws {
         let (directory, index) = try makeIndex()
@@ -264,18 +356,45 @@ struct SearchIndexAgentSessionTests {
         #expect(session.map(\.kind) == [.agentSession])
     }
 
+    @MainActor
+    @Test
+    func aRefreshOvertakenByANewerOneDoesNotPutItsOlderTitleBack() async throws {
+        let (directory, index) = try makeIndex()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let panel = StubAgentPanePanel()
+        let before = makeTerminalContext(workspaceTitle: "orchard", panel: panel)
+        let after = makeTerminalContext(workspaceTitle: "vineyard", panel: panel)
+        let transcripts = StubSessionTranscripts(revision: 1, text: "the quince harvest plan")
+        let manager = makeCaptureManager(index: index, transcripts: transcripts)
+        // The workspace is renamed and refreshed again while the first
+        // refresh still waits on its transcript read.
+        await transcripts.setDuringRefresh { @MainActor in
+            await manager.refreshPanelContent(for: after, index: index)
+        }
+
+        await manager.refreshPanelContent(for: before, index: index)
+
+        let hits = try await index.search("quince", limit: 10)
+        #expect(hits.map(\.title) == ["vineyard"])
+        #expect(hits.map(\.location) == [after.location])
+    }
+
     // MARK: - Fixtures
 
     @MainActor
-    private func makeTerminalContext() -> GlobalSearchPanelContext {
-        GlobalSearchPanelContext(
+    private func makeTerminalContext(
+        workspaceTitle: String = "orchard",
+        panel: StubAgentPanePanel? = nil
+    ) -> GlobalSearchPanelContext {
+        let panel = panel ?? StubAgentPanePanel()
+        return GlobalSearchPanelContext(
             windowID: windowID,
             windowTitle: "Window 1",
             workspaceID: workspaceID,
-            workspaceTitle: "orchard",
-            panelID: UUID(),
+            workspaceTitle: workspaceTitle,
+            panelID: panel.id,
             panelTitle: "Terminal",
-            panel: StubAgentPanePanel()
+            panel: panel
         )
     }
 
@@ -359,7 +478,7 @@ private final class StubAgentPanePanel: Panel {
 private actor StubSessionTranscripts: AgentSessionTranscriptStore {
     private let revision: Int
     private let text: String
-    private var duringRefresh: (@MainActor @Sendable () -> Void)?
+    private var duringRefresh: (@MainActor @Sendable () async -> Void)?
     private(set) var retainedSessionIDs: Set<String>?
 
     init(revision: Int, text: String) {
@@ -367,13 +486,15 @@ private actor StubSessionTranscripts: AgentSessionTranscriptStore {
         self.text = text
     }
 
-    func setDuringRefresh(_ action: @escaping @MainActor @Sendable () -> Void) {
+    /// Runs `action` once, while the next refresh waits on its read.
+    func setDuringRefresh(_ action: @escaping @MainActor @Sendable () async -> Void) {
         duringRefresh = action
     }
 
     func refreshedRevision(for source: AgentSessionSearchSource) async -> Int? {
-        if let duringRefresh {
-            await duringRefresh()
+        if let action = duringRefresh {
+            duringRefresh = nil
+            await action()
         }
         return revision
     }
