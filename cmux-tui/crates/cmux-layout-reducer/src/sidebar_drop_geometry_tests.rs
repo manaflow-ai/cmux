@@ -799,3 +799,81 @@ fn the_wire_shapes_round_trip() {
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(indent, Indent::new(8.0));
 }
+
+// MARK: the line between two sections is one place (`under_the_row_over`)
+
+/// The Pinned band ends with the folded group `f` 0..20; the list's `w1` 20..40 and `w2` 40..60 follow, as drawn
+/// for a dragged pinned workspace: the band takes it beside the group and in it, the list refuses it. The
+/// verifier's drive of 2026-12-08: under that group no gap stayed open, and drops went into it, out of sight.
+#[test]
+fn the_upper_half_of_the_lists_first_row_is_after_the_folded_group_that_ends_the_band() {
+    let folded = Slot {
+        section: "pinned".into(),
+        collapsed: true,
+        ..slot("f", None, rect(0.0), Kind::Group)
+    };
+    let slots = vec![
+        folded,
+        slot("w1", None, rect(20.0), Kind::Row),
+        slot("w2", None, rect(40.0), Kind::Row),
+    ];
+    let table = HashMap::from([
+        ("f".into(), accept(true, true, true, None)),
+        ("w1".into(), accept(false, false, false, Some("pinned"))),
+        ("w2".into(), accept(false, false, false, Some("pinned"))),
+    ]);
+    let geometry = Geometry::new(slots, table).with_outline(flat_outline());
+    let at = |y: f64| geometry.hit(100.0, y).and_then(|hit| hit.target);
+    let end = Target { section: "pinned".into(), ..after("f") };
+    // The header as before: its middle drops into the group, its lower quarter after it.
+    assert_eq!(at(10.0), Some(Target { section: "pinned".into(), ..into("f") }));
+    assert_eq!(at(17.0), Some(end.clone()));
+    // The same line, read on the row under it.
+    assert_eq!(at(20.0), Some(end.clone()));
+    assert_eq!(at(29.0), Some(end));
+    // The row's lower half is a place in the list, and the next row has a list row over it: refused as before.
+    assert_eq!(at(30.0), None);
+    assert_eq!(at(45.0), None);
+    let refused = geometry.hit(100.0, 30.0).and_then(|hit| hit.refusal);
+    assert_eq!(refused.as_deref(), Some("pinned"));
+}
+
+#[test]
+fn a_refused_place_is_read_on_the_row_over_it_only_across_two_sections() {
+    // The list begins with its own header (more machines than one): its upper half is the band's end too.
+    let band = |key: &str, y: f64| Slot {
+        section: "pinned".into(),
+        ..slot(key, None, rect(y), Kind::Row)
+    };
+    let slots = vec![
+        band("p", 0.0),
+        slot("s", None, rect(20.0), Kind::Section),
+        slot("w1", None, rect(40.0), Kind::Row),
+    ];
+    let table = HashMap::from([
+        ("p".into(), accept(true, false, true, None)),
+        ("s".into(), accept(false, false, false, Some("pinned"))),
+        ("w1".into(), accept(false, false, false, Some("pinned"))),
+    ]);
+    let geometry = Geometry::new(slots, table).with_outline(flat_outline());
+    let at = |y: f64| geometry.hit(100.0, y).and_then(|hit| hit.target);
+    assert_eq!(at(29.0), Some(Target { section: "pinned".into(), ..after("p") }));
+    assert_eq!(at(30.0), None);
+    assert_eq!(at(45.0), None);
+    // Inside one section the two rows at a line mean one place, and the table has refused it (this one takes
+    // "after `m`" and refuses "before `p`" on purpose).
+    let slots = vec![
+        slot("g", None, rect(0.0), Kind::Group),
+        slot("m", Some("g"), rect(20.0), Kind::Row),
+        slot("p", None, rect(40.0), Kind::Row),
+    ];
+    let table = HashMap::from([
+        ("g".into(), accept(false, true, false, None)),
+        ("m".into(), accept(true, false, true, None)),
+        ("p".into(), accept(false, false, false, Some("pinned"))),
+    ]);
+    let geometry = Geometry::new(slots, table).with_outline(flat_outline());
+    let at = |y: f64| geometry.hit(100.0, y).and_then(|hit| hit.target);
+    assert_eq!(at(35.0), Some(t(None, Some("m"), Some("g"))));
+    assert_eq!(at(45.0), None);
+}

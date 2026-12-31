@@ -1,6 +1,6 @@
 //! The sidebar's drag matrix as a test: every kind of row that can be dragged, aimed at every place
 //! a row can rest or be aimed at, with the wanted result of each cell
-//! (`data/sidebar_dnd_matrix.json`, 15 kinds of source by 45 places).
+//! (`data/sidebar_dnd_matrix.json`, 15 kinds of source by 48 places).
 //!
 //! A cell is run the way a drag runs: the document's rows without the dragged ones, the acceptance
 //! table of the drag (`drag_begin`), the slots of those rows, the drop geometry's answer for the
@@ -374,7 +374,6 @@ fn moving_request(
             },
             leading: 0.0,
             width: WIDTH,
-            grab_x: None,
         }),
         home: None,
         queries: vec![query],
@@ -875,7 +874,7 @@ fn known_red(text: &str) -> BTreeMap<String, String> {
 #[test]
 fn every_cell_of_the_drag_matrix_rests_where_the_table_says() {
     let matrix = matrix();
-    assert_eq!(matrix.cells.len(), 675, "15 kinds of source by 45 places");
+    assert_eq!(matrix.cells.len(), 720, "15 kinds of source by 48 places");
     let known = known_red(KNOWN_RED);
     let mut red: BTreeMap<String, Red> = BTreeMap::new();
     for cell in &matrix.cells {
