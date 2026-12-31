@@ -329,7 +329,9 @@ func TestTmuxCompatStoreConcurrentProcessMutations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("test executable: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Under `go test -race` on loaded CI shards, launching 20 concurrent
+	// race-instrumented child binaries can exceed 30s (causing SIGKILL flakes).
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	type childProcess struct {
 		command *exec.Cmd
@@ -368,6 +370,9 @@ func TestTmuxCompatStoreConcurrentProcessMutations(t *testing.T) {
 		err := child.command.Wait()
 		child.reaped = true
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				t.Fatalf("child %d: %v (ctx: %v)\n%s", i, err, ctxErr, child.stderr.String())
+			}
 			t.Fatalf("child %d: %v\n%s", i, err, child.stderr.String())
 		}
 	}
