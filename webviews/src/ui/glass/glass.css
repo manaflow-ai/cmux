@@ -225,7 +225,9 @@
   --glass-contrast-edge: 0 0 transparent;
 }
 :is(.ui-popup, .ui-card, .ui-dialog, .ui-tooltip, .ui-title-tooltip, .ui-hint, .ui-glass-transient, .cu-tooltip).ui-glass,
-.ui-glass:is([data-glass-level="popover"], [data-glass-level="menu"], [data-glass-level="chip"]) {
+.ui-glass:is([data-glass-level="popover"], [data-glass-level="menu"], [data-glass-level="chip"]),
+/* A floating glass that is not a .ui-popup but opens as a popover (the Summary card, Session Info). */
+.ui-glass.ui-glass-floats[data-placement="popover"] {
   --glass-contrast-edge:
     0 0 0 var(--cmux-hairline, 0.5px) var(--glass-contrast-ring),
     0 4px 14px -4px var(--glass-contrast-lift);
