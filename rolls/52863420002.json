@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52863420002",
+  "recorded_at": "2026-12-31T00:07:50Z",
+  "reason": "cmux-tui 9b71928731b3 changes the image's cmux-tui (pinned 5d5b6532d729)",
+  "dry_run": false,
+  "cmux_tui": "9b71928731b3faba649231afbeb505c687f2289f",
+  "fixes": [
+    {
+      "sha": "9b71928731b3faba649231afbeb505c687f2289f",
+      "mergedAt": "2026-12-30T23:16:29Z",
+      "subject": "perf(cmux-redact): pair-bitmask field filter, 16KiB stream fast path, AVX2 generic-sep scan & panic-ratchet 276->0 (Wave 122) (#91807)"
+    },
+    {
+      "sha": "bc5fcbb433acd7b927e5126cbc2d8cdc815f5b7e",
+      "mergedAt": "2026-12-30T23:14:28Z",
+      "subject": "perf(cmux-app-host): zero-serialization compact_json_len, single-pass motion canonical fast path & panic-ratchet 41->0 (Wave 121) (#91806)"
+    },
+    {
+      "sha": "84c22d0aa83157df5337b27ed01305796bfbf2a5",
+      "mergedAt": "2026-12-30T23:11:29Z",
+      "subject": "perf(rust): in-place AEAD sealing in cmux-session-cloud, withdraw_entries fix, and engine_untracked split in cmux-terminal-prediction (PR #2q) (#91506)"
+    },
+    {
+      "sha": "31a82e51152cad268e6efd6ccdb3ff02530a5c00",
+      "mergedAt": "2026-12-30T23:10:52Z",
+      "subject": "perf(cmux-tui-platform): CSR ChildIndex, openat /proc scanner, single-pass stat parser & panic-ratchet 20->0 (Wave 120) (#91797)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T00:07:50Z",
+    "snapshot_id": "sh-56955594e9bf452194c68e305df5e77b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52863420002): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "20a8128ed3d4334ce7d1654816469aa362d9a5c9",
+    "image": "cloud-native-auto-9b719287-52863420002-1",
+    "revision": "ci-52863420002-1",
+    "at": "2026-12-31T00:07:50Z"
+  },
+  "rolled_back": false
+}
