@@ -6,6 +6,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextHistory
+import CmuxNextHomeEngine
 import CmuxNextWindowRules
 import Foundation
 
