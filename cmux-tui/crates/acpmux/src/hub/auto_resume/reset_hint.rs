@@ -220,18 +220,20 @@ fn clock_reset(error: &str, now_ms: u64, saved: Option<u64>) -> Option<u64> {
         return None;
     }
     let now = time::OffsetDateTime::from_unix_timestamp((now_ms / 1000) as i64).ok()?;
-    // The bridge joins text blocks with newlines. Read only the zone following this
-    // clock, preserving its case in the original text (ASCII folding keeps byte lengths).
+    // Text blocks are joined with newlines. Only whitespace may separate the clock
+    // and its zone. Read the original case (ASCII folding preserves byte lengths).
     let original = error.get(error.len().checked_sub(suffix.len())?..)?;
-    let line = original.lines().next().unwrap_or_default().trim();
-    let zone = match line.strip_prefix('(') {
+    let zone = match original.trim_start().strip_prefix('(') {
         Some(tail) => tail.split_once(')')?.0,
-        None if explicit_year && !matches!(line, "" | ".") => return None,
-        None => "UTC",
+        None => {
+            let rest = original.lines().next().unwrap_or_default().trim();
+            if explicit_year && !matches!(rest, "" | ".") {
+                return None;
+            }
+            "UTC"
+        }
     };
-    // An explicit year used to fall through to the saved usage window. Reading
-    // that date must never shorten a wait for a window that is still full.
-    let floor = if explicit_year { saved } else { None };
+    // A dated reset, with or without a year, cannot shorten a full usage window.
     if let Ok(named) = zone.parse::<Tz>() {
         let utc = Utc.timestamp_millis_opt(now_ms as i64).single()?;
         let local_now = utc.with_timezone(&named);
@@ -242,7 +244,7 @@ fn clock_reset(error: &str, now_ms: u64, saved: Option<u64>) -> Option<u64> {
                 .filter_map(|date| named_deadline_ms(named, date, hour, minute, now_ms))
                 .find(|&deadline| deadline > now_ms)
                 .and_then(|deadline| dated_deadline(deadline, now_ms))
-                .max(floor);
+                .max(saved);
         }
         let mut deadline = named_deadline_ms(named, local_now.date_naive(), hour, minute, now_ms)?;
         if deadline <= now_ms {
@@ -271,7 +273,7 @@ fn clock_reset(error: &str, now_ms: u64, saved: Option<u64>) -> Option<u64> {
             })
             .find(|&deadline| deadline > now_ms)
             .and_then(|deadline| dated_deadline(deadline, now_ms))
-            .max(floor);
+            .max(saved);
     }
     let mut deadline = u64::try_from(
         time::PrimitiveDateTime::new(local_now.date(), clock)
