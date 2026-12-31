@@ -37,4 +37,6 @@ extension TabContentCache {
         guestTerminals[ObjectIdentifier(entry.session)] = nil
         entry.close()
     }
+    var focusedTerminalTabs: [String] { terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted() }
+    func tabKey(for session: TerminalSession) -> String? { guestTerminals[ObjectIdentifier(session)]?.tab ?? terminals.first { $0.value.session === session }?.key }
 }
