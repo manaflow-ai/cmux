@@ -87,5 +87,6 @@ echo "sparse prefetch: $count blobs in $jobs fetches, $((SECONDS - start)) s"
 # Let Git enable sparse checkout in the worktree that owns the index. A reused runner can
 # have core.sparseCheckout=false in config.worktree, which overrides repository config.
 # Pass patterns as arguments so a Git transport retry can replay the whole selection.
-git sparse-checkout set --no-cone -- "${patterns[@]}"
+# Match the pool checkout worker count when writing the routing tree to disk.
+git -c checkout.workers=8 sparse-checkout set --no-cone -- "${patterns[@]}"
 echo "sparse checkout: $(git ls-files -t | grep -vc '^S ') files on disk, $((SECONDS - start)) s in all"
