@@ -420,9 +420,32 @@ async fn retries_after_a_tail_first_move_find_the_turns_that_arrived_late() {
     // turn is absent, neither accept it as new nor claim that it already succeeded.
     let old = prompt_with_id(&id, "older", "older", true);
     for _ in 0..2 {
-        let pending = dst.request(method::SESSION_PROMPT, old.clone()).await;
-        assert_eq!(whole_log(&mut dst, &id).await.1, ["last"], "early retry ran: {pending:?}");
-        assert!(pending.unwrap_err().contains("retry.history_loading"));
+        let request = dst.send(method::SESSION_PROMPT, old.clone()).await;
+        let error = loop {
+            let line = tokio::time::timeout(Duration::from_secs(20), dst.rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            match Message::parse(&line).unwrap() {
+                Message::Notification { method, params }
+                    if method == method::MUX_PROMPT_ACCEPTED =>
+                {
+                    assert_ne!(
+                        params.unwrap()["promptId"],
+                        "older",
+                        "the outbox would forget this retry"
+                    );
+                }
+                Message::Response { id, error, result } if id == request => {
+                    break error.unwrap_or_else(|| panic!("early retry ran: {result:?}"));
+                }
+                _ => {}
+            }
+        };
+        let data = error.data.unwrap();
+        assert_eq!(data["reason"], "retry.history_loading");
+        assert_eq!(data["retryable"], true);
+        assert_eq!(whole_log(&mut dst, &id).await.1, ["last"]);
     }
     let fresh = dst.request(method::SESSION_PROMPT, prompt(&id, "p-now", "now")).await.unwrap();
     assert_eq!(fresh["stopReason"], "end_turn");
