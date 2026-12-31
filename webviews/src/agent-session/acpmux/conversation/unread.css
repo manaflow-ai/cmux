@@ -410,11 +410,11 @@
    (16x smaller kernel area than the 24px popover blur) and drop the backdrop layer while hidden. */
 @supports (-webkit-backdrop-filter: none) {
   :root:not([data-reduce-transparency], [data-glass="off"], [data-glass="lens"], [data-glass="spectrum"])
-    .acpmux-stage
+    .acpmux-over-top
     > .ui-glass.acpmux-since-jump {
     --glass-backdrop: var(--ds-glass-lens-blur);
   }
-  :root .acpmux-stage > .ui-glass.acpmux-since-jump:not([data-shown]) {
+  :root .acpmux-over-top > .ui-glass.acpmux-since-jump:not([data-shown]) {
     --glass-backdrop: none;
   }
 }
