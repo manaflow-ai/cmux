@@ -65,13 +65,10 @@ pub fn is_subagents(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/subagent").is_some()
 }
 
-/// Whether `session_id` names a subagent of the chat `chat`: `<chat>/<child>`, the session a Claude
-/// subagent's lines stream under (`claude_stdio/subagent_route.rs`, ACP draft #1992), as the pane reads
-/// it (webviews `subagentFold.ts` `ownerOf`). Such an update is never the chat's own, also before the
-/// child's spawn reaches the tree: a background subagent's tool calls arrive under the chat a while
-/// before its `subagent_spawned` (Leo's chat, 2026-12-04: 25 of one child's updates came first), and
-/// read as the chat's own they cut its reply mid-sentence (`hub/stream.rs` `cuts_reply`; Leo: "wtf
-/// happened to the chat rendering?").
+/// Claude streams child updates under `<chat>/<child>` (ACP draft #1992).
+/// Match the same prefix as `ownerOf` in `subagentFold.ts` because tool calls
+/// can arrive before `subagent_spawned`. Treating those updates as the parent
+/// chat's own would cut its reply mid-sentence (`hub/stream.rs`, `cuts_reply`).
 pub fn is_child_session(chat: &str, session_id: &str) -> bool {
     !chat.is_empty()
         && session_id
