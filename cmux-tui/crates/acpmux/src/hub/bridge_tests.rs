@@ -1609,12 +1609,12 @@ async fn until_seen(n: usize, what: &str, f: impl Fn() -> usize) {
 /// out (Leo's chat, 2026-12-09: "You've hit your weekly limit · resets Dec 14 at 3pm
 /// (America/Los_Angeles)", `usage_limit_reached`, no retry-after).
 #[cfg(unix)]
-fn weekly_limit_line() -> Value {
+fn weekly_limit_line(with_year: bool) -> Value {
     let reset = chrono::Utc::now().with_timezone(&chrono_tz::America::Los_Angeles)
         + chrono::Duration::days(3);
     let text = format!(
         "You've hit your weekly limit · resets {} at 3pm (America/Los_Angeles)",
-        reset.format("%b %-d")
+        reset.format(if with_year { "%b %-d, %Y" } else { "%b %-d" })
     );
     json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
         "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
@@ -1637,7 +1637,7 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     // The cut turn, the reset's turn and the next held message's turn all meet the limit again;
     // the message after that is answered.
     let answers = |n: usize| match n {
-        0..=2 => weekly_limit_line(),
+        0..=2 => weekly_limit_line(n == 0),
         _ => json!({"type": "assistant", "message": {"role": "assistant",
             "stop_reason": "end_turn", "content": [{"type": "text", "text": "DONE"}]}}),
     };
@@ -1757,6 +1757,7 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     // That turn meets the limit again: held again, and the next reset with nothing held starts
     // no turn and sends no second line.
     until_seen(2, "the second hold", || held().len()).await;
+    assert_eq!(held()[1]["resetKnown"], true, "{}", held()[1]);
     assert_eq!(held()[1]["noticed"], true, "{}", held()[1]);
     let (four, four_seen) = send("p-four", "fourth report");
     assert_eq!(accepted(four_seen).await["state"], "held");

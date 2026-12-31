@@ -12,20 +12,22 @@ fn parses_antigravity_resets_in() {
     assert_eq!(reset_at("quota reached. Resets in a while", None, 0), None);
     assert_eq!(reset_at("quota reached. Resets in 99999d", None, 0), None);
 }
+
+fn at(y: i32, mo: time::Month, d: u8, h: u8, mi: u8) -> u64 {
+    time::PrimitiveDateTime::new(
+        time::Date::from_calendar_date(y, mo, d).unwrap(),
+        time::Time::from_hms(h, mi, 0).unwrap(),
+    )
+    .assume_utc()
+    .unix_timestamp_nanos() as u64
+        / 1_000_000
+}
+
 /// 2026-12-09, word for word: Claude Code's weekly limit names the day of its reset. Unread, a
 /// desktop chat on it was held a guessed hour, replayed into the limit and held again, over and
 /// over ("i want acpmux/etc to stop spamming my account").
 #[test]
 fn parses_a_weekly_limit_reset_that_names_its_day() {
-    let at = |y, mo, d, h, mi| {
-        time::PrimitiveDateTime::new(
-            time::Date::from_calendar_date(y, mo, d).unwrap(),
-            time::Time::from_hms(h, mi, 0).unwrap(),
-        )
-        .assume_utc()
-        .unix_timestamp_nanos() as u64
-            / 1_000_000
-    };
     let now = at(2026, time::Month::December, 9, 12, 0);
     // 3pm PST on Dec 14 is 23:00Z.
     let reset = at(2026, time::Month::December, 14, 23, 0);
@@ -64,6 +66,54 @@ fn parses_a_weekly_limit_reset_that_names_its_day() {
     );
     assert_eq!(
         reset_at("You've hit your weekly limit · resets Feb 31 at 9am (UTC)", None, now),
+        None
+    );
+}
+
+#[test]
+fn weekly_limit_uses_the_reported_year() {
+    use time::Month::{December, February, January};
+
+    let now = at(2026, December, 31, 12, 0);
+    let weekly = "You've hit your weekly limit · resets Jan 5, 2027 at 9am (UTC)";
+    assert_eq!(reset_at(weekly, None, now), Some(at(2027, January, 5, 9, 0)));
+    assert_eq!(
+        reset_at("resets Jan 5, 2027 at 9am (America/Los_Angeles)", None, now),
+        Some(at(2027, January, 5, 17, 0))
+    );
+    assert_eq!(
+        reset_at("resets Jan 1, 2027 at 12:15am (+05:30)", None, now),
+        Some(at(2026, December, 31, 18, 45))
+    );
+    assert_eq!(
+        reset_at("resets Feb 29, 2028 at 12pm (UTC)", None, at(2028, February, 21, 0, 0)),
+        Some(at(2028, February, 29, 12, 0))
+    );
+}
+
+#[test]
+fn weekly_limit_never_guesses_a_replacement_year() {
+    use time::Month::{December, February};
+
+    let now = at(2026, December, 31, 12, 0);
+    for hint in [
+        "resets Jan 5, 2026 at 9am (UTC)",
+        "resets Jan 5, 2026 at 9am (-0800)",
+        "resets Jan 5, 2028 at 9am (UTC)",
+        "resets Dec 31, 2026 at 12pm (UTC)",
+        "resets Feb 2, 2027 at 9am (UTC)",
+        "resets Jan 5, 27 at 9am (UTC)",
+        "resets Jan 5, 20270 at 9am (UTC)",
+        "resets Jan 5, 2027at 9am (UTC)",
+        "resets Jan 5, 2027 (UTC)",
+        "resets Jan 5, 2027 at 13pm (UTC)",
+        "resets Jan 5, 2027 at 9:60am (UTC)",
+        "resets Jan 5, 2027 at 9am (Unknown)",
+    ] {
+        assert_eq!(reset_at(hint, None, now), None, "{hint}");
+    }
+    assert_eq!(
+        reset_at("resets Feb 29, 2027 at 9am (UTC)", None, at(2027, February, 21, 0, 0)),
         None
     );
 }
