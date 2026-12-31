@@ -685,3 +685,55 @@ fn an_owner_failing_checks_in_a_row_is_due_a_redial() {
     owners.note("m", Err("x".into()));
     assert!(!owners.needs_redial("m"), "a good check starts the count over");
 }
+
+/// The lane Mac outage (2026-12-15/16): every check failed for 28 h and the forward never
+/// exited. One that reaches no owner for [`UNREACHED_EXIT`] is due a restart; a good check
+/// resets it.
+#[test]
+fn a_forward_that_reaches_no_owner_for_the_backstop_is_due_a_restart() {
+    let owners = Owners::new(&["a".to_owned(), "b".to_owned()], None);
+    let start = owners.started;
+    let sock = Path::new("/nonexistent/forward.sock");
+    for _ in 0..40 {
+        owners.note(
+            "a",
+            Err("the relay closed the circuit (close 1011: circuit peer disconnected)".into()),
+        );
+        owners.note("b", Err("no ping answer within 5 s".into()));
+    }
+    assert_eq!(backstop_verdict(&owners, sock, None, start + 599), None);
+    let why = backstop_verdict(&owners, sock, None, start + 600).expect("due a restart");
+    assert!(why.contains("no owner answered"), "{why}");
+    // One owner answering keeps the forward.
+    owners.note("b", Ok(Duration::from_millis(90)));
+    let ok_at = owners.records().iter().find(|r| r.owner == "b").and_then(|r| r.ok_at).unwrap();
+    assert_eq!(backstop_verdict(&owners, sock, None, ok_at + 599), None);
+    assert!(backstop_verdict(&owners, sock, None, ok_at + 600).is_some());
+}
+
+/// A saved `okAt` from an earlier run never makes a just-started forward exit at once.
+#[test]
+fn a_saved_ok_at_gives_a_restarted_forward_its_own_backstop() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("rec.json");
+    std::fs::write(&file, r#"[{"owner":"a","healthy":true,"carried":0,"okAt":1}]"#).unwrap();
+    let owners = Owners::new(&["a".to_owned()], Some(file));
+    assert_eq!(owners.records()[0].ok_at, Some(1));
+    assert!(owners.unreached_for(owners.started + 10) < UNREACHED_EXIT);
+}
+
+/// A forward whose socket path another bound (it unlinked this one's) is due an exit; one still
+/// on its own socket is not.
+#[test]
+fn a_forward_whose_socket_was_taken_is_due_an_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("carrier.sock");
+    let owners = Owners::new(&["a".to_owned()], None);
+    let _first = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let mine = socket_id(&sock);
+    assert_eq!(backstop_verdict(&owners, &sock, mine, owners.started), None);
+    std::fs::remove_file(&sock).unwrap();
+    let _second = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let why = backstop_verdict(&owners, &sock, mine, owners.started).expect("taken");
+    assert!(why.contains("no longer this forward's socket"), "{why}");
+}
