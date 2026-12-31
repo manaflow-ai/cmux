@@ -404,7 +404,10 @@ export default function NextLandingPage() {
                   </li>
                 ))}
               </ul>
-              <div className="mt-7 flex flex-wrap items-center">
+              <p className="mt-7 text-sm leading-relaxed">
+                {tIos("macRequirement")}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center">
                 <a
                   href={IOS_APP_STORE_URL}
                   target="_blank"

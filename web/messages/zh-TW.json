@@ -5686,6 +5686,7 @@
   },
   "ios": {
     "ctaAppStore": "在 App Store 下載",
+    "macRequirement": "Mac 上需要安裝 cmux 2.0.0 或更新版本。如果 Mac 版下載頁面仍顯示 0.x，請等到 2.0.0 推出後再配對。",
     "chiefAlt": "與 Chief 聊聊 Mac 上的專案",
     "workspacesAlt": "iPhone 版 cmux 中的 Mac 工作區列表",
     "galleryTitle": "看看 iPhone 版 cmux",

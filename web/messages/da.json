@@ -5684,6 +5684,7 @@
   },
   "ios": {
     "ctaAppStore": "Hent i App Store",
+    "macRequirement": "Kræver cmux 2.0.0 eller nyere på din Mac. Hvis Mac-versionen til download stadig er 0.x, så vent med at parre enhederne, til 2.0.0 er tilgængelig.",
     "chiefAlt": "Chat med Chief om projekter på Mac’en",
     "workspacesAlt": "Liste over arbejdsområder fra Mac’en i cmux på iPhone",
     "galleryTitle": "Se cmux til iPhone",

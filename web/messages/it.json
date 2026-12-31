@@ -5687,6 +5687,7 @@
   },
   "ios": {
     "ctaAppStore": "Scarica su App Store",
+    "macRequirement": "Sul Mac serve cmux 2.0.0 o successivo. Se la versione per Mac disponibile per il download è ancora la 0.x, attendi la 2.0.0 prima di abbinare i dispositivi.",
     "chiefAlt": "Chat con Chief sui progetti del Mac",
     "workspacesAlt": "Elenco delle aree di lavoro del Mac in cmux su iPhone",
     "galleryTitle": "Uno sguardo a cmux per iPhone",

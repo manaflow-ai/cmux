@@ -5684,6 +5684,7 @@
   },
   "ios": {
     "ctaAppStore": "تنزيل من App Store",
+    "macRequirement": "يتطلب جهاز Mac إصدار cmux 2.0.0 أو أحدث. إذا كانت صفحة التنزيل لجهاز Mac لا تزال تعرض الإصدار 0.x، فانتظر توفر الإصدار 2.0.0 قبل الإقران.",
     "chiefAlt": "محادثة مع Chief حول المشاريع على جهاز Mac",
     "workspacesAlt": "قائمة مساحات العمل على جهاز Mac في تطبيق cmux على iPhone",
     "galleryTitle": "نظرة على cmux على iPhone",

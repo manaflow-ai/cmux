@@ -5687,6 +5687,7 @@
   },
   "ios": {
     "ctaAppStore": "Im App Store laden",
+    "macRequirement": "Auf deinem Mac brauchst du cmux 2.0.0 oder neuer. Falls beim Mac-Download noch 0.x steht, warte mit dem Koppeln, bis 2.0.0 verfügbar ist.",
     "chiefAlt": "Chat mit Chief über Projekte auf dem Mac",
     "workspacesAlt": "Liste der Mac-Arbeitsbereiche in cmux auf dem iPhone",
     "galleryTitle": "Ein Blick in cmux für iPhone",

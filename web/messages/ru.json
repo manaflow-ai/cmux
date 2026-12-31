@@ -5687,6 +5687,7 @@
   },
   "ios": {
     "ctaAppStore": "Загрузить в App Store",
+    "macRequirement": "На Mac требуется cmux 2.0.0 или новее. Если для Mac по-прежнему доступна версия 0.x, дождитесь выхода 2.0.0 и только потом свяжите устройства.",
     "chiefAlt": "Чат с Chief о проектах на Mac",
     "workspacesAlt": "Список рабочих пространств Mac в cmux на iPhone",
     "galleryTitle": "Как выглядит cmux на iPhone",
