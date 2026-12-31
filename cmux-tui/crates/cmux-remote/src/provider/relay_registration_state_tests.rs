@@ -345,3 +345,6 @@ fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
         ..tests::standby_config(address)
     }
 }
+
+#[path = "relay_registration_resume_tests.rs"]
+mod resume;

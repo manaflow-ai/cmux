@@ -381,12 +381,19 @@ impl Retry {
 
 /// A uniform random fraction in `[0, 1)`, or 1 when randomness fails.
 pub(crate) fn random_unit() -> f64 {
+    #[cfg(test)]
+    if let Some(unit) = TEST_JITTER.get() {
+        return unit;
+    }
     let mut bytes = [0_u8; 8];
     if getrandom::fill(&mut bytes).is_err() {
         return 1.0;
     }
     (u64::from_be_bytes(bytes) >> 11) as f64 / (1_u64 << 53) as f64
 }
+
+#[cfg(test)]
+thread_local!(pub(super) static TEST_JITTER: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) });
 
 #[cfg(test)]
 #[path = "relay_liveness_tests.rs"]
