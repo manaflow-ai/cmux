@@ -52,18 +52,6 @@ function addUniquePlace(places: string[], seen: Set<string> | undefined, place: 
   return seen;
 }
 
-function compareKeyRows(a: KeyRow, b: KeyRow): number {
-  return (
-    stateOrder[a.state] - stateOrder[b.state] ||
-    (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
-    intl.Collator().compare(a.id, b.id)
-  );
-}
-
-function compareKeyRequestRows(a: KeyRequestRow, b: KeyRequestRow): number {
-  return (a.askedAt ?? 0) - (b.askedAt ?? 0) || intl.Collator().compare(a.id, b.id);
-}
-
 const PARSED_TIME_CACHE_LIMIT = 256;
 const parsedTimeCache = new Map<string, number | null>();
 
@@ -179,6 +167,9 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
     });
   }
   if (rows.length > 1) {
+    const compareIds = intl.Collator().compare;
+    const compareKeyRows = (a: KeyRow, b: KeyRow) =>
+      stateOrder[a.state] - stateOrder[b.state] || (b.createdAt ?? 0) - (a.createdAt ?? 0) || compareIds(a.id, b.id);
     let ordered = true;
     for (let i = 1; i < rows.length; i += 1) {
       if (compareKeyRows(rows[i - 1]!, rows[i]!) > 0) {
@@ -258,6 +249,9 @@ export function keyRequestRows(state: KeysState | null | undefined): KeyRequestR
     });
   }
   if (rows.length > 1) {
+    const compareIds = intl.Collator().compare;
+    const compareKeyRequestRows = (a: KeyRequestRow, b: KeyRequestRow) =>
+      (a.askedAt ?? 0) - (b.askedAt ?? 0) || compareIds(a.id, b.id);
     let ordered = true;
     for (let i = 1; i < rows.length; i += 1) {
       if (compareKeyRequestRows(rows[i - 1]!, rows[i]!) > 0) {
