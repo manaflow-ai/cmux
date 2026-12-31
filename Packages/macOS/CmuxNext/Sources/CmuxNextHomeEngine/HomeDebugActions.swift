@@ -24,9 +24,16 @@ public struct HomeDebugActions {
         self.homes = homes
     }
 
-    /// Binds `home.saveFlightRecording`, `debug.allThemesPlayground` and, in DEV builds, `home.agentMessagePlayground` (its `style`,
-    /// `expanded`, `team`, `peer` and `dark` arguments switch the playground; none opens it as it is) and
-    /// `home.chiefTeleportPlayground` (its `state` picks the menu shown beside the chips).
+    /// Whether this process is a DEV or NIGHTLY build (covers both Debug compiles and tagged Azure dev bundles).
+    private static var isDevOrNightlyBuild: Bool {
+        if DevTools.isEnabled { return true }
+        guard let bundle = Bundle.main.bundleIdentifier?.lowercased() else { return false }
+        return bundle.contains(".debug") || bundle.contains(".dev") || bundle.contains(".nightly")
+    }
+
+    /// Binds `home.saveFlightRecording`, `debug.allThemesPlayground`, `home.chiefThinkingBurstLab` (DEV/NIGHTLY)
+    /// and, in DEV builds, `home.agentMessagePlayground` (its `style`, `expanded`, `team`, `peer` and `dark`
+    /// arguments switch the playground; none opens it as it is) and `home.chiefTeleportPlayground`.
     public func bind(into registry: ActionRegistry) {
         let off = flightRecorderOff
         // Both run on the input's turn and finish there (a dump written, a window shown): nothing to wait for.
@@ -37,6 +44,29 @@ public struct HomeDebugActions {
             playground.show()
             return .done
         })
+        if Self.isDevOrNightlyBuild {
+            registry.seed([
+                ActionDescriptor(
+                    id: "home.chiefThinkingBurstLab",
+                    title: "Chief Thinking & Burst Lab",
+                    description: "Open the native Swift + macOS 26 Liquid Glass lab for Chief thinking states, tool traces, and instant iMessage burst texting.",
+                    keywords: ["chief", "thinking", "burst", "tools", "glass", "liquid", "lab", "playground", "imessage", "debug"],
+                    category: .window,
+                    symbol: "square.stack.3d.up",
+                    surfaces: [.palette],
+                    cliName: "action home-chief-thinking-burst-lab",
+                    isDebugOnly: false
+                ),
+            ])
+            registry.bindEffect("home.chiefThinkingBurstLab", effect: { invocation in
+                ChiefThinkingBurstLabWindow.show(
+                    style: invocation["style"]?.intValue,
+                    burstMode: invocation["burstMode"]?.intValue,
+                    dark: invocation["dark"]?.boolValue
+                )
+                return .done
+            })
+        }
         #if DEBUG
         registry.bindEffect("home.agentMessagePlayground", effect: { [weak homes] invocation in
             HomeAgentMessagePlayground.show(style: invocation["style"]?.intValue, expanded: invocation["expanded"]?.boolValue,
