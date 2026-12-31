@@ -99,20 +99,30 @@ if test "$_cmux_integration_enabled" != 0
         test -n "$signature"; or return 0
         test "$signature" = "$_CMUX_TMUX_PUSH_SIGNATURE"; and return 0
 
+        set -l cmds
         for key in $_CMUX_TMUX_SYNC_KEYS
             set -q $key; or continue
-            test -n "$$key"; or continue
-            set -l tmux_error (tmux set-environment -g "$key" "$$key" 2>&1 >/dev/null)
-            if test $status -ne 0
-                # Only a dead socket earns the marker; other failures retry.
-                if string match -qr 'no server running|error connecting|Connection refused' -- "$tmux_error"
-                    printf '' 2>/dev/null >"$stale_marker"
-                end
-                return 0
+            set -l value "$$key"
+            test -n "$value"; or continue
+            # tmux treats a trailing ';' in an argument as a command separator.
+            if string match -q '*;' -- "$value"
+                set value (string replace -r ';$' '' -- "$value")'\;'
             end
+            test (count $cmds) -gt 0; and set -a cmds ';'
+            set -a cmds set-environment -g "$key" "$value"
         end
         for key in $_CMUX_TMUX_SURFACE_SCOPED_KEYS
-            tmux set-environment -gu "$key" >/dev/null 2>&1; or return 0
+            test (count $cmds) -gt 0; and set -a cmds ';'
+            set -a cmds set-environment -gu "$key"
+        end
+        test (count $cmds) -gt 0; or return 0
+        set -l tmux_error (tmux $cmds 2>&1 >/dev/null)
+        if test $status -ne 0
+            # Only a dead socket earns the marker; other failures retry.
+            if string match -qr 'no server running|error connecting|Connection refused' -- "$tmux_error"
+                printf '' 2>/dev/null >"$stale_marker"
+            end
+            return 0
         end
         set -g _CMUX_TMUX_PUSH_SIGNATURE "$signature"
     end
