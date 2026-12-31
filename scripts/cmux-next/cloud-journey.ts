@@ -3516,23 +3516,34 @@ const ACPMUX_STOP_WORDS = /stopping|hand over|handed over|update: |SIGTERM|asked
 
 // A later identify probe can push the chat's Register out of the eight-line
 // tail (run 52907004890). From the same 400 rows keep only fixed kinds and
-// times for the latest matching grant admission and journal sender. These
-// are historical observations, never a claim that a slot is still live.
+// times for the latest matching grant admission. Require the same stderr
+// stream as well as PID (which may be reused). On ambiguous order or a
+// truncated record, keep only the ordinary tail. A historical registration
+// says nothing about whether the relay still holds that slot or woke a VM.
 export const guestCarrierJournal = (machine: string) =>
   String.raw`awk -v expected="${/^vm_[a-z0-9_-]+$/i.test(machine) ? machine : ""}" '${JOURNAL_FIELD}
 {
+  if ($0 !~ /^[{].*[}]$/) ambiguous = 1
   m = field("MESSAGE")
   if (tolower(m) !~ /carrier|session host|relay|regist/) next
   ts = field("__MONOTONIC_TIMESTAMP")
   line[++n] = sprintf("journal %.0f %s", ts / 1000, m)
-  if (expected == "") next
+  exited = m ~ /^cmux-host: session host [0-9]+ exited after [0-9]+ ms$/
+  if (expected == "" || (!exited && m !~ /^cmux-tui: (carrier grants |relay registration on )/)) next
+  if (ts !~ /^[0-9]+$/ || ts + 0 > 9007199254740991 || ts + 0 < previous) ambiguous = 1
+  previous = ts + 0
+  # The session host inherits the agent stderr stream (linux/spawn.rs).
+  if (exited) { sender = ""; next }
   if (m ~ /^cmux-tui: carrier grants /) {
     first = last = failed = renewal = 0
-    admitted = ts
     sender = m == ("cmux-tui: carrier grants admitted for " expected) ? field("_PID") : ""
+    stream = field("_STREAM_ID")
+    invocation = field("_SYSTEMD_INVOCATION_ID")
+    next
   }
-  if (sender !~ /^[0-9]+$/ || field("_PID") != sender) next
-  if (admitted !~ /^[0-9]+$/ || ts !~ /^[0-9]+$/ || ts + 0 < admitted + 0) next
+  if (sender !~ /^[1-9][0-9]*$/ || field("_PID") != sender) next
+  if (length(stream) != 32 || stream !~ /^[a-f0-9]+$/ || field("_STREAM_ID") != stream) next
+  if (field("_SYSTEMD_INVOCATION_ID") != invocation) next
   if (!sub(/^cmux-tui: relay registration on [^ ]+: /, "", m)) next
   if (m ~ /^registered( again, [0-9]+ ms after the drop,)? on slot [^ ]+ after [0-9]+ ms( and [0-9]+ failed attempts?)?$/) {
     if (!first) first = n
@@ -3548,9 +3559,10 @@ export const guestCarrierJournal = (machine: string) =>
   time[n] = ts / 1000
 }
 END {
-  for (i = 1; i <= n; i++)
-    if (i == first || i == last || i == failed || i == renewal) printf "mono %s %.0f\n", kind[i], time[i]
-  for (i = (n > 8 ? n - 7 : 1); i <= n; i++) print line[i]
+  for (i = 1; i <= n; i++) {
+    if (!ambiguous && (i == first || i == last || i == failed || i == renewal)) printf "mono %s %.0f\n", kind[i], time[i]
+    if (i > n - 8) print line[i]
+  }
 }'`;
 
 const guestCarrierTimelineCommand = (machine = "") => [
@@ -3679,6 +3691,8 @@ function readGuestTimeline(stdout: string, answeredAt: number, before: number, a
   const rel = (mono: number) => Math.round(mid - (upNow - mono) - answeredAt);
   const out = [{ name: "guest boot", ms: rel(0) } as { name: string; text?: string; ms: number }, ...events.flatMap((e) => {
     const mono = e.mono ?? (e.wall !== undefined ? toMono(e.wall) : NaN);
+    // The journal is read after guest_now. Allow the whole read and /proc/uptime's centisecond rounding.
+    if (e.name.startsWith("relay_") && (mono < 0 || mono > upNow + (after - before) + 10)) return [];
     return Number.isFinite(mono) ? [{ name: e.name, ...(e.text ? { text: e.text } : {}), ms: rel(mono) }] : [];
   })];
   const step = clock.length > 1 ? Math.round(clock[clock.length - 1].boot - clock[0].boot) : 0;
