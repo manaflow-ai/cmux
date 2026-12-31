@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52887382183",
+  "recorded_at": "2026-12-31T02:44:17Z",
+  "reason": "cmux-tui 5293d245b680 changes the image's cmux-tui (pinned d4b01067e847)",
+  "dry_run": false,
+  "cmux_tui": "5293d245b680126ce09ca01378cb79341b13970f",
+  "fixes": [
+    {
+      "sha": "b8515ed46dd9185b15e32034aa8a305f64be41f7",
+      "mergedAt": "2026-12-31T01:52:58Z",
+      "subject": "fix(acpmux): add multi-peer failover and local-build-guard awareness to place_chat (#91789)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T02:44:17Z",
+    "snapshot_id": "sh-4760348bfbc34a8eb6b9a0da7d3a4c91",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52887382183): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cc6014ba4b32c028fc95a37ac1a7999647bfb466",
+    "image": "cloud-native-auto-5293d245-52887382183-1",
+    "revision": "ci-52887382183-1",
+    "at": "2026-12-31T02:44:17Z"
+  },
+  "rolled_back": false
+}
