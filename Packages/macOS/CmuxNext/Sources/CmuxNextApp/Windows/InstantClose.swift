@@ -24,11 +24,11 @@ enum InstantClose {
         let state = controller.state
         let stage = state.docks.successor(closing: hidden, shown: state.workspaceID, previous: state.stageWorkspaceID, recency: state.workspaceRecency, listed: room)
         windows.repairSelections(previous: [window: room], preferred: stage.map { [window: [$0]] } ?? [:], only: window, pressed: true) // the press: the close can still be cancelled or refused
-        controller.sidebar.sameTurn.syncNow(rows: true)
+        controller.sidebar.sameTurn.syncNow(rows: !controller.sidebar.rows.edits.closeAtPress(hidden, over: controller.sidebar.rows.live)) // option 2a
         controller.showWorkspace(requested: controller.state.workspaceID)
         for (other, order) in sharing {
             windows.repairSelections(previous: [other.state.id: order], only: other.state.id)
-            other.sidebar.sameTurn.syncNow(rows: true)
+            other.sidebar.sameTurn.syncNow(rows: !other.sidebar.rows.edits.closeAtPress(hidden, over: other.sidebar.rows.live))
             other.showWorkspace(requested: other.state.workspaceID)
         }
         return hidden
