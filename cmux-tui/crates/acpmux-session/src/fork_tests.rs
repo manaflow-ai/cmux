@@ -41,7 +41,10 @@ impl Drop for Keeper {
 /// Whether an exclusive flock on a new description of `path` is taken now; one taken is unlocked
 /// before the close, so a child another test forks meanwhile keeps nothing.
 pub fn free(path: &std::path::Path) -> bool {
-    let file = std::fs::OpenOptions::new().read(true).open(path).unwrap();
+    let Ok(file) = std::fs::File::open(path) else {
+        // A failed open cannot establish that the lock was released.
+        return false;
+    };
     // SAFETY: flock on a descriptor `file` keeps open through both calls.
     unsafe {
         let taken = libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0;
