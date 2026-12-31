@@ -624,7 +624,10 @@
 }
 .acpmux-add-account-inline
   .acpmux-add-account-footer
-  .ui-button.ui-btn[data-variant="solid"]:hover:not(:disabled, [data-disabled]) {
+  .ui-button.ui-btn[data-variant="solid"]:hover:not(:disabled, [data-disabled]),
+.acpmux-add-account-inline
+  .acpmux-add-account-footer
+  .ui-button.ui-btn[data-variant="solid"]:has([data-popup-open]):not(:disabled, [data-disabled]) {
   background: var(--ds-color-fg);
   opacity: 0.88;
 }
