@@ -17,6 +17,7 @@ const FIRST_DIAL: Duration = Duration::from_secs(90);
 enum Pause {
     Fetch,
     BothClocks,
+    Answered,
     Backoff,
     None,
 }
@@ -43,13 +44,13 @@ async fn exercise(pause: Pause, recovers: bool) {
     for _ in 0..6 {
         mint.recv().await.unwrap().send(Err(())).unwrap();
     }
-    let pending = mint.recv().await.unwrap();
+    let mut pending = mint.recv().await;
     if matches!(pause, Pause::Backoff) {
         state.borrow_and_update();
-        pending.send(Err(())).unwrap();
+        pending.take().unwrap().send(Err(())).unwrap();
         state.changed().await.unwrap();
     }
-    // Otherwise leave the seventh request unanswered until its original timeout.
+    // The pending fetch either answers on resume or reaches its original timeout.
     if !matches!(pause, Pause::None) {
         test_wall::jump(Duration::from_secs(600));
     }
@@ -57,7 +58,11 @@ async fn exercise(pause: Pause, recovers: bool) {
         tokio::time::advance(Duration::from_secs(600)).await;
     }
     let start = Instant::now();
-    let next = tokio::time::timeout(FIRST_DIAL, mint.recv()).await;
+    let next = if matches!(pause, Pause::Answered) {
+        Ok(pending.take())
+    } else {
+        tokio::time::timeout(FIRST_DIAL, mint.recv()).await
+    };
     if matches!(pause, Pause::None) {
         assert!(next.is_err(), "an ordinary timeout still backs off");
         let _retry = mint.recv().await.unwrap();
@@ -67,7 +72,7 @@ async fn exercise(pause: Pause, recovers: bool) {
     }
     let next = next.expect("no new request inside the first dial").unwrap();
     let elapsed = start.elapsed();
-    eprintln!("first request after resume: {elapsed:?}");
+
     match pause {
         Pause::Fetch => assert_eq!(elapsed, CREDENTIAL_CALLBACK_TIMEOUT),
         _ => assert!(elapsed <= CHECK_INTERVAL),
@@ -77,9 +82,11 @@ async fn exercise(pause: Pause, recovers: bool) {
         let following = mint.recv().await.unwrap();
         assert_eq!(start.elapsed() - elapsed, Duration::from_millis(950));
         following.send(Err(())).unwrap();
-        let _third = mint.recv().await.unwrap();
+        let third = mint.recv().await.unwrap();
         assert_eq!(start.elapsed() - elapsed, Duration::from_millis(2850));
         assert!(matches!(*state.borrow(), RegistrationState::CredentialUnavailable { .. }));
+        registration.shutdown().await;
+        assert!(third.is_closed());
     } else {
         // Run real loopback I/O on the remaining budget, without auto-advancing past it.
         tokio::time::resume();
@@ -96,8 +103,8 @@ async fn exercise(pause: Pause, recovers: bool) {
         })
         .await
         .expect("the relay did not confirm registration inside the first dial");
+        registration.shutdown().await;
     }
-    registration.shutdown().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -108,6 +115,11 @@ async fn resume_during_ticket_fetch() {
 #[tokio::test(start_paused = true)]
 async fn resume_during_ticket_fetch_with_both_clocks_running() {
     exercise(Pause::BothClocks, true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_keeps_an_answer_to_the_pending_request() {
+    exercise(Pause::Answered, true).await;
 }
 
 #[tokio::test(start_paused = true)]
