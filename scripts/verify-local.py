@@ -217,8 +217,9 @@ def stop_active_processes():
 _PRISM_DISABLED_VALUES = frozenset({"0", "off", "false", "no"})
 _PRISM_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _PRISM_VERIFY_AC_SCOPE = "cmux-verify-local"
-_PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v3"
-_PRISM_VERIFY_AC_SCOPED_SCHEMA = "cmux-verify-local/v4-scoped"
+# Partition both key formats from older writers whose verdicts lack a key binding.
+_PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v5"
+_PRISM_VERIFY_AC_SCOPED_SCHEMA = "cmux-verify-local/v5-scoped"
 _PRISM_UNCACHEABLE = "__PRISM_UNCACHEABLE__"
 
 # Verified self-contained static checks whose execution reads ONLY the listed
@@ -1339,9 +1340,9 @@ def stdin_swift_files(data):
     return [os.fsdecode(p) for p in data.split(b"\0") if p.endswith(b".swift")]
 
 
-def _valid_cached_evidence(cached, phase):
+def _valid_cached_evidence(cached, phase, cache_key):
     """A cache hit needs the same positive test counts as a local pass."""
-    if cached.get("schema") != _PRISM_VERIFY_AC_SCHEMA:
+    if cached.get("schema") != _PRISM_VERIFY_AC_SCHEMA or cached.get("cache_key") != cache_key:
         return False
     output = cached.get("output_sha256")
     if not isinstance(output, str) or not re.fullmatch(r"[0-9a-f]{64}", output):
@@ -1527,7 +1528,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                         and cached.get("argv") == list(item[3])
                         and cached.get("script_sha256") == cur_script_sha
                     )
-                if cache_match and _valid_cached_evidence(cached, item[1]):
+                if cache_match and _valid_cached_evidence(cached, item[1], cache_key):
                     execution = {
                         "id": item[0],
                         "phase": item[1],
@@ -1729,6 +1730,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                     continue
             verdict_payload = {
                 "schema": _PRISM_VERIFY_AC_SCHEMA,
+                "cache_key": cache_key,
                 "id": ex["id"],
                 "argv": list(ex["argv"]),
                 "status": "passed",
