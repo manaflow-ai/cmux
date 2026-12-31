@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { ChevronRight } from "./icons";
 import { ChipDisclosureChevron } from "../chips/ChipDisclosureChevron";
@@ -48,10 +48,14 @@ export function ErrorDetails({
       clearCopiedWatch();
     };
   }, []);
-  useEffect(() => {
+  const [prevText, setPrevText] = useState(text);
+  if (prevText !== text) {
+    setPrevText(text);
+    setCopiedFor((current) => (current === text ? current : undefined));
+  }
+  useLayoutEffect(() => {
     request.current += 1;
     clearCopiedWatch();
-    setCopiedFor((current) => (current === text ? current : undefined));
   }, [text]);
   return (
     <details
