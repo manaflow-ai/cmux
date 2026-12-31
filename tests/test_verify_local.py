@@ -201,6 +201,67 @@ class CacheIsolationTests(unittest.TestCase):
                 self.assertTrue(all(e["executed"] and "cache" not in e for e in executions))
                 self.assertEqual(result["outcome"]["status"], expected)
 
+    def test_cli_rejects_pass_for_previous_helper_contents(self):
+        for tier in ("prismd", "prism-https"):
+            for jobs in (1, 2):
+                with self.subTest(tier=tier, jobs=jobs), repo_fixture() as repo:
+                    self._check_verdict_binding(repo, tier, jobs)
+
+    def _check_verdict_binding(self, repo, tier, jobs):
+        helper = repo / "scripts/normalize-pbxproj.py"
+        helper.write_text("ok = True\n")
+        (repo / "tests/test_normalize_pbxproj.py").write_text(
+            "import runpy, unittest\n"
+            "class TestHelper(unittest.TestCase):\n"
+            "    def test_helper(self):\n"
+            "        self.assertTrue(runpy.run_path('scripts/normalize-pbxproj.py')['ok'])\n"
+            "unittest.main()\n")
+        (repo / "scripts/lint-xcstrings.py").write_text("print('ok')\n")
+        argv = ["verify-local.py", "--repo", str(repo), "--only", "project-tests",
+                "--only", "xcstrings", "--jobs", str(jobs), "--receipt", "-"]
+        remote = tier == "prism-https"
+        prefix = "_prism_https_ac" if remote else "_prism_ac"
+        stored = {}
+        requested = set()
+
+        def invoke(replay=None):
+            requested.clear()
+
+            def get(config, key):
+                requested.add(key)
+                return stored.get(key, replay)
+
+            def put(config, key, value):
+                stored[key] = value
+                return True
+
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out, \
+                 contextlib.redirect_stderr(io.StringIO()), \
+                 patch.object(verify, "_prism_resolve_socket", return_value="fixture"), \
+                 patch.object(verify, "_prism_resolve_https_ac", return_value={"read_only": False} if remote else None), \
+                 patch.object(verify, "_prism_ac_has_batch", return_value=None,
+                              side_effect=TimeoutError if remote else None), \
+                 patch.object(verify, "_prism_https_ac_has_batch", return_value=None), \
+                 patch.object(verify, prefix + "_get", side_effect=get), \
+                 patch.object(verify, prefix + "_put", side_effect=put):
+                code = verify.main()
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["authority"], "evidence_only")
+            execution = next(e for e in result["evidence"]["executions"] if e["id"] == "project-tests")
+            return code, execution["status"], execution.get("cache"), execution["exit_code"]
+
+        self.assertEqual(invoke(), (0, "passed", None, 0))
+        old_key, verdict = next((k, v) for k, v in stored.items() if v["id"] == "project-tests")
+        self.assertEqual(invoke(), (0, "passed", tier, 0))
+        helper.write_text("ok = False\n")
+        unbound = {k: v for k, v in verdict.items() if k != "cache_key"}
+        for binding, payload in (("old", verdict), ("absent", unbound)):
+            with self.subTest(binding=binding):
+                observed = invoke(payload)
+                self.assertNotIn(old_key, requested)
+                self.assertEqual(len(requested - stored.keys()), 1)
+                self.assertEqual(observed, (1, "failed", None, 1))
+
     def test_secondary_cache_must_supply_real_test_counts_or_run_the_check(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text("print('ok')\n")
@@ -220,7 +281,8 @@ class CacheIsolationTests(unittest.TestCase):
                      patch.object(verify, "_PrismUnixHTTP") as local, \
                      patch.object(verify, "_prism_resolve_https_ac", return_value={"read_only": True}), \
                      patch.object(verify, "_prism_https_ac_has_batch", return_value=None), \
-                     patch.object(verify, "_prism_https_ac_get", return_value=cached):
+                     patch.object(verify, "_prism_https_ac_get",
+                                  side_effect=lambda cfg, key: dict(cached, cache_key=key)):
                     local.return_value.request.side_effect = TimeoutError()
                     result = verify.run(repo, ["xcstrings", "project-tests"], 5, io.StringIO())
                     execution = result["evidence"]["executions"][1]
