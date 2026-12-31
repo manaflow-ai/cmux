@@ -25,16 +25,17 @@ public struct ContextUsage: Hashable, Sendable {
     /// "48K of 200K tokens".
     public var tokensLabel: String { "\(Self.compact(used)) of \(Self.compact(size)) tokens" }
 
+    /// Rounded first, then the unit and decimals picked from the rounded value: picking them on the raw
+    /// value printed 9,960 as "10.0K" and 999,600 as "1000K".
     static func compact(_ value: Int) -> String {
-        switch value {
-        case ..<1_000: return "\(value)"
-        case ..<1_000_000:
-            let k = Double(value) / 1_000
-            return k < 10 && k.rounded() != k ? String(format: "%.1fK", k) : "\(Int(k.rounded()))K"
-        default:
-            let m = Double(value) / 1_000_000
-            return m.rounded() == m ? "\(Int(m))M" : String(format: "%.1fM", m)
+        guard value >= 1_000 else { return "\(value)" }
+        let k = Double(value) / 1_000
+        let shownK = k < 10 ? (k * 10).rounded() / 10 : k.rounded()
+        if shownK < 1_000 {
+            return shownK < 10 && shownK.rounded() != shownK ? String(format: "%.1fK", shownK) : "\(Int(shownK))K"
         }
+        let m = ((Double(value) / 1_000_000) * 10).rounded() / 10
+        return m.rounded() == m ? "\(Int(m))M" : String(format: "%.1fM", m)
     }
 }
 
