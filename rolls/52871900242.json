@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52871900242",
+  "recorded_at": "2026-12-31T00:57:33Z",
+  "reason": "cmux-tui 1a6c6025085e changes the image's cmux-tui (pinned ad1c8cfe4865)",
+  "dry_run": false,
+  "cmux_tui": "1a6c6025085e8180c36bca66f4a26236764f2a80",
+  "fixes": [
+    {
+      "sha": "5290567756b58e3745f7e8ac233b880dfc052387",
+      "mergedAt": "2026-12-31T00:12:40Z",
+      "subject": "perf(cmux-tui-customize-cli): 19.42x raw-byte heic_kind, 8.18x cached is_theme_file, 3.74x LUT hex, 3.08x borrowed scene::outline, 2.35x Rc+LUT design::check_in, and 66->0 panic-ratchet (Wave 117) (#91783)"
+    },
+    {
+      "sha": "3f6cc97cdf2f2ae6c6a03beabca6b70c1c8c7bce",
+      "mergedAt": "2026-12-31T00:11:17Z",
+      "subject": "perf(acpmux-placement): 5.25x DEC_PAIRS clock_text::iso, 2.86x quoted, 2.33x byte/LUT shell_words::lex, 2.03x bg_exit_masking, 1.84x rfc3339_ms, 1.55x FNV log_repeats, and 214->0 panic-ratchet (Wave 116) (#91786)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T00:57:33Z",
+    "snapshot_id": "sh-2c4cb678dc134eeb9849b7cae989a1de",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52871900242): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a671f5c6d53b66392b829d2b4c790f6f58e1b35a",
+    "image": "cloud-native-auto-1a6c6025-52871900242-1",
+    "revision": "ci-52871900242-1",
+    "at": "2026-12-31T00:57:33Z"
+  },
+  "rolled_back": false
+}
