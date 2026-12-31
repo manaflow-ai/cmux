@@ -358,6 +358,8 @@ def check_verdicts():
                 f"{head}:refs/heads/fix/current")
             git(remote, "update-ref", "refs/heads/lane/moved", base)
             over_git = {"CMUX_TUI_REF_REMOTE": f"file://{remote}"}
+            # Reader lookups start concurrently, even when one result is enough to keep the run.
+            integration_reads = ["pulls", "pulls", dispatch_path]
             # Pull request heads are read over git too (refs/pull/N/head), never commits/{sha}/pulls.
             git_cases = [
                 ("a moved lane/ branch is superseded with no API call", "refs/heads/lane/moved", {}, "true", [], None),
@@ -378,14 +380,14 @@ def check_verdicts():
                 ("an integration branch at a pull request's head runs with no API call",
                  "refs/heads/feat-cmux-next-x-current", {}, "false", [], head),
                 ("an integration branch an open pull request is based on runs", "refs/heads/feat-cmux-next-x-current",
-                 {"pulls": (200, [pull(8, base, base="feat-cmux-next-x-current")])}, "false", ["pulls"], None),
+                 {"pulls": (200, [pull(8, base, base="feat-cmux-next-x-current")])}, "false", integration_reads, None),
                 ("an integration branch a dispatch asked for runs", "refs/heads/feat-cmux-next-x-current",
                  {"pulls": (200, []), dispatch_path: (200, {"total_count": 1, "workflow_runs": [{"id": 1}]})},
-                 "false", ["pulls", "pulls", dispatch_path], None),
+                 "false", integration_reads, None),
                 ("an integration branch nobody reads is superseded", "refs/heads/feat-cmux-next-x-current",
-                 {"pulls": (200, []), dispatch_path: no_dispatch}, "true", ["pulls", "pulls", dispatch_path], None),
+                 {"pulls": (200, []), dispatch_path: no_dispatch}, "true", integration_reads, None),
                 ("an integration branch whose pull request lookup fails keeps its run",
-                 "refs/heads/feat-cmux-next-x-current", {"pulls": (403, {})}, "false", ["pulls"], None),
+                 "refs/heads/feat-cmux-next-x-current", {"pulls": (403, {})}, "false", integration_reads, None),
                 ("an integration branch that moved is superseded with no API call", "refs/heads/feat-cmux-next-x-moved", {}, "true", [], None),
                 ("a current fix/ head no pull request has is superseded", "refs/heads/fix/current",
                  {dispatch_path: no_dispatch}, "true", [dispatch_path], None),
@@ -400,7 +402,7 @@ def check_verdicts():
                 got = run_check(api, repo, script, "push", ref, head, over_git)
                 _check(got == want, f"over git: {why} ({got!r}, want {want!r})")
                 paths = [r.split("?")[0].removeprefix(f"/repos/{REPO}/") for r in api.requests]
-                _check(paths == asked, f"over git: {why} asks exactly {asked} ({paths})")
+                _check(sorted(paths) == sorted(asked), f"over git: {why} asks exactly {asked} ({paths})")
             # A rate-limited dispatch lookup is not a request: the head builds nothing (11-26: every sampled
             # branch build was this fail-open). CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN=1 keeps the run as before.
             git(remote, "update-ref", "refs/pull/7/head", head)
