@@ -223,3 +223,17 @@ fn nested_error_cause(error: &RpcError) -> Option<String> {
         .filter(|detail| !detail.is_empty())?;
     if error.message.contains(detail) { None } else { Some(format!("{}: {detail}", error.message)) }
 }
+
+/// Whether `replay_config` should skip replaying `id` because the fresh harness intentionally
+/// omitted a settings-gated option (`prompt-suggestions` is omitted from `configOptions` when
+/// `agents.claudeCode.promptSuggestions` is off in settings, and every `set_config_option` call
+/// for it is refused).
+pub(super) fn should_skip_unoffered_replay(live_config_options: Option<&Value>, id: &str) -> bool {
+    if id != "prompt-suggestions" {
+        return false;
+    }
+    let Some(arr) = live_config_options.and_then(Value::as_array) else {
+        return false;
+    };
+    !arr.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id))
+}
