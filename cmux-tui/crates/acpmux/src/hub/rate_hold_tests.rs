@@ -42,7 +42,7 @@ fn the_base_is_the_continuations_minute() {
 
 #[test]
 fn the_park_line_says_how_to_go_on() {
-    let line = park_line("claude-sr2-coord", 6, Some(334_751));
+    let line = park_line("claude-sr2-coord", 6, Some(334_751), false);
     assert_eq!(
         line,
         "acpmux: claude-sr2-coord is waiting out the rate limit: its last 6 turns failed on \
