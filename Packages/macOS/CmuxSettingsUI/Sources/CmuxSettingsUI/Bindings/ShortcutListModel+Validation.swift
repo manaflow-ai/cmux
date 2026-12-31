@@ -17,7 +17,7 @@ extension ShortcutListModel {
         if primaryModifierRejections.contains(action.rawValue) {
             return String(
                 localized: "shortcut.recorder.error.systemWideHotkeyRequiresModifier",
-                defaultValue: "System-wide hotkeys must include Command, Option, or Control."
+                defaultValue: "System-wide hotkeys must include Command, Option, or Control, or be Shift+Space."
             )
         }
         if systemReservedRejections.contains(action.rawValue) {
