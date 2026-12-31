@@ -20,6 +20,9 @@ which runs the app's scripts as a gesture). For each engine:
      including mailto:; Cancel delivers nothing and Open delivers it once.
   5. a cmux sign-in callback from a script or an HTTP redirect asks before
      delivering the exact callback to its registered app; Cancel delivers nothing.
+  6. a page that retries its return to another app in a loop (a script sending the tab
+     to System Settings' scheme five times) shows one question, not five; Open delivers
+     it once (https://github.com/manaflow-ai/cmux/issues/38296).
 
 GUI host only (a capture mini). The app is quit and the tag's daemons stopped at the
 end. Exits 1 when a check fails.
@@ -193,6 +196,22 @@ def run_engine(engine):
         wait_for(lambda: opens()[before:] == [MAIL],
                  f"{engine}: Open delivers the redirected mailto: exactly once", 10)
 
+    # 6. A page that retries its return in a loop asks once while the question is open.
+    before = len(opens())
+    rpc("browser.page.navigate", {"tab": TAB, "url": url.replace("index.html", "script-retry")})
+    if wait_for(asked, f"{engine}: a retried return asks", 10):
+        # No page eval until the loop ends: an agent eval leaves Chromium transient user activation,
+        # which would make the next retries count as clicks. The loop takes 1 s (five tries, 200 ms apart).
+        time.sleep(2)
+        check(page("window.retries") == 5, f"{engine}: the page retried its return five times")
+        shown = asked()
+        rpc("debug.window_snapshot", {"kind": "main", "path": os.path.join(opts.out, f"{engine}-retried-return.png")})
+        check(len(shown) == 1, f"{engine}: five retried returns show one question ({shown})")
+        check(len(opens()) == before, f"{engine}: the retried return waits for consent")
+        prompts("allowOnce")
+        wait_for(lambda: opens()[before:] == [SETTINGS], f"{engine}: Open delivers the retried return once", 10)
+        check(not asked(), f"{engine}: no question is left after Open")
+
     # Classic's browser fallback returns by HTTP redirect, without a gesture.
     # Record the app open so fixture tokens never reach a real sign-in attempt.
     before = len(opens())
@@ -277,6 +296,16 @@ def serve():
                 target = MAIL if self.path == "/script-mail" else CALLBACK
                 body = (PAGE + "<script>addEventListener('load', () => { location.href = "
                         + json.dumps(target) + "; });</script>").encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/script-retry":
+                # Each retry is a gesture-less navigation; the app cancels it, so the page stays.
+                body = (PAGE + "<script>window.retries = 0; addEventListener('load', () => { const t = setInterval(() => {"
+                        " location.href = " + json.dumps(SETTINGS) + "; if (++window.retries === 5) clearInterval(t); }, 200); });"
+                        "</script>").encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
