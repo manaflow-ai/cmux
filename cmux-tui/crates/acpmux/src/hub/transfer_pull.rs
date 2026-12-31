@@ -54,8 +54,6 @@ mod transfer_pull_control;
 #[path = "transfer_pull_errors.rs"]
 mod transfer_pull_errors;
 use transfer_pull_control::ANSWER_WAIT;
-#[cfg(feature = "hub-carrier")]
-pub(crate) use transfer_pull_control::FIRST_BOOK_READ_WAIT;
 pub(crate) use transfer_pull_control::HUB_UNAVAILABLE;
 pub(super) use transfer_pull_errors::{pull_error, refused, too_old, unanswered, unlisted_refusal};
 

@@ -3,6 +3,7 @@
 use super::*;
 
 /// How long one hub receipt read waits.
+// timeout: one hub receipt long-poll slice inside the outer deadline loop; not a total timeout.
 pub(super) const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
 /// How long the source's watch waits for a `move_forget` answer.
 const FORGET_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -251,7 +252,7 @@ impl Hub {
 /// How long `resolve` waits for the first read of the hub book while a mesh relay runs: a
 /// heartbeat, then a read of at most 20 s (`server/mesh_relay.rs` `BOOK_READ_BUDGET`), with room.
 #[cfg(feature = "hub-carrier")]
-pub(crate) const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long `resolve` waits, on a miss in a healthy hub's last read, for a fresh read that may
 /// list the target: one heartbeat asked for, then a read of at most 20 s (`BOOK_READ_BUDGET`).
