@@ -531,17 +531,17 @@ pub use acpmux_session::prompt_class;
 pub use acpmux_session::prompt_context;
 pub mod prompt_provenance;
 pub mod prompt_uploads;
-pub use acpmux_session::prompts;
 pub use acpmux_placement::protected_folders;
+pub use acpmux_session::prompts;
 pub mod protocol;
 pub mod provenance_keys;
 mod provider_cloud_auth;
 pub mod provider_settings;
 pub mod qos;
 pub mod question_answer;
-pub(crate) use acpmux_session::questions;
 #[cfg(target_os = "linux")]
 use acpmux_placement::quiet_dirs;
+pub(crate) use acpmux_session::questions;
 pub mod race_records;
 pub mod range_fetch;
 pub(crate) use acpmux_placement::rearm;
@@ -675,9 +675,9 @@ pub(crate) mod tool_env;
 pub use acpmux_session::tool_mentions;
 pub mod tools_mcp;
 pub mod touched_files;
-pub use acpmux_session::transcript;
 pub use acpmux_placement::trust;
 pub use acpmux_placement::trust_auto;
+pub use acpmux_session::transcript;
 /// Where the CLI opens a session in a terminal UI: one the process installed (acpmux-tui, in the
 /// `cmux` binary), else a handoff to `cmux` (acpmux itself is headless).
 pub mod tui_entry;
