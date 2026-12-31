@@ -61,7 +61,9 @@ case "$method" in
 esac
 printf '%s' "$code"
 FAKE
-chmod +x "$tmp/bin/curl"
+# Count attempts against the fake bucket without waiting through production backoff.
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/curl" "$tmp/bin/sleep"
 
 export PATH="$tmp/bin:$PATH" FAKE_BUCKET="$tmp/bucket" GITHUB_RUN_ID=77 RUNNER_OS=Linux RUNNER_ARCH=X64
 export CI_CACHE_R2_ENDPOINT=https://r2.example CI_CACHE_R2_BUCKET=bkt CI_CACHE_R2_PUBLIC_URL=https://pub.example
@@ -107,11 +109,14 @@ mkdir "$tmp/back2b"
 if [[ "$obj" == *.zst ]]; then zstd -dc "$obj" | tar -xf - -C "$tmp/back2b"; else tar -xzf "$obj" -C "$tmp/back2b"; fi
 cmp "$tmp/dir/blob" "$tmp/back2b/blob" || { echo "FAIL: 2-at-a-time object does not reassemble"; exit 1; }
 
-# 2c. A part that keeps failing aborts the upload and saves nothing.
+# 2c. Exhaust retries on part 2 of the first batch. Part 3 must never start.
 rm -rf "$tmp/bucket"/*
-FAKE_FAIL_PART=2 FAKE_PUT_LIMIT=1000 CI_CACHE_R2_MULTIPART_BYTES=1000 CI_CACHE_R2_PART_BYTES=5242880 \
-  bash "$script" save "$tmp/dir" big-key-2c > "$tmp/out2c" 2>&1 || true
-grep -q 'part 2 got HTTP 503; aborting' "$tmp/out2c" || { cat "$tmp/out2c"; echo "FAIL: failed part not reported"; exit 1; }
+FAKE_FAIL_PART=2 CI_CACHE_R2_PART_JOBS=2 CI_CACHE_R2_MULTIPART_BYTES=1000 CI_CACHE_R2_PART_BYTES=5242880 \
+  CACHE_REQUIRED=false bash "$script" save "$tmp/dir" big-key-2c > "$tmp/out2c" 2>&1
+grep -q 'part 2 got HTTP 503' "$tmp/out2c" || { cat "$tmp/out2c"; echo "FAIL: failed part not reported"; exit 1; }
+! grep -q 'part\.2\.headers' "$tmp/out2c" || { cat "$tmp/out2c"; echo "FAIL: read missing response headers"; exit 1; }
+[[ "$(grep -c 'partNumber=2&' "$tmp/bucket/log")" == 3 ]] || { echo "FAIL: expected three attempts"; exit 1; }
+! grep -q 'partNumber=3&' "$tmp/bucket/log" || { echo "FAIL: attempted a later batch"; exit 1; }
 grep -q aborted "$tmp/bucket/log" || { echo "FAIL: upload not aborted"; exit 1; }
 ! ls "$tmp/bucket"/bkt_v1_Linux-X64_objects_big-key-2c.* >/dev/null 2>&1 || { echo "FAIL: object saved"; exit 1; }
 
