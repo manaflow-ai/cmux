@@ -1,0 +1,119 @@
+name: Fuzz targets (pull request smoke)
+
+# Leo, 2026-12-15: "there's more wrt optimizing and good code and verification".
+#
+# A pull request that changes a crate with a cargo-fuzz dir (cmux-tui/crates/<crate>/fuzz) runs each of that crate's
+# targets for 10 s over its seed corpus and its crash regressions (tests/fuzz_regressions/<target>), with ASan.
+# Seconds of fuzzing, not minutes: the deep run is the nightly (fuzz-sanitizer-daily.yml). A change to
+# scripts/fuzz runs every target. A change that reaches no fuzz target ends after the plan step.
+# Each cmux-tui/crates/*/fuzz workspace is covered here (.github/scripts/rust-workspaces.py FUZZ_ROOT).
+# A finding is red and its minimized input is in the run's artifact; the crate's regression dir is where it goes.
+on:
+  # Started only by pr-router.yml (one router per push, RFD 0023) once cmux-infra's scripts/ci/pr_router.json lists
+  # `fuzz-pr.yml` (its paths: the crates with fuzz targets, cmux-tui/crates/*/fuzz/**, scripts/fuzz/**).
+  workflow_call:
+
+permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  CMUX_GHOSTTY_SRC: ""
+  # .github/actions/ghostty-zig-packages fetches the ghostty-next tree's Zig packages (cmux-tui.yml msrv-check).
+  GHOSTTY_ZIG_SOURCE: ghostty-next
+  CARGO_FUZZ_VERSION: "0.13.2"
+
+jobs:
+  fuzz-smoke:
+    name: fuzz targets, 10 s each (changed crates)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Plan the targets this change reaches
+        id: plan
+        run: |
+          set -uo pipefail
+          if ! plan="$(python3 -I scripts/fuzz/fuzzctl.py list --changed-from HEAD^1 --json)"; then
+            echo "::error title=fuzz plan::fuzzctl.py list failed"
+            exit 1
+          fi
+          echo "$plan"
+          python3 -I -c '
+          import json, sys
+          plan = json.loads(sys.argv[1])
+          print("run=" + ("true" if plan["targets"] else "false"))
+          print("ghostty=" + ("true" if plan["needs_ghostty"] else "false"))
+          ' "$plan" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Init ghostty submodule
+        if: steps.plan.outputs.ghostty == 'true'
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+      - name: Install zig
+        if: steps.plan.outputs.ghostty == 'true'
+        run: ./scripts/install-zig-ci.sh
+      - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
+        if: steps.plan.outputs.ghostty == 'true'
+        uses: ./.github/actions/ghostty-zig-packages
+
+      - name: Give this runner instance its own CARGO_HOME
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/runner-cargo-home
+
+      - name: Install nightly Rust and cargo-fuzz
+        if: steps.plan.outputs.run == 'true'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          rustup toolchain install nightly --profile minimal --component rust-src
+          if ! cargo fuzz --version 2>/dev/null | grep -q "$CARGO_FUZZ_VERSION"; then
+            cargo +nightly install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"
+          fi
+          cargo +nightly fuzz --version
+
+      - name: Cache the fuzz builds
+        if: steps.plan.outputs.run == 'true'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          save-if: false
+          workspaces: cmux-tui -> target/fuzz
+          key: fuzz-pr-${{ hashFiles('cmux-tui/Cargo.lock', 'cmux-tui/crates/*/fuzz/Cargo.toml') }}
+
+      - name: Fuzz each target 10 s (ASan)
+        if: steps.plan.outputs.run == 'true'
+        run: |
+          set -uo pipefail
+          python3 -I scripts/fuzz/fuzzctl.py run --seconds 10 --changed-from HEAD^1 \
+            --out "$RUNNER_TEMP/fuzz-out" --target-dir "$GITHUB_WORKSPACE/cmux-tui/target/fuzz" --build-timeout 1200
+          code=$?
+          if [ "$code" -eq 1 ]; then
+            echo "::error title=Fuzz finding::a target found an input that fails its property; the minimized input is in the fuzz-pr-findings artifact. Add it to the crate's tests/fuzz_regressions/<target>/ and fix the code"
+          fi
+          exit "$code"
+
+      - name: Keep the findings
+        if: failure() && steps.plan.outputs.run == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-pr-findings
+          path: |
+            ${{ runner.temp }}/fuzz-out/findings.json
+            ${{ runner.temp }}/fuzz-out/findings
+            ${{ runner.temp }}/fuzz-out/logs
+          retention-days: 3  # retention-class: report
+          if-no-files-found: ignore
