@@ -430,6 +430,9 @@ struct DiffSnippet: View {
             }
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
+            // A diff reads left to right in every language: in Arabic the marker column and the
+            // lines were laid out from the right, so "−" and "+" landed mid-row (code-card-rtl).
+            .environment(\.layoutDirection, .leftToRight)
             if preview.remaining > 0 {
                 Button(preview.remaining == 1 ? "Show 1 more line" : "Show \(preview.remaining) more lines") {
                     withAnimation(.cmuxMobileSmooth.unlessReduceMotion) {
