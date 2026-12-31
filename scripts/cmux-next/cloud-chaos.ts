@@ -289,6 +289,8 @@ export type DialLike = {
   dials: number;
   /** What the dial went through (ClientDial.events); none for a fake. */
   events?: string[];
+  /** Only known progress stages and failure codes, safe for the journey summary. */
+  startup?: string[];
   start(): void;
   request(frame: Record<string, unknown>, timeoutMs?: number): Promise<any>;
   stop(): void;
@@ -311,6 +313,7 @@ export class ClientDial implements DialLike {
    * is told from these.
    */
   events: string[] = [];
+  startup: string[] = [];
   private child: ReturnType<typeof spawn> | null = null;
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private n = 0;
@@ -345,7 +348,16 @@ export class ClientDial implements DialLike {
         } else this.onLine(msg);
       }
     });
-    let err = "";
+    // The carrier buffers route lines until its status (up to 180s). The
+    // chat gives up at 90s, so keep the sampled stages it reports meanwhile.
+    const dial = this.dials;
+    let lastStage = "";
+    const stage = (name: string) => {
+      if (lastStage === name) return;
+      lastStage = name;
+      this.startup.push(`${new Date().toISOString().slice(11, 23)}Z dial ${dial}: ${name}`);
+      if (this.startup.length > 12) this.startup.shift();
+    };
     let said = false;
     let rest = "";
     child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
@@ -354,13 +366,22 @@ export class ClientDial implements DialLike {
         const line = rest.slice(0, at);
         rest = rest.slice(at + 1);
         if (line.startsWith("cloud.connect ")) this.note(line.slice(0, 300));
+        if (said || this.dials !== dial) continue;
+        let status: any;
+        try { status = JSON.parse(line); } catch { said = true; continue; }
+        // CMUX_CARRIER_PROGRESS puts progress before the one JSON status.
+        // Never treat progress, raw stderr or a second status as readiness.
+        if (status?.progress) {
+          const name = status.progress.stage;
+          if (["access", "relay", "machine", "waking", "securing", "desktop", "retrying"].includes(name)) stage(name);
+          continue;
+        }
+        said = true;
+        if (status?.ok === true && this.child === child) this.onDial();
+        else if (status?.ok === false && ["ticket", "relay", "parked_timeout", "handshake", "bad_request"].includes(status.error_code)) {
+          stage(`failed ${status.error_code}`);
+        }
       }
-      if (said) return;
-      err += chunk;
-      const first = err.split("\n")[0];
-      if (!err.includes("\n")) return;
-      said = true;
-      try { if (JSON.parse(first).ok === true && this.child === child) this.onDial(); } catch { /* not the reply line */ }
     });
     child.on("exit", (code) => {
       if (this.child === child) this.child = null;
@@ -572,7 +593,10 @@ export class ChatClient {
   async openTab(harness: string): Promise<void> {
     await this.phase("dial", async () => {
       this.dial.start();
-      await Promise.race([this.ready, sleep(90_000).then(() => { throw new Error("the client's dial never connected"); })]);
+      await Promise.race([this.ready, sleep(90_000).then(() => {
+        const stages = this.dial.startup?.join("; ");
+        throw new Error(`the client's dial never connected (processes: ${this.dial.dials}; ${stages ? `recent stages: ${stages}` : "no progress reported"})`);
+      })]);
     });
     const id = answerOf(await this.phase("identify", () => this.dial.request({ cmd: "identify" })));
     const registry = String(id.registry_id ?? "");
