@@ -30,19 +30,11 @@ function resolveModelName(
   summaryModel: string | undefined,
   model: string | undefined,
 ): string | undefined {
-  const acpmuxModels = acpmuxEntry?.models;
-  const pickerModels = pickerEntry?.models;
-  if (summaryModel !== undefined) {
-    const direct = findById(acpmuxModels, summaryModel);
-    if (direct !== undefined) return direct.name;
-  }
-  if (model !== undefined) {
-    const fromAcpmux = findById(acpmuxModels, model);
-    if (fromAcpmux !== undefined) return fromAcpmux.name;
-    const fromPicker = findById(pickerModels, model);
-    if (fromPicker !== undefined) return fromPicker.name;
-  }
-  return undefined;
+  return (
+    findById(acpmuxEntry?.models, summaryModel)?.name ??
+    findById(acpmuxEntry?.models, model)?.name ??
+    findById(pickerEntry?.models, model)?.name
+  );
 }
 
 function findPickerHarness(

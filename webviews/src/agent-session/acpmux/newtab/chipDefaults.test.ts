@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { normalizeCatalog } from "../direct";
+import { receiveModelCatalog, resetModelCatalogForTests } from "../modelCatalogHost";
 import { emptySnapshot } from "../snapshotCache";
-import { listedNoDefault, newTabStart } from "./chipDefaults";
+import { listedNoDefault, newTabStart, useNewTabChipPick } from "./chipDefaults";
 
 // Onboarding probe 2026-11-22: on a fresh Mac acpmux had only the built-in Chief and UniiChat, and a
 // new person's first New Tab started on UniiChat, signed out of it. acpmux names no default there
@@ -65,3 +68,41 @@ test("New Tab's model is its own start, not the one a chat's pick saved", () => 
   const shown = newTabStart(snapshot, agents, undefined, undefined, { harness: "", model: "" }, true);
   expect(shown.snapshot.summary?.model).toBe("gpt-6.2-sol");
 });
+
+for (const onCloud of [false, true]) {
+  test(`New Tab on ${onCloud ? "Cloud" : "This Mac"} uses the picker name for an ID-only model`, () => {
+    const harness = "codex";
+    const model = "example-model";
+    receiveModelCatalog({
+      catalog: {
+        schemaVersion: 1,
+        models: {},
+        providers: {},
+        harnesses: [
+          {
+            id: harness,
+            name: "Codex",
+            families: [harness],
+            modelSource: "catalog",
+            models: [{ id: model, name: "Picker Model" }],
+          },
+        ],
+      },
+    });
+    function Chip({ name }: { name?: string }) {
+      const pick = useNewTabChipPick({
+        ...emptySnapshot(),
+        startsOnCloud: onCloud ? true : undefined,
+        summary: { sessionId: "", turnCount: 0, harness, model },
+        catalog: [{ id: harness, name: "Codex", models: [{ id: model, name }] }],
+      });
+      return pick.onCloud === onCloud ? pick.modelName : null;
+    }
+    try {
+      expect(renderToStaticMarkup(createElement(Chip))).toBe("Picker Model");
+      expect(renderToStaticMarkup(createElement(Chip, { name: "Reported Model" }))).toBe("Reported Model");
+    } finally {
+      resetModelCatalogForTests();
+    }
+  });
+}
