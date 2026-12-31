@@ -267,13 +267,18 @@ grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial 
 # A dot after ls-remote starts a saved filename (feat-parity-check.sh). The optional
 # group keeps the no-space form of the operator visible too.
 pattern='^[^#]*ls-remote([^.#][^#]*)?(\|\| *true|2> */dev/null *\|)'
+# The command can be on the previous line. The redirect is then the only
+# mention of ls-remote on the line that hides the failure.
 remote_read='git -C repo ls-remote'
-capture=dir/ls-remote
-grep -qE "$pattern" <<< "$remote_read||true" || fail "missed an adjacent operator"
-grep -qE "$pattern" <<< "$remote_read origin > $capture.out || true" || fail "missed an ignored remote failure"
-grep -qE "$pattern" <<< "$remote_read origin 2>/dev/null | head" || fail "missed a hidden remote failure"
-if grep -qE "$pattern" <<< "cat $capture.rc 2>/dev/null || echo 1
-cat $capture.out 2>/dev/null || true"; then
+capture='"$dir/ls-remote.out"'
+continued="$remote_read origin "$'\\\n'"  > $capture"
+for command in "$remote_read||true" "$remote_read origin > $capture || true" \
+    "$remote_read origin 2>/dev/null | head" "$continued || true" \
+    "$continued 2>/dev/null | head" "refs=\"\$($continued || true)\""; do
+  grep -qE "$pattern" <<< "$command" || fail "missed a hidden remote failure: $command"
+done
+if grep -qE "$pattern" <<< "cat dir/ls-remote.rc 2>/dev/null || echo 1
+cat dir/ls-remote.out 2>/dev/null || true"; then
   fail "reading a saved result is local"
 fi
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE "$pattern") || true)"
