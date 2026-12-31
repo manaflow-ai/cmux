@@ -120,7 +120,9 @@ export function useSessionInfoCloud(
     if (cached) {
       keepCountCache.delete(countKey);
       keepCountCache.set(countKey, cached);
-      setLoadedKeepCount((prev) => (prev?.key === countKey && prev.value === cached ? prev : { key: countKey, value: cached }));
+      setLoadedKeepCount((prev) =>
+        prev?.key === countKey && prev.value === cached ? prev : { key: countKey, value: cached },
+      );
       return;
     }
     let current = true;

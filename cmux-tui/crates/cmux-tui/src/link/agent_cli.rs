@@ -131,8 +131,8 @@ struct Args {
     syncs: Vec<Sync>,
     /// `--login-stdin`: the owner's agent login comes on stdin (module docs).
     login_stdin: bool,
-    /// `--history-later TURNS` ([`history_later`]); `ACPMUX_MOVE_HISTORY_LATER` when absent.
-    history_later: Option<u64>,
+    /// `--history-later TURNS` ([`history_later`]); `ACPMUX_MOVE_HISTORY_LATER` or auto when absent.
+    history_later: history_later::Policy,
     /// `--tool-wait SECS` (module docs); `CMUX_MOVE_TOOL_WAIT` when absent.
     tool_wait: Option<Duration>,
 }
@@ -365,7 +365,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         return 64;
     };
     let env = std::env::var("ACPMUX_MOVE_HISTORY_LATER").ok();
-    args.history_later = history_later::turns(args.history_later, env.as_deref());
+    args.history_later = args.history_later.or_env(env.as_deref());
     let env = std::env::var("CMUX_MOVE_TOOL_WAIT").ok();
     args.tool_wait = tool_wait(args.tool_wait, env.as_deref());
     let mut clock = Clock::new();
@@ -436,7 +436,7 @@ fn parse(args: &[String]) -> Option<Args> {
     // Each `--sync` group's flags, in any order: a flag its group has already starts the next group.
     let mut groups: Vec<SyncFlags> = Vec::new();
     let (mut interrupt, mut ask_first, mut login_stdin) = (false, false, false);
-    let (mut history_later, mut tool_wait) = (None, None);
+    let (mut history_later, mut tool_wait) = (history_later::Policy::Auto, None);
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -447,7 +447,7 @@ fn parse(args: &[String]) -> Option<Args> {
             "--state-dir" => state_dir = Some(PathBuf::from(rest.next()?)),
             "--vm-kind" => vm_kind = Some(rest.next()?.clone()),
             "--to-pid" => to_pid = Some(rest.next()?.parse::<u32>().ok()?),
-            "--history-later" => history_later = Some(rest.next()?.parse::<u64>().ok()?),
+            "--history-later" => history_later = history_later::flag(rest.next()?.parse().ok()?),
             "--tool-wait" => {
                 tool_wait = Some(Duration::from_secs(rest.next()?.parse::<u64>().ok()?));
             }
@@ -733,12 +733,10 @@ fn fresh(
     // Recorded before the begin: a run whose begin answer is lost knows the move it began by
     // this token, which the source hands back when it refuses a begin as `transfer.moving`.
     let pinned = if keeps_token { pin_begin(args, records, token, earlier_tab) } else { None };
-    // Asked for: the chat's last turns are staged there while it still runs here.
-    let staged = args.history_later.and_then(|keep| {
-        let staged = history_later::stage(args, &mut source, keep, &vm_kind, &mut clock.pages);
+    let staged = history_later::stage(args, &mut source, &vm_kind, &mut clock.pages);
+    if staged.is_some() {
         clock.lap("prepare");
-        staged
-    });
+    }
     let mut params = match pinned.as_ref().and_then(|pinned| pinned.source_tab.as_ref()) {
         Some(tab) => json!({"tab": tab, "interrupt": interrupt}),
         None => json!({"surface": args.surface, "interrupt": interrupt}),

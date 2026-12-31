@@ -746,22 +746,39 @@ def acpmux_capabilities(repo: Path) -> dict[str, str]:
     return found
 
 
+def acpmux_const_value(text: str, name: str) -> str | None:
+    """Return only a literal or a direct path, never part of an expression."""
+    match = re.search(r'\b(?:const|static)\s+' + re.escape(name)
+                      + r'\s*:\s*&(?:\'static\s+)?str\s*=\s*'
+                        r'("[a-z][a-z0-9.-]*"|(?:[a-z_][a-z0-9_]*::)+[A-Z][A-Z0-9_]*)\s*;', text)
+    return match.group(1) if match else None
+
+
 def acpmux_constant(repo: Path, list_text: str, path: str) -> str | None:
-    """The string a `&str` constant named in acpmux's list holds: `NAME` in the list's own file, or
-    `crate::module::NAME` in that module's file (`src/module.rs` or `src/module/mod.rs`); None when
-    it is not a string constant there, so an id the check cannot read never counts."""
-    *modules, name = path.removeprefix("crate::").split("::")
-    if modules:
-        base = repo / ACPMUX_LIST.rsplit("/", 1)[0] / Path(*modules)
-        source = next((f for f in (base.with_suffix(".rs"), base / "mod.rs") if f.is_file()), None)
-        if source is None:
+    """Read an advertised literal or one alias from the list to a module in this or a sibling crate."""
+    src = (repo / ACPMUX_LIST).parent
+    local = path.removeprefix("crate::")
+    if "::" not in local:
+        value = acpmux_const_value(list_text, local)
+        if value is None:
             return None
-        text = rust_without_comments(source.read_text(encoding="utf-8", errors="replace"))
-    else:
-        text = list_text
-    const = re.search(r'\b(?:const|static)\s+' + re.escape(name)
-                      + r'\s*:\s*&(?:\'static\s+)?str\s*=\s*"([a-z][a-z0-9.-]*)"', text)
-    return const.group(1) if const else None
+        if value.startswith('"'):
+            return value[1:-1]
+        path = value
+    *modules, name = path.split("::")
+    if modules[0] == "crate":
+        modules.pop(0)
+    elif modules[0].startswith("acpmux_"):
+        src = src.parent.parent / modules.pop(0).replace("_", "-") / "src"
+    if not modules:
+        return None
+    base = src.joinpath(*modules)
+    source = next((f for f in (base.with_suffix(".rs"), base / "mod.rs") if f.is_file()), None)
+    if source is None:
+        return None
+    text = rust_without_comments(source.read_text(encoding="utf-8", errors="replace"))
+    value = acpmux_const_value(text, name)
+    return value[1:-1] if value and value.startswith('"') else None
 
 
 def main() -> int:
