@@ -327,6 +327,15 @@ if (( mirror_seeded < mirror_wanted )); then
 fi
 if [[ "$mirror_only" == 1 ]]; then
   echo "Mirror only (CMUX_ZIG_MIRROR_ONLY): no package is fetched from its upstream host."
+  if (( mirror_seeded < mirror_wanted )); then
+    missing=$((mirror_wanted - mirror_seeded))
+    echo "error: Zig package mirror incomplete after shared-cache restore and release-mirror fallback: $missing of $mirror_wanted required archive(s) missing." >&2
+    printf 'error: runner=%s os=%s arch=%s mirror=%s cache=%s\n' \
+      "${RUNNER_NAME:-unknown}" "${RUNNER_OS:-unknown}" "${RUNNER_ARCH:-unknown}" \
+      "${mirror:-unset}" "$cache" >&2
+    echo "error: run scripts/ci/zig_package_mirror.py check --online and repair the mirror or shared cache before retrying." >&2
+    exit 1
+  fi
   exit 0
 fi
 
