@@ -67,9 +67,11 @@ impl Cloud {
     /// The GC root this machine's history registers under (`POST /v1/sync/roots`): stable for the
     /// key, opaque (a hash, never a path or host name), and distinct per machine since each key is.
     pub fn root_pair(&self) -> String {
-        let id =
-            sha256_hex(&[b"cmux-session-cloud root\0".as_slice(), self.key.id_material()].concat());
-        format!("{}csh.{}", self.root_prefix, id.get(..32).unwrap_or(&id))
+        root_pair_with_label(
+            &self.root_prefix,
+            b"cmux-session-cloud root\0",
+            self.key.id_material(),
+        )
     }
 
     /// Makes `cloud` the one [`Cloud::get_in`] answers, for this process.
@@ -82,6 +84,25 @@ impl Cloud {
 #[cfg(feature = "local")]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+#[cfg(feature = "local")]
+pub(crate) fn root_pair_with_label(root_prefix: &str, label: &[u8], id_material: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(label);
+    hasher.update(id_material);
+    let digest = hasher.finalize();
+    let mut hex_prefix = [0u8; 32];
+    if let Some(first_16) = digest.get(..16) {
+        let _ = hex::encode_to_slice(first_16, &mut hex_prefix);
+    }
+    let mut out = String::with_capacity(root_prefix.len().saturating_add(36));
+    out.push_str(root_prefix);
+    out.push_str("csh.");
+    if let Ok(s) = std::str::from_utf8(&hex_prefix) {
+        out.push_str(s);
+    }
+    out
 }
 
 /// Writes `bytes` to `path` through a temporary sibling, fsyncs it, renames it in place and fsyncs the folder.

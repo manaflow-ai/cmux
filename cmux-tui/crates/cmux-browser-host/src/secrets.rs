@@ -633,33 +633,55 @@ impl StreamMasker {
     pub fn write(&mut self, chunk: &str) -> String {
         self.pending.push_str(chunk);
         let keep = self.masker.longest().saturating_sub(1);
-        let masked = self.masker.mask(&self.pending).into_owned();
-        if keep == 0 || masked.len() <= keep {
-            if keep == 0 {
-                self.pending.clear();
-                return masked;
+        match self.masker.mask(&self.pending) {
+            Cow::Borrowed(_) => {
+                if keep == 0 {
+                    return std::mem::take(&mut self.pending);
+                }
+                if self.pending.len() <= keep {
+                    return String::new();
+                }
+                let mut cut = self.pending.len().saturating_sub(keep);
+                while !self.pending.is_char_boundary(cut) {
+                    cut = cut.saturating_sub(1);
+                }
+                if let Some(prefix) = self.pending.get(..cut)
+                    && let Some(open) = prefix.rfind("<secret:")
+                    && self.pending.get(open..cut).is_some_and(|span| !span.contains('>'))
+                {
+                    cut = open;
+                }
+                let emitted = self.pending.get(..cut).unwrap_or("").to_owned();
+                self.pending.drain(..cut);
+                emitted
             }
-            // Everything could still be a secret prefix; emit nothing yet,
-            // unless masking already changed it.
-            if masked != self.pending {
+            Cow::Owned(mut masked) => {
+                if keep == 0 || masked.len() <= keep {
+                    if keep == 0 || masked != self.pending {
+                        self.pending.clear();
+                        return masked;
+                    }
+                    return String::new();
+                }
+                let mut cut = masked.len().saturating_sub(keep);
+                while !masked.is_char_boundary(cut) {
+                    cut = cut.saturating_sub(1);
+                }
+                // Never split inside a mask that was just inserted.
+                if let Some(prefix) = masked.get(..cut)
+                    && let Some(open) = prefix.rfind("<secret:")
+                    && masked.get(open..cut).is_some_and(|span| !span.contains('>'))
+                {
+                    cut = open;
+                }
                 self.pending.clear();
-                return masked;
+                if let Some(tail) = masked.get(cut..) {
+                    self.pending.push_str(tail);
+                }
+                masked.truncate(cut);
+                masked
             }
-            return String::new();
         }
-        let mut cut = masked.len() - keep;
-        while !masked.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        // Never split inside a mask that was just inserted.
-        if let Some(open) = masked[..cut].rfind("<secret:")
-            && !masked[open..cut].contains('>')
-        {
-            cut = open;
-        }
-        let emit = masked[..cut].to_owned();
-        self.pending = masked[cut..].to_owned();
-        emit
     }
 
     /// The rest, at the end of the stream.

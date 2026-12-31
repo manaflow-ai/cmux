@@ -269,14 +269,17 @@ impl Rules {
 
 // Thread-local reusable `CaptureLocations` slots indexed by rule order, avoiding per-call heap
 // allocations on matching gitleaks regex rules.
+type FindScratch = (Vec<(usize, Found)>, Vec<Found>);
+
 thread_local! {
     static CAPTURE_CACHE: RefCell<Vec<Option<CaptureLocations>>> = const { RefCell::new(Vec::new()) };
+    static FIND_SCRATCH: RefCell<FindScratch> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
 /// A Go RE2 pattern as the `regex` crate reads it: Go takes a `{` that
 /// starts no repetition (`{{ env }}`) as a literal, `regex` wants it escaped.
 fn translate(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len() + 8);
+    let mut out = String::with_capacity(pattern.len().saturating_add(8));
     let mut class = false;
     let mut chars = pattern.char_indices();
     while let Some((i, c)) = chars.next() {
@@ -540,10 +543,11 @@ fn is_value(value: &[u8], strong: bool, assigned: bool) -> bool {
     let mut start = 0usize;
     let mut end = value.len();
     while start < end && value.get(start).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-        start += 1;
+        start = start.wrapping_add(1);
     }
-    while end > start && value.get(end - 1).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
-        end -= 1;
+    while end > start && value.get(end.wrapping_sub(1)).is_some_and(|&b| matches!(b, b'"' | b'\''))
+    {
+        end = end.wrapping_sub(1);
     }
     let vb = value.get(start..end).unwrap_or_default();
     if matches!(vb.first(), Some(b':' | b'/')) || memchr(b'(', vb).is_some() {
@@ -579,10 +583,13 @@ fn strong_name(whole: &[u8]) -> bool {
     reason = "end/start/from are bounded by before.len() and buf has capacity 16 >= raw_token.len()"
 )]
 fn names_an_id(before: &[u8]) -> bool {
-    let end = before.iter().rposition(|b| !b" \t:=\"'`,>|?".contains(b)).map_or(0, |i| i + 1);
+    let end = before
+        .iter()
+        .rposition(|b| !b" \t:=\"'`,>|?".contains(b))
+        .map_or(0, |i| i.saturating_add(1));
     let name = &before[..end];
     let word = |b: &u8| b.is_ascii_alphanumeric() || b"_.-".contains(b);
-    let start = name.iter().rposition(|b| !word(b)).map_or(0, |i| i + 1);
+    let start = name.iter().rposition(|b| !word(b)).map_or(0, |i| i.saturating_add(1));
     let raw_token = &name[start..];
     if raw_token.len() > 16 {
         return false;
@@ -596,7 +603,10 @@ fn names_an_id(before: &[u8]) -> bool {
         | b"idempotencykey" | b"etag" | b"commit" | b"commit_sha" | b"commit_id" => true,
         b"key" => {
             let prev = name[..start].trim_ascii_end();
-            let from = prev.iter().rposition(|b| !b.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
+            let from = prev
+                .iter()
+                .rposition(|b| !b.is_ascii_alphanumeric())
+                .map_or(0, |i| i.saturating_add(1));
             let prev_word = &prev[from..];
             prev_word.is_empty()
                 || prev_word.eq_ignore_ascii_case(b"cache")
@@ -610,18 +620,18 @@ fn names_an_id(before: &[u8]) -> bool {
 /// The line of `text` around `range`.
 #[allow(clippy::indexing_slicing, reason = "range bounds come from regex matches on text")]
 fn line_of(text: &[u8], range: &Range<usize>) -> Range<usize> {
-    let start = memrchr(b'\n', &text[..range.start]).map_or(0, |i| i + 1);
-    let end = memchr(b'\n', &text[range.end..]).map_or(text.len(), |i| range.end + i);
+    let start = memrchr(b'\n', &text[..range.start]).map_or(0, |i| i.saturating_add(1));
+    let end = memchr(b'\n', &text[range.end..]).map_or(text.len(), |i| range.end.saturating_add(i));
     start..end
 }
 
 /// `range` widened to whole characters of `text`.
 fn on_chars(text: &str, mut range: Range<usize>) -> Range<usize> {
-    while !text.is_char_boundary(range.start) {
-        range.start -= 1;
+    while range.start > 0 && !text.is_char_boundary(range.start) {
+        range.start = range.start.saturating_sub(1);
     }
-    while !text.is_char_boundary(range.end) {
-        range.end += 1;
+    while range.end < text.len() && !text.is_char_boundary(range.end) {
+        range.end = range.end.saturating_add(1);
     }
     range
 }
@@ -677,7 +687,7 @@ fn accept_rule_match(
     }
     let assignment = rule.is_assignment;
     let whole_bytes = &bytes[whole_range.clone()];
-    let name = &whole_bytes[..secret_range.start - whole_range.start];
+    let name = &whole_bytes[..secret_range.start.saturating_sub(whole_range.start)];
     let strong = assignment && strong_name(name);
     let assigned = name.contains(&b'=') || name.ends_with(b"\"") || name.ends_with(b"'");
     if assignment && !is_value(s, strong, assigned) {
@@ -723,7 +733,7 @@ fn run_regex_rule_on_slice(
     CAPTURE_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         if cache.len() <= order {
-            cache.resize_with(order + 1, || None);
+            cache.resize_with(order.saturating_add(1), || None);
         }
         let Some(slot) = cache.get_mut(order) else { return };
         let locs = slot.get_or_insert_with(|| re.capture_locations());
@@ -731,7 +741,7 @@ fn run_regex_rule_on_slice(
         let mut pos = start_pos;
         while pos <= slice.len() {
             let Some(whole) = re.captures_read_at(locs, slice, pos) else { break };
-            pos = if whole.end() > pos { whole.end() } else { pos + 1 };
+            pos = if whole.end() > pos { whole.end() } else { pos.saturating_add(1) };
             let whole_range = whole.range();
             let secret_range = match rule.group {
                 0 => (1..num_groups)
@@ -762,46 +772,47 @@ fn run_regex_rule_on_slice(
     clippy::indexing_slicing,
     reason = "ranges come from regex matches and byte-bounded line/entropy scans on bytes"
 )]
-pub fn find(text: &str) -> Vec<Found> {
+fn find_into_vecs(text: &str, all: &mut Vec<(usize, Found)>, merged: &mut Vec<Found>) {
     SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(any(test, feature = "test-support"))]
     watched::count(text);
+    all.clear();
+    merged.clear();
     let rules = &*RULES;
     let bytes = text.as_bytes();
     let pre = rules.prefilter(bytes);
     let data: Vec<Range<usize>> = if pre.has_data_uri { find_data_uris(bytes) } else { Vec::new() };
-    let mut all: Vec<(usize, Found)> = Vec::new();
     for order in pre.rules.iter_ones() {
         let Some(rule) = rules.rules.get(order) else { continue };
         match &rule.matcher {
             RuleMatcher::CmuxPrivateKey => {
                 find_cmux_private_keys(bytes, |w, s| {
-                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, all);
                 });
             }
             RuleMatcher::CmuxAuthHeader => {
                 find_cmux_auth_headers(bytes, |w, s| {
-                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, all);
                 });
             }
             RuleMatcher::CmuxBearer => {
                 find_cmux_bearers(bytes, |w, s| {
-                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, all);
                 });
             }
             RuleMatcher::CmuxApiKeyHeader => {
                 find_cmux_api_key_headers(bytes, |w, s| {
-                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, all);
                 });
             }
             RuleMatcher::CmuxUrlCredentials => {
                 find_cmux_url_credentials(bytes, |w, s| {
-                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, all);
                 });
             }
             RuleMatcher::CmuxAssignment => {
                 find_cmux_assignments(bytes, |w, s| {
-                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, all);
                 });
             }
             RuleMatcher::Regex(re) => {
@@ -811,14 +822,13 @@ pub fn find(text: &str) -> Vec<Found> {
                     for w in windows {
                         if let Some(slice) = bytes.get(..w.end) {
                             run_regex_rule_on_slice(
-                                rules, order, rule, re, text, bytes, slice, w.start, &data,
-                                &mut all,
+                                rules, order, rule, re, text, bytes, slice, w.start, &data, all,
                             );
                         }
                     }
                 } else {
                     run_regex_rule_on_slice(
-                        rules, order, rule, re, text, bytes, bytes, 0, &data, &mut all,
+                        rules, order, rule, re, text, bytes, bytes, 0, &data, all,
                     );
                 }
             }
@@ -840,18 +850,19 @@ pub fn find(text: &str) -> Vec<Found> {
             let range = on_chars(text, range);
             if !inside_data(&data, &range) {
                 all.push((
-                    rules.rules.len() + 1,
+                    rules.rules.len().saturating_add(1),
                     Found { rule: "cmux-labelled", label: "secret", range },
                 ));
             }
         }
     }
     if all.is_empty() {
-        return Vec::new();
+        return;
     }
-    all.sort_by_key(|(order, f)| (f.range.start, *order));
-    let mut merged: Vec<Found> = Vec::with_capacity(all.len());
-    for (_, f) in all {
+    if all.len() > 1 {
+        all.sort_by_key(|(order, f)| (f.range.start, *order));
+    }
+    for (_, f) in all.drain(..) {
         match merged.last_mut() {
             Some(last) if f.range.start < last.range.end => {
                 last.range.end = last.range.end.max(f.range.end);
@@ -859,47 +870,106 @@ pub fn find(text: &str) -> Vec<Found> {
             _ => merged.push(f),
         }
     }
-    merged
+}
+
+/// Every secret in `text`, in order, with overlapping finds merged into one.
+pub fn find(text: &str) -> Vec<Found> {
+    FIND_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        let (all, merged) = &mut *scratch;
+        find_into_vecs(text, all, merged);
+        if merged.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(merged.len());
+        out.append(merged);
+        out
+    })
+}
+
+/// Fast chunk-level check for streaming callers: returns `true` only when no rule trigger,
+/// no credential label trigger, and no high-entropy candidate exists anywhere in `bytes`.
+pub fn block_definitely_clean(bytes: &[u8]) -> bool {
+    let rules = &*RULES;
+    if !rules.always_on_rules.is_empty() {
+        return false;
+    }
+    let Some(pf) = &rules.prefilter else {
+        return false;
+    };
+    let mut dirty = false;
+    pf.scan(bytes, |hit| match hit {
+        PrefilterHit::Keyword(pat) => {
+            let flags = rules.keyword_flags.get(pat).copied().unwrap_or(0);
+            if (flags & PAT_FLAG_LABEL) != 0
+                || rules.keyword_rules.get(pat).is_some_and(|r| !r.is_empty())
+            {
+                dirty = true;
+            }
+        }
+        PrefilterHit::ExactRule(_) => dirty = true,
+    });
+    if dirty {
+        return false;
+    }
+    let mut has_entropy = false;
+    scan_entropy_candidates(bytes, |range| {
+        if !has_entropy
+            && let Some(slice) = bytes.get(range)
+            && entropy(slice) >= 4.3
+        {
+            has_entropy = true;
+        }
+    });
+    !has_entropy
 }
 
 /// Appends `text` with every secret replaced by `[its label]` into `out`, returning whether any
 /// secret was masked. Avoids allocating an intermediate `String` in streaming callers.
 pub fn mask_into(text: &str, out: &mut Vec<u8>) -> bool {
-    let found = find(text);
-    if found.is_empty() {
-        out.extend_from_slice(text.as_bytes());
-        return false;
-    }
-    out.reserve(text.len());
-    let mut at = 0;
-    for f in found {
-        out.extend_from_slice(text.get(at..f.range.start).unwrap_or_default().as_bytes());
-        out.push(b'[');
-        out.extend_from_slice(f.label.as_bytes());
-        out.push(b']');
-        at = f.range.end;
-    }
-    out.extend_from_slice(text.get(at..).unwrap_or_default().as_bytes());
-    true
+    FIND_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        let (all, found) = &mut *scratch;
+        find_into_vecs(text, all, found);
+        if found.is_empty() {
+            out.extend_from_slice(text.as_bytes());
+            return false;
+        }
+        out.reserve(text.len());
+        let mut at = 0;
+        for f in found.iter() {
+            out.extend_from_slice(text.get(at..f.range.start).unwrap_or_default().as_bytes());
+            out.push(b'[');
+            out.extend_from_slice(f.label.as_bytes());
+            out.push(b']');
+            at = f.range.end;
+        }
+        out.extend_from_slice(text.get(at..).unwrap_or_default().as_bytes());
+        true
+    })
 }
 
 /// `text` with every secret replaced by `[its label]`.
 pub fn mask(text: &str) -> String {
-    let found = find(text);
-    if found.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    for f in found {
-        out.push_str(text.get(at..f.range.start).unwrap_or_default());
-        out.push('[');
-        out.push_str(f.label);
-        out.push(']');
-        at = f.range.end;
-    }
-    out.push_str(text.get(at..).unwrap_or_default());
-    out
+    FIND_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        let (all, found) = &mut *scratch;
+        find_into_vecs(text, all, found);
+        if found.is_empty() {
+            return text.to_owned();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for f in found.iter() {
+            out.push_str(text.get(at..f.range.start).unwrap_or_default());
+            out.push('[');
+            out.push_str(f.label);
+            out.push(']');
+            at = f.range.end;
+        }
+        out.push_str(text.get(at..).unwrap_or_default());
+        out
+    })
 }
 
 /// Scans of texts starting with a marker a test watches: `SCANS` counts every test's scans at once.

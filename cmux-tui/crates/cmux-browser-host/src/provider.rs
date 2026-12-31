@@ -383,8 +383,11 @@ pub fn read_frame(reader: &mut impl Read) -> Result<Option<Frame>, CodecError> {
 pub fn read_frame_limited(reader: &mut impl Read, max: usize) -> Result<Option<Frame>, CodecError> {
     let mut header = [0u8; 4];
     let mut filled = 0;
-    while filled < header.len() {
-        match reader.read(&mut header[filled..]) {
+    while let Some(dst) = header.get_mut(filled..) {
+        if dst.is_empty() {
+            break;
+        }
+        match reader.read(dst) {
             Ok(0) if filled == 0 => return Ok(None),
             Ok(0) => return Err(CodecError::Truncated),
             Ok(n) => filled += n,
@@ -417,20 +420,28 @@ impl FrameDecoder {
 
     /// The next complete frame, if the buffer holds one.
     pub fn next_frame(&mut self) -> Result<Option<Frame>, CodecError> {
-        if self.buffer.len() < 4 {
+        let Some(header) = self.buffer.get(..4) else {
             return Ok(None);
-        }
-        let len =
-            u32::from_be_bytes([self.buffer[0], self.buffer[1], self.buffer[2], self.buffer[3]])
-                as usize;
+        };
+        let Ok(header_bytes) = <[u8; 4]>::try_from(header) else {
+            return Ok(None);
+        };
+        let len = u32::from_be_bytes(header_bytes) as usize;
         if len > MAX_FRAME_BYTES {
             return Err(CodecError::TooLarge(len));
         }
-        if self.buffer.len() < 4 + len {
+        let Some(end) = 4usize.checked_add(len) else {
+            return Err(CodecError::TooLarge(len));
+        };
+        let Some(body) = self.buffer.get(4..end) else {
             return Ok(None);
+        };
+        let frame = serde_json::from_slice(body).map_err(CodecError::Json);
+        if self.buffer.len() == end {
+            self.buffer.clear();
+        } else {
+            self.buffer.drain(..end);
         }
-        let frame = serde_json::from_slice(&self.buffer[4..4 + len]).map_err(CodecError::Json);
-        self.buffer.drain(..4 + len);
         frame.map(Some)
     }
 }

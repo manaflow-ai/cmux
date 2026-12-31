@@ -56,6 +56,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import time
 from pathlib import Path
 
@@ -411,7 +412,8 @@ def bisect(args, run=subprocess.run) -> int:
             except (OSError, ValueError):
                 ran = {}
             ran = ran if isinstance(ran, dict) else {}
-            return {f: probe_verdict(f, names[f], got, ran.get(f), lambda f=f: exists(sha, f)) for f in files}
+            present = _existing_files(sha, [f for f in files if not ran.get(f) and not any(n == f or n.startswith(f + " > ") for n in got)])
+            return {f: probe_verdict(f, names[f], got, ran.get(f), lambda f=f: present.get(f, False)) for f in files}
 
         # BASE's verdict is known for a file only when the run before ran it.
         # A file red whole at BASE (a timeout, a load error) gave no verdict for the tests in it.
@@ -448,25 +450,27 @@ def probe_verdict(file: str, wanted: set[str], got: dict, state, present) -> boo
     return None if present() else False
 
 
+_ORIG_GIT = git
 def exists(sha: str, file: str) -> bool:
-    try:
-        git("cat-file", "-e", f"{sha}:webviews/{file}")
-        return True
-    except subprocess.CalledProcessError:
-        return False
+    try: git("cat-file", "-e", f"{sha}:webviews/{file}"); return True
+    except subprocess.CalledProcessError: return False
+_ORIG_EXISTS = exists
+def _existing_files(sha: str, files: list[str]) -> dict[str, bool]:
+    unique = [f for f in dict.fromkeys(files) if "\n" not in f and "\r" not in f]
+    if not unique or git is not _ORIG_GIT or exists is not _ORIG_EXISTS or len(unique) == 1: return {f: exists(sha, f) for f in dict.fromkeys(files)}
+    proc = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype)"], input="".join(f"{sha}:webviews/{f}\n" for f in unique), capture_output=True, text=True)
+    return {f: line.strip() == "blob" for f, line in zip(unique, proc.stdout.splitlines())} if proc.returncode == 0 else {f: exists(sha, f) for f in unique}
 
 
 def choose_bisect_base(base: str, last_known_green: str, head: str) -> tuple[str, str]:
     """Use the published last-known-green as lower bound when it covers HEAD within MAX_COMMITS; else coalesced."""
-    if not SHA.fullmatch(last_known_green or "") or not SHA.fullmatch(head or ""):
-        return base, "coalesced"
+    if not SHA.fullmatch(last_known_green or "") or not SHA.fullmatch(head or ""): return base, "coalesced"
     try:
-        git("merge-base", "--is-ancestor", last_known_green, head)
-        distance = git("rev-list", "--first-parent", "--count", f"{last_known_green}..{head}")
-        if not distance.isdigit() or int(distance) > MAX_COMMITS:
-            return base, "coalesced"
-    except (subprocess.CalledProcessError, OSError, subprocess.SubprocessError):
-        return base, "coalesced"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_anc, f_dist = pool.submit(git, "merge-base", "--is-ancestor", last_known_green, head), pool.submit(git, "rev-list", "--first-parent", "--count", f"{last_known_green}..{head}")
+            f_anc.result(); distance = f_dist.result()
+        if not distance.isdigit() or int(distance) > MAX_COMMITS: return base, "coalesced"
+    except (subprocess.CalledProcessError, OSError, subprocess.SubprocessError): return base, "coalesced"
     return last_known_green, "last-known-green"
 
 
