@@ -50,7 +50,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 crate="$repo_root/cmux-tui/crates/cmux-rd-host"
-[[ -f "$crate/Cargo.toml" ]] || { echo "error: cmux-tui/crates/cmux-rd-host is missing" >&2; exit 1; }
+# --print-key reads only git objects (rev-parse HEAD:<input> below), so a sparse checkout without cmux-tui/
+# (cmux-tui-artifacts.yml "publish the Mac live update", #83995) asks for the crate in HEAD, not on disk.
+if [[ "$print_key" -eq 1 && ! -f "$crate/Cargo.toml" ]]; then
+  git -C "$repo_root" cat-file -e "HEAD:cmux-tui/crates/cmux-rd-host/Cargo.toml" 2>/dev/null \
+    || { echo "error: cmux-tui/crates/cmux-rd-host is missing from HEAD" >&2; exit 1; }
+else
+  [[ -f "$crate/Cargo.toml" ]] || { echo "error: cmux-tui/crates/cmux-rd-host is missing" >&2; exit 1; }
+fi
 
 # The source key: the committed trees of every input, plus any uncommitted change to them (a
 # --working-tree fleet build), so a stale build is never reused. The size profile is part of it.
