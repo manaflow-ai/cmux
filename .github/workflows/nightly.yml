@@ -4622,9 +4622,9 @@ jobs:
   # final fail-closed witness and exposes the result for API consumers as well as in the summary.
   publication-outcome:
     needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly, report-nightly-failure]
-    if: "!cancelled()"
+    if: "!cancelled() && inputs.promote_nightly_next_sha == '' && (inputs.probe_mode || 'off') == 'off' && needs.decide.result != 'cancelled'"
     timeout-minutes: 5
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-nightly' }}
     permissions: {}
     outputs:
       outcome: ${{ steps.outcome.outputs.outcome }}

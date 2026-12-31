@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
 import os
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PRISM_ENV_SH = REPO_ROOT / "scripts/lib/prism-local-env.sh"
@@ -22,8 +24,9 @@ RUN_CI_GUARDS_PY = REPO_ROOT / "scripts/ci/run_ci_guards.py"
 
 
 class _FakePrismd:
-    def __init__(self, sock_path: str) -> None:
+    def __init__(self, sock_path: str, *, support_ac_has: bool = True) -> None:
         self.sock_path = sock_path
+        self.support_ac_has = support_ac_has
         self.ac_store: dict[str, bytes] = {}
         self.requests: list[tuple[str, str]] = []
         self._stop = threading.Event()
@@ -96,6 +99,17 @@ class _FakePrismd:
                 elif (method, path) == ("POST", "/v1/gc"):
                     body = b'{"reclaimed_bytes":512}'
                     status = "200 OK"
+                elif (method, path) == ("POST", "/v1/ac/has"):
+                    if not self.support_ac_has:
+                        body = b'{"error":"not found"}'
+                        status = "404 Not Found"
+                    else:
+                        req_json = json.loads(req_body.decode("utf-8"))
+                        keys = req_json.get("keys") or []
+                        present = [k for k in keys if f"/v1/ac/{k}" in self.ac_store]
+                        missing = [k for k in keys if f"/v1/ac/{k}" not in self.ac_store]
+                        body = json.dumps({"present": present, "missing": missing}).encode("utf-8")
+                        status = "200 OK"
                 elif path.startswith("/v1/ac/"):
                     if method == "PUT":
                         self.ac_store[path] = req_body
@@ -727,6 +741,729 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 self.assertEqual(len(srv.ac_store), before_keys)
             finally:
                 mod.ROOT = old_root
+                srv.close()
+
+    def test_verify_local_key_is_cross_platform_ci_aligned_and_timeout_bounded(self) -> None:
+        scripts_dir = str(REPO_ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        spec = importlib.util.spec_from_file_location("verify_local_mod_w4", VERIFY_LOCAL_PY)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+
+        self.assertEqual(mod._prism_ac_timeout_s({}), 2.0)
+        self.assertEqual(mod._prism_ac_timeout_s({"CMUX_VERIFY_PRISM_TIMEOUT_S": "0.01"}), 0.1)
+        self.assertEqual(mod._prism_ac_timeout_s({"CMUX_VERIFY_PRISM_TIMEOUT_S": "99"}), 5.0)
+        self.assertEqual(mod._prism_ac_timeout_s({"CMUX_VERIFY_PRISM_TIMEOUT_S": "bad"}), 2.0)
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            repo = Path(tmp)
+            script = repo / "scripts/lint-xcstrings.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("#!/usr/bin/env python3\nprint('ok')\n", encoding="utf-8")
+            item = ("xcstrings", "static_analysis", "XCStrings structure", ["python3", "scripts/lint-xcstrings.py"])
+            before = {"tree": "1" * 40}
+            root_commit = "2" * 40
+
+            with mock.patch.object(mod.platform, "system", return_value="Linux"), \
+                 mock.patch.object(mod.platform, "machine", return_value="x86_64"):
+                k_linux = mod._prism_verify_cache_key(repo, item, before, "2" * 40, [])
+            with mock.patch.object(mod.platform, "system", return_value="Darwin"), \
+                 mock.patch.object(mod.platform, "machine", return_value="arm64"):
+                k_macos = mod._prism_verify_cache_key(repo, item, before, "9" * 40, [])
+            self.assertIsNotNone(k_linux)
+            self.assertEqual(k_linux, k_macos)
+
+    def test_verify_local_shallow_clone_matches_full_clone_and_https_l2_fallback(self) -> None:
+        secret = "tok-verify-https-l2-secret-never-leak-777"
+        store: dict[str, bytes] = {}
+        seen_ops: list[tuple[str, str, str]] = []
+
+        class _MockBlobs(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:  # noqa: ARG002
+                pass
+
+            def _auth_ok(self) -> bool:
+                if self.headers.get("Authorization") != f"Bearer {secret}":
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return False
+                return True
+
+            def do_GET(self) -> None:  # noqa: N802
+                seen_ops.append(("GET", self.path, self.headers.get("User-Agent", "")))
+                if not self._auth_ok():
+                    return
+                if self.path in store:
+                    data = store[self.path]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("X-Prism-Cache", "HIT")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_PUT(self) -> None:  # noqa: N802
+                seen_ops.append(("PUT", self.path, self.headers.get("User-Agent", "")))
+                ln = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(ln)
+                if not self._auth_ok():
+                    return
+                store[self.path] = body
+                self.send_response(201)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        srv = HTTPServer(("127.0.0.1", 0), _MockBlobs)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        host, port = srv.server_address
+        url = f"http://{host}:{port}"
+
+        try:
+            with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+                root = Path(tmp)
+                full_repo = root / "full"
+                (full_repo / "tests").mkdir(parents=True)
+                (full_repo / "cmux.xcodeproj").mkdir()
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v1\n", encoding="utf-8")
+                counter = root / "count.txt"
+                script = full_repo / "tests/test_ci_pbxproj_test_wiring.sh"
+                script.write_text(f'#!/bin/sh\necho x >> "{counter}"\necho ok\n', encoding="utf-8")
+                os.chmod(script, 0o755)
+
+                subprocess.run(["git", "init", "-q", str(full_repo)], check=True, timeout=10)
+                subprocess.run(["git", "-C", str(full_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(full_repo), "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "c1"],
+                    check=True,
+                    timeout=10,
+                )
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v2\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(full_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(full_repo), "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "c2"],
+                    check=True,
+                    timeout=10,
+                )
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v3\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(full_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(full_repo), "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "c3"],
+                    check=True,
+                    timeout=10,
+                )
+
+                # Simulate CI's `fetch-depth: 2` shallow checkout: identical HEAD^{tree} OID
+                # with a different root commit (`git rev-list --max-parents=0 HEAD`).
+                shallow_repo = root / "shallow"
+                (shallow_repo / "tests").mkdir(parents=True)
+                (shallow_repo / "cmux.xcodeproj").mkdir()
+                (shallow_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v3\n", encoding="utf-8")
+                shallow_script = shallow_repo / "tests/test_ci_pbxproj_test_wiring.sh"
+                shallow_script.write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
+                os.chmod(shallow_script, 0o755)
+                subprocess.run(["git", "init", "-q", str(shallow_repo)], check=True, timeout=10)
+                subprocess.run(["git", "-C", str(shallow_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(shallow_repo), "-c", "user.name=ci", "-c", "user.email=ci@e", "commit", "-q", "-m", "shallow"],
+                    check=True,
+                    timeout=10,
+                )
+                full_tree = subprocess.check_output(["git", "-C", str(full_repo), "rev-parse", "HEAD^{tree}"], text=True).strip()
+                shallow_tree = subprocess.check_output(["git", "-C", str(shallow_repo), "rev-parse", "HEAD^{tree}"], text=True).strip()
+                self.assertEqual(full_tree, shallow_tree)
+                full_root = subprocess.check_output(["git", "-C", str(full_repo), "rev-list", "--max-parents=0", "HEAD"], text=True).strip()
+                shallow_root = subprocess.check_output(["git", "-C", str(shallow_repo), "rev-list", "--max-parents=0", "HEAD"], text=True).strip()
+                self.assertNotEqual(full_root, shallow_root)
+
+                tok_file = root / "ac.token"
+                tok_file.write_text(secret + "\n", encoding="utf-8")
+                os.chmod(tok_file, 0o600)
+
+                # 1. Shallow CI runner warms HTTPS L2 Action Cache (no local prismd socket)
+                ci_env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": "",
+                    "CI_PRISM_AC_URL": url,
+                    "CI_PRISM_AC_TOKEN_FILE": str(tok_file),
+                }
+                r_ci = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(shallow_repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=ci_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(r_ci.returncode, 0, r_ci.stderr)
+                self.assertEqual(len(store), 1)
+                self.assertEqual(len(counter.read_text(encoding="utf-8").splitlines()), 1)
+                self.assertNotIn(secret, r_ci.stdout + r_ci.stderr)
+
+                # 2. Full-history local dev Mac hits the EXACT SAME key via read-only HTTPS L2!
+                mac_env = {
+                    **ci_env,
+                    "CI_PRISM_AC_READ_ONLY": "1",
+                }
+                r_mac = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(full_repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=mac_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(r_mac.returncode, 0, r_mac.stderr)
+                rec_mac = json.loads(r_mac.stdout)
+                ex_mac = [e for e in rec_mac["evidence"]["executions"] if e["id"] == "test-wiring"][0]
+                self.assertEqual(ex_mac.get("cache"), "prism-https", ex_mac)
+                self.assertEqual(ex_mac.get("cache_header"), "HIT", ex_mac)
+                # Script was NOT re-executed on full-history Mac!
+                self.assertEqual(len(counter.read_text(encoding="utf-8").splitlines()), 1)
+                # Read-only mode never sends PUT even on miss
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// dirty\n", encoding="utf-8")
+                puts_before = sum(1 for op in seen_ops if op[0] == "PUT")
+                r_ro_miss = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(full_repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=mac_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(r_ro_miss.returncode, 0, r_ro_miss.stderr)
+                self.assertEqual(sum(1 for op in seen_ops if op[0] == "PUT"), puts_before)
+                # Tailscale / plaintext remote URLs fail closed
+                scripts_dir = str(REPO_ROOT / "scripts")
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                spec = importlib.util.spec_from_file_location("verify_local_mod_https", VERIFY_LOCAL_PY)
+                assert spec and spec.loader
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                for bad_url in ("http://example.com", "https://box.tail123.ts.net", "https://100.64.1.2", "https://u:p@host"):
+                    self.assertIsNone(mod._prism_resolve_https_ac({"CI_PRISM_AC_URL": bad_url, "CI_PRISM_AC_TOKEN": secret}))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_setup_probe_upstream_classifies_200_404_401_without_leaking_token(self) -> None:
+        secret = "tok-cmux-probe-secret-never-leak-54321"
+
+        def start_server(mode: str) -> tuple[HTTPServer, str]:
+            class _H(BaseHTTPRequestHandler):
+                def log_message(self, fmt: str, *args: object) -> None:  # noqa: ARG002
+                    pass
+
+                def do_POST(self) -> None:  # noqa: N802
+                    ln = int(self.headers.get("Content-Length", "0"))
+                    _ = self.rfile.read(ln)
+                    if mode == "401" or self.headers.get("Authorization") != f"Bearer {secret}":
+                        self.send_response(401)
+                        self.send_header("Content-Length", "13")
+                        self.end_headers()
+                        self.wfile.write(b"unauthorized\n")
+                        return
+                    if mode == "404":
+                        self.send_response(404)
+                        self.send_header("Content-Length", "10")
+                        self.end_headers()
+                        self.wfile.write(b"not found\n")
+                        return
+                    body = b'{"present":[],"missing":[]}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("X-Prism-Cache", "MISS")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            srv = HTTPServer(("127.0.0.1", 0), _H)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            h, p = srv.server_address
+            return srv, f"http://{h}:{p}"
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            tok = Path(tmp) / "r2-token"
+            tok.write_text(secret + "\n", encoding="utf-8")
+            os.chmod(tok, 0o600)
+
+            for mode, exp_rc, exp_status in (("200", 0, "ok"), ("404", 1, "unsupported_worker_404"), ("401", 1, "unauthorized_401")):
+                srv, url = start_server(mode)
+                try:
+                    proc = subprocess.run(
+                        [
+                            "bash",
+                            str(SETUP_SH),
+                            "probe-upstream",
+                            "--ac-upstream-url",
+                            url,
+                            "--ac-token-file",
+                            str(tok),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, exp_rc, proc.stderr)
+                    self.assertNotIn(secret, proc.stdout + proc.stderr)
+                    rep = json.loads(proc.stdout)
+                    self.assertEqual(rep["status"], exp_status)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+
+    def test_install_post_doctor_has_no_argv_index_error(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            # Fake prismd + prism-bench + launchctl/plutil shims so `install` runs all the way to trailing `doctor`.
+            for tool in ("prismd", "prism-bench", "prism-attach", "prism-artifact"):
+                p = bin_dir / tool
+                p.write_text(f"#!/bin/sh\necho '{tool} 0.1.0 testsha'\n", encoding="utf-8")
+                os.chmod(p, 0o755)
+            launchctl = bin_dir / "launchctl"
+            launchctl.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(launchctl, 0o755)
+
+            cfg_dir = root / "cfg"
+            cfg_dir.mkdir()
+            (cfg_dir / "routes.env").write_text("export PRISM_REMOTE_URL=https://prism-blobs.debussy.workers.dev\n", encoding="utf-8")
+            tok = cfg_dir / "r2-token"
+            tok.write_text("test-dummy-token-value\n", encoding="utf-8")
+            os.chmod(tok, 0o600)
+
+            env = {
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "HOME": str(root),
+            }
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(SETUP_SH),
+                    "install",
+                    "--skip-download",
+                    "--no-probe-upstream",
+                    "--bin-dir",
+                    str(bin_dir),
+                    "--store",
+                    str(root / "store"),
+                    "--socket",
+                    str(root / "prismd.sock"),
+                    "--ac-cache-dir",
+                    str(root / "ac"),
+                    "--log-dir",
+                    str(root / "logs"),
+                    "--env-dropin",
+                    str(root / "env.sh"),
+                    "--plist",
+                    str(root / "com.cmuxterm.hq.prismd.plist"),
+                    "--prism-config-dir",
+                    str(cfg_dir),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertNotIn("IndexError", proc.stderr)
+            json_start = proc.stdout.find("{")
+            self.assertNotEqual(json_start, -1, proc.stdout)
+            report = json.loads(proc.stdout[json_start:])
+            self.assertEqual(report["upstream_ac"]["status"], "skipped")
+            self.assertTrue(report["launch_agent"]["installed"])
+            self.assertTrue(report["env_dropin"]["installed"])
+
+    def test_git_checkout_uses_prism_git_index_and_falls_back_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (repo / "app.txt").write_text("v1\n", encoding="utf-8")
+            (repo / "sub").mkdir()
+            (repo / "sub" / "run.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            os.chmod(repo / "sub" / "run.sh", 0o755)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True,
+                timeout=10,
+            )
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, timeout=10).strip()
+
+            store = root / "store"
+            (store / "trees-by-commit").mkdir(parents=True)
+            (store / "trees-by-commit" / sha).write_text("c" * 64 + "\n", encoding="utf-8")
+
+            log_file = root / "bench.log"
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            fake_bench = fake_bin / "prism-bench"
+            fake_bench.write_text(
+                "#!/bin/sh\n"
+                f'echo "$*" >> "{log_file}"\n'
+                'if [ "$1" = "materialize" ]; then\n'
+                f'  mkdir -p "$4" && cp -R "{repo}/." "$4/" && rm -rf "$4/.git"\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "$1" = "git-index" ]; then\n'
+                '  if [ "${FAIL_GIT_INDEX:-0}" = "1" ]; then exit 2; fi\n'
+                '  git -C "$2" read-tree "$3" && git -C "$2" update-index --refresh -q\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_bench, 0o755)
+
+            env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(root)}
+            dest_fast = root / "wt-fast"
+            p1 = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_checkout --repo "{repo}" --commit "{sha}" --dest "{dest_fast}" '
+                    f'--branch "feat/git-index-fast" --no-track --store "{store}"',
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(p1.returncode, 0, p1.stderr)
+            self.assertIn("git-index ", log_file.read_text(encoding="utf-8"))
+            self.assertEqual(subprocess.check_output(["git", "-C", str(dest_fast), "status", "--porcelain"], text=True).strip(), "")
+            self.assertEqual(subprocess.check_output(["git", "-C", str(dest_fast), "diff-files", "--name-only"], text=True).strip(), "")
+            self.assertTrue((dest_fast / ".git").is_file())
+
+            dest_fb = root / "wt-git-index-fb"
+            p2 = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_checkout --repo "{repo}" --commit "{sha}" --dest "{dest_fb}" '
+                    f'--branch "feat/git-index-fb" --no-track --store "{store}"',
+                ],
+                env=dict(env, FAIL_GIT_INDEX="1"),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(p2.returncode, 0, p2.stderr)
+            self.assertEqual(subprocess.check_output(["git", "-C", str(dest_fb), "status", "--porcelain"], text=True).strip(), "")
+            self.assertTrue((dest_fb / ".git").is_file())
+
+    def test_verify_local_batch_ac_has_preflight_skips_miss_gets_and_fails_open(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "cmux.xcodeproj").mkdir(parents=True)
+            (repo / "cmux.xcodeproj/project.pbxproj").write_text("// pbxproj\n", encoding="utf-8")
+
+            c1 = root / "c1.txt"
+            c2 = root / "c2.txt"
+            s1 = repo / "tests/test_ci_pbxproj_test_wiring.sh"
+            s1.write_text(f"#!/bin/sh\necho x >> '{c1}'\necho wiring ok\n", encoding="utf-8")
+            os.chmod(s1, 0o755)
+            s2 = repo / "scripts/lint-feature-flags.py"
+            s2.write_text(
+                f"with open({str(c2)!r}, 'a') as f: f.write('x\\n')\nprint('flags ok')\n",
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True,
+                timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                # Warm ONLY test-wiring (1 check -> no batch /has needed).
+                p_warm = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p_warm.returncode, 0, p_warm.stderr)
+                self.assertEqual(len(srv.ac_store), 1)
+                srv.requests.clear()
+
+                # Run BOTH checks: POST /v1/ac/has should run ONCE, and GET /v1/ac/... should run ONLY ONCE (skipping miss GET!).
+                p_both = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p_both.returncode, 0, p_both.stderr)
+                has_reqs = [r for r in srv.requests if r == ("POST", "/v1/ac/has")]
+                get_reqs = [r for r in srv.requests if r[0] == "GET" and r[1].startswith("/v1/ac/")]
+                self.assertEqual(len(has_reqs), 1, srv.requests)
+                self.assertEqual(len(get_reqs), 1, srv.requests)
+                execs = {e["id"]: e for e in json.loads(p_both.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs["test-wiring"].get("cache"), "prismd")
+                self.assertIsNone(execs["feature-flags"].get("cache"))
+
+                # Disable /v1/ac/has (404) -> must fail open transparently to direct GET and hit BOTH cached entries!
+                srv.support_ac_has = False
+                srv.requests.clear()
+                p_fo = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p_fo.returncode, 0, p_fo.stderr)
+                execs_fo = {e["id"]: e for e in json.loads(p_fo.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs_fo["test-wiring"].get("cache"), "prismd")
+                self.assertEqual(execs_fo["feature-flags"].get("cache"), "prismd")
+                self.assertEqual(len(c1.read_text().splitlines()), 1)
+                self.assertEqual(len(c2.read_text().splitlines()), 1)
+            finally:
+                srv.close()
+
+    def test_wave8_git_sync_bench_and_prism_artifact_bin_rule_zero(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            # 1. PRISM_ARTIFACT_BIN Rule #0 Yield-If-Set in render-env + bench telemetry
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for tool in ("prism-bench", "prism-attach", "prismd", "prism-artifact"):
+                p = bin_dir / tool
+                p.write_text(f"#!/bin/sh\necho '{tool} 0.1.0 test'\n", encoding="utf-8")
+                os.chmod(p, 0o755)
+            store = root / "store"
+            (store / "trees-by-commit").mkdir(parents=True)
+            (store / "trees-by-commit" / ("a" * 40)).write_text("b" * 64 + "\n", encoding="utf-8")
+            (store / "apfs-trees").mkdir(parents=True)
+            (store / "apfs-trees" / ("b" * 64 + ".complete")).write_text("b" * 64 + "\n", encoding="utf-8")
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env_sh = subprocess.check_output(
+                    ["bash", str(SETUP_SH), "env", "--socket", sock, "--bin-dir", str(bin_dir)],
+                    text=True,
+                    timeout=10,
+                )
+                self.assertIn("PRISM_ARTIFACT_BIN", env_sh)
+                # Sourcing dropin exports PRISM_ARTIFACT_BIN when unset, yields when explicit ""
+                out_set = subprocess.check_output(
+                    ["bash", "-c", f'eval "$1"; printf "%s" "${{PRISM_ARTIFACT_BIN:-}}"', "--", env_sh],
+                    env={"PATH": "/usr/bin:/bin", "HOME": str(root)},
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(out_set, str(bin_dir / "prism-artifact"))
+                out_yield = subprocess.check_output(
+                    ["bash", "-c", f'eval "$1"; printf "%s" "${{PRISM_ARTIFACT_BIN:-}}"', "--", env_sh],
+                    env={"PATH": "/usr/bin:/bin", "HOME": str(root), "PRISM_ARTIFACT_BIN": ""},
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(out_yield, "")
+
+                bench_proc = subprocess.run(
+                    ["bash", str(SETUP_SH), "bench", "--bin-dir", str(bin_dir), "--store", str(store), "--socket", sock],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(bench_proc.returncode, 0, bench_proc.stderr)
+                brep = json.loads(bench_proc.stdout)
+                self.assertTrue(brep["ok"], brep)
+                self.assertEqual(brep["store"]["cached_commits"], 1)
+                self.assertEqual(brep["store"]["apfs_tree_cache_entries"], 1)
+                self.assertIsNotNone(brep["daemon"]["health_ms"])
+                self.assertIsNotNone(brep["daemon"]["ac_has_1_ms"])
+                self.assertIsNotNone(brep["daemon"]["ac_has_10_ms"])
+            finally:
+                srv.close()
+
+            # 2. cmux_prism_git_sync fast path, dirty-tree guard, and git fallback
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (repo / "f.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "v1"],
+                check=True, timeout=10,
+            )
+            sha1 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            (repo / "f.txt").write_text("v2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "v2"],
+                check=True, timeout=10,
+            )
+            sha2 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+            dest = root / "wt-sync"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(dest), sha1], check=True, capture_output=True)
+            (dest / "target").mkdir()
+            (dest / "target" / "a.o").write_text("keep\n", encoding="utf-8")
+
+            log_file = root / "sync.log"
+            fake_bin = root / "sync-bin"
+            fake_bin.mkdir()
+            fb = fake_bin / "prism-bench"
+            fb.write_text(
+                "#!/bin/sh\n"
+                f'echo "$*" >> "{log_file}"\n'
+                'if [ "$1" = "workspace" ]; then\n'
+                '  if [ "${FAIL_SYNC:-0}" = "1" ]; then exit 2; fi\n'
+                '  git -C "$4" checkout -q --detach "$3"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            os.chmod(fb, 0o755)
+            senv = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(root)}
+
+            p1 = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_sync --repo "{repo}" --dest "{dest}" --commit "{sha2}" --preserve target --store "{store}"',
+                ],
+                env=senv, capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p1.returncode, 0, p1.stderr)
+            self.assertIn("--git --sync --preserve target", log_file.read_text(encoding="utf-8"))
+            self.assertEqual((dest / "f.txt").read_text(encoding="utf-8"), "v2\n")
+            self.assertEqual((dest / "target" / "a.o").read_text(encoding="utf-8"), "keep\n")
+
+            # Dirty tracked edit refused without --force
+            (dest / "f.txt").write_text("dirty\n", encoding="utf-8")
+            p_dirty = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_sync --repo "{repo}" --dest "{dest}" --commit "{sha1}" --store "{store}"',
+                ],
+                env=senv, capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertNotEqual(p_dirty.returncode, 0)
+            (dest / "f.txt").write_text("v2\n", encoding="utf-8")
+
+            # Fallback to plain git on prism-bench failure
+            p_fb = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_sync --repo "{repo}" --dest "{dest}" --commit "{sha1}" --store "{store}"',
+                ],
+                env=dict(senv, FAIL_SYNC="1"), capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p_fb.returncode, 0, p_fb.stderr)
+            self.assertEqual((dest / "f.txt").read_text(encoding="utf-8"), "v1\n")
+
+    def test_verify_local_caches_passing_checks_even_when_sibling_fails_and_gc_prunes_apfs(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "cmux.xcodeproj").mkdir(parents=True)
+            (repo / "cmux.xcodeproj/project.pbxproj").write_text("// pbxproj\n", encoding="utf-8")
+
+            c1 = root / "c1.txt"
+            c2 = root / "c2.txt"
+            fail_flag = root / "fail-c2.flag"
+            fail_flag.write_text("1\n", encoding="utf-8")
+            s1 = repo / "tests/test_ci_pbxproj_test_wiring.sh"
+            s1.write_text(f"#!/bin/sh\necho x >> '{c1}'\necho wiring ok\n", encoding="utf-8")
+            os.chmod(s1, 0o755)
+            s2 = repo / "scripts/lint-feature-flags.py"
+            s2.write_text(
+                f"import os, sys\nwith open({str(c2)!r}, 'a') as f: f.write('x\\n')\n"
+                f"if os.path.exists({str(fail_flag)!r}): print('fail', file=sys.stderr); sys.exit(1)\n"
+                "print('flags ok')\n",
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True, timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                # Run 1: test-wiring PASSES while feature-flags FAILS -> test-wiring MUST still be cached!
+                p1 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertNotEqual(p1.returncode, 0)
+                self.assertEqual(len(srv.ac_store), 1, srv.ac_store)
+
+                # Fix feature-flags and re-run: test-wiring MUST hit cache (c1 stays at 1 exec), feature-flags runs & passes!
+                fail_flag.unlink()
+                p2 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                execs = {e["id"]: e for e in json.loads(p2.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs["test-wiring"].get("cache"), "prismd")
+                self.assertIsNone(execs["feature-flags"].get("cache"))
+                self.assertEqual(len(c1.read_text().splitlines()), 1)
+                self.assertEqual(len(c2.read_text().splitlines()), 2)
+
+                # Verify setup gc sweeps stale apfs-trees entries alongside prismd /v1/gc
+                store = root / "store"
+                apfs_dir = store / "apfs-trees"
+                apfs_dir.mkdir(parents=True)
+                old_tmp = apfs_dir / ".tmp-orphan"
+                old_tmp.mkdir()
+                import time as _time
+                old_ts = _time.time() - 7200
+                os.utime(old_tmp, (old_ts, old_ts))
+                p_gc = subprocess.run(
+                    ["bash", str(SETUP_SH), "gc", "--socket", sock, "--store", str(store)],
+                    env=env, capture_output=True, text=True, timeout=10, check=False,
+                )
+                self.assertEqual(p_gc.returncode, 0, p_gc.stderr)
+                gc_out = json.loads(p_gc.stdout)
+                self.assertEqual(gc_out["reclaimed_bytes"], 512)
+                self.assertEqual(gc_out["apfs_tree_gc"]["tmp_reaped"], 1)
+                self.assertFalse(old_tmp.exists())
+            finally:
                 srv.close()
 
 
