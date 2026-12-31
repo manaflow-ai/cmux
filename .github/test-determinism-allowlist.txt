@@ -369,7 +369,6 @@ tests/test_generated_files_guard.py	assert-on-duration	the bound is the behavior
 webviews/test/history-page-pending.test.tsx	sleep-then-assert	setTimeout(0) inside act() is one macrotask turn that lets the pushed history reply render, not a wait for time to pass
 scripts/cmux-next/tests/lib/git-fixture.sh	exit-trap-reraise-order	debt: the fixture composes its own EXIT trap with the caller's saved one; check the re-raise order against the rule
 scripts/cmux-next/tests/test_ffi_caller_ratchet.py	git-write-without-fixture	debt: a throwaway temp repo that sets maintenance.auto and gc.auto off itself; move it onto tests/git_fixture_env
-scripts/cmux-next/tests/test_ffi_caller_ratchet.py	git-fixture-env-dropped	debt: it drops GIT_* so a hook's GIT_DIR cannot point git at the outer repo; move it onto tests/git_fixture_env
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/UpdateReadyCardLayoutTests.swift	assert-on-duration	a constant check, not a timing: the card's notesOpenDelay must stay at least 400 ms so a pass over the card opens no popup
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/DaemonTerminalReclaimHoldTests.swift	sleep-then-assert	debt from #43037 (base red); await the reclaim instead of a 60 ms sleep
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/UnsentKeysNoticeTests.swift	sleep-then-assert	debt from #43085 (base red); await the layout and Ghostty reply instead of 200 ms sleeps
@@ -392,7 +391,6 @@ Packages/macOS/CmuxRemote/Tests/CmuxRemoteComputerUseTests/MachineNameTests.swif
 tests/test_dev_worktree.py	sleep-then-assert	1.1 s puts files a whole second older than the index (mtime granularity, not synchronization); the 50 ms one gives the dedupe time past index.lock before the stop, and a slower runner only makes the stop later in the clone
 tests/test_nightly_next_network_bounds.py	git-temp-repo-maintenance	the hit is a sample script string the network-bounds check must reject; the test runs no git
 tests/test_nightly_next_network_bounds.py	git-write-without-fixture	the hit is a sample script string the network-bounds check must reject; the test runs no git
-tests/test_webviews_tests_new_reds.py	git-fixture-env-dropped	the child is bash computing a deadline with date and arithmetic; it runs no git
 webviews/test/chat-switch-prefetch.test.ts	sleep-then-assert	the 1.8 s pause is a window for a read-ahead that must not happen while the page is hidden (#46403, 3x READ_AHEAD_DELAY_MS); a slower runner only lengthens the window, which correct code still passes
 webviews/test/chief-views-row-renders.test.tsx	sleep-then-assert	a zero-delay macrotask inside act() so the mount's queued update commits; no real wait
 webviews/test/passwords-visible-only.test.tsx	sleep-then-assert	a zero-delay macrotask inside act() so the scroll handler's queued update commits; no real wait

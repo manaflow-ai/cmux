@@ -102,7 +102,9 @@ def load(name: str, path: Path):
 class Fixture:
     def __init__(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="ffi-caller-ratchet-test-"))
-        self.env = git_fixture_env.fixture_env({k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+        # fixture_env drops what git clears entering another repository (GIT_DIR, GIT_INDEX_FILE, ...), so a hook's
+        # GIT_DIR cannot point git at the outer repository, and keeps the maintenance opt-out pairs.
+        self.env = git_fixture_env.fixture_env()
         git_fixture_env.init_repo(self.dir, "-b", "main", env=self.env)
         self.git("config", "user.name", "t")
         self.git("config", "user.email", "t@example.com")
