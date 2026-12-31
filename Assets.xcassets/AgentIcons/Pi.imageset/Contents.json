@@ -3,6 +3,16 @@
     {
       "filename" : "Pi.svg",
       "idiom" : "universal"
+    },
+    {
+      "appearances" : [
+        {
+          "appearance" : "luminosity",
+          "value" : "dark"
+        }
+      ],
+      "filename" : "Pi-dark.svg",
+      "idiom" : "universal"
     }
   ],
   "info" : {
