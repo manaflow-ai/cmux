@@ -9184,6 +9184,13 @@ struct CMUXCLI {
                 mode: .legacy
             )
 
+        case "focus-back", "focus-forward":
+            var params: [String: Any] = [:]
+            try applyWindowOrCallerContext(to: &params, client: client, windowRaw: windowFromArgsOrOverride(commandArgs, windowOverride: windowId))
+            let method = command == "focus-back" ? "workspace.focus_history.back" : "workspace.focus_history.forward"
+            let payload = try client.sendV2(method: method, params: params)
+            printV2Payload(payload, jsonOutput: jsonOutput, idFormat: idFormat, fallbackText: v2OKSummary(payload, idFormat: idFormat, kinds: ["workspace"]))
+
         case "current-workspace":
             var params: [String: Any] = [:]
             try applyWindowOrCallerContext(to: &params, client: client, windowRaw: windowFromArgsOrOverride(commandArgs, windowOverride: windowId))
@@ -22883,6 +22890,17 @@ struct CMUXCLI {
             Example:
               cmux rename-workspace "backend logs"
               cmux rename-window --workspace workspace:2 "agent run"
+            """
+        case "focus-back", "focus-forward":
+            return """
+            Usage: cmux \(command) [--window <id|ref|index>]
+
+            Step focus back or forward through focus history, like the Focus Back /
+            Focus Forward shortcuts. Exits non-zero with not_found when there is
+            nothing further in that direction.
+
+            Flags:
+              --window <id|ref|index>   Window whose history to use (default: the caller's window)
             """
         case "current-workspace":
             return """
