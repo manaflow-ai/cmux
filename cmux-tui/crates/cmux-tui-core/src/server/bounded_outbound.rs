@@ -33,6 +33,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+mod ordered_reply;
+
 #[derive(Default)]
 pub(super) struct BoundedOutbound {
     pub(super) state: Mutex<BoundedOutboundState>,
@@ -63,6 +65,9 @@ pub(super) struct StreamOutboundUsage {
 pub(super) struct RegularOutbound {
     message: QueuedMessage,
     stream: OutboundStream,
+    /// A reply queued after `stream`'s items (`push_control_after`): it counts against the
+    /// control reserve, not the stream's budget, and no stream purge or close drops it.
+    control: bool,
 }
 
 /// What a stream queues: a JSON line, or an `attach-frames-v1` frame. Both
@@ -337,7 +342,7 @@ impl BoundedOutbound {
         });
         usage.messages += 1;
         usage.bytes += bytes;
-        let message = RegularOutbound { message, stream: stream.clone() };
+        let message = RegularOutbound { message, stream: stream.clone(), control: false };
         if initial {
             state.initial.push_back(message);
         } else {
@@ -471,6 +476,7 @@ impl BoundedOutbound {
                 state.regular.push_back(RegularOutbound {
                     message: QueuedMessage::Line(text),
                     stream: stream.clone(),
+                    control: false,
                 });
                 stream.terminal_enqueued.store(true, Ordering::Release);
                 stream.close();
@@ -505,7 +511,7 @@ impl BoundedOutbound {
 
     pub(super) fn purge_stream_locked(state: &mut BoundedOutboundState, stream_id: u64) {
         state.initial.retain(|message| message.stream.id != stream_id);
-        state.regular.retain(|message| message.stream.id != stream_id);
+        state.regular.retain(|message| message.control || message.stream.id != stream_id);
         if let Some(usage) = state.stream_usage.remove(&stream_id) {
             state.regular_bytes = state.regular_bytes.saturating_sub(usage.bytes);
         }
@@ -527,20 +533,7 @@ impl BoundedOutbound {
         state: &mut BoundedOutboundState,
         text: Arc<BudgetedText>,
     ) -> std::io::Result<()> {
-        if state.closed {
-            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
-        }
-        let bytes = text.len();
-        if state.control_messages >= OUTBOUND_CONTROL_RESERVE
-            || bytes > OUTBOUND_CONTROL_BYTE_RESERVE.saturating_sub(state.control_bytes)
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::WouldBlock,
-                "outbound control reserve overflowed",
-            ));
-        }
-        state.control_messages += 1;
-        state.control_bytes += bytes;
+        Self::reserve_control_locked(state, text.len())?;
         state.control.push_back(ControlOutbound::Text(text));
         Ok(())
     }
@@ -622,6 +615,11 @@ impl BoundedOutbound {
 
     pub(super) fn record_stream_pop(state: &mut BoundedOutboundState, message: &RegularOutbound) {
         let bytes = message.message.len();
+        if message.control {
+            state.control_messages = state.control_messages.saturating_sub(1);
+            state.control_bytes = state.control_bytes.saturating_sub(bytes);
+            return;
+        }
         state.regular_bytes = state.regular_bytes.saturating_sub(bytes);
         let remove = state.stream_usage.get_mut(&message.stream.id).is_some_and(|usage| {
             usage.messages = usage.messages.saturating_sub(1);
@@ -668,7 +666,7 @@ impl BoundedOutbound {
             usage.stream.close();
         }
         state.initial.clear();
-        state.regular.clear();
+        state.regular.retain(|message| message.control);
         state.stream_usage.clear();
         state.regular_bytes = 0;
         state.closed = true;
@@ -943,6 +941,14 @@ impl MessageSink for QueuedSink {
 
     fn send_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()> {
         self.outbound.push_control(text)
+    }
+
+    fn send_control_after(
+        &self,
+        text: Arc<BudgetedText>,
+        streams: &[OutboundStream],
+    ) -> std::io::Result<()> {
+        self.outbound.push_control_after(text, streams)
     }
 
     fn send_control_backpressured(
