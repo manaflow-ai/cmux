@@ -1700,10 +1700,14 @@ describe("guest carrier timeline", () => {
   });
 
   // Run only the existing journal pipeline. No guest, system journal or privileged command.
-  function relayFacts(rows: Array<[number, string, string]>) {
-    const input = rows.map(([ms, pid, message]) => JSON.stringify({
-      __MONOTONIC_TIMESTAMP: String(ms * 1000), _PID: pid, MESSAGE: "cmux-tui: " + message,
-    })).join("\n") + "\n";
+  const stream = "a".repeat(32);
+  function journalRow(ms: number, pid: string, message: string, sender = stream) {
+    return JSON.stringify({
+      __MONOTONIC_TIMESTAMP: String(ms * 1000), _PID: pid, _STREAM_ID: sender, MESSAGE: "cmux-tui: " + message,
+    });
+  }
+  function relayFacts(rows: Array<[number, string, string] | string>) {
+    const input = rows.map(row => typeof row === "string" ? row : journalRow(...row)).join("\n") + "\n";
     const filter = journey.guestCarrierJournal("vm_test");
     const r = spawnSync("sh", ["-c", filter], { input, encoding: "utf8" });
     expect(r.status).toBe(0);
@@ -1746,6 +1750,35 @@ describe("guest carrier timeline", () => {
       [[100, "4", admitted], [200, "4", relay + "attempt failed: registered on slot PRIVATE"]],
     ];
     for (const rows of cases) expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("a reused PID cannot carry a grant into a new journal stream", () => {
+    const grant = journalRow(100, "4", admitted);
+    const ack = journalRow(200, "4", registered, "b".repeat(32));
+    for (const rows of [[grant, ack], [journalRow(100, "4", admitted, ""), journalRow(200, "4", registered, "")]]) {
+      expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+    }
+  });
+
+  test("an older grant cannot supersede a newer grant and malformed or truncated rows cannot prove registration", () => {
+    const grant = journalRow(100, "4", admitted);
+    const ack = journalRow(200, "4", registered);
+    const other = journalRow(300, "4", admitted + "2");
+    for (const rows of [
+      [grant, ack, other], [other, grant, ack], [grant, ack, journalRow(150, "4", registered)],
+      [grant, ack.slice(0, -1)], [grant, other.slice(0, -1), ack], [grant, journalRow(NaN, "4", registered)],
+      [grant, journalRow(1e14, "4", registered)], [grant, journalRow(12000, "4", registered)],
+      [grant, ...Array(400).fill(journalRow(150, "4", "carrier ticket: issued")), ack].slice(-400),
+    ]) expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("the newest matching admission starts fresh and the journal stays in boot-clock order", () => {
+    const events = relayFacts([
+      [100, "4", admitted], [200, "4", registered], [300, "4", admitted + "2"],
+      [400, "5", admitted], [450, "4", registered], [500, "5", registered],
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4500 }]);
+    expect(events.map(e => e.ms)).toEqual([-5000, -4900, -4800, -4700, -4600, -4550, -4500, -4500]);
   });
 
   test("the journal field reader reads a message past its escaped quotes", () => {

@@ -155,7 +155,7 @@ describe("a failed step after create reads the machine's facts before anything i
     expect(del).toBeGreaterThan(facts);
     expect(steps[del].status).toBe("pass");
     // In the fake's own order: the facts' get and timeline exec, then the delete.
-    expect(log.indexOf("exec timeline")).toBeGreaterThan(-1);
+    expect(log.filter(entry => entry === "exec timeline")).toHaveLength(1);
     expect(log.indexOf("delete")).toBeGreaterThan(log.indexOf("exec timeline"));
     expect(log.lastIndexOf("get", log.indexOf("delete"))).toBeGreaterThan(-1);
     expect(probe.outcome).toBe("fail");
