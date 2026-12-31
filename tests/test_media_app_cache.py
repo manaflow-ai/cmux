@@ -21,6 +21,7 @@ import sys
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -204,6 +205,81 @@ class MediaAppCacheTest(CacheCase):
         self.gh.add(name, self.pack(sha="b" * 40), created="2026-10-19T19:00:00Z")  # bad, older
         self.gh.add(name, self.pack(), created="2026-10-19T21:00:00Z")
         self.assertIsNotNone(self.fetch(self.tmp / "products"))
+
+
+class PrismArchiveTest(CacheCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.gh.add(self.name(), self.pack())
+        self.dest = self.tmp / "products"
+        self.archive = next(iter(self.gh.blobs.values()))
+        self.cached = {}
+        self.adapter = mock.Mock()
+        self.adapter.store_dir_entry.side_effect = self.store
+        self.adapter.restore_dir_entry.side_effect = self.restore
+        patch = mock.patch.dict(sys.modules, {"r2_cache_prism_cache": self.adapter})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def store(self, *, namespace, key, src_dir):
+        self.cached[namespace, key] = (src_dir / "app.zip").read_bytes()
+        return {"stored": True}
+
+    def restore(self, *, namespace, key, dest_dir):
+        if (namespace, key) not in self.cached:
+            return {"hit": False}
+        dest_dir.mkdir()
+        (dest_dir / "app.zip").write_bytes(self.cached[namespace, key])
+        return {"hit": True}
+
+    def reuse(self, repo="o/r", verify=False):
+        return media_app_cache.fetch(
+            repo=repo, tag=TAG, sha=SHA, xcode=XCODE, recipe=RECIPE, dest=self.dest,
+            api=self.gh, verify=verify, clock=lambda: self.gh.clock, use_prism=True,
+        )
+
+    def test_hit_saves_download_and_rechecks_current_provenance(self):
+        self.assertIsNotNone(self.reuse())
+        self.assertEqual(list(self.cached.values()), [self.archive])
+        self.gh.requests.clear()
+        app = self.reuse()
+        self.assertEqual(self.gh.requests, ["list o/r " + self.name(), "run o/r 1001"])
+        self.assertTrue((app / "Contents/Frameworks/X.framework/X").is_symlink())
+        self.gh.runs[1001]["path"] = ".github/workflows/other.yml"
+        self.assertIsNone(self.reuse())
+        self.gh.artifacts[0]["expired"] = True
+        self.assertIsNone(self.reuse())
+        self.assertEqual(self.adapter.restore_dir_entry.call_count, 2)
+
+    def test_same_name_and_zip_in_another_repo_does_not_reuse(self):
+        self.assertIsNotNone(self.reuse())
+        self.assertIsNotNone(self.reuse("other/repo"))
+        self.assertEqual(len(self.gh.budgets), 2)
+        self.assertEqual(len(self.cached), 2)
+
+    def test_wrong_bytes_and_cache_error_fall_back_to_download(self):
+        self.assertIsNotNone(self.reuse())
+        self.cached[next(iter(self.cached))] = b"stale"
+        self.assertIsNotNone(self.reuse())
+        self.assertEqual(list(self.cached.values()), [self.archive])
+        self.adapter.restore_dir_entry.side_effect = OSError()
+        self.adapter.store_dir_entry.side_effect = OSError()
+        self.assertIsNotNone(self.reuse())
+        self.assertEqual(len(self.gh.budgets), 3)
+
+    def test_warm_bundle_still_requires_codesign(self):
+        self.assertIsNotNone(self.reuse())
+        run = subprocess.run
+
+        def reject_codesign(args, **kwargs):
+            if args[0] == "codesign":
+                return subprocess.CompletedProcess(args, 1, stderr="rejected")
+            return run(args, **kwargs)
+
+        with mock.patch.object(shutil, "which", return_value="codesign"), \
+                mock.patch.object(subprocess, "run", side_effect=reject_codesign):
+            self.assertIsNone(self.reuse(verify=True))
+        self.assertEqual(len(self.gh.budgets), 1)
 
 
 class ProvenanceTest(CacheCase):

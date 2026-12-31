@@ -166,8 +166,39 @@ def trusted(api, repo: str, art: dict) -> str:
     return ""
 
 
+def _archive_digest(path: Path) -> str:
+    with path.open("rb") as blob:
+        if _HAS_FILE_DIGEST:
+            hasher = hashlib.file_digest(blob, "sha256")
+        else:
+            hasher = hashlib.sha256()
+            for chunk in iter(lambda: blob.read(1 << 20), b""):
+                hasher.update(chunk)
+    return "sha256:" + hasher.hexdigest()
+
+
+def _prism_archive(repo: str, name: str, digest: str, directory: Path, *, store: bool = False) -> bool:
+    """Cache only the original ZIP. Never use a local receipt to authorize a bundle."""
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        return False
+    try:
+        import r2_cache_prism_cache as prism
+
+        key = hashlib.sha256(json.dumps([repo, name, digest]).encode()).hexdigest()
+        if store:
+            return prism.store_dir_entry(namespace="media-app-zip", key=key, src_dir=directory)["stored"]
+        result = prism.restore_dir_entry(namespace="media-app-zip", key=key, dest_dir=directory)
+        archive = directory / "app.zip"
+        return (result["hit"] and not directory.is_symlink() and not archive.is_symlink()
+                and archive.is_file() and _archive_digest(archive) == digest)
+    except Exception as err:
+        # The helper can be missing from older checkouts. Cache errors are misses.
+        print(f"app cache: Prism unavailable ({type(err).__name__})", file=sys.stderr)
+        return False
+
+
 def fetch(*, repo: str, tag: str, sha: str, xcode: str, recipe: str, dest: Path, api,
-          verify: bool = True, clock=time.monotonic) -> Path | None:
+          verify: bool = True, clock=time.monotonic, use_prism: bool = False) -> Path | None:
     name = artifact_name(tag, sha, xcode, recipe)
     try:
         candidates = [a for a in api.list_artifacts(repo, name) if a.get("name") == name and not a.get("expired")]
@@ -199,26 +230,28 @@ def fetch(*, repo: str, tag: str, sha: str, xcode: str, recipe: str, dest: Path,
             if why:
                 print(f"app cache: artifact {art.get('id')} refused: {why}", file=sys.stderr)
                 continue
-            zipped = scratch / "app.zip"
-            left = int(deadline - clock())
-            if left < MIN_DOWNLOAD_SECONDS:
-                print(f"app cache: {left}s of the {DOWNLOAD_SECONDS}s download budget left; building instead")
-                break
-            api.download(art["archive_download_url"], zipped, left)
             digest = str(art.get("digest") or "")
-            with zipped.open("rb") as blob:
-                if _HAS_FILE_DIGEST:
-                    hex_digest = hashlib.file_digest(blob, "sha256").hexdigest()
-                else:
-                    hasher = hashlib.sha256()
-                    for chunk in iter(lambda: blob.read(1 << 20), b""):
-                        hasher.update(chunk)
-                    hex_digest = hasher.hexdigest()
-            got_digest = "sha256:" + hex_digest
-            if digest != got_digest:
-                print(f"app cache: artifact {art.get('id')} download {got_digest} does not match {digest or 'no digest'}; refused",
-                      file=sys.stderr)
-                continue
+            # Only replace transport after the live repository/workflow check.
+            # A miss uses a fresh directory, even after a partial materialization.
+            hit = use_prism and _prism_archive(repo, name, digest, scratch / "cached")
+            if hit:
+                zipped = scratch / "cached" / "app.zip"
+                print(f"app cache: verified Prism archive for artifact {art.get('id')}")
+            else:
+                left = int(deadline - clock())
+                if left < MIN_DOWNLOAD_SECONDS:
+                    print(f"app cache: {left}s of the {DOWNLOAD_SECONDS}s download budget left; building instead")
+                    break
+                zipped = scratch / "download" / "app.zip"
+                zipped.parent.mkdir()
+                api.download(art["archive_download_url"], zipped, left)
+                got_digest = _archive_digest(zipped)
+                if digest != got_digest:
+                    print(f"app cache: artifact {art.get('id')} download {got_digest} does not match {digest or 'no digest'}; refused",
+                          file=sys.stderr)
+                    continue
+                if use_prism:
+                    _prism_archive(repo, name, digest, zipped.parent, store=True)
             with zipfile.ZipFile(zipped) as zf:
                 tars = [n for n in zf.namelist() if n.endswith(".tar") and "/" not in n]
                 if len(tars) != 1:
@@ -290,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
         print("app cache: no GH_TOKEN", file=sys.stderr)
         return 1
     app = fetch(repo=args.repo, tag=args.tag, sha=args.sha, xcode=xcode, recipe=args.recipe, dest=args.dest,
-                api=GitHubApi(token))
+                api=GitHubApi(token), use_prism=True)
     if app is None:
         return 1
     if args.github_output:
