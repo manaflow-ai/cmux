@@ -10,9 +10,12 @@ import Foundation
 /// (`CAEmitterLayer`, a `CAKeyframeAnimation`); its layer leaves when it ends, so an idle app holds
 /// no layer, no timer and no frame callback. Nothing takes input and nothing reads the screen.
 ///
-/// - `effect.sparks {terminal?, intensity?, color?}`: a burst of sparks at the cursor of `terminal`
+/// - `effect.sparks {terminal?, intensity?, color?, text?}`: a burst of sparks at the cursor of `terminal`
 ///   (a `term_…` id, as `terminal.input` names it; without it, the focused terminal of the front
-///   window). Only a terminal a window shows draws them.
+///   window). Only a terminal a window shows draws them. `text` (1-12 characters, one line) draws a
+///   value beside the cursor, such as a combo count, that rises and fades; each app has one value
+///   per window, so the next call with `text` replaces it and a counter reads as one number. It
+///   shares the sparks rate: a call the rate refuses does not change the value.
 /// - `effect.shake {intensity?}`: nudges the front window's content (sidebar and title bar too)
 ///   a few points and back, about a quarter of a second, only while cmux is the active app.
 ///
@@ -72,9 +75,13 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
                 throw AppHostCapabilityError(code: "invalid_params", message: "effect.sparks terminal is a term_… id")
             }
             let color = try Self.color(request)
-            return await play(.sparks, app: request.app) { @MainActor @Sendable () -> String? in
+            let text = try Self.text(request)
+            let app = request.app
+            return await play(.sparks, app: app) { @MainActor @Sendable () -> String? in
                 guard let target = sparksTarget(terminal) else { return "not_visible" }
-                return EffectRenderer.sparks(in: target.host, at: target.point, intensity: intensity, color: color) ? nil : "reduce_motion"
+                let sparked = EffectRenderer.sparks(in: target.host, at: target.point, intensity: intensity, color: color)
+                let labeled = text.map { EffectRenderer.label($0, in: target.host, at: target.point, color: color, app: app) } ?? false
+                return sparked || labeled ? nil : "reduce_motion"
             }
         case "effect.shake":
             return await play(.shake, app: request.app) { @MainActor @Sendable () -> String? in
@@ -106,6 +113,20 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
             throw AppHostCapabilityError(code: "invalid_params", message: "\(request.op) intensity is a number from 0 to 1")
         }
         return CGFloat(number)
+    }
+
+    /// The most characters `effect.sparks` `text` draws: a count or a short word, never a sentence.
+    static let textLimit = 12
+
+    /// The `text` to draw beside the cursor (1 to ``textLimit`` characters, no line or paragraph
+    /// breaks and no control characters; emoji joiners are fine), or nil when the call names none.
+    static func text(_ request: AppHostCapabilityRequest) throws(AppHostCapabilityError) -> String? {
+        guard let value = request.params["text"], value != .null else { return nil }
+        guard let text = value.stringValue, (1...textLimit).contains(text.count),
+              !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0) }) else {
+            throw AppHostCapabilityError(code: "invalid_params", message: "effect.sparks text is 1 to \(textLimit) characters on one line")
+        }
+        return text
     }
 
     /// The `#RRGGBB` color as 0xRRGGBB, or nil when the call names none.
@@ -225,6 +246,70 @@ enum EffectRenderer {
         root.addSublayer(emitter)
         CATransaction.setMainCompletion { [weak emitter] in emitter?.removeFromSuperlayer() }
         emitter.add(burst, forKey: "effect.sparks")
+        CATransaction.commit()
+        return true
+    }
+
+    /// The layer name of `app`'s value beside the cursor (`effect.sparks` `text`).
+    static func labelName(_ app: String) -> String { "cmux.effect.label.\(app)" }
+    private static let labelEnd = "cmux.effect.label.end"
+    private static let labelGeneration = "cmux.effect.label.generation"
+    static let labelFontSize: CGFloat = 13
+
+    /// Draws `text` beside the cursor at `point` of `host` (above and to the right, clear of the
+    /// typed text) and starts its rise and fade (``MotionGate/effectValueAnimation(rise:)``). `app`
+    /// has one value per host: a later call sets the text of the same layer and starts its fade
+    /// again, so a counter never stacks copies. The layer leaves when the newest fade has run its
+    /// length; a fade a newer call replaced ends early and leaves it. False when `host` has no layer
+    /// or the motion settings stop it.
+    static func label(_ text: String, in host: NSView, at point: CGPoint, color: UInt32?, app: String) -> Bool {
+        let up: CGFloat = host.isFlipped ? -1 : 1
+        guard let root = host.layer, let life = Motion.appScenes.effectValueAnimation(rise: 10 * up) else { return false }
+        let name = labelName(app)
+        let layer: CATextLayer
+        if let existing = root.sublayers?.first(where: { $0.name == name }) as? CATextLayer {
+            layer = existing
+        } else {
+            layer = CATextLayer()
+            layer.name = name
+            layer.alignmentMode = .left
+            layer.zPosition = 1_001
+            layer.shadowOpacity = 0.6
+            layer.shadowRadius = 2
+            layer.shadowOffset = .zero
+            root.addSublayer(layer)
+        }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: labelFontSize, weight: .heavy)
+        let fill = color.map { rgb in
+            CGColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, // colour-allow: the extension's own value colour, not a theme colour
+                    blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+        } ?? AppSceneParticlesNSView.defaultColors(.embers).first
+        let size = (text as NSString).size(withAttributes: [.font: font])
+        let end = CACurrentMediaTime() + life.duration
+        let generation = ((layer.value(forKey: labelGeneration) as? Int) ?? 0) + 1
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.string = text
+        layer.font = font
+        layer.fontSize = labelFontSize
+        layer.foregroundColor = fill
+        layer.contentsScale = host.window?.backingScaleFactor ?? root.contentsScale
+        let width = ceil(size.width) + 2, height = ceil(size.height)
+        layer.frame = CGRect(x: point.x + 6, y: up > 0 ? point.y + 4 : point.y - 4 - height, width: width, height: height)
+        layer.opacity = 0
+        layer.setValue(end, forKey: labelEnd)
+        layer.setValue(generation, forKey: labelGeneration)
+        layer.removeAnimation(forKey: "effect.label")
+        // Only the newest fade removes the layer, and only once it has run: a replaced fade ends
+        // early, and so does a commit with no render server behind it (a host outside any window).
+        CATransaction.setMainCompletion { [weak layer] in
+            guard let layer, layer.value(forKey: labelGeneration) as? Int == generation,
+                  let last = layer.value(forKey: labelEnd) as? CFTimeInterval,
+                  CACurrentMediaTime() >= last - 0.05 else { return }
+            layer.removeFromSuperlayer()
+        }
+        layer.add(life, forKey: "effect.label")
         CATransaction.commit()
         return true
     }
