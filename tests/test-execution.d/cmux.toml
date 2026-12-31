@@ -623,6 +623,10 @@ path = "tests/test_cmux_tui_publisher_testing.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_queued_leg_watch_cancel_token.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_release_profile.py"
 lane = "linux-guard"
 
