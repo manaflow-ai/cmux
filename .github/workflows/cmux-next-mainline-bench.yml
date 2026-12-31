@@ -1,0 +1,368 @@
+name: cmux NEXT mainline bench
+
+# Leo, 2026-12-15: "making sure we're always speedy/getting speedier!" Continuous benchmarking of feat-cmux-next, the
+# way Chromium's perf bots and perf.rust-lang.org do it (scripts/cmux-next/mainline-bench.py has the whole design):
+#   measure  after a merge, the tip's fast benches (every area's Linux `run` bench in docs/benches/relevance-map.toml
+#            and every suite of scripts/cmux-next/mainline-bench.json), 5 runs each, on one pinned host class (the
+#            perf cron's quiet Linux label: a bench needs its VM to itself). One run per concurrency group at a time,
+#            and GitHub keeps only the newest pending one, so a burst of merges (about 75 an hour) is one measurement.
+#   store    each row into the bench-history store (the cmux-ci-cache-next R2 bucket, public read).
+#   detect   change points over each metric's last 14 days against its own noise band (perf_changepoint.py), wins as
+#            well as regressions; trend.json for NOW's trend page.
+#   bisect   a confirmed regression across the merges in its window, with repeated runs per commit; the culprit (its
+#            PR, the metric before -> after) goes to culprits.json, which NOW shows and cmuxterm-hq's
+#            culprit_revert.py turns into a revert-or-fix PR.
+# It is never a gate: nothing reads its result at push or merge time, and it runs on the perf runners, not the CI
+# pool that pushes wait on (Lawrence 2026-10-23: no perf gate may slow a push or a nightly). workflow_dispatch with
+# `shas` (a JSON list) or `backfill_days` measures past commits (the first week's history was backfilled so).
+on:
+  push:
+    branches: [feat-cmux-next]
+  # A pull request that changes the driver runs its self-test (the unit tests, seconds); it measures nothing.
+  pull_request:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cmux-next-mainline-bench.yml
+      - scripts/cmux-next/mainline-bench.py
+      - scripts/cmux-next/mainline-bench.json
+      - scripts/cmux-next/perf_changepoint.py
+      - scripts/cmux-next/perf_bisect.py
+      - scripts/cmux-next/tests/test_mainline_bench.py
+      - scripts/cmux-next/tests/test_perf_changepoint.py
+  workflow_dispatch:
+    inputs:
+      shas:
+        description: "JSON list of feat-cmux-next commits to measure (empty: the tip)"
+        required: false
+        default: ""
+      backfill_days:
+        description: "Measure one commit per backfill_every hours of the last N days that the store lacks"
+        required: false
+        default: ""
+      backfill_every:
+        description: "Hours of commit time per backfilled commit"
+        required: false
+        default: "6"
+
+permissions: {}
+
+concurrency:
+  # The tip runs one at a time (the newest pending one replaces an older pending one); a backfill runs on its own.
+  group: ${{ github.event_name == 'pull_request' && format('cmux-next-mainline-bench-pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('cmux-next-mainline-bench-{0}', github.run_id) || 'cmux-next-mainline-bench-tip' }}
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  CMUX_BENCH_HISTORY: https://ci-cache-next.cmux.com
+  # The tip's driver measures every commit, a backfilled one too: it lays these paths of feat-cmux-next beside the
+  # measured checkout (a commit from before this workflow has none of them).
+  DRIVER_PATHS: scripts/cmux-next/mainline-bench.py scripts/cmux-next/mainline-bench.json scripts/cmux-next/perf_changepoint.py scripts/cmux-next/perf_bisect.py scripts/cmux-next/perf-cron.py scripts/bench/benchlib docs/benches/relevance-map.toml ci/steps.toml
+
+jobs:
+  selftest:
+    if: ${{ github.event_name == 'pull_request' }}
+    name: mainline bench self-test
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: |
+            scripts/cmux-next
+            scripts/bench/benchlib
+            scripts/bench/cmux-bench
+            docs/benches/relevance-map.toml
+          sparse-checkout-cone-mode: false
+      - name: Unit tests (synthetic series, a virtual clock, a throwaway git repo)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -I scripts/cmux-next/tests/test_perf_changepoint.py
+          python3 -I scripts/cmux-next/tests/test_mainline_bench.py
+
+  plan:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' }}
+    name: mainline bench plan
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      shas: ${{ steps.plan.outputs.shas }}
+      parallel: ${{ steps.plan.outputs.parallel }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 0
+          filter: tree:0
+          sparse-checkout: |
+            scripts/cmux-next/mainline-bench.py
+            scripts/cmux-next/perf_changepoint.py
+            scripts/bench/benchlib
+          sparse-checkout-cone-mode: false
+      - name: Which commits to measure
+        id: plan
+        env:
+          SHAS: ${{ inputs.shas }}
+          DAYS: ${{ inputs.backfill_days }}
+          EVERY: ${{ inputs.backfill_every }}
+        run: |
+          set -euo pipefail
+          if [ -n "${SHAS:-}" ]; then
+            shas="$SHAS"
+          elif [ -n "${DAYS:-}" ]; then
+            git log --first-parent --format='%H %cI' --since="$((DAYS + 1)) days ago" HEAD > "$RUNNER_TEMP/order.txt"
+            shas="$(python3 -I scripts/cmux-next/mainline-bench.py backfill-plan --order "$RUNNER_TEMP/order.txt" \
+              --days "$DAYS" --every "${EVERY:-6}" --class "${{ vars.CMUX_MAINLINE_BENCH_CLASS || 'auto' }}" --no-have)"
+          else
+            shas="[\"$GITHUB_SHA\"]"
+          fi
+          n="$(python3 -I -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$shas")"
+          echo "shas=$shas" >> "$GITHUB_OUTPUT"
+          echo "parallel=$([ "$n" -gt 1 ] && echo 6 || echo 1)" >> "$GITHUB_OUTPUT"
+          echo "mainline bench: $n commit(s): $shas" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  measure:
+    needs: plan
+    name: mainline bench measure ${{ matrix.sha }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
+      matrix:
+        sha: ${{ fromJSON(needs.plan.outputs.shas) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Lay the tip's driver beside the measured commit
+        run: |
+          set -euo pipefail
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin feat-cmux-next
+          mkdir -p "$RUNNER_TEMP/tip"
+          # shellcheck disable=SC2086
+          git archive FETCH_HEAD -- $DRIVER_PATHS | tar -x -C "$RUNNER_TEMP/tip"
+      - name: Install Rust
+        run: ./scripts/install-rust-ci.sh || echo "::warning::no pinned Rust at ${{ matrix.sha }}; its Rust suites read as not measured"
+      # A backfilled commit may predate the action; the Bun restore after it is best-effort too.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        continue-on-error: true
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+      - name: Install the webviews packages the benches import
+        continue-on-error: true
+        timeout-minutes: 10
+        run: cd webviews && bun install --frozen-lockfile
+      - name: Measure (5 runs of each bench)
+        env:
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I "$RUNNER_TEMP/tip/scripts/cmux-next/mainline-bench.py" measure --root "$GITHUB_WORKSPACE" \
+            --sha "$SHA" --suites "$RUNNER_TEMP/tip/scripts/cmux-next/mainline-bench.json" \
+            --out "$RUNNER_TEMP/rows/$SHA.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: mainline-bench-rows-${{ github.run_id }}-${{ matrix.sha }}
+          path: ${{ runner.temp }}/rows
+          retention-days: 1  # retention-class: handoff
+          if-no-files-found: ignore
+
+  detect:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    name: mainline bench store and detect
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 20
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    outputs:
+      alarms: ${{ steps.detect.outputs.alarms }}
+      mclass: ${{ steps.detect.outputs.mclass }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 0
+          filter: tree:0
+          sparse-checkout: |
+            scripts/cmux-next/mainline-bench.py
+            scripts/cmux-next/perf_changepoint.py
+            scripts/bench
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: mainline-bench-rows-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/rows
+          merge-multiple: true
+      - name: Store the rows
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP"/rows/*.jsonl > "$RUNNER_TEMP/all.jsonl" 2>/dev/null || true
+          if [ ! -s "$RUNNER_TEMP/all.jsonl" ]; then
+            echo "::error::mainline bench: no commit measured a row (see the measure jobs); nothing stored"
+            exit 1
+          fi
+          python3 -I scripts/cmux-next/mainline-bench.py store --rows "$RUNNER_TEMP/all.jsonl" --into "$RUNNER_TEMP/store"
+          find "$RUNNER_TEMP/store" -type f | sort | while IFS= read -r f; do
+            bash scripts/bench/baselines-upload.sh --put "$f" "${f#"$RUNNER_TEMP/store"/}"
+          done
+      - name: Detect change points
+        id: detect
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: |
+          set -euo pipefail
+          git log --first-parent --format='%H %s' --since='15 days ago' HEAD | tac > "$RUNNER_TEMP/order.txt"
+          mclass="$(python3 -I -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["class"])' "$RUNNER_TEMP/all.jsonl")"
+          python3 -I scripts/cmux-next/mainline-bench.py detect --order "$RUNNER_TEMP/order.txt" --class "$mclass" \
+            --out "$RUNNER_TEMP/detect" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/detect/trend.json" "bench-history/v1/$mclass/trend.json"
+          # The pinned class's copy at a fixed key, which NOW reads (cmuxterm-hq now_benches.py) without knowing the class.
+          bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/detect/trend.json" "bench-history/v1/trend.json"
+          # At most 2 bisects a run (newest first); the rest wait for a later run.
+          alarms="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[:2]))' "$RUNNER_TEMP/detect/alarms.json")"
+          echo "alarms=$alarms" >> "$GITHUB_OUTPUT"
+          echo "mclass=$mclass" >> "$GITHUB_OUTPUT"
+          if [ "$alarms" != "[]" ]; then
+            python3 -I scripts/cmux-next/mainline-bench.py mark-bisecting --alarms "$RUNNER_TEMP/detect/alarms.json" \
+              --class "$mclass" --limit 2 --out "$RUNNER_TEMP/culprits.json"
+            bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/$mclass/culprits.json"
+            bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/culprits.json"
+          fi
+
+  bisect:
+    needs: detect
+    if: ${{ !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.alarms != '[]' && needs.detect.outputs.alarms != '' }}
+    name: mainline bench bisect ${{ matrix.alarm.key }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        alarm: ${{ fromJSON(needs.detect.outputs.alarms) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 15
+        with:
+          ref: ${{ matrix.alarm.window[1] }}
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Lay the tip's driver
+        run: |
+          set -euo pipefail
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin feat-cmux-next
+          mkdir -p "$RUNNER_TEMP/tip"
+          # shellcheck disable=SC2086
+          git archive FETCH_HEAD -- $DRIVER_PATHS | tar -x -C "$RUNNER_TEMP/tip"
+      - name: Install Rust
+        run: ./scripts/install-rust-ci.sh || true
+      # A backfilled commit may predate the action; the Bun restore after it is best-effort too.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        continue-on-error: true
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+      - name: Bisect the window
+        env:
+          ALARM: ${{ toJSON(matrix.alarm) }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ALARM" > "$RUNNER_TEMP/alarm.json"
+          mkdir -p "$RUNNER_TEMP/culprit"
+          python3 -I "$RUNNER_TEMP/tip/scripts/cmux-next/mainline-bench.py" bisect --alarm "$RUNNER_TEMP/alarm.json" \
+            --repo "$GITHUB_WORKSPACE" --suites "$RUNNER_TEMP/tip/scripts/cmux-next/mainline-bench.json" \
+            --setup 'cd webviews && bun install --frozen-lockfile >/dev/null 2>&1 || true' \
+            --out "$RUNNER_TEMP/culprit/$(printf '%s' "$ALARM" | sha256sum | cut -c1-16).json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: mainline-bench-culprit-${{ github.run_id }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/culprit
+          retention-days: 1  # retention-class: handoff
+          if-no-files-found: ignore
+
+  publish:
+    needs: [detect, bisect]
+    if: ${{ !cancelled() && needs.bisect.result != 'skipped' && needs.detect.outputs.mclass != '' }}
+    name: mainline bench publish culprits
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 10
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: |
+            scripts/cmux-next/mainline-bench.py
+            scripts/cmux-next/perf_changepoint.py
+            scripts/bench
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: mainline-bench-culprit-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/culprit
+          merge-multiple: true
+      - name: Add the bisects to culprits.json
+        env:
+          MCLASS: ${{ needs.detect.outputs.mclass }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/cmux-next/mainline-bench.py publish --results "$RUNNER_TEMP/culprit" --class "$MCLASS" \
+            --out "$RUNNER_TEMP/culprits.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/$MCLASS/culprits.json"
+          bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/culprits.json"
