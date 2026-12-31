@@ -132,7 +132,7 @@ extension AgentPaneModel {
             let granted = Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()
             if !granted { return Self.transportFailure(.gestureRequired) }
         }
-        var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? AgentChatSearch.arguments(of: id, session: session)
+        var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? AgentChatSearch(id: id, session: session).arguments
         if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] {
             arguments["route"] = Self.settingsRoute(route, section: section, environment: environment)
         }
