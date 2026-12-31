@@ -375,3 +375,72 @@ async fn a_history_staged_under_a_guard_arrives_rewritten_for_it() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// A reconnect can retry prompts whose replies it missed, even if another client already
+/// used the chat on the destination while the older turns were still on their way.
+#[tokio::test]
+async fn retries_after_a_tail_first_move_find_the_turns_that_arrived_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = local_hub(&dir.path().join("source"));
+    let wire = dir.path().join("wire");
+    let target = local_hub_env(
+        &dir.path().join("target"),
+        BTreeMap::from([("FAKE_WIRE_LOG".to_string(), wire.display().to_string())]),
+    );
+    let (mut src, mut dst) = (connect(&source).await, connect(&target).await);
+    let id = new_session(&mut src, "handoff").await;
+    for text in ["older", "last"] {
+        src.request(method::SESSION_PROMPT, prompt(&id, text, text)).await.unwrap();
+    }
+    src.request(method::MUX_DRAFT_SET, json!({"sessionId": id, "text": "unsent"})).await.unwrap();
+
+    let ask = json!({"sessionId": id, "historyLater": {"keepTurns": 1}});
+    let prepared = src.request("_acpmux/transfer_prepare", ask).await.unwrap();
+    let staged =
+        dst.request("_acpmux/transfer_stage", json!({"manifest": prepared})).await.unwrap();
+    let stage_id = staged["stageId"].as_str().unwrap();
+    page(&mut src, &mut dst, &prepared, stage_id).await;
+    dst.request("_acpmux/transfer_stage_finish", json!({"stageId": stage_id})).await.unwrap();
+    move_staged(&mut src, &mut dst, &id, &prepared, stage_id, false).await;
+    let left = src.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert_eq!(left["status"], "closed", "{left}");
+    let (_, history) = stage_history(&mut src, &mut dst, &id, &prepared["afterSeq"]).await;
+    drop(src);
+    source.shutdown_all().await;
+
+    assert_eq!(whole_log(&mut dst, &id).await.1, ["last"]);
+    let last = prompt_with_id(&id, "last", "last", true);
+    let retry = dst.request(method::SESSION_PROMPT, last).await.unwrap();
+    assert_eq!(retry["_meta"]["acpmux"]["duplicate"], true, "{retry}");
+    let ask = json!({"sessionId": id, "stageId": history});
+    dst.request("_acpmux/transfer_history", ask).await.unwrap();
+    drop(dst);
+
+    let mut next = connect(&target).await;
+    assert_eq!(whole_log(&mut next, &id).await.1, ["older", "last"]);
+    let kept = next.request(method::MUX_DRAFT_GET, json!({"sessionId": id})).await.unwrap();
+    assert_eq!(kept["draft"], "unsent");
+    let old = prompt_with_id(&id, "older", "older", true);
+    let retry = next.request(method::SESSION_PROMPT, old).await.unwrap();
+    let seen = whole_log(&mut next, &id).await.1;
+    assert_eq!(seen, ["older", "last"], "retry ran again: {retry}");
+    assert_eq!(retry["_meta"]["acpmux"]["duplicate"], true, "{retry}");
+
+    let start = std::time::Instant::now();
+    let answer =
+        next.request(method::SESSION_PROMPT, prompt(&id, "new-id", "older")).await.unwrap();
+    assert_eq!(answer["stopReason"], "end_turn", "{answer}");
+    let chunks = records(&mut next, &id, "agent_message_chunk").await;
+    let output: Vec<_> =
+        chunks.iter().filter_map(|m| m.pointer("/params/update/content/text")?.as_str()).collect();
+    assert_eq!(output, ["echo: older", "echo: last", "echo: older"]);
+    eprintln!("new send to reply readback after reconnect: {:?}", start.elapsed());
+    let wire = std::fs::read_to_string(wire).unwrap();
+    let calls = wire
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|message| message["method"] == "session/prompt")
+        .count();
+    assert_eq!(calls, 1, "only the intentional repeat reaches the destination agent");
+    target.shutdown_all().await;
+}
