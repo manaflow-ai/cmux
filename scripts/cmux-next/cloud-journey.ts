@@ -9611,7 +9611,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         reservedChat = new ChatClient({
           cmux: cmux!, machine: created.id, team: api.team, exec, guest: GUEST, session, tag, harness: agent,
           // The reserved home start deliberately carries no model credentials. The login was copied to the keyed spare.
-          env: { ...inherited, CMUX_CLOUD_API_URL: api.origin, CMUX_CLOUD_ACCESS_TOKEN: api.bearer },
+          // Sample this chat's dial before the watchdog. The later identify uses a separate connection.
+          env: { ...inherited, CMUX_CARRIER_PROGRESS: "1", CMUX_CLOUD_API_URL: api.origin, CMUX_CLOUD_ACCESS_TOKEN: api.bearer },
           log: (line) => console.log(scrub(line, J.secrets)),
         });
         await reservedChat.openTab(agent);

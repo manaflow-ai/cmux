@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { ChatClient } from "./cloud-chaos";
 import * as journey from "./cloud-journey";
 import { spawnSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -1179,6 +1180,109 @@ describe("carrier dial step", () => {
     return { dir, bin };
   };
   const api = { origin: "https://api.example", bearer: "session-value", team: "team_0123456789abcdef0123" };
+
+  // Unlike the separate identify probe, the first chat can hit its watchdog
+  // before the carrier flushes any route lines (production run 52892492383).
+  async function firstChatDial(script: string) {
+    const { dir, bin } = fakeCmux(`${script}
+for reply in '{"registry_id":"r"}' '{"workspace":1}' '{"surface":7}'; do
+  read -r request || exit 1
+  echo "$request" >> "$REQUESTS"
+  n=$((n+1))
+  printf '{"id":"chaos-%s","ok":true,"data":%s}\\n' "$n" "$reply"
+done
+read -r unused`);
+    const requests = join(dir, "requests");
+    writeFileSync(requests, "");
+    const chat = new ChatClient({
+      cmux: bin, machine: "vm_x", guest: "", session: "", tag: "first", harness: "codex",
+      env: { REQUESTS: requests, CMUX_CARRIER_PROGRESS: "1" },
+      exec: async () => { throw new Error("unexpected exec"); },
+    });
+    // Shorten only the openTab watchdog. Keep the subprocess and pipes real.
+    const timer = globalThis.setTimeout;
+    const clock = spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms: number) =>
+      timer(fn, ms === 90_000 ? 1500 : ms)) as typeof setTimeout);
+    try {
+      const opening = chat.openTab("codex");
+      clock.mockRestore();
+      const error = await opening.then(() => "", (e: Error) => e.message);
+      const commands = readFileSync(requests, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line).cmd);
+      return { error, requests: commands, events: chat.dial.events, late: existsSync(requests + ".late") };
+    } finally {
+      chat.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("first chat opens one tab on the status, with or without preceding progress", async () => {
+    for (const before of ["", `echo '{"progress":{"stage":"machine"}}' >&2`]) {
+      const got = await firstChatDial(`${before}
+echo '{"ok":true,"route":"carrier"}' >&2`);
+      expect(got.error).toBe("");
+      expect(got.requests).toEqual(["identify", "create-workspace", "new-conversation-tab"]);
+    }
+  });
+
+  test.each([
+    '{"ok":false,"error_code":"relay","progress":{"stage":"machine"}}',
+    '{"ok":true,"route":"carrier","progress":null}',
+    '{"progress":"bad"}',
+    '{"ok":true,"route":"other"}',
+    '{"ok":true,"route":"carrier","error_code":"relay"}',
+  ])("first chat rejects a malformed first line even before another status: %s", async (line) => {
+    const got = await firstChatDial(`echo '${line}' >&2
+echo '{"ok":true,"route":"carrier"}' >&2`);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("the client's dial never connected");
+  });
+
+  test("first chat ignores delayed output from a process replaced during redial", async () => {
+    const got = await firstChatDial(`if [ ! -e "$REQUESTS.once" ]; then
+  : > "$REQUESTS.once"
+  (
+    for i in {1..100}; do
+      if [ -e "$REQUESTS.second" ]; then
+        echo '{"progress":{"stage":"desktop"}}' >&2
+        echo '{"ok":true,"route":"carrier"}' >&2
+        echo 'cloud.connect route=carrier machine=vm_x phase=connect outcome=ok ms=1' >&2
+        : > "$REQUESTS.late"
+        break
+      fi
+      sleep 0.01
+    done
+  ) &
+  exit 1
+fi
+: > "$REQUESTS.second"
+echo '{"progress":{"stage":"machine"}}' >&2`);
+    expect(got.late).toBe(true);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("dial 2: machine");
+    expect(got.error).not.toContain("desktop");
+    expect(got.events?.join(" ")).not.toContain("cloud.connect");
+  });
+
+  test("first chat reports a stalled redial without sending or dumping stderr", async () => {
+    const got = await firstChatDial(`if [ ! -e "$REQUESTS.once" ]; then
+  : > "$REQUESTS.once"
+  echo '{"ok":false,"error_code":"relay","error_detail":"PRIVATE"}' >&2
+  echo '{"ok":true}' >&2
+  if read -r -t 0.1 request; then echo "$request" >> "$REQUESTS"; fi
+  exit 1
+fi
+echo '{"progress":{"stage":"machine","text":"PRIVATE"}}' >&2
+echo '{"progress":{"stage":"waking"}}' >&2
+echo '{"progress":{"stage":"waking"}}' >&2
+echo '{"progress":{"stage":"retrying"}}' >&2
+echo '{"progress":{"stage":"PRIVATE"}}' >&2
+echo '{"progress":{"stage":"access"}}' >&2`);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("the client's dial never connected");
+    expect(got.error).toMatch(/dial 1: failed relay.*dial 2: machine.*waking.*retrying.*access/);
+    expect(got.error.match(/waking/g)).toHaveLength(1);
+    expect(got.error).not.toContain("PRIVATE");
+  });
 
   test("passes on the carrier route and the daemon's answer, with the dial's own connect time", async () => {
     const { dir, bin } = fakeCmux(`echo '{"ok":true,"path_state":"relay","route":"carrier"}' >&2
