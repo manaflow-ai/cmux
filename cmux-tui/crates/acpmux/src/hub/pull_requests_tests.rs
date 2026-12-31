@@ -14,6 +14,8 @@ fn only_a_command_that_is_gh_pr_create_counts() {
         "git push && gh pr create --fill",
         "git add -A && git commit -m 'x; y' && git push -u origin HEAD && gh pr create --fill 2>&1",
         "gh pr create --fill | tee out",
+        "cmux-gh pr create --fill",
+        "cmux-gh call pr_create o/r '{}'",
         "cd /w && GUARD_OVERRIDE=\"$5\" timeout 900 gh pr create -R o/r --fill 2>&1 | tail -2",
         "timeout -k 5 --signal=KILL 60 gh pr create --fill",
         "lane-gh call pr_create o/r '{\"head\": \"lane/x\", \"base\": \"main\"}'",
@@ -287,5 +289,21 @@ fn printed_url_is_the_last_line_that_is_only_a_pull_url() {
     assert_eq!(
         printed_url(&output_text(&stdout)).as_deref(),
         Some("https://github.com/o/r/pull/4")
+    );
+    assert_eq!(
+        created_url("Created pull request: https://github.com/o/r/pull/14\nagent-identity: https://cmux.com/deeplink/agent?id=aid-test"),
+        Some("https://github.com/o/r/pull/14".into())
+    );
+    assert_eq!(
+        created_url("Created pull request: https://api.github.com/repos/o/r/pulls/15\nagent footer"),
+        Some("https://github.com/o/r/pull/15".into())
+    );
+    assert_eq!(
+        created_url("a pull request already exists: https://github.com/o/r/pull/16"),
+        None
+    );
+    assert_eq!(
+        created_url("see https://github.com/o/r/pull/17/files for details"),
+        None
     );
 }
