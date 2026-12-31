@@ -90,6 +90,35 @@ private final class Person {
         #expect(reopened.lines.count == 2)
     }
 
+    @Test func invalidBackupFlagClearsTheWarningWithoutBlockingRefresh() async {
+        let source = FakeMemory()
+        let model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        for flag in [#""true""#, #""blocked""#, "1", "0", "null", "[true]", #"{"error":"private-marker"}"#] {
+            await source.setStatus(#"{"backup_blocked":true}"#)
+            await model.reload()
+            #expect(model.status?.backupWarning != nil)
+
+            await source.setStatus(#"{"backup_blocked":\#(flag),"messages":41,"editable":true}"#)
+            await model.reload()
+            #expect(model.status?.backupWarning == nil)
+            #expect(model.status?.messages == 41)
+            #expect(model.status?.editable == true)
+            #expect(model.error == nil)
+            #expect(await source.calls.suffix(3).map(\.path) == ["/api/status", "/api/view", "/api/memory/changes"])
+        }
+    }
+
+    @Test func malformedExistingStatusFieldsStillFail() async {
+        let source = FakeMemory()
+        let model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        for field in ["messages", "nodes_built", "editable", "stale"] {
+            await source.setStatus(#"{"\#(field)":"invalid","backup_blocked":true}"#)
+            await model.reload()
+            #expect(model.status == nil)
+            #expect(model.error != nil)
+        }
+    }
+
     @Test func openingALineZoomsAndBackReturns() async {
         let source = FakeMemory()
         let model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
