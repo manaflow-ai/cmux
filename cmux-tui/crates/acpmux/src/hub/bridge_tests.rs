@@ -1618,14 +1618,12 @@ fn weekly_limit_line(with_year: bool) -> Value {
     json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
         "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
         "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
-            "stop_sequence": "", "type": "message", "content": [{"type": "text", "text": text}]}})
+            "stop_sequence": "", "type": "message", "content": [
+                {"type": "text", "text": text}, {"type": "text", "text": "Other time (UTC)"}]}})
 }
 
-/// Leo, 2026-12-09: "i want acpmux/etc to stop spamming my account". A desktop chat on the
-/// weekly limit was held a guessed hour (its "resets Dec 14 at 3pm" went unread), then sent the
-/// 429 line with what it held; that turn failed on the limit at once, and the next release sent
-/// the line again: a turn and a card each round until the reset days later. Now the chat is held
-/// to the reset the error names, starts no turn before it, and reads the line exactly once.
+/// A later text block must not move the Los Angeles reset to UTC. Keep both queued
+/// messages until the named reset and send the notice once, even on repeated limits.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_one_notice() {
@@ -1722,8 +1720,6 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     let held = events_of("rate_limit_held");
     let lifted = events_of("rate_limit_lifted");
 
-    // The app's turn fails on the weekly limit: held to the reset the error names, days out,
-    // not a guessed minute or hour.
     let (cut, _) = send("p-cut", "first report");
     cut.await.unwrap().unwrap();
     until_seen(1, "the hold", || held().len()).await;
@@ -1733,6 +1729,9 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     let now = crate::store::now_ms();
     let until = first["until"].as_u64().unwrap();
     assert!(until > now + 2 * 86_400_000, "held to the named reset: {first}");
+    let utc = chrono::DateTime::from_timestamp_millis(until as i64).unwrap();
+    let local = utc.with_timezone(&chrono_tz::America::Los_Angeles);
+    assert_eq!(local.format("%H:%M").to_string(), "15:00");
     assert_eq!(hold::held_until(&session.id), Some(until));
 
     // Messages from other sessions meanwhile are kept: zero turns before the reset.

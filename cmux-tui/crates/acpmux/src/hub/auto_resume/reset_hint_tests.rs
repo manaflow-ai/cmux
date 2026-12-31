@@ -236,3 +236,57 @@ fn parses_router_claude_and_http_hints() {
         Some(200_000)
     );
 }
+#[test]
+fn weekly_reset_takes_the_zone_next_to_the_clock() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    let reset = at(2027, time::Month::January, 5, 17, 0);
+    for zone in ["America/Los_Angeles", "-08:00", "-0800", "-8"] {
+        let text = format!("weekly limit · resets Jan 5, 2027 at 9am ({zone})\nOther text (UTC)");
+        assert_eq!(reset_at(&text, None, now), Some(reset), "{text}");
+    }
+}
+
+#[test]
+fn a_malformed_offset_cannot_supply_a_reset() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    for zone in [
+        "+-08:00",
+        "--08",
+        "++0800",
+        "-+08:00",
+        "+08:-30",
+        "+08:+0",
+        "+08:5",
+        "+08:60",
+        "+24:00",
+        "+008",
+        "0800",
+        "",
+        "America/Los_Angeles (UTC",
+    ] {
+        let text = format!("weekly limit · resets Jan 5, 2027 at 9am ({zone})");
+        assert_eq!(reset_at(&text, None, now), None, "{text}");
+    }
+}
+
+#[test]
+fn a_dated_reset_cannot_shorten_a_full_usage_window() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    let reset = at(2027, time::Month::January, 5, 17, 0);
+    let saved = serde_json::json!({"windows": [
+        {"usedPercent":100,"resetsAt":reset / 1000},
+        {"usedPercent":99,"resetsAt":reset / 1000 + 3600}
+    ]});
+    for hint in ["9am (America/Los_Angeles)\nMore text (UTC)", "9am (+-08:00)", "9am (UTC)"] {
+        let text = format!("weekly limit · resets Jan 5, 2027 at {hint}");
+        assert_eq!(reset_at(&text, Some(&saved), now), Some(reset), "{text}");
+    }
+    // The existing Retry-After and undated clock paths retain precedence.
+    assert_eq!(reset_at("weekly limit · retry after 60s", Some(&saved), now), Some(now + 60_000));
+    assert_eq!(
+        reset_at("weekly limit · resets 1pm (UTC)", Some(&saved), now),
+        Some(now + 3_600_000)
+    );
+    let later = "weekly limit · resets Jan 5, 2027 at 10am (-0800)";
+    assert_eq!(reset_at(later, Some(&saved), now), Some(reset + 3_600_000));
+}
