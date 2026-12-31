@@ -110,7 +110,9 @@ async fn run_registration_attempts(
         if *shutdown.borrow() {
             return;
         }
-        let ended = if attempt.resumed {
+        let stale_wait =
+            credential_failure && !attempt.registered && attempt.resume_during_register;
+        let ended = if attempt.resumed || stale_wait {
             Ended::Resumed
         } else if credential_failure {
             Ended::Credential
@@ -147,6 +149,8 @@ struct Attempt {
     registered: bool,
     /// It ended because the machine resumed from a pause it did not survive.
     resumed: bool,
+    /// A pause before Register answered. Only affects a failed ticket's retry, never circuits.
+    resume_during_register: bool,
 }
 
 /// How [`wait_unless_resumed`] ended.
@@ -343,6 +347,15 @@ async fn run_registration_once(
 ) -> Result<(), ProviderError> {
     let authentication = authenticate_daemon_control(config, credentials, tls);
     tokio::pin!(authentication);
+    // A pause can land inside a pending ticket request, before back_off starts watching.
+    // Compare consecutive polls, not the total time across a handshake and a second fetch.
+    // Keep the in-flight request and its deadline: a successful reply is still usable.
+    let mut clocks = ClockWatch::new(Instant::now(), wall_now());
+    let mut authentication = std::future::poll_fn(|cx| {
+        let look = clocks.look(Instant::now(), wall_now());
+        attempt.resume_during_register |= look.wall_ahead > CLOCK_JUMP || look.outlived_relay();
+        authentication.as_mut().poll(cx)
+    });
     let control = tokio::select! {
         result = &mut authentication => result?,
         changed = shutdown.changed() => {
