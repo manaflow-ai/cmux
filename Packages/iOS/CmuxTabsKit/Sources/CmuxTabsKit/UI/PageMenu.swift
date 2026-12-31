@@ -40,6 +40,8 @@ struct PageMenu: View {
     }
 
     static let backID = "tabs.pageMenu.back"
+    /// Room between a grown-up menu's bottom and the capsule it grew from.
+    static let gapAboveCapsule: CGFloat = 8
 
     /// The submenu's first row: its title, and the way back to the menu.
     static func backRow(_ submenu: TabsKitMenuItem) -> TabsKitMenuItem {
@@ -77,7 +79,9 @@ struct PageMenu: View {
             let top = capsule.minY + 1
             return CGRect(x: capsule.minX, y: top, width: width, height: max(1, min(contentHeight, bottomLimit - top)))
         }
-        let bottom = capsule.maxY - 1
+        // Above the capsule it grew from, never over it: the row's ≡, address and ⟳ stay in sight
+        // (the menu had covered the page's bottom row; Aziz, 2026-12-13).
+        let bottom = capsule.minY - Self.gapAboveCapsule
         let height = max(1, min(contentHeight, bottom - topLimit))
         return CGRect(x: capsule.minX, y: bottom - height, width: width, height: height)
     }
@@ -98,7 +102,7 @@ struct PageMenu: View {
                         if index > 0 {
                             Rectangle().fill(theme.colors.separator)
                                 .frame(height: 0.5)
-                                .padding(.leading, 27).padding(.trailing, 10)
+                                .padding(.leading, 20).padding(.trailing, 10)
                                 .frame(height: m.menuGroupGap)
                         }
                         ForEach(group) { item in row(item) }
@@ -148,11 +152,14 @@ struct PageMenu: View {
                 Image(tabsSymbol: item.systemImage)
                     .font(.system(size: back ? 16 : 18, weight: back ? .semibold : .regular))
                     .frame(width: 30)
-                    .padding(.leading, 25)
+                    .padding(.leading, 18)
+                // One line a row, as a system menu's: a long title shrinks a little, then truncates.
                 Text(item.title)
                     .font(.system(size: 17, weight: back ? .semibold : .regular))
                     .padding(.leading, 10)
-                    .lineLimit(2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
                 Spacer(minLength: 12)
                 // A submenu's row: its rows open in the menu's place.
                 if !item.children.isEmpty {

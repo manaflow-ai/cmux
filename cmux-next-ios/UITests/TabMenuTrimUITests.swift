@@ -37,7 +37,7 @@ final class TabMenuTrimUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", a,
                                 "-AppleInterfaceStyle", a == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
-                                "-devswitch.shell.toolbarPlacement", "top"]
+                                "-devswitch.shell.toolbarPlacement", "top", "-devswitch.tabs.pageMenu", "full"]
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()
@@ -100,8 +100,18 @@ final class TabMenuTrimUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Copy Link"].firstMatch.waitForExistence(timeout: 5), "\(a): the ≡ menu opened\n\(app.debugDescription)")
             pause(0.8)
             shot(app, "\(a)-1-browser-page-menu")
-            XCTAssertTrue(menuItem(app, Self.chiefRow).exists, "\(a) ≡ menu: no \(Self.chiefRow)")
             checkGone(app, "\(a) ≡ menu")
+            // The ≡ opens the drawer's card (every row) or, beside the drawer, the web page's short menu,
+            // whose tab rows are under More.
+            if !menuItem(app, Self.chiefRow).exists {
+                let more = app.buttons["More"].firstMatch
+                XCTAssertTrue(more.waitForExistence(timeout: 3), "\(a) ≡ menu: no \(Self.chiefRow) and no More\n\(app.debugDescription)")
+                more.tap()
+                pause(0.6)
+                shot(app, "\(a)-1-browser-page-menu-more")
+                checkGone(app, "\(a) ≡ menu's More")
+            }
+            XCTAssertTrue(menuItem(app, Self.chiefRow).waitForExistence(timeout: 3), "\(a) ≡ menu: no \(Self.chiefRow)")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)).tap()
             pause(0.8)
         } else {

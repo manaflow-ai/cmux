@@ -167,8 +167,12 @@ import Testing
             // TabsKit adds Close Tab and Close Other Tabs to a card's menu itself.
             let card = Set(source.cardMenu(for: kit).flatMap { $0 }.map(\.id)).union(["Close Tab"])
             let palette = Set(source.paletteActions().map { $0.id.replacingOccurrences(of: "menu.", with: "") })
-            // Today's ≡ beside the drawer: the drawer's rows.
-            let rows = source.pageMenu(for: kit, from: .pageMenu(besideDrawer: true)).flatMap { $0 }.map { item in
+            // Today's ≡ beside the drawer: the drawer's rows (a web page's: its short menu,
+            // whose More holds the drawer's other rows; WebPageMenuTests).
+            let menu = kind == "browser" ? TabsKitMenuItem.flattened(source.pageMenu(for: kit, from: .pageMenu(besideDrawer: true)))
+                .map { $0.filter { $0.id != WorkspaceTabsSource.shareItemID } }
+                : source.pageMenu(for: kit, from: .pageMenu(besideDrawer: true))
+            let rows = menu.flatMap { $0 }.map { item in
                 Row(title: item.title, drawer: drawer.contains(item.id), longPress: card.contains(item.id),
                     palette: palette.contains(item.id) || item.id == WorkspaceTabsSource.paletteItemID,
                     onScreen: kind == "browser" && item.id == "Reload")
@@ -275,7 +279,8 @@ import Testing
         let full = source.pageMenu(for: docs).map { $0.map(\.id) }
         let drawer = source.drawerMenu(for: docs).map { $0.map(\.id) }
         #expect(PageMenuVariant.current() == .full)
-        #expect(source.pageMenu(for: docs, from: .pageMenu(besideDrawer: true)).map { $0.map(\.id) } == drawer)
+        #expect(source.pageMenu(for: docs, from: .pageMenu(besideDrawer: true)).map { $0.map(\.id) }
+                == source.webPageMenu(for: docs).map { $0.map(\.id) })
         #expect(!source.pageMenuOpensTabDrawer(for: docs))
         UserDefaults.standard.set("page", forKey: key)
         #expect(PageMenuVariant.current() == .page)

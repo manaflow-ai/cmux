@@ -61,10 +61,48 @@ extension WorkspaceTabsSource {
     public func pageMenu(for kit: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]] {
         switch surface {
         case .tabDrawer: drawerMenu(for: kit)
-        case .pageMenu(besideDrawer: true): pageMenu(for: kit, variant: .current())
+        case .pageMenu(besideDrawer: true):
+            // A web page's ≡ (its bottom row's) is the short web page menu unless the switch
+            // picks a prototype.
+            PageMenuVariant.current() == .full && workspaceTab(kit.id)?.kind == .browser
+                ? webPageMenu(for: kit) : pageMenu(for: kit, variant: .current())
         case .pageMenu(besideDrawer: false): pageMenu(for: kit)
         }
     }
+
+    /// A web page's ≡ beside the drawer: a short menu (Aziz, 2026-12-13: the ≡ menu "looks
+    /// deformed": about 14 rows, wrapping two-line titles, a disabled Open in Safari, over the bottom
+    /// row). At the top, the page's own tools (Find…, Copy Link, Share…, Open in Safari) and Open on
+    /// iPhone or Mirror from Mac; More holds the drawer's other rows (Hard Reload, the tab's name,
+    /// pin, copy, group and move, Mention in Chief…, Command Palette…, which finds every other row);
+    /// Close Tab last. Reload is the row's own ⟳. A row that could not run now is left out rather
+    /// than shown dimmed, and every title fits one line (the Mac's name is not in Mirror's).
+    func webPageMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
+        guard let tab = workspaceTab(kit.id), tab.kind == .browser else { return drawerMenu(for: kit) }
+        let drawer = drawerMenu(for: kit).map { $0.filter(\.isEnabled) }
+        var rows: [String: TabsKitMenuItem] = [:]
+        for item in drawer.flatMap({ $0 }) { rows[item.id] = item }
+        if let share = shareItem(tab) { rows[share.id] = share }
+        let tools = Self.webToolIDs.compactMap { rows[$0] }
+        let placement = Self.webPlacementIDs.compactMap { id in
+            rows[id].map { item in
+                var item = item
+                if id == "browser.mirrorFromMac" { item.title = String(localized: "tabs.pageMenu.mirrorFromMac", defaultValue: "Mirror from Mac") }
+                return item
+            }
+        }
+        let close = rows[Self.closeTabItemID].map { [$0] } ?? []
+        let shown = Set((tools + placement + close).map(\.id)).union([Self.reloadTitle])
+        let rest = drawer.map { $0.filter { !shown.contains($0.id) } }.filter { !$0.isEmpty }
+        let more = rest.isEmpty ? [] : [TabsKitMenuItem(id: Self.moreItemID, title: String(localized: "tabs.pageMenu.more", defaultValue: "More"),
+                                                        systemImage: "ellipsis.circle", children: rest)]
+        return [tools, placement, more, close].filter { !$0.isEmpty }
+    }
+
+    /// A web page's own tools at the top of its ≡, in order.
+    static let webToolIDs = ["browser.find", "Copy Link", shareItemID, "Open in Safari"]
+    /// Where the page shows: here (Open on iPhone) or the Mac's, mirrored (Mirror from Mac).
+    static let webPlacementIDs = ["browser.openOnPhone", "browser.mirrorFromMac"]
 
     /// D: the ≡ opens the tab's drawer (a tab the Mac listed; the screen sharing tab keeps its menu).
     public func pageMenuOpensTabDrawer(for kit: TabsKitTab) -> Bool {
