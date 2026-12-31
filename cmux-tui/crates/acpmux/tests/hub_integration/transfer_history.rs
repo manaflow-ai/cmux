@@ -381,7 +381,11 @@ async fn a_history_staged_under_a_guard_arrives_rewritten_for_it() {
 #[tokio::test]
 async fn retries_after_a_tail_first_move_find_the_turns_that_arrived_late() {
     let dir = tempfile::tempdir().unwrap();
-    let source = local_hub(&dir.path().join("source"));
+    let source_wire = dir.path().join("source-wire");
+    let source = local_hub_env(
+        &dir.path().join("source"),
+        BTreeMap::from([("FAKE_WIRE_LOG".to_string(), source_wire.display().to_string())]),
+    );
     let wire = dir.path().join("wire");
     let target = local_hub_env(
         &dir.path().join("target"),
@@ -412,18 +416,27 @@ async fn retries_after_a_tail_first_move_find_the_turns_that_arrived_late() {
     let last = prompt_with_id(&id, "last", "last", true);
     let retry = dst.request(method::SESSION_PROMPT, last).await.unwrap();
     assert_eq!(retry["_meta"]["acpmux"]["duplicate"], true, "{retry}");
+    // The Mac outbox marks an unacknowledged delivery as a resend. While the original
+    // turn is absent, neither accept it as new nor claim that it already succeeded.
+    let old = prompt_with_id(&id, "older", "older", true);
+    for _ in 0..2 {
+        let pending = dst.request(method::SESSION_PROMPT, old.clone()).await;
+        assert_eq!(whole_log(&mut dst, &id).await.1, ["last"], "early retry ran: {pending:?}");
+        assert!(pending.unwrap_err().contains("retry.history_loading"));
+    }
+    let fresh = dst.request(method::SESSION_PROMPT, prompt(&id, "p-now", "now")).await.unwrap();
+    assert_eq!(fresh["stopReason"], "end_turn");
     let ask = json!({"sessionId": id, "stageId": history});
     dst.request("_acpmux/transfer_history", ask).await.unwrap();
     drop(dst);
 
     let mut next = connect(&target).await;
-    assert_eq!(whole_log(&mut next, &id).await.1, ["older", "last"]);
+    assert_eq!(whole_log(&mut next, &id).await.1, ["older", "last", "now"]);
     let kept = next.request(method::MUX_DRAFT_GET, json!({"sessionId": id})).await.unwrap();
     assert_eq!(kept["draft"], "unsent");
-    let old = prompt_with_id(&id, "older", "older", true);
     let retry = next.request(method::SESSION_PROMPT, old).await.unwrap();
     let seen = whole_log(&mut next, &id).await.1;
-    assert_eq!(seen, ["older", "last"], "retry ran again: {retry}");
+    assert_eq!(seen, ["older", "last", "now"], "retry ran again: {retry}");
     assert_eq!(retry["_meta"]["acpmux"]["duplicate"], true, "{retry}");
 
     let start = std::time::Instant::now();
@@ -433,14 +446,17 @@ async fn retries_after_a_tail_first_move_find_the_turns_that_arrived_late() {
     let chunks = records(&mut next, &id, "agent_message_chunk").await;
     let output: Vec<_> =
         chunks.iter().filter_map(|m| m.pointer("/params/update/content/text")?.as_str()).collect();
-    assert_eq!(output, ["echo: older", "echo: last", "echo: older"]);
+    assert_eq!(output, ["echo: older", "echo: last", "echo: now", "echo: older"]);
     eprintln!("new send to reply readback after reconnect: {:?}", start.elapsed());
-    let wire = std::fs::read_to_string(wire).unwrap();
-    let calls = wire
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|message| message["method"] == "session/prompt")
-        .count();
-    assert_eq!(calls, 1, "only the intentional repeat reaches the destination agent");
+    let calls = |path| {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|message| message["method"] == "session/prompt")
+            .count()
+    };
+    assert_eq!(calls(source_wire), 2, "each original prompt ran once on the source");
+    assert_eq!(calls(wire), 2, "only the two fresh IDs reach the destination agent");
     target.shutdown_all().await;
 }
