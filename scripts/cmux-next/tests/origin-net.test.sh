@@ -264,6 +264,18 @@ out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" CMUX_SOURCE_CACHE_URL="file://$cach
 grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial mirror was not skipped: $out"
 
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
-swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"
+# A dot after ls-remote starts a saved filename (feat-parity-check.sh). The optional
+# group keeps the no-space form of the operator visible too.
+pattern='^[^#]*ls-remote([^.#][^#]*)?(\|\| *true|2> */dev/null *\|)'
+remote_read='git -C repo ls-remote'
+capture=dir/ls-remote
+grep -qE "$pattern" <<< "$remote_read||true" || fail "missed an adjacent operator"
+grep -qE "$pattern" <<< "$remote_read origin > $capture.out || true" || fail "missed an ignored remote failure"
+grep -qE "$pattern" <<< "$remote_read origin 2>/dev/null | head" || fail "missed a hidden remote failure"
+if grep -qE "$pattern" <<< "cat $capture.rc 2>/dev/null || echo 1
+cat $capture.out 2>/dev/null || true"; then
+  fail "reading a saved result is local"
+fi
+swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE "$pattern") || true)"
 [[ -z "$swallowed" ]] || fail "these read a remote and swallow its failure (use remote_refs from scripts/cmux-next/lib/origin-net.sh):" "$swallowed"
 echo "origin-net: ok"
