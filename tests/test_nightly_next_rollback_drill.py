@@ -227,6 +227,32 @@ class WorkflowTests(unittest.TestCase):
         for name in ("publish", "order"):
             self.assertIn("github.ref == 'refs/heads/nightly-next'", self.job(self.text, name))
 
+    def test_dispatch_retries_share_the_job_deadline(self):
+        job = self.job(self.text, "start")
+        script = job.split("        run: |\n", 1)[1]
+        # The first reset fits. Two successive hour-long waits would outlive
+        # this job. A shorter inherited deadline can rule out even the first.
+        fake_clock = """
+clock=10000
+date() { echo "$clock"; }
+sleep() { echo "slept $1"; clock=$((clock + $1)); }
+gh() {
+  if [ "$1" = api ]; then echo "$((clock + 3600))"; return 0; fi
+  echo dispatch
+  return 1
+}
+"""
+        for end, sleeps in [("", 1), ("10100", 0)]:
+            with self.subTest(end=end):
+                env = {**os.environ, "STEP": "pull", "GITHUB_REPOSITORY": "example/repo",
+                       "JOB_END_EPOCH": end}
+                run = subprocess.run(["bash", "-ec", fake_clock + script], env=env,
+                                     capture_output=True, text=True, timeout=5)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertEqual(run.stdout.splitlines().count("slept 3610"), sleeps, run.stdout)
+                self.assertEqual(run.stdout.splitlines().count("dispatch"), sleeps + 1, run.stdout)
+                self.assertIn("deadline", run.stdout)
+
     def test_main_s_cron_dispatches_each_step_on_nightly_next(self):
         self.assertIn('- cron: "15 9 * * 1"', self.text)
         self.assertIn('- cron: "15 10 * * 1"', self.text)
