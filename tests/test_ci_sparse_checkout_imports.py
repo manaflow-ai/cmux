@@ -176,7 +176,10 @@ def _catches_import_error(handler: ast.ExceptHandler) -> bool:
     return False
 
 
-def imported_names(source: str) -> set[tuple[int, str]]:
+# Many sparse lists reach the same scripts. Cache only the syntax, since identical
+# imports can resolve to different siblings depending on the importing folder.
+@lru_cache(maxsize=128)
+def imported_names(source: str) -> frozenset[tuple[int, str]]:
     """(level, module name) pairs imported anywhere in `source`, minus those guarded by an ImportError try.
 
     Level 0 is an absolute name. Level n > 0 is relative to the importing module's package, n - 1
@@ -209,7 +212,7 @@ def imported_names(source: str) -> set[tuple[int, str]]:
             # python -I. A literal loader name is a static sibling dependency just like import.
             if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                 names.add((0, node.args[0].value))
-    return names
+    return frozenset(names)
 
 
 def _resolve_under(base: str, parts: list[str], root: Path) -> list[str]:
