@@ -259,7 +259,10 @@ extension CmuxCodexConfigEditor {
             return !trimmed.isEmpty && !trimmed.hasPrefix("#")
         }
         if !hasContent {
-            lines.removeSubrange(featuresStart..<featuresEnd)
+            let comments = lines[bodyRange].filter { line in
+                line.trimmingCharacters(in: .whitespaces).hasPrefix("#")
+            }
+            lines.replaceSubrange(featuresStart..<featuresEnd, with: comments)
             if featuresStart == lines.count, featuresStart > 0,
                lines[featuresStart - 1].trimmingCharacters(in: .whitespaces).isEmpty
             {
