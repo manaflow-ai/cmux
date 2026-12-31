@@ -1,8 +1,9 @@
 // The code editor's Cmd-F bar: the shared find pill (ui/FindPill.tsx) over Monaco's top right,
 // where every pane's find pill sits, driven by EditorFind. Monaco's own find widget never shows.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Icon } from "../../icons";
 import { FindPill } from "../../ui/FindPill";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import type { EditorFind } from "./editorFind";
 import { L } from "./strings";
@@ -13,10 +14,30 @@ const ICONS = { search: "search", previous: "chevronUp", next: "chevronDown", cl
 export function EditorFindBar({ find, strings }: { find: EditorFind; strings: Strings }) {
   const state = useSyncExternalStore(find.subscribe, find.getState);
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!state.open) return;
-    field.current?.focus();
-    field.current?.select();
+    const input = field.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusAndSelect = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      input.select();
+      return true;
+    };
+    if (focusAndSelect()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusAndSelect();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [state.open, state.focusRequest]);
   if (!state.open) return null;
   const { t } = strings;

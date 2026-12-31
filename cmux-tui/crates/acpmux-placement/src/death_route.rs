@@ -221,9 +221,9 @@ pub fn route(f: &Facts) -> Route {
             "it died {} times in {} min (restart intensity: {} in {} min), so it is not started \
 again",
             f.deaths_in_window,
-            (f.window_seconds / 60.0).round() as u64,
+            crate::clock_text::f64_to_u64_sat((f.window_seconds / 60.0).round()),
             f.max_deaths,
-            (f.window_seconds / 60.0).round() as u64,
+            crate::clock_text::f64_to_u64_sat((f.window_seconds / 60.0).round()),
         );
         return Route::Handoff { why, after: Ending::Intensity };
     }
@@ -311,7 +311,7 @@ again",
         && reset > 0.0
     {
         let when = if f.reset_at.is_empty() {
-            format!("in {} min", (reset / 60.0).ceil() as u64)
+            format!("in {} min", crate::clock_text::f64_to_u64_sat((reset / 60.0).ceil()))
         } else {
             format!("at {}", f.reset_at)
         };
@@ -356,7 +356,7 @@ again",
             return Route::Handoff { why, after: Ending::Full };
         }
         if !f.host_down && t.restarts < f.max_restarts {
-            return Route::Restart { number: t.restarts + 1 };
+            return Route::Restart { number: t.restarts.saturating_add(1) };
         }
     }
     if t.failovers < f.max_failovers {
@@ -380,7 +380,7 @@ again",
             };
         }
         let to = if network { healthy.first().cloned().unwrap_or_default() } else { String::new() };
-        return Route::Successor { to, number: t.failovers + 1 };
+        return Route::Successor { to, number: t.failovers.saturating_add(1) };
     }
     Route::Handoff { why: "restarts and failovers used up".into(), after: Ending::UsedUp }
 }

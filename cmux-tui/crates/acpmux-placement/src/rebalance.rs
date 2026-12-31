@@ -145,7 +145,7 @@ pub fn conf(registry: Option<&Value>) -> Conf {
     let Some(spec) = registry.and_then(|r| r.pointer(SWITCH)) else { return c };
     c.enabled = spec.get("enabled").and_then(Value::as_bool) == Some(true);
     if let Some(n) = spec.get("max_moves").and_then(Value::as_u64) {
-        c.max_moves = n as usize;
+        c.max_moves = usize::try_from(n).unwrap_or(usize::MAX);
     }
     if let Some(n) = spec.get("min_idle_secs").and_then(Value::as_u64) {
         c.min_idle_secs = n;
@@ -415,7 +415,7 @@ pub fn plan(
         p.why = "no lanes.max_lanes for this host: never over".into();
         return p;
     };
-    p.excess = live.len().saturating_sub(cap as usize);
+    p.excess = live.len().saturating_sub(usize::try_from(cap).unwrap_or(usize::MAX));
     if p.excess == 0 {
         p.why = format!("{} live, at or under its cap of {cap}", live.len());
         return p;
@@ -448,7 +448,7 @@ pub fn plan(
             continue;
         }
         let Some(t) = free else {
-            p.spill += 1;
+            p.spill = p.spill.saturating_add(1);
             p.fresh.push(Move { session_id: id, name, target: String::new() });
             continue;
         };

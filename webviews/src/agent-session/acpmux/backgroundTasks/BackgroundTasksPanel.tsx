@@ -762,7 +762,9 @@ function agentOf(groups: readonly BackgroundGroup[], agentId: string): Drilled |
         ...span(group),
         ...(group.transcriptAgentId ? { transcriptAgentId: group.transcriptAgentId, subagent: group.subagent } : {}),
       };
-    for (const task of [...group.running, ...group.finished]) {
+    const totalTasks = group.running.length + group.finished.length;
+    for (let i = 0; i < totalTasks; i += 1) {
+      const task = i < group.running.length ? group.running[i]! : group.finished[i - group.running.length]!;
       if (task.kind === "agent" && task.agentId === agentId)
         return {
           name: task.title,
@@ -1130,13 +1132,30 @@ function TaskList({
   const t = useT();
   const [shown, setShown] = useState(FINISHED_PAGE);
   // A command a workflow's agent started sits under that agent while the agent runs.
-  const live = new Set(group.running.map((task) => task.id));
-  const nestedUnder = (task: BackgroundTask) =>
-    task.parent !== undefined && live.has(task.parent) ? task.parent : undefined;
+  const live = new Set<string>();
+  for (let i = 0; i < group.running.length; i += 1) live.add(group.running[i]!.id);
   const kids = new Map<string, BackgroundTask[]>();
-  for (const task of [...group.running, ...group.finished]) {
-    const parent = nestedUnder(task);
-    if (parent !== undefined) kids.set(parent, [...(kids.get(parent) ?? []), task]);
+  const running: BackgroundTask[] = [];
+  for (let i = 0; i < group.running.length; i += 1) {
+    const task = group.running[i]!;
+    if (task.parent !== undefined && live.has(task.parent)) {
+      const bucket = kids.get(task.parent);
+      if (bucket) bucket.push(task);
+      else kids.set(task.parent, [task]);
+    } else {
+      running.push(task);
+    }
+  }
+  const finished: BackgroundTask[] = [];
+  for (let i = 0; i < group.finished.length; i += 1) {
+    const task = group.finished[i]!;
+    if (task.parent !== undefined && live.has(task.parent)) {
+      const bucket = kids.get(task.parent);
+      if (bucket) bucket.push(task);
+      else kids.set(task.parent, [task]);
+    } else {
+      finished.push(task);
+    }
   }
   const taskRow = (task: BackgroundTask) => (
     <TaskRow
@@ -1159,8 +1178,6 @@ function TaskList({
       </Fragment>
     );
   };
-  const running = group.running.filter((task) => nestedUnder(task) === undefined);
-  const finished = group.finished.filter((task) => nestedUnder(task) === undefined);
   return (
     <div className="acpmux-bg__tasks">
       {running.map(row)}

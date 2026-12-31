@@ -124,21 +124,25 @@ function HatQuestionsView({
   // In-flight answer/reply token: switching questions or unmounting invalidates earlier promises so
   // a late settlement from an old question cannot clear the current question's sending lock or error.
   const sendSeq = useRef(0);
-  // A new question shown is a new chance to answer: the last one's state goes.
-  useEffect(() => {
+  // A new question shown is a new chance to answer: the last one's state clears before paint.
+  const [prevShownQuestionId, setPrevShownQuestionId] = useState(shown?.id);
+  if (prevShownQuestionId !== shown?.id) {
+    setPrevShownQuestionId(shown?.id);
     setSending(undefined);
     setFailed(undefined);
     setDraft("");
     setReplying(false);
     setWhole(false);
+  }
+  useLayoutEffect(() => {
     return () => {
       sendSeq.current += 1;
     };
-  }, [shown?.id, setSending]);
-  // Revealed by a click (the `reveal` look), the field takes the cursor; drawn from the start, it
+  }, [shown?.id]);
+  // Revealed by a click (the `reveal` look), the field takes the cursor before paint; drawn from the start, it
   // waits for one.
   const fieldRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (replying) focusRoute(fieldRef.current, "system", "a question to reply to", { preventScroll: true });
   }, [replying]);
   // Whether any of the ask is cut: the question past its two lines, the line under it, or who asks

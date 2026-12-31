@@ -50,7 +50,7 @@ pub fn clamp(v: &Value) -> Result<Clamped, String> {
     .filter(|n| n.is_finite())
     .ok_or_else(|| format!("{KEY} is a percent from {MIN} to {MAX}; {v} is not a number"))?;
     let rounded = n.round().clamp(f64::from(MIN), f64::from(MAX));
-    let percent = rounded as u8;
+    let percent = u8::try_from(crate::clock_text::f64_to_u64_sat(rounded)).unwrap_or(MAX);
     let note = (rounded != n).then(|| {
         let why = if n.round() < f64::from(MIN) || n.round() > f64::from(MAX) {
             format!("{KEY} is {MIN} to {MAX} percent")
@@ -63,7 +63,11 @@ pub fn clamp(v: &Value) -> Result<Clamped, String> {
 }
 
 fn trim_number(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { format!("{n}") }
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{}", crate::clock_text::f64_to_i64_sat(n))
+    } else {
+        format!("{n}")
+    }
 }
 
 /// The share a parsed settings document sets, clamped; [`DEFAULT`] with none or a bad one.

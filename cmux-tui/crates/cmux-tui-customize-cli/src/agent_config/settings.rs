@@ -161,8 +161,10 @@ pub fn run_if_requested(args: &[String]) -> Option<i32> {
         )
         .map(|written| {
             let mut answer = written.json();
-            answer["rule"] = json!(request.rule);
-            answer["removed"] = json!(request.remove);
+            if let Some(obj) = answer.as_object_mut() {
+                obj.insert("rule".to_owned(), json!(request.rule));
+                obj.insert("removed".to_owned(), json!(request.remove));
+            }
             answer
         }),
     };

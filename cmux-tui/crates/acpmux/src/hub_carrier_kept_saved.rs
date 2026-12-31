@@ -138,7 +138,9 @@ impl HubCarrier {
             .kept_now()
             .into_iter()
             .chain(self.direct.kept.kept_now())
-            .filter(|(_, _, _, quiet)| *quiet < self.timings.kept_idle)
+            .filter(|(_, _, path, quiet)| {
+                !matches!(path, Path::Punched) && *quiet < self.timings.kept_idle
+            })
             .map(|(daemon, lane, path, quiet)| Saved {
                 daemon,
                 lane: lane_name(lane).into(),
@@ -178,7 +180,7 @@ impl HubCarrier {
         path: Path,
         quiet: Duration,
     ) -> bool {
-        if matches!(path, Path::Iroh) && !self.iroh.on() {
+        if matches!(path, Path::Punched) || (matches!(path, Path::Iroh) && !self.iroh.on()) {
             return false;
         }
         let slot = match path {
@@ -194,6 +196,7 @@ impl HubCarrier {
             Ok((mux, said, _)) => match crate::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => {
                     self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
+                    mux.preserve_quiet(quiet);
                     kept.live = Some(mux);
                     kept.path = Some(path);
                     kept.saved_since = None;

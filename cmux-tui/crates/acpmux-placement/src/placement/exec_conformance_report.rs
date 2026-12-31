@@ -185,12 +185,12 @@ impl Summary {
                 s.skipped.push(row.case.clone());
                 continue;
             }
-            s.total += 1;
+            s.total = s.total.saturating_add(1);
             if row.identical {
-                s.identical_count += 1;
+                s.identical_count = s.identical_count.saturating_add(1);
             }
             if row.routed_ran == "fork" {
-                s.on_run_vm += 1;
+                s.on_run_vm = s.on_run_vm.saturating_add(1);
             } else {
                 s.not_routed.push(row.case.clone());
             }

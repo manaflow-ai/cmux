@@ -214,7 +214,8 @@ impl Shape {
         let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
         let (mem_total, mem_available) = parse_meminfo(&meminfo);
         Some(Self {
-            vcpu: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
+            vcpu: std::thread::available_parallelism()
+                .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX)),
             mem_total: mem_total?,
             mem_available,
             disk_free: crate::disk_usage::statvfs(dir).map_or(0, |root| root.free),
@@ -228,7 +229,7 @@ fn parse_meminfo(text: &str) -> (Option<u64>, Option<u64>) {
         text.lines().find_map(|l| {
             let rest = l.strip_prefix(name)?.strip_prefix(':')?;
             let kib: u64 = rest.trim().trim_end_matches("kB").trim().parse().ok()?;
-            Some(kib * 1024)
+            Some(kib.saturating_mul(1024))
         })
     };
     (field("MemTotal"), field("MemAvailable"))
@@ -272,7 +273,7 @@ fn job_of(argv: &[&str], cwd: Option<&str>) -> Option<Job> {
 fn ninja_out_dir(args: &[&str]) -> bool {
     let is_out = |d: &str| d.starts_with("out/") || d.contains("/out/") || d == "out";
     args.iter().enumerate().any(|(i, a)| match a.strip_prefix("-C") {
-        Some("") => args.get(i + 1).is_some_and(|d| is_out(d)),
+        Some("") => args.get(i.saturating_add(1)).is_some_and(|d| is_out(d)),
         Some(dir) => is_out(dir),
         None => false,
     })
@@ -380,7 +381,7 @@ fn hours(h: f64) -> String {
 }
 
 fn gb(bytes: u64) -> u64 {
-    (bytes as f64 / GB as f64).round() as u64
+    crate::clock_text::f64_to_u64_sat((bytes as f64 / GB as f64).round())
 }
 
 fn gib(bytes: u64) -> String {

@@ -152,14 +152,14 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
     let chmod = |path: &Path, mode: u32| {
         crate::home_fs::set_mode(path, mode).map_err(|e| format!("chmod {}: {e}", path.display()))
     };
-    let mut changed = 0;
+    let mut changed: usize = 0;
     let mut dirs: Vec<&PathMode> = delta.dirs.iter().collect();
     dirs.sort_by_erased(|a, b| a.path.0.cmp(&b.path.0));
     for d in &dirs {
         let path = at(&d.path);
         if std::fs::symlink_metadata(&path).is_err() {
             crate::home_fs::create_dirs(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            changed += 1;
+            changed = changed.saturating_add(1);
         }
     }
     for f in &delta.files {
@@ -167,7 +167,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
         if meta.is_file() && meta.permissions().mode() & 0o7777 != f.mode {
             chmod(&path, f.mode)?;
-            changed += 1;
+            changed = changed.saturating_add(1);
         }
     }
     let mut gone: Vec<&B64> = delta.gone.iter().collect();
@@ -177,7 +177,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
             && crate::home_fs::remove_dir(&path).is_ok()
         {
-            changed += 1;
+            changed = changed.saturating_add(1);
         }
     }
     for d in dirs.iter().rev() {
@@ -185,7 +185,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
         if meta.is_dir() && meta.permissions().mode() & 0o7777 != d.mode {
             chmod(&path, d.mode)?;
-            changed += 1;
+            changed = changed.saturating_add(1);
         }
     }
     Ok(changed)

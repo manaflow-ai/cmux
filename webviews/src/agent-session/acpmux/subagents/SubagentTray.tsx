@@ -978,9 +978,14 @@ export const SubagentTray = memo(function SubagentTray({
       const padTop = parseFloat(style.paddingTop) || 0;
       const padBottom = parseFloat(style.paddingBottom) || 0;
       const origin = list.getBoundingClientRect().top + list.clientTop + padTop - list.scrollTop;
-      const edges = [...list.children]
-        .map((child) => Math.round(child.getBoundingClientRect().bottom - origin))
-        .filter((edge, index, all) => edge > 0 && (index === 0 || edge > all[index - 1]!));
+      const edges: number[] = [];
+      const children = list.children;
+      let prevRaw = -Infinity;
+      for (let i = 0; i < children.length; i += 1) {
+        const edge = Math.round(children[i]!.getBoundingClientRect().bottom - origin);
+        if (edge > 0 && (i === 0 || edge > prevRaw)) edges.push(edge);
+        prevRaw = edge;
+      }
       return { height: Math.max(0, list.clientHeight - padTop - padBottom), edges };
     };
     const first = measure(open ? listNode() : null);
@@ -2457,7 +2462,9 @@ function stackMarks(
   const agentLimit = STACK_MARKS - (hasCommands ? 1 : 0);
   let agentsShown = 0;
   let commandsShown = false;
-  for (const item of [...items, ...finished]) {
+  const totalMarksItems = items.length + finished.length;
+  for (let i = 0; i < totalMarksItems; i += 1) {
+    const item = i < items.length ? items[i]! : finished[i - items.length]!;
     if (marks.length === STACK_MARKS) break;
     if (item.kind === "command") {
       if (commandsShown) continue;
@@ -2506,11 +2513,30 @@ const NO_CARDS: readonly TrayCard[] = [];
 /// The list's lines with leaving ones back in place, so neighbors stay put while it folds away. A key
 /// in both (it came back) is drawn once, as itself.
 function withLeaving(cards: readonly TrayCard[], leaving: ReadonlyMap<string, Leaving>): readonly DrawnCard[] {
-  const out: DrawnCard[] = cards.map((card) => ({ key: itemKey(card.item), card, leaving: false }));
-  if (leaving.size === 0) return out;
-  const present = new Set(out.map((drawn) => drawn.key));
-  const going = [...leaving].filter(([key]) => !present.has(key)).sort((a, b) => a[1].index - b[1].index);
-  for (const [key, { card, index }] of going) out.splice(Math.min(index, out.length), 0, { key, card, leaving: true });
+  const out: DrawnCard[] = [];
+  if (leaving.size === 0) {
+    for (let i = 0; i < cards.length; i += 1) {
+      const card = cards[i]!;
+      out.push({ key: itemKey(card.item), card, leaving: false });
+    }
+    return out;
+  }
+  const present = new Set<string>();
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
+    const key = itemKey(card.item);
+    present.add(key);
+    out.push({ key, card, leaving: false });
+  }
+  const going: [string, Leaving][] = [];
+  leaving.forEach((entry, key) => {
+    if (!present.has(key)) going.push([key, entry]);
+  });
+  going.sort((a, b) => a[1].index - b[1].index);
+  for (let i = 0; i < going.length; i += 1) {
+    const [key, { card, index }] = going[i]!;
+    out.splice(Math.min(index, out.length), 0, { key, card, leaving: true });
+  }
   return out;
 }
 

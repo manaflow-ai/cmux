@@ -1870,7 +1870,11 @@ class StepResultsTest(unittest.TestCase):
         self.assertTrue(s.write)
         self.assertEqual(s.meta["run_url"], "https://github.com/o/r/actions/runs/9/attempts/2")
         self.assertIsNone(ci_steps.StepResults.from_env({**on, "CI_STEP_RESULTS": "off"}))
-        self.assertIsNone(ci_steps.StepResults.from_env({**on, "RUNNER_ENVIRONMENT": "github-hosted"}))
+        # Model a hosted runner without inheriting the test machine's local cache socket.
+        hosted = {**on, "RUNNER_ENVIRONMENT": "github-hosted", "PRISM_DAEMON_SOCKET": ""}
+        self.assertIsNone(ci_steps.StepResults.from_env(hosted))
+        configured = {**hosted, "CI_PRISM_AC_URL": "https://cache.invalid"}
+        self.assertIsInstance(ci_steps.StepResults.from_env(configured), ci_steps.PrismActionCache)
         event = self.root / "event.json"
         event.write_text(json.dumps({"pull_request": {"head": {"repo": {"full_name": "fork/r"}}}}))
         fork = ci_steps.StepResults.from_env({**on, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)})

@@ -109,18 +109,16 @@ fn standalone_scan_globals(
 ) -> Result<(GlobalArgs, Vec<String>), (String, OutputMode)> {
     let mut global = GlobalArgs::default();
     let mut command = Vec::new();
-    let mut index = 0;
+    let mut iter = args.iter();
     let mut after_separator = false;
-    while let Some(value) = args.get(index) {
+    while let Some(value) = iter.next() {
         if after_separator {
             command.push(value.clone());
-            index += 1;
             continue;
         }
         if value == "--" {
             after_separator = true;
             command.push(value.clone());
-            index += 1;
             continue;
         }
         if command_owns_machine
@@ -129,12 +127,10 @@ fn standalone_scan_globals(
         {
             command.push(value.clone());
             if value == "--machine"
-                && let Some(next) = args.get(index + 1)
+                && let Some(next) = iter.next()
             {
                 command.push(next.clone());
-                index += 1;
             }
-            index += 1;
             continue;
         }
         if let Some((flag, inline_value)) = value.split_once('=')
@@ -154,12 +150,11 @@ fn standalone_scan_globals(
                 "--idempotency-key" => global.idempotency_key = Some(inline_value.to_owned()),
                 _ => {}
             }
-            index += 1;
             continue;
         }
         match value.as_str() {
             "--socket" | "--session" | "--machine" | "--app-socket" | "--idempotency-key" => {
-                let Some(next) = args.get(index + 1) else {
+                let Some(next) = iter.next() else {
                     return Err((format!("{value} needs a value"), global.output));
                 };
                 match value.as_str() {
@@ -170,27 +165,21 @@ fn standalone_scan_globals(
                     "--idempotency-key" => global.idempotency_key = Some(next.clone()),
                     _ => {}
                 }
-                index += 2;
             }
             "--all-sessions" => {
                 global.all_sessions = true;
-                index += 1;
             }
             "--json" => {
                 global.output = OutputMode::Json;
-                index += 1;
             }
             "--jsonl" => {
                 global.output = OutputMode::JsonLines;
-                index += 1;
             }
             "--quiet" => {
                 global.output = OutputMode::Quiet;
-                index += 1;
             }
             _ => {
                 command.push(value.clone());
-                index += 1;
             }
         }
     }
@@ -395,26 +384,84 @@ pub(crate) fn global_words(global: &GlobalArgs) -> Vec<String> {
     words
 }
 
-/// Levenshtein edit distance between two strings (zero-index-panic implementation).
-pub(crate) fn edit_distance(left: &str, right: &str) -> usize {
-    let right = right.chars().collect::<Vec<_>>();
-    let mut previous = (0..=right.len()).collect::<Vec<_>>();
-    for (row, left_ch) in left.chars().enumerate() {
-        let mut current = Vec::with_capacity(right.len() + 1);
-        current.push(row + 1);
-        for (column, right_ch) in right.iter().enumerate() {
-            let ins = current.get(column).copied().unwrap_or(usize::MAX).saturating_add(1);
-            let del = previous.get(column + 1).copied().unwrap_or(usize::MAX).saturating_add(1);
-            let sub = previous
-                .get(column)
-                .copied()
-                .unwrap_or(usize::MAX)
-                .saturating_add(usize::from(left_ch != *right_ch));
-            current.push(ins.min(del).min(sub));
-        }
-        previous = current;
+/// Exact saturating conversion from a finite non-negative `f64` to `u64` without `as` truncation.
+pub(crate) fn f64_to_u64_sat(value: f64) -> u64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0;
     }
-    previous.last().copied().unwrap_or(0)
+    let bits = value.to_bits();
+    let exp_biased = (bits >> 52) & 0x7ff;
+    if exp_biased < 1023 {
+        return 0;
+    }
+    let exp = exp_biased.wrapping_sub(1023);
+    if exp >= 64 {
+        return u64::MAX;
+    }
+    let mantissa = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    if exp >= 52 {
+        mantissa.wrapping_shl(u32::try_from(exp.wrapping_sub(52)).unwrap_or(0))
+    } else {
+        mantissa >> u32::try_from(52u64.wrapping_sub(exp)).unwrap_or(0)
+    }
+}
+
+/// Levenshtein edit distance between two strings (zero-index-panic, stack fast path for short strings).
+pub(crate) fn edit_distance(left: &str, right: &str) -> usize {
+    let right_chars: Vec<char> = right.chars().collect();
+    let cols = right_chars.len();
+    if cols == 0 {
+        return left.chars().count();
+    }
+    if cols < 64 {
+        let mut prev = [0usize; 64];
+        for (i, slot) in prev.iter_mut().take(cols.saturating_add(1)).enumerate() {
+            *slot = i;
+        }
+        for (row, left_ch) in left.chars().enumerate() {
+            let mut diag = prev.first().copied().unwrap_or(0);
+            let mut left_cell = row.saturating_add(1);
+            if let Some(first) = prev.first_mut() {
+                *first = left_cell;
+            }
+            for (column, &right_ch) in right_chars.iter().enumerate() {
+                let next_col = column.saturating_add(1);
+                let up = prev.get(next_col).copied().unwrap_or(usize::MAX);
+                let ins = left_cell.saturating_add(1);
+                let del = up.saturating_add(1);
+                let sub = diag.saturating_add(usize::from(left_ch != right_ch));
+                let best = ins.min(del).min(sub);
+                diag = up;
+                left_cell = best;
+                if let Some(slot) = prev.get_mut(next_col) {
+                    *slot = best;
+                }
+            }
+        }
+        return prev.get(cols).copied().unwrap_or(0);
+    }
+    let mut prev: Vec<usize> = (0..=cols).collect();
+    for (row, left_ch) in left.chars().enumerate() {
+        let mut diag = prev.first().copied().unwrap_or(0);
+        let mut left_cell = row.saturating_add(1);
+        if let Some(first) = prev.first_mut() {
+            *first = left_cell;
+        }
+        for (column, &right_ch) in right_chars.iter().enumerate() {
+            let next_col = column.saturating_add(1);
+            let up = prev.get(next_col).copied().unwrap_or(usize::MAX);
+            let ins = left_cell.saturating_add(1);
+            let del = up.saturating_add(1);
+            let sub = diag.saturating_add(usize::from(left_ch != right_ch));
+            let best = ins.min(del).min(sub);
+            diag = up;
+            left_cell = best;
+            if let Some(slot) = prev.get_mut(next_col) {
+                *slot = best;
+            }
+        }
+    }
+    prev.last().copied().unwrap_or(0)
 }
 
 /// Type-erased `tokio::runtime::Runtime::block_on` bridge so cold call sites

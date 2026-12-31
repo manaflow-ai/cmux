@@ -54,15 +54,19 @@ export function useSubagentLimitController({
       askedRef.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  const [trackedChatId, setTrackedChatId] = useState(chatId);
+  if (trackedChatId !== chatId) {
+    setTrackedChatId(chatId);
+    if (asked !== undefined) setAsked(undefined);
+    if (inFlightCount !== 0) setInFlightCount(0);
+    if (refused !== undefined) setRefused(undefined);
+  }
+  useLayoutEffect(() => {
     chatGeneration.current += 1;
     inFlight.current = 0;
     requestSeq.current = 0;
     latestSuccessSeq.current = 0;
     askedRef.current = undefined;
-    setAsked(undefined);
-    setInFlightCount(0);
-    setRefused(undefined);
   }, [chatId]);
   useEffect(() => {
     if (!refused) return;

@@ -305,7 +305,8 @@ function ChatHeaderToolsView({
         ]
       : [];
     const { lit } = headerState(paneView);
-    const shownIds = new Set(current.actions.map((action) => action.id));
+    const shownIds = new Set<HeaderQuickTool["id"]>();
+    for (let i = 0; i < current.actions.length; i += 1) shownIds.add(current.actions[i]!.id);
     // Only buttons truly overflowed out of the header row (or dormant in contextual/trio layouts).
     const folded: ChatMenuItem[] = [
       ...panelRow,
@@ -376,9 +377,14 @@ function ChatHeaderToolsView({
     glassLook === "off" && (controls ?? headerControls) !== "trio" && !layoutPicked ? iconsPicked : "standard";
   // Contextual styles draw only icons relevant to the chat now (headerRelevance.ts).
   const relevance = headerRelevance({ style: headerIcons, tools, lit, previewUrl });
-  const customize = onCustomize
-    ? new Map(tools.map(({ id }) => [id, nativeCustomizeMenu(customizeItems(actions, id, onCustomize, t, true))]))
-    : undefined;
+  let customize: Map<HeaderQuickTool["id"], ReturnType<typeof nativeCustomizeMenu>> | undefined;
+  if (onCustomize) {
+    customize = new Map();
+    for (let i = 0; i < tools.length; i += 1) {
+      const id = tools[i]!.id;
+      customize.set(id, nativeCustomizeMenu(customizeItems(actions, id, onCustomize, t, true)));
+    }
+  }
   // The native row's "..." is built now, so its dormant icons go in first; the web row computes its
   // own overflow below. `standard` keeps today's order.
   const nativeOverflow = headerIcons !== "standard" ? relevance.dormant : [];
@@ -639,7 +645,13 @@ function ChatHeaderToolsView({
   );
   // In contextual styles an inbox with no open asks is dormant too.
   const inboxDormant = headerIcons !== "standard" && !inboxRelevant;
-  const dormantTools = peek ? relevance.dormant.filter((tool) => drawn.has(tool)).map(renderTool) : [];
+  const dormantTools: ReturnType<typeof renderTool>[] = [];
+  if (peek) {
+    for (let i = 0; i < relevance.dormant.length; i += 1) {
+      const tool = relevance.dormant[i]!;
+      if (drawn.has(tool)) dormantTools.push(renderTool(tool));
+    }
+  }
   const dormant =
     peek && (dormantTools.length > 0 || (inboxDormant && inbox)) ? (
       // At the leading end, so resting icons never move when these fade in.

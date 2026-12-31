@@ -73,6 +73,23 @@ pub enum Request {
     Schema { install: bool },
 }
 
+fn theme_file_root_keys() -> &'static std::collections::HashSet<&'static str> {
+    static KEYS: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+        std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        let schema = Schema::embedded();
+        let mut keys: std::collections::HashSet<&'static str> =
+            theme_file::RESERVED_KEYS.iter().copied().collect();
+        for row in theme_file::look_rows(schema) {
+            keys.insert(row.key.as_str());
+            if let Some(first) = row.path.first() {
+                keys.insert(first.as_str());
+            }
+        }
+        keys
+    })
+}
+
 /// Whether `file` is a cmux theme file rather than a 16-color scheme: a
 /// JSON object whose keys are all theme file keys or look settings.
 pub fn is_theme_file(file: &Path) -> bool {
@@ -81,13 +98,8 @@ pub fn is_theme_file(file: &Path) -> bool {
     }
     let Ok(text) = std::fs::read_to_string(file) else { return false };
     let Ok(Value::Object(members)) = cmux_config::jsonc::parse(&text) else { return false };
-    let schema = Schema::embedded();
-    !members.is_empty()
-        && members.keys().all(|key| {
-            theme_file::RESERVED_KEYS.contains(&key.as_str())
-                || schema.row(key).is_some_and(theme_file::is_look)
-                || theme_file::look_rows(schema).any(|row| row.path.first() == Some(key))
-        })
+    let allowed = theme_file_root_keys();
+    !members.is_empty() && members.keys().all(|key| allowed.contains(key.as_str()))
 }
 
 /// A command-line value: JSON when it parses (`true`, `0.8`, `"x"`, `{..}`), else the text.

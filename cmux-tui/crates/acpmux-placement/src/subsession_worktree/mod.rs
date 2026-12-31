@@ -348,9 +348,17 @@ pub fn add_without_config(
         for path in [&staged, &nested] {
             let remove = ["worktree", "remove", "--force", &path.to_string_lossy()];
             // Its own time starts once the lock is held: a wait for the lock never skips it.
-            let _ = with_repo_lock_by(common, Instant::now() + cleanup, || {
-                git_by(common, &remove, Instant::now() + cleanup)
-            });
+            let _ = with_repo_lock_by(
+                common,
+                Instant::now().checked_add(cleanup).unwrap_or_else(Instant::now),
+                || {
+                    git_by(
+                        common,
+                        &remove,
+                        Instant::now().checked_add(cleanup).unwrap_or_else(Instant::now),
+                    )
+                },
+            );
         }
     }
     filled

@@ -128,3 +128,35 @@ fn new_writes_a_readable_theme_file() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn decode_png_expands_grayscale_and_grayscale_alpha_with_exact_parity() {
+    // 1-channel Grayscale (13x5 -> tests both 4-pixel chunks and remainder)
+    let mut g_png = Vec::new();
+    let g_raw: Vec<u8> = (0..(13 * 5)).map(|i| (i * 7) as u8).collect();
+    {
+        let mut enc = png::Encoder::new(&mut g_png, 13, 5);
+        enc.set_color(png::ColorType::Grayscale);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&g_raw).unwrap();
+    }
+    let (w, h, ch, data) = decode_png(&g_png).unwrap();
+    assert_eq!((w, h, ch), (13, 5, 3));
+    let expected_g: Vec<u8> = g_raw.iter().flat_map(|&g| [g, g, g]).collect();
+    assert_eq!(data, expected_g);
+
+    // 2-channel GrayscaleAlpha (13x5 -> tests both 4-pixel 8-byte chunks and remainder)
+    let mut ga_png = Vec::new();
+    let ga_raw: Vec<u8> = (0..(13 * 5 * 2)).map(|i| (i * 11) as u8).collect();
+    {
+        let mut enc = png::Encoder::new(&mut ga_png, 13, 5);
+        enc.set_color(png::ColorType::GrayscaleAlpha);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&ga_raw).unwrap();
+    }
+    let (w, h, ch, data) = decode_png(&ga_png).unwrap();
+    assert_eq!((w, h, ch), (13, 5, 4));
+    let expected_ga: Vec<u8> =
+        ga_raw.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect();
+    assert_eq!(data, expected_ga);
+}

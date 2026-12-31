@@ -473,14 +473,38 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, u8, Vec<u8>), String> {
     buffer.truncate(frame.buffer_size());
     // Gray to RGB(A), so the palette reads 3 or 4 channels.
     let data = match channels {
-        1 => buffer.iter().flat_map(|g| [*g, *g, *g]).collect(),
-        2 => buffer
-            .chunks_exact(2)
-            .flat_map(|p| match p {
-                [g, a] => [*g, *g, *g, *a],
-                _ => [0, 0, 0, 0],
-            })
-            .collect(),
+        1 => {
+            let mut out = Vec::with_capacity(buffer.len().saturating_mul(3));
+            let chunks = buffer.chunks_exact(4);
+            let rem = chunks.remainder();
+            for c in chunks {
+                if let [g0, g1, g2, g3] = *c {
+                    out.extend_from_slice(&[g0, g0, g0, g1, g1, g1, g2, g2, g2, g3, g3, g3]);
+                }
+            }
+            for &g in rem {
+                out.extend_from_slice(&[g, g, g]);
+            }
+            out
+        }
+        2 => {
+            let mut out = Vec::with_capacity(buffer.len().saturating_mul(2));
+            let chunks = buffer.chunks_exact(8);
+            let rem = chunks.remainder();
+            for c in chunks {
+                if let [g0, a0, g1, a1, g2, a2, g3, a3] = *c {
+                    out.extend_from_slice(&[
+                        g0, g0, g0, a0, g1, g1, g1, a1, g2, g2, g2, a2, g3, g3, g3, a3,
+                    ]);
+                }
+            }
+            for p in rem.chunks_exact(2) {
+                if let [g, a] = *p {
+                    out.extend_from_slice(&[g, g, g, a]);
+                }
+            }
+            out
+        }
         _ => buffer,
     };
     let out_channels = if channels == 2 || channels == 4 { 4 } else { 3 };

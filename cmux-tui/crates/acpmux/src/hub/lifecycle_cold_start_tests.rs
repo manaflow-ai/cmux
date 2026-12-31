@@ -534,3 +534,35 @@ async fn prompt_session_not_found_rehydrates_on_new_session_and_bounds_retries()
     assert_eq!(recovery_events, 2, "one recovery for turn 2 and at most one for turn 3");
     m.hub.shutdown_all().await;
 }
+
+#[test]
+fn should_skip_unoffered_prompt_suggestions_replay() {
+    let without_suggestions = json!([
+        {"id": "mode", "currentValue": "default"},
+        {"id": "model", "currentValue": "sonnet"}
+    ]);
+    let with_suggestions = json!([
+        {"id": "mode", "currentValue": "default"},
+        {"id": "prompt-suggestions", "currentValue": "on"}
+    ]);
+
+    assert!(
+        super::guard::should_skip_unoffered_replay(
+            Some(&without_suggestions),
+            "prompt-suggestions"
+        ),
+        "omitted prompt-suggestions must be skipped during cold-start replay"
+    );
+    assert!(
+        !super::guard::should_skip_unoffered_replay(Some(&with_suggestions), "prompt-suggestions"),
+        "advertised prompt-suggestions must still be replayed"
+    );
+    assert!(
+        !super::guard::should_skip_unoffered_replay(None, "prompt-suggestions"),
+        "missing live configOptions should not suppress replay"
+    );
+    assert!(
+        !super::guard::should_skip_unoffered_replay(Some(&without_suggestions), "thought_level"),
+        "other options are unaffected by the prompt-suggestions guard"
+    );
+}

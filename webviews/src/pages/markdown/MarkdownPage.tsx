@@ -7,7 +7,7 @@ import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   lazy,
   Suspense,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -353,19 +353,37 @@ function InlineFileRename({
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (!editing) {
-      setDraft(name);
-      setError(null);
-    }
-  }, [name, editing]);
+  if (!editing) {
+    if (draft !== name) setDraft(name);
+    if (error !== null) setError(null);
+  }
 
-  useEffect(() => {
-    if (!editing || !inputRef.current) return;
+  useLayoutEffect(() => {
+    if (!editing) return;
     const input = inputRef.current;
-    input.focus();
+    if (!input) return;
+    const doc = input.ownerDocument;
     const dot = name.lastIndexOf(".");
-    input.setSelectionRange(0, dot > 0 ? dot : name.length);
+    const end = dot > 0 ? dot : name.length;
+    const focusAndSelect = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      input.setSelectionRange(0, end);
+      return true;
+    };
+    if (focusAndSelect()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusAndSelect();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [editing, name]);
 
   const commit = async () => {

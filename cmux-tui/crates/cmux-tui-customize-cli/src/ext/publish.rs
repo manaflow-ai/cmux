@@ -208,7 +208,8 @@ pub(super) fn with_badge(readme: &str, repo: &Repo) -> Option<String> {
         }
     }
     if !found {
-        let at = lines.iter().position(|line| line.starts_with("# ")).map_or(0, |i| i + 1);
+        let at =
+            lines.iter().position(|line| line.starts_with("# ")).map_or(0, |i| i.saturating_add(1));
         if at == 0 {
             lines.splice(0..0, [badge, String::new()]);
         } else {
@@ -300,7 +301,7 @@ impl Report {
             "\nnot ready to list yet: fix the todo lines above, then run cmux ext publish again. After that:\n"
         });
         for (i, step) in self.next.iter().enumerate() {
-            out.push_str(&format!("  {}. {step}\n", i + 1));
+            out.push_str(&format!("  {}. {step}\n", i.saturating_add(1)));
         }
         out
     }
@@ -475,7 +476,7 @@ pub(super) fn check(options: &PublishOptions) -> Result<Report, String> {
         .collect();
     let missing: Vec<&str> =
         shots.iter().copied().filter(|path| !dir.join(path).is_file()).collect();
-    let present = shots.len() - missing.len();
+    let present = shots.len().saturating_sub(missing.len());
     if !missing.is_empty() {
         add("picture", false, format!("screenshots not in the folder: {}", missing.join(", ")));
     } else if icon.is_some() || present > 0 {

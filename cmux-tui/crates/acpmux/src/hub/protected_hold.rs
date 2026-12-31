@@ -30,10 +30,76 @@ impl Hub {
         let Some(reason) = crate::protected_folders::restored_work_refusal(&cwd) else {
             return false;
         };
+        if !self.has_restored_work(session) {
+            return false;
+        }
         if !session.protected_hold.swap(true, Ordering::SeqCst) {
             tracing::info!(session = %session.id, "restored work waits for the person: {reason}");
         }
         true
+    }
+
+    /// Whether `session` actually has restored work waiting to run (queued prompts, un-noticed
+    /// inbox items, an open subagent retry, or a failed turn that `restore_auto_resume` can
+    /// retry). Closed sessions and idle sessions with nothing to resume never start an agent on
+    /// startup, so holding and logging them is spurious.
+    fn has_restored_work(&self, session: &Session) -> bool {
+        if session.status() == SessionStatus::Closed {
+            return false;
+        }
+        if !session.queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return true;
+        }
+        if session.inbox().items.iter().any(|i| !i.noticed) {
+            return true;
+        }
+        if session.read_meta(|m| m.subagent_retry_open) {
+            return true;
+        }
+        self.clone_of().is_none() && self.has_restorable_auto_resume(session)
+    }
+
+    /// Whether the newest turn boundary in `session`'s log is a failed turn with a retryable cause
+    /// that `restore_auto_resume` could schedule. Uses the same indexed tail scan as
+    /// `restore_auto_resume`.
+    fn has_restorable_auto_resume(&self, session: &Session) -> bool {
+        if self.continuation_pending(session) {
+            return true;
+        }
+        if session.auto_resume_restored.load(Ordering::SeqCst)
+            || session.replaced.load(Ordering::SeqCst)
+            || session.turn().is_some()
+        {
+            return false;
+        }
+        let mut last = None;
+        if self
+            .store
+            .scan_back_indexed(
+                &session.id,
+                0,
+                u64::MAX,
+                &|_, kind| kind != b"turn_started" && kind != b"turn_result",
+                &mut |e| {
+                    if e.kind == "turn_result" {
+                        last = Some(e);
+                    }
+                    false
+                },
+            )
+            .is_err()
+        {
+            return false;
+        }
+        let Some(last) = last else {
+            return false;
+        };
+        if last.msg.get("trigger") == Some(&Value::Bool(true)) {
+            return false;
+        }
+        let error = last.msg.get("errorText").and_then(Value::as_str).unwrap_or_default();
+        last.msg.get("status").and_then(Value::as_str) == Some("failed")
+            && crate::turn_errors::resume_cause(error, error).is_some()
     }
 
     /// What `session`'s hold for a person is (`SessionSummary::person_hold`): its folder and why

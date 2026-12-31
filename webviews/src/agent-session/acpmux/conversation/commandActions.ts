@@ -103,8 +103,11 @@ function passesThrough(stage: Stage): boolean {
     }
     return true;
   }
-  if (name === "sed") return sedPrintsOnly(words.slice(1).map((word) => word.text));
-  if (name === "awk") return awkPrintsOnly(words.slice(1).map((word) => word.text));
+  if (name === "sed" || name === "awk") {
+    const rest: string[] = [];
+    for (let i = 1; i < words.length; i += 1) rest.push(words[i]!.text);
+    return name === "sed" ? sedPrintsOnly(rest) : awkPrintsOnly(rest);
+  }
   return false;
 }
 
@@ -606,13 +609,34 @@ function heredocWrite(stage: Stage): Act | undefined {
     }
   }
   if (!hasInput) return undefined;
-  const [program, ...args] = unwrap(stage.words.map((word) => word.text));
-  const plain = args.filter((arg) => !arg.startsWith("<<"));
-  const name = baseName(program ?? "");
+  const texts: string[] = [];
+  for (let i = 0; i < stage.words.length; i += 1) texts.push(stage.words[i]!.text);
+  const unwrapped = unwrap(texts);
+  const name = baseName(unwrapped[0] ?? "");
   let file: string | undefined;
-  if (name === "cat" && plain.every((arg) => arg === "-" || isMarker(arg)) && stage.targets.length === 1)
-    file = stage.targets[0]!.append ? undefined : stage.targets[0]!.path;
-  else if (name === "tee" && !stage.writes && plain.length === 1 && !plain[0]!.startsWith("-")) file = plain[0];
+  if (name === "cat" && stage.targets.length === 1) {
+    let allCatPlain = true;
+    for (let i = 1; i < unwrapped.length; i += 1) {
+      const arg = unwrapped[i]!;
+      if (arg.startsWith("<<")) continue;
+      if (arg !== "-" && !isMarker(arg)) {
+        allCatPlain = false;
+        break;
+      }
+    }
+    if (allCatPlain) file = stage.targets[0]!.append ? undefined : stage.targets[0]!.path;
+  } else if (name === "tee" && !stage.writes) {
+    let teeTarget: string | undefined;
+    let plainCount = 0;
+    for (let i = 1; i < unwrapped.length; i += 1) {
+      const arg = unwrapped[i]!;
+      if (arg.startsWith("<<")) continue;
+      plainCount += 1;
+      if (plainCount === 1) teeTarget = arg;
+      else break;
+    }
+    if (plainCount === 1 && teeTarget && !teeTarget.startsWith("-")) file = teeTarget;
+  }
   return file ? { key: "tools.wrote.file", values: { file: baseName(file) } } : undefined;
 }
 
@@ -1004,15 +1028,35 @@ const GREP_VALUES = [
 function searched(args: string[], values: string[]): Act | undefined {
   const parsed = parse(args, values);
   // Patterns from a file: no word is the pattern. Two or more -e: one would hide the rest.
-  if (parsed.has("--file") || args.some((arg) => /^-[A-Za-z]*f/.test(arg))) return undefined;
-  const patterns = args.filter((arg) => arg === "-e" || arg === "--regexp" || arg.startsWith("--regexp="));
-  if (patterns.length > 1) return undefined;
+  if (parsed.has("--file")) return undefined;
+  let patternCount = 0;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (SHORT_FILE_FLAG_RE.test(arg)) return undefined;
+    if (arg === "-e" || arg === "--regexp" || arg.startsWith("--regexp=")) {
+      patternCount += 1;
+      if (patternCount > 1) return undefined;
+    }
+  }
   return search(parsed.value("-e", "--regexp") ?? parsed.positional[0]);
 }
 
 /// Files a reader named: head/tail take a count with -n and -c.
+const SHORT_FILE_FLAG_RE = /^-[A-Za-z]*f/;
+const PUSH_DANGEROUS_FLAG_RE = /^(?:-f|-d|--force.*|--delete)$/;
+
 function readFiles(args: string[], values: string[] = []): Act | undefined {
-  return read(parse(args, values).positional.filter((file) => file !== "-"));
+  const pos = parse(args, values).positional;
+  let filtered: string[] | undefined;
+  for (let i = 0; i < pos.length; i += 1) {
+    const file = pos[i]!;
+    if (file === "-") {
+      if (!filtered) filtered = pos.slice(0, i);
+    } else if (filtered) {
+      filtered.push(file);
+    }
+  }
+  return read(filtered ?? pos);
 }
 
 function packageManager(tool: string): Rule {
@@ -1304,11 +1348,22 @@ const PROGRAMS: Record<string, Rule> = {
     return undefined;
   },
   "lane-gh": (args): Act | undefined => {
-    const [sub, , third, ...rest] = args;
-    if (sub === "push" && third && !args.some((arg) => /^(?:-f|-d|--force.*|--delete)$/.test(arg)))
+    const sub = args[0];
+    const third = args[2];
+    if (sub === "push" && third) {
+      for (let i = 0; i < args.length; i += 1) {
+        if (PUSH_DANGEROUS_FLAG_RE.test(args[i]!)) return undefined;
+      }
       return { key: "command.git.pushBranch", values: { branch: third } };
-    if (sub === "search" && (third || rest.length))
-      return { key: "command.searchedGithub", values: { query: subject([third, ...rest].filter(Boolean).join(" ")) } };
+    }
+    if (sub === "search" && (third || args.length > 3)) {
+      let query = "";
+      for (let i = 2; i < args.length; i += 1) {
+        const part = args[i];
+        if (part) query = query ? `${query} ${part}` : part;
+      }
+      return { key: "command.searchedGithub", values: { query: subject(query) } };
+    }
     return undefined;
   },
   "glaeda-gh": (args) => {
