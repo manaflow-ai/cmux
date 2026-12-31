@@ -178,6 +178,7 @@ pub(super) fn table(answer: &Value) -> String {
 /// When the provider reported the machine running, from the command's start: the machine record's `running_since`
 /// (epoch ms, the platform's clock) against the wall clock the command began at. A machine that ran before the
 /// command began (one taken, not made) was running at 0.
+#[cfg(test)]
 pub(super) fn running_at(running_since_ms: u64, began_wall_ms: u64) -> Duration {
     Duration::from_millis(running_since_ms.saturating_sub(began_wall_ms))
 }

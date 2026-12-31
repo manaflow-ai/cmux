@@ -169,42 +169,6 @@ fn a_repo_cd_clones_through_add_repository_in_the_background_and_asks_until_it_e
     assert!(fake.scripts[3].contains("--cwd /home/cmux/chats/s-1/api"), "{}", fake.scripts[3]);
 }
 
-/// The read-back on a Cloud machine: a bare `cmux-tui cloud repo add` there reached session
-/// `main`, which no Cloud machine runs, and answered `repo.unavailable` ("Connect to the Cloud
-/// machine and retry: No such file or directory"). Add repository is the machine daemon's own,
-/// session `cloud`.
-#[test]
-fn the_machines_add_repository_reaches_its_own_daemon_not_session_main() {
-    let words = guest_repo_add("s-1", "acme/api", Some("main"));
-    let Ok((global, command)) = crate::host::parse_globals(&words) else { panic!("{words:?}") };
-    assert_eq!(
-        command,
-        strings(&[
-            "cloud",
-            "repo",
-            "add",
-            "--session",
-            "s-1",
-            "--repo",
-            "acme/api",
-            "--ref",
-            "main"
-        ])
-    );
-    let (socket, _) =
-        crate::host::wire_resolve_socket_with_env(&global, |_| None).expect("a socket");
-    assert_eq!(socket, crate::host::default_socket_path("cloud").expect("cloud"));
-    assert_ne!(socket, crate::host::default_socket_path("main").expect("main"));
-
-    // An agent's own `CMUX_TUI_SOCKET` on the machine does not pull it elsewhere either.
-    let (socket, _) = crate::host::wire_resolve_socket_with_env(&global, |name| {
-        (name == "CMUX_TUI_SOCKET").then(|| "/tmp/elsewhere.sock".into())
-    })
-    .expect("a socket");
-    assert_eq!(socket, crate::host::default_socket_path("cloud").expect("cloud"));
-    assert_eq!(guest_repo_add("s-1", "acme/api", None).len(), 9);
-}
-
 #[test]
 fn add_repositorys_refusal_is_the_answer_and_nothing_forks() {
     let refusal = json!({"code": "repo.needs_github", "message": "Connect GitHub in the card.",

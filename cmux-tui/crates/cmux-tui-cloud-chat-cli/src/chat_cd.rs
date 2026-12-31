@@ -351,7 +351,7 @@ fn clone(
 pub(super) const GUEST_DAEMON_SESSION: &str = "cloud";
 
 /// The words after the machine's `cmux-tui` for Add repository of `repo` in chat `session`.
-pub(super) fn guest_repo_add(session: &str, repo: &str, reference: Option<&str>) -> Vec<String> {
+pub fn guest_repo_add(session: &str, repo: &str, reference: Option<&str>) -> Vec<String> {
     let mut words =
         vec!["--session", GUEST_DAEMON_SESSION, "cloud", "repo", "add", "--session", session];
     words.extend(["--repo", repo]);

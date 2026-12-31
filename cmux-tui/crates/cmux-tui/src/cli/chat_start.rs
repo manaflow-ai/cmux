@@ -6,7 +6,16 @@ use super::{GlobalArgs, OutputMode};
 mod auto_place;
 
 pub(crate) mod cloud_token {
-    pub(crate) use cmux_tui_cloud_chat_cli::chat_start::cloud_token::take_from_args;
+    use super::super::cloud_start_chat::install_hooks;
+
+    /// # Safety
+    ///
+    /// Call while this process has one thread (first in `run_main`).
+    pub(crate) unsafe fn take_from_args(args: &[String]) {
+        install_hooks();
+        // SAFETY: forwarded from this function's own contract (see # Safety).
+        unsafe { cmux_tui_cloud_chat_cli::chat_start::cloud_token::take_from_args(args) }
+    }
 }
 
 pub(super) mod hybrid_start {

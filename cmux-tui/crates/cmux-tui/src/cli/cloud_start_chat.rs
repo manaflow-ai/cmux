@@ -41,8 +41,6 @@ pub(super) mod direct {
     }
 }
 
-#[cfg(test)]
-pub(super) use cmux_tui_cloud_chat_cli::cloud_start_chat::GUEST_PRELUDE;
 pub(super) use cmux_tui_cloud_chat_cli::cloud_start_chat::{
     MAX_STATUS_WAIT_SECONDS, Machine, Outcome, Parsed, Ran, Request, Runner, TAKES_VALUE, exec,
     failed, fresh_machine_name, run, send, send_to, shell_quote, status, step_json, step_result,
@@ -155,10 +153,6 @@ pub(super) fn install_hooks() {
             wire::resolve_socket_with_origin(&from_ext_global(global))
                 .map_err(|e| wire::resolve_failure_message(&e))
         },
-        wire_resolve_socket_with_env: |global, _env| {
-            wire::resolve_socket_with_origin(&from_ext_global(global))
-                .map_err(|e| wire::resolve_failure_message(&e))
-        },
         default_socket_path: |session| cmux_tui_core::server::try_default_socket_path(session).ok(),
         restore_default_termination_signals: || {
             #[cfg(unix)]
@@ -198,10 +192,8 @@ pub(super) fn install_hooks() {
                 }
             }
             let split = link_joined_ms.map(|ms| crate::carrier::link_split::Split {
-                attempts: 1,
-                machine_wait_ms: 0,
                 joined_ms: Some(ms),
-                link_ms: ms,
+                ..Default::default()
             });
             let updated = start_stages::chat(trace, &local_marks, answer, split.as_ref());
             let mut out = cmux_tui_cloud_chat_cli::StartMarks::new(taken.began());
@@ -293,7 +285,7 @@ pub(super) fn install_hooks() {
             let platform = super::Platform::new(
                 token.api_origin,
                 token.token.to_string(),
-                Duration::from_secs(10),
+                Duration::from_secs(5),
             )
             .ok()?
             .with_team(Some(token.team));
@@ -364,9 +356,8 @@ pub(super) fn install_hooks() {
             *global = to_ext_global(&local);
             res
         },
-        vm_api_call: |args| {
-            let runtime =
-                vm::client_runtime().map_err(|e| format!("cannot start the VM client: {e}"))?;
+        vm_client_runtime: vm::client_runtime,
+        vm_api_call: |runtime, args| {
             let env = |name: &str| std::env::var(name).ok();
             let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
             let words = std::iter::once("cmux vm".to_owned()).chain(args.iter().cloned());
@@ -377,11 +368,11 @@ pub(super) fn install_hooks() {
                 &mut stdout,
                 &mut stderr,
             ));
-            Ok(Ran {
+            Ran {
                 code,
                 stdout: String::from_utf8_lossy(&stdout).into_owned(),
                 stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            })
+            }
         },
         #[cfg(unix)]
         app_connect_command: |global| app::connect_command(&from_ext_global(global)),

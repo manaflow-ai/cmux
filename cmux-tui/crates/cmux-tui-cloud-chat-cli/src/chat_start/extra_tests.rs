@@ -228,21 +228,45 @@ fn a_joined_machine_named_in_another_case_starts_under_its_own_name() {
 /// every `cmux` child is started without), whatever this process has; other variables pass.
 #[test]
 fn cmux_acp_starts_without_the_cmux_credentials() {
-    assert!(crate::host::CREDENTIAL_ENV.contains(&"CMUX_JOIN"));
-    assert!(crate::host::CREDENTIAL_ENV.contains(&"CMUX_CLOUD_ACCESS_TOKEN"));
+    for name in [
+        "CMUX_JOIN",
+        "CMUX_CLOUD_ACCESS_TOKEN",
+        "CMUX_WORKFLOW_RUNNER_TOKEN",
+        "CMUX_PROVIDER_WORKSPACE_AUTHORITY",
+        "CMUX_RELAY_HMAC_SECRET",
+        "CMUX_PANE_APP_CREDENTIAL",
+        "WEFT_ADMIN_TOKEN",
+        "WEFT_TICKET_SEED",
+        "CLOUDSDK_AUTH_ACCESS_TOKEN",
+        "GOOGLE_OAUTH_ACCESS_TOKEN",
+        "FREESTYLE_API_KEY",
+        "CMUX_MACHINE_CREDENTIAL",
+        "CMUX_PRO_KEY",
+        "MODELS_CATALOG_TOKEN",
+    ] {
+        assert!(crate::host::CREDENTIAL_ENV.contains(&name), "missing {name}");
+    }
     let mut shell = cmux_process::Command::new("/bin/sh");
     shell
         .args([
             "-c",
-            r#"printf '{"join":"%s","token":"%s","keep":"%s","argv":"%s"}' "${CMUX_JOIN-unset}" "${CMUX_CLOUD_ACCESS_TOKEN-unset}" "${KEEP_ME-unset}" "$0 $1 $2""#,
+            r#"printf '{"join":"%s","token":"%s","google":"%s","weft":"%s","machine":"%s","runner":"%s","keep":"%s","argv":"%s"}' "${CMUX_JOIN-unset}" "${CMUX_CLOUD_ACCESS_TOKEN-unset}" "${GOOGLE_OAUTH_ACCESS_TOKEN-unset}" "${WEFT_ADMIN_TOKEN-unset}" "${CMUX_MACHINE_CREDENTIAL-unset}" "${CMUX_WORKFLOW_RUNNER_TOKEN-unset}" "${KEEP_ME-unset}" "$0 $1 $2""#,
         ])
         .env("CMUX_JOIN", "cmj_secret")
         .env("CMUX_CLOUD_ACCESS_TOKEN", "bearer_secret")
+        .env("GOOGLE_OAUTH_ACCESS_TOKEN", "google_secret")
+        .env("WEFT_ADMIN_TOKEN", "weft_secret")
+        .env("CMUX_MACHINE_CREDENTIAL", "machine_secret")
+        .env("CMUX_WORKFLOW_RUNNER_TOKEN", "runner_secret")
         .env("KEEP_ME", "kept");
     let command = joined::acp_command(shell, &["host", "ls"], None);
     let seen = joined::run_acp(command, &["host", "ls"], None, Duration::from_secs(60)).unwrap();
     assert_eq!(seen["join"], "unset", "{seen}");
     assert_eq!(seen["token"], "unset", "{seen}");
+    assert_eq!(seen["google"], "unset", "{seen}");
+    assert_eq!(seen["weft"], "unset", "{seen}");
+    assert_eq!(seen["machine"], "unset", "{seen}");
+    assert_eq!(seen["runner"], "unset", "{seen}");
     assert_eq!(seen["keep"], "kept", "{seen}");
     assert_eq!(seen["argv"], "acp host ls", "{seen}");
 }

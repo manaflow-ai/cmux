@@ -123,32 +123,6 @@ pub(crate) fn wire_resolve_socket_with_origin(
         .ok_or_else(|| "cannot resolve default socket path".to_owned())
 }
 
-#[cfg(test)]
-pub(crate) fn wire_resolve_socket_with_env(
-    global: &GlobalArgs,
-    env: impl Fn(&str) -> Option<String>,
-) -> Result<(PathBuf, bool), String> {
-    if let Some(h) = hooks() {
-        return (h.wire_resolve_socket_with_env)(global, &env);
-    }
-    if let Some(sock) = &global.socket {
-        return Ok((sock.clone(), false));
-    }
-    if let Some(session) = global.session.as_deref().filter(|s| !s.is_empty()) {
-        return default_socket_path(session)
-            .map(|p| (p, true))
-            .ok_or_else(|| "cannot resolve default socket path".to_owned());
-    }
-    if let Some(sock) = env("CMUX_TUI_SOCKET").filter(|s| !s.is_empty()) {
-        return Ok((PathBuf::from(sock), false));
-    }
-    let session =
-        env("CMUX_TUI_SESSION").filter(|s| !s.is_empty()).unwrap_or_else(|| "main".to_owned());
-    default_socket_path(&session)
-        .map(|p| (p, true))
-        .ok_or_else(|| "cannot resolve default socket path".to_owned())
-}
-
 pub(crate) fn default_socket_path(session: &str) -> Option<PathBuf> {
     if let Some(h) = hooks() {
         return (h.default_socket_path)(session);
@@ -406,6 +380,7 @@ fn standalone_account_limit_explain(error: &mut Value, said: &str, harness: &str
         ("usage.limit", Some("weekly"), r)
     } else if lower.contains("usage limit") {
         let r = said
+            // retry-prompt-ok: parses upstream usage-limit message, not a user prompt
             .split_once("try again at ")
             .or_else(|| said.split_once("resets "))
             .map(|(_, rest)| rest.trim().trim_end_matches('.').to_owned());

@@ -49,6 +49,7 @@ pub(crate) fn acpmux_retry_after_ms(error: &str) -> Option<u64> {
         return (h.acpmux_retry_after_ms)(error);
     }
     let lower = error.to_ascii_lowercase();
+    // retry-prompt-ok: parses upstream rate-limit error text, not a user prompt
     for marker in ["retry after", "retry-after", "retry_after"] {
         let Some(at) = lower.find(marker) else { continue };
         let Some(tail) = error.get(at + marker.len()..) else { continue };
@@ -395,16 +396,31 @@ pub(crate) fn machine_join_device_credential(
     if let Some(h) = hooks() {
         return (h.machine_join_device_credential)(file, stdin);
     }
-    if let Some(path) = file {
-        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err(format!("{} is empty", path.display()));
-        }
-        return Ok(Some(trimmed.to_owned()));
+    read_device_credential_from(file, stdin, &mut std::io::stdin().lock())
+}
+
+pub(crate) fn read_device_credential_from(
+    file: Option<PathBuf>,
+    stdin: bool,
+    reader: &mut dyn std::io::BufRead,
+) -> Result<Option<String>, String> {
+    let raw = if stdin {
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .map_err(|e| format!("the credential on stdin could not be read ({:?})", e.kind()))?;
+        line
+    } else if let Some(path) = file {
+        std::fs::read_to_string(&path)
+            .map_err(|e| format!("the --cloud-token-file could not be read ({:?})", e.kind()))?
+    } else {
+        return Ok(env_credential(&|key| std::env::var(key).ok()));
+    };
+    let credential = raw.trim().to_owned();
+    if credential.is_empty() {
+        return Err("the cmux credential is empty".into());
     }
-    let _ = stdin;
-    Ok(None)
+    Ok(Some(credential))
 }
 
 pub(crate) fn joined_machine_rows(

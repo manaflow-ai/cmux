@@ -157,17 +157,7 @@ pub const MACHINES_METHOD: &str = "machine.list";
 pub const APP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub const DAEMON_TAB_KEY: &str = "daemon_tab";
 
-pub const CREDENTIAL_ENV: &[&str] = &[
-    "CMUX_JOIN",
-    "CMUX_CLOUD_ACCESS_TOKEN",
-    "CMUX_ACCESS_TOKEN",
-    "CMUX_API_TOKEN",
-    "CMUX_TOKEN",
-    "CMUX_VM_API_KEY",
-    "CMUX_MACHINE_PROVIDER_TOKEN",
-    "CMUX_AUTH_CREDENTIALS_FILE",
-    "CMUX_RELAY_TICKET_KEY",
-];
+pub use crate::CREDENTIAL_ENV;
 
 pub const TAKES_VALUE: &[&str] =
     &["--socket", "-S", "--session", "--machine", "--app-socket", "--idempotency-key"];
@@ -220,8 +210,6 @@ pub struct HostHooks {
     pub app_connect_ok: fn(&GlobalArgs) -> bool,
     pub app_action_help_append: fn(&str, &str) -> Option<String>,
     pub wire_resolve_socket_with_origin: fn(&GlobalArgs) -> Result<(PathBuf, bool), String>,
-    pub wire_resolve_socket_with_env:
-        fn(&GlobalArgs, &dyn Fn(&str) -> Option<String>) -> Result<(PathBuf, bool), String>,
     pub default_socket_path: fn(&str) -> Option<PathBuf>,
     pub restore_default_termination_signals: fn() -> std::io::Result<()>,
     pub reap_own_children: fn(),
@@ -291,7 +279,8 @@ pub struct HostHooks {
     pub vm_without_json: fn(Vec<String>) -> (Vec<String>, bool),
     pub vm_has_own_credential: fn(&dyn Fn(&str) -> Option<String>) -> bool,
     pub vm_pin_cleanup: fn(&mut GlobalArgs) -> Result<bool, i32>,
-    pub vm_api_call: fn(&[String]) -> Result<crate::cloud_start_chat::Ran, String>,
+    pub vm_client_runtime: fn() -> std::io::Result<tokio::runtime::Runtime>,
+    pub vm_api_call: fn(&tokio::runtime::Runtime, &[String]) -> crate::cloud_start_chat::Ran,
     #[cfg(unix)]
     pub app_connect_command: fn(&GlobalArgs) -> Result<std::os::unix::net::UnixStream, Value>,
     #[cfg(unix)]

@@ -342,13 +342,9 @@ fn app_signed_in(global: &GlobalArgs) -> bool {
 
 /// Runs `command` on the VM API.
 fn run_vm_api(runner: &mut dyn Runner, command: &Command) -> Result<Value, Value> {
-    let mut call = |args: &[String]| {
-        crate::host::vm_api_call(args).unwrap_or_else(|error| Ran {
-            code: 1,
-            stdout: String::new(),
-            stderr: error,
-        })
-    };
+    let mut call = crate::host::vm_api_client().map_err(|error| {
+        refusal("vm.client", format!("cannot start the VM client: {error}"), json!({}))
+    })?;
     let mut api = VmApi { call: &mut call, runner };
     execute(&mut api, command)
 }
