@@ -152,6 +152,11 @@ jobs:
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
 
+      - name: Execute isolated NIGHTLY and DEV fault fixtures
+        if: ${{ steps.scope.outputs.run_nightly != 'false' }}
+        timeout-minutes: 6
+        run: python3 scripts/nightly-sim/fault_matrix.py
+
       - name: Release inventory and timing review rules
         if: ${{ steps.scope.outputs.run_nightly != 'false' }}
         timeout-minutes: 2
