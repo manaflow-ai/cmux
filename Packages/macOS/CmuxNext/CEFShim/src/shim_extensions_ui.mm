@@ -178,4 +178,8 @@ void cmux_shim_set_omnibox_prerender(int enabled) {
   if (fork_api().set_omnibox_prerender && fork_api().version >= 33) fork_api().set_omnibox_prerender(enabled);
 }
 
+void cmux_shim_set_decommit_releases_pages(int enabled) {
+  if (fork_api().set_decommit_releases_pages && fork_api().version >= 38) fork_api().set_decommit_releases_pages(enabled);
+}
+
 }  // extern "C"
