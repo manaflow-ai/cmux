@@ -118,6 +118,8 @@ import Testing
         /// The presence the layout last reported for each pane (`panePresenceDidChange`): what its content hears, as an
         /// app's content lifecycle hides a page or stops a terminal's drawing on it.
         private(set) var presence: [PaneID: PanePresence] = [:]
+        /// Runs while a pane's content is made, before its view exists: an app's pane shows its first tab inside its make.
+        var onMake: ((PaneID) -> Void)?
 
         init(holds: Bool, surfaces: Bool, hosted: Bool, header: CGFloat = 0) {
             self.holds = holds
@@ -127,6 +129,7 @@ import Testing
         }
 
         func makeContentView(for pane: PaneID) -> NSView {
+            onMake?(pane)
             let view: Content = header > 0 ? Chrome(header: header) : hosted ? Hosting() : surfaces ? Surface() : Content()
             view.wantsLayer = true
             if let hosting = view as? Hosting {
