@@ -180,7 +180,9 @@ enum SettingsSearchIndex {
     /// titles holding every word, then trail or keyword matches; ties keep the index's order.
     static func results(_ query: String, in entries: [SettingsSearchEntry]) -> [SettingsSearchEntry] {
         let needle = fold(query).trimmingCharacters(in: .whitespacesAndNewlines)
-        let terms = needle.split(whereSeparator: \.isWhitespace).map(String.init)
+        // The query splits into words the same way the entries do, so "@cmux" is "cmux" and "lock-screen" is
+        // "lock" and "screen" on both sides; splitting it on spaces alone compared "@cmux" with "cmux" and found nothing.
+        let terms = words(needle)
         guard !terms.isEmpty else { return [] }
         var ranked: [(rank: Int, index: Int, entry: SettingsSearchEntry)] = []
         for (index, entry) in entries.enumerated() {
