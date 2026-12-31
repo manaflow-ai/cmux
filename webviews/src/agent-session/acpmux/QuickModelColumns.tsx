@@ -2695,12 +2695,23 @@ function Columns({
   // caption for the tab or its Legacy models, which follow its models (standup 2026-11-12: "we don't need
   // labels"; the rail's selected tab names the harness). Only those near the view draw (ModelRowWindow).
   type Entry = { group: NonNullable<typeof groups>[number] } | { model: QuickModel; index: number };
-  const entries: Entry[] = groups
-    ? groups.flatMap((group, at) => {
-        const start = groups.slice(0, at).reduce((count, each) => count + each.rows.length, 0);
-        return [{ group }, ...group.rows.map((model, offset) => ({ model, index: start + offset }))];
-      })
-    : rows.map((model, index) => ({ model, index }));
+  const entries: Entry[] = [];
+  if (groups) {
+    let index = 0;
+    for (let g = 0; g < groups.length; g += 1) {
+      const group = groups[g]!;
+      entries.push({ group });
+      const groupRows = group.rows;
+      for (let i = 0; i < groupRows.length; i += 1) {
+        entries.push({ model: groupRows[i]!, index });
+        index += 1;
+      }
+    }
+  } else {
+    for (let index = 0; index < rows.length; index += 1) {
+      entries.push({ model: rows[index]!, index });
+    }
+  }
   const items = entries.map((entry) =>
     "group" in entry ? { key: `group\u0000${entry.group.id}`, group: true } : { key: keyOf(entry.model) },
   );

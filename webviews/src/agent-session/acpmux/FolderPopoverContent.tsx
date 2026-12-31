@@ -351,7 +351,13 @@ export function FolderPopoverContent({
       if (cloud) cloudRows.forEach((_folder, value) => values.push(value));
       return values;
     }
-    return keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows);
+    if (keptNow) return keptRows(keptNow, rowBlocks, current);
+    const out: string[] = [];
+    for (let b = 0; b < rowBlocks.length; b += 1) {
+      const blockRows = rowBlocks[b]!.rows;
+      for (let i = 0; i < blockRows.length; i += 1) out.push(blockRows[i]!);
+    }
+    return out;
   }, [typed, shown, typedPath, githubRows, cloud, cloudRows, keptNow, rowBlocks, current]);
   // Each machine's heading sits on its first folder as shown: the kept order, not the live one, so a folder arriving first for its machine while open never takes the heading off shown rows.
   const recentCloud = useMemo(
@@ -458,7 +464,11 @@ export function FolderPopoverContent({
         // Prime the cached grouping once at open so the opening render reuses it in O(1).
         const opening =
           current !== undefined ? prepareFolderGroups(folders, current).groupByMember.get(current) : undefined;
-        if (opening && opening.lead.id !== current) setExpanded(new Set(opening.members.map((member) => member.id)));
+        if (opening && opening.lead.id !== current) {
+          const ids = new Set<string>();
+          for (let i = 0; i < opening.members.length; i += 1) ids.add(opening.members[i]!.id);
+          setExpanded(ids);
+        }
       }
     }
     if (!next) {
@@ -969,9 +979,15 @@ const NO_VALUES: ReadonlySet<string> = new Set();
 
 /// The Cloud folder rows that list among the recents (newest `RECENT_CLOUD_FOLDERS` with a known time).
 function recentCloudRows(cloudRows: ReadonlyMap<string, { at?: number | undefined }>): ReadonlySet<string> {
-  const timed = [...cloudRows].filter(([, folder]) => folder.at !== undefined);
-  timed.sort(([, a], [, b]) => b.at! - a.at!);
-  return new Set(timed.slice(0, RECENT_CLOUD_FOLDERS).map(([value]) => value));
+  const timed: { value: string; at: number }[] = [];
+  cloudRows.forEach((folder, value) => {
+    if (folder.at !== undefined) timed.push({ value, at: folder.at });
+  });
+  timed.sort((a, b) => b.at - a.at);
+  const out = new Set<string>();
+  const limit = timed.length < RECENT_CLOUD_FOLDERS ? timed.length : RECENT_CLOUD_FOLDERS;
+  for (let i = 0; i < limit; i += 1) out.add(timed[i]!.value);
+  return out;
 }
 
 /// A row's icon for `location` (isGitHubLocation), marked with the one drawn (`data-icon`).
