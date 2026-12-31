@@ -184,6 +184,17 @@ press-drag gestures. A failing play fails the run. The
 checks are real only in the matrix runner (Freestyle or CI). The shell shows the same report as a
 live line for the person who opens it.
 
+## Loading states
+
+A loading state lasts only as long as a request is out, and the gallery's host answers at once, so a
+shot of it would show the loaded page. Hold it in the entry, never with a capture-only patch of the
+product: an agent-pane variant's `pendingCalls: ["ready"]` leaves that request unanswered for the
+whole shot (`gallery/frame/pendingCalls.ts`), and a component's prop takes a promise that never
+settles (`load: () => new Promise(() => {})`, `AllChatsLoading.gallery.tsx`). A play that waits for
+the loading mark (`ctx.waitFor`) keeps the stage from reporting ready before the mark's beat.
+`agent-pane.chat-loading` (`ChatLoading.gallery.ts`) holds the chat's own loading marks and covers
+their files, so a push to them is pictured with the mark on screen.
+
 ## Settings and passwords
 
 `pages.settings` and `pages.passwords` fill the full content area (`one` in window mode).

@@ -229,6 +229,10 @@ export type AgentPaneVariant = VariantBase & {
   afterCall?: Record<string, AcpmuxSnapshot>;
   /** Ms a native method's answer waits, by method: a slow call shown in progress (New Worktree's "Creating worktree…"). */
   nativeDelayMs?: Record<string, number>;
+  /** Native methods that never answer, by name: the request stays pending, so the page holds the loading state it
+   * draws while it waits (`ready`: a pane still connecting) for as long as the shot takes. A loading scene holds
+   * its state here, never by a capture-only patch of the product (ChatLoading.gallery.ts). */
+  pendingCalls?: string[];
   /** The chat's `display` push (AgentPaneDisplaySetting.swift, chatDisplay.ts): `agentPane.display.*` keys and app keys, e.g. `{ "sidebar.minimal": true }`. */
   display?: Record<string, unknown>;
   /** Claude workflows (default on; false as the `workflowLabs` push sends): transcript card and Session Info panel. */
