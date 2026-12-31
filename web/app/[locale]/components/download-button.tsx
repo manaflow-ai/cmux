@@ -17,7 +17,7 @@ import {
 } from "../../lib/download";
 import { ctaButtonStyle } from "./cta-styles";
 import { PlatformIcon } from "./platform-icons";
-import { WaitlistDialog } from "./waitlist-dialog";
+import { LazyWaitlistDialog, preloadWaitlistDialog } from "./lazy-waitlist-dialog";
 
 // Per-size pill padding in px. downloadRight = gap LEFT of the divider,
 // caretLeft = gap RIGHT of it. Applied as inline styles (not Tailwind classes)
@@ -180,6 +180,8 @@ export function DownloadButton({
             className={caretZone}
             style={caretStyle}
             aria-label={t("otherPlatforms")}
+            onPointerEnter={() => void preloadWaitlistDialog()}
+            onFocus={() => void preloadWaitlistDialog()}
           >
             {caretIcon}
           </Menu.Trigger>
@@ -273,14 +275,16 @@ export function DownloadButton({
         </Menu.Root>
       </div>
 
-      <WaitlistDialog
-        target={waitlistPlatform}
-        open={waitlistPlatform !== null}
-        onOpenChange={(open) => {
-          if (!open) setWaitlistPlatform(null);
-        }}
-        location={location}
-      />
+      {waitlistPlatform !== null ? (
+        <LazyWaitlistDialog
+          target={waitlistPlatform}
+          open
+          onOpenChange={(open) => {
+            if (!open) setWaitlistPlatform(null);
+          }}
+          location={location}
+        />
+      ) : null}
     </>
   );
 }

@@ -39,12 +39,11 @@ async function RequestPricing({
 }: {
   searchParams: Promise<PricingQuery>;
 }) {
-  const params = await searchParams;
+  const [params, headersList] = await Promise.all([searchParams, headers()]);
   const app = Array.isArray(params.cmux_app)
     ? params.cmux_app[0]
     : params.cmux_app;
   if (app !== "1") redirect("/pricing");
-  const headersList = await headers();
   const fallback = {
     params,
     headersList,

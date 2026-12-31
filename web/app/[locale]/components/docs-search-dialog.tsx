@@ -3,7 +3,31 @@
 import { useEffect } from "react";
 import { useTranslations } from "next-intl";
 import { Dialog } from "@base-ui-components/react/dialog";
-import { DocsSearch } from "./docs-search";
+import dynamic from "next/dynamic";
+
+type DocsSearchModule = typeof import("./docs-search");
+
+// Strictly bounded O(1) singleton module-promise slot (cleared on failure for retry).
+let docsSearchPromise: Promise<DocsSearchModule> | null = null;
+
+export function preloadDocsSearch(): Promise<DocsSearchModule> {
+  if (!docsSearchPromise) {
+    docsSearchPromise = import("./docs-search").catch((error: unknown) => {
+      docsSearchPromise = null;
+      throw error;
+    });
+  }
+  return docsSearchPromise;
+}
+
+export function hasPreloadedDocsSearch(): boolean {
+  return docsSearchPromise !== null;
+}
+
+const LazyDocsSearch = dynamic(
+  () => preloadDocsSearch().then((mod) => mod.DocsSearch),
+  { ssr: false },
+);
 import { isDocsSearchShortcut } from "./docs-search-utils";
 
 function isEditable(target: EventTarget | null): boolean {
@@ -50,6 +74,8 @@ export function DocsSearchTrigger({
     return (
       <button
         type="button"
+        onPointerEnter={() => void preloadDocsSearch()}
+        onFocus={() => void preloadDocsSearch()}
         onClick={onOpen}
         aria-label={tu("searchShortcut")}
         className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-code-bg hover:text-foreground"
@@ -62,6 +88,8 @@ export function DocsSearchTrigger({
   return (
     <button
       type="button"
+      onPointerEnter={() => void preloadDocsSearch()}
+      onFocus={() => void preloadDocsSearch()}
       onClick={onOpen}
       aria-label={tu("searchShortcut")}
       className="flex h-9 w-full items-center gap-2 rounded-xl border border-border bg-background px-3 text-left text-[13px] text-muted shadow-sm shadow-black/[0.03] transition-colors hover:border-muted/40 hover:text-foreground"
@@ -103,12 +131,14 @@ export function DocsSearchDialog({
         <Dialog.Viewport className="fixed inset-0 z-[1000] flex items-start justify-center p-4 pt-[12vh]">
           <Dialog.Popup className="w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl shadow-black/20 outline-none transition duration-150 ease-out data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0">
             <Dialog.Title className="sr-only">{t("label")}</Dialog.Title>
-            <DocsSearch
-              onNavigate={() => {
-                onOpenChange(false);
-                onNavigate?.();
-              }}
-            />
+            {open ? (
+              <LazyDocsSearch
+                onNavigate={() => {
+                  onOpenChange(false);
+                  onNavigate?.();
+                }}
+              />
+            ) : null}
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

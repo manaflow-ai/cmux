@@ -29,8 +29,9 @@ export default async function StackHandlerPage(
   // Keep everything below this boundary out of the prerender cache.
   await connection();
   if (!stackServerApp) notFound();
-  const [{ stack }, requestHeaders] = await Promise.all([
+  const [{ stack }, resolvedSearchParams, requestHeaders] = await Promise.all([
     props.params,
+    props.searchParams ?? Promise.resolve(undefined),
     headers(),
   ]);
 
@@ -40,7 +41,7 @@ export default async function StackHandlerPage(
 
   // A failed OAuth return goes to cmux's own recovery page rather than the
   // hosted one, which shows raw service codes.
-  const errorTarget = page ? hostedAuthErrorRedirect(page, firstValues(await props.searchParams)) : null;
+  const errorTarget = page ? hostedAuthErrorRedirect(page, firstValues(resolvedSearchParams)) : null;
   if (errorTarget) redirect(errorTarget);
 
   const isCoderouterSignIn = coderouterHost(requestHeaders.get("host")) && page === "sign-in";

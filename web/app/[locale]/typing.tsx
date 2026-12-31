@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { useDevValues } from "./components/spacing-control";
+import { useDevValues } from "./components/spacing-values";
 import { codingAgents } from "@/i18n/coding-agents";
 
 function usePhrases() {
