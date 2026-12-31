@@ -683,11 +683,12 @@ class BaseRerunBoundTest(unittest.TestCase):
             spy.write_text(
                 "#!/usr/bin/env bash\n"
                 "if [[ \"$1\" == worktree && \"$2\" == add ]]; then\n"
-                "  printf 'args=%s %s\ncount=%s\nk0=%s\nv0=%s\nk1=%s\nv1=%s\nk2=%s\nv2=%s\nk3=%s\nv3=%s\n' "
+                "  printf 'args=%s %s\ncount=%s\nk0=%s\nv0=%s\nk1=%s\nv1=%s\nk2=%s\nv2=%s\nk3=%s\nv3=%s\nk4=%s\nv4=%s\n' "
                 "\"$1\" \"$2\" \"${GIT_CONFIG_COUNT:-}\" \"${GIT_CONFIG_KEY_0:-}\" \"${GIT_CONFIG_VALUE_0:-}\" "
                 "\"${GIT_CONFIG_KEY_1:-}\" \"${GIT_CONFIG_VALUE_1:-}\" "
                 "\"${GIT_CONFIG_KEY_2:-}\" \"${GIT_CONFIG_VALUE_2:-}\" "
-                "\"${GIT_CONFIG_KEY_3:-}\" \"${GIT_CONFIG_VALUE_3:-}\" > \"$WORKTREE_ENV_LOG\"\n"
+                "\"${GIT_CONFIG_KEY_3:-}\" \"${GIT_CONFIG_VALUE_3:-}\" "
+                "\"${GIT_CONFIG_KEY_4:-}\" \"${GIT_CONFIG_VALUE_4:-}\" > \"$WORKTREE_ENV_LOG\"\n"
                 "fi\n"
                 "exec \"$REAL_GIT\" \"$@\"\n",
                 encoding="utf-8",
@@ -709,7 +710,7 @@ class BaseRerunBoundTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             recorded = log.read_text(encoding="utf-8")
             self.assertIn("args=worktree add\n", recorded)
-            self.assertIn("count=4\n", recorded)
+            self.assertIn("count=5\n", recorded)
             self.assertIn("k0=gc.auto\n", recorded)
             self.assertIn("v0=0\n", recorded)
             self.assertIn("k1=checkout.workers\n", recorded)
@@ -718,6 +719,8 @@ class BaseRerunBoundTest(unittest.TestCase):
             self.assertIn("v2=0\n", recorded)
             self.assertIn("k3=maintenance.auto\n", recorded)
             self.assertIn("v3=false\n", recorded)
+            self.assertIn("k4=core.fsync\n", recorded)
+            self.assertIn("v4=none\n", recorded)
 
     def test_no_time_left_skips_the_base_rerun(self):
         d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)
