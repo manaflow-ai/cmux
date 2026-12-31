@@ -201,6 +201,13 @@ test("the page shows the summary, switches range and drops a stale reply", async
     "Limit errors": String(summary.limitErrors),
     "Steers per turn": new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(summary.steers / summary.turns),
   });
+  const autoAnswers = host.querySelector('[aria-label="Permission questions answered automatically"]');
+  expect(autoAnswers?.querySelector(".stats-payoff-value")?.textContent).toBe(
+    new Intl.NumberFormat("en").format(summary.permissionAuto),
+  );
+  expect(autoAnswers?.querySelector(".stats-payoff-detail")?.textContent).toBe(
+    `${formatWait(summary.permissionWaitAvoidedMs!, "en")} of estimated agent wait avoided`,
+  );
   expect([...host.querySelectorAll(".stats-harness-name")].map((node) => node.textContent)).toEqual([
     "Claude Code",
     "Codex",
@@ -225,6 +232,16 @@ test("the page shows the summary, switches range and drops a stale reply", async
   expect(button("Month").getAttribute("aria-pressed")).toBe("true");
   expect(host.textContent).toContain("No agent turns in this range yet.");
   expect(host.querySelectorAll(".stats-heat:not(.is-padding)").length).toBe(30);
+  expect(host.querySelector('[aria-label="Permission questions answered automatically"]')).toBeNull();
+
+  await act(async () => button("Week").click());
+  const { permissionWaitAvoidedMs: _estimate, ...olderSummary } = mockSummary("busy", 7, 120, NOON);
+  await act(async () => pending.shift()!(olderSummary));
+  const countOnly = host.querySelector('[aria-label="Permission questions answered automatically"]');
+  expect(countOnly?.querySelector(".stats-payoff-value")?.textContent).toBe(
+    new Intl.NumberFormat("en").format(olderSummary.permissionAuto),
+  );
+  expect(countOnly?.querySelector(".stats-payoff-detail")).toBeNull();
 });
 
 test("a failed read is read again on its own; past the deadline one quiet line in the page's own words, no button", async () => {

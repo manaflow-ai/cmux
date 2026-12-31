@@ -112,6 +112,7 @@ export function mockSummary(
     // Summed per question, so two open at once count twice: at least the time spent waiting.
     permissionWaitMs: Math.round(workingMs * 0.044),
     permissionWaitMaxMs: days.length ? 14 * 60_000 + 20_000 : 0,
+    permissionWaitAvoidedMs: turns ? Math.round(turns * 0.9) * 26_000 : undefined,
     limitErrors: days.length ? 3 : 0,
     workingMs,
     // Three agents most of the day: about 3.4 hours of agent work per hour on the clock.
