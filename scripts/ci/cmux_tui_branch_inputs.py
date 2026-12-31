@@ -49,6 +49,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,6 +83,53 @@ def git(*args: str, lazy: bool = False, deadline: float) -> str:
         raise Unknown(f"git {args[0]}: {error}") from error
 
 
+_ORIG_GIT = git
+
+
+def _prefetch_inputs_blobs(revisions: list[str], deadline: float) -> None:
+    """Fetch the inputs-list blob for all unique revisions in one `git cat-file --batch` fork."""
+    unique = list(dict.fromkeys(revisions))
+    if not unique:
+        return
+    if git is not _ORIG_GIT or len(unique) == 1:
+        for revision in unique:
+            git("cat-file", "blob", f"{revision}:{tree_key.INPUTS_PATH}", lazy=True, deadline=deadline)
+        return
+    left = deadline - time.monotonic()
+    if left <= 1:
+        raise Unknown("deadline reached")
+    env = dict(os.environ)
+    env.pop("GIT_NO_LAZY_FETCH", None)
+    payload = "".join(f"{rev}:{tree_key.INPUTS_PATH}\n" for rev in unique).encode("utf-8")
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(tree_key.ROOT), "cat-file", "--batch"],
+            input=payload,
+            capture_output=True,
+            env=env,
+            timeout=min(GIT_TIMEOUT_SECONDS, left),
+            check=True,
+        )
+    except subprocess.CalledProcessError as error:
+        err = error.stderr.decode("utf-8", errors="replace").strip()[-300:] if isinstance(error.stderr, bytes) else str(error.stderr).strip()[-300:]
+        raise Unknown(f"git cat-file failed: {err}") from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Unknown(f"git cat-file: {error}") from error
+    buf = proc.stdout
+    pos = 0
+    n = len(buf)
+    for rev in unique:
+        nl = buf.find(b"\n", pos) if pos < n else -1
+        if nl < 0:
+            raise Unknown(f"git cat-file failed: missing {rev}:{tree_key.INPUTS_PATH}")
+        parts = buf[pos:nl].split(b" ")
+        pos = nl + 1
+        if len(parts) == 3 and parts[1] == b"blob" and parts[2].isdigit():
+            pos += int(parts[2]) + 1
+        else:
+            raise Unknown(f"git cat-file failed: missing {rev}:{tree_key.INPUTS_PATH}")
+
+
 def verdict(ref: str, sha: str, base: str, since: str) -> tuple[bool, str]:
     # A feat-cmux-next-* head is most often a pull request branch, and the superseded check keeps it as an
     # integration ref (TRUNK_PREFIXES). It gets the unchanged-key rule only, never BASE-MOVED: a key that
@@ -91,23 +139,28 @@ def verdict(ref: str, sha: str, base: str, since: str) -> tuple[bool, str]:
     if not integration_head and (not superseded.needs_open_pull_request(ref) or ref in superseded.PROTECTED):
         return False, f"{ref} is a trunk or integration ref; it builds every changed tree"
     deadline = time.monotonic() + DEADLINE_SECONDS
-    # daemon-policy's opt-in, read in this checkout (superseded.asks_for_daemon_tests reads the cwd's repository).
-    trailer = git("log", "-1", "--format=%(trailers:key=Cmux-Daemon-Tests,valueonly)", sha, deadline=deadline)
-    if "".join(trailer.split()).lower() == "run":
-        return False, f"{sha[:12]} carries Cmux-Daemon-Tests: run"
+    # Overlap trailer read and shallow check (two independent local git forks).
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_trailer = pool.submit(git, "log", "-1", "--format=%(trailers:key=Cmux-Daemon-Tests,valueonly)", sha, deadline=deadline)
+        f_shallow = pool.submit(git, "rev-parse", "--is-shallow-repository", deadline=deadline)
+        trailer = f_trailer.result()
+        if "".join(trailer.split()).lower() == "run":
+            return False, f"{sha[:12]} carries Cmux-Daemon-Tests: run"
+        shallow = f_shallow.result().strip() == "true"
     base_ref = f"refs/remotes/origin/{base}"
-    # Only a shallow checkout fetches shallow: a full clone must not turn shallow.
-    shallow = git("rev-parse", "--is-shallow-repository", deadline=deadline).strip() == "true"
     since_flag = [f"--shallow-since={since}"] if shallow else []
     git("fetch", "--no-tags", "--no-recurse-submodules", "--quiet", "--filter=tree:0", *since_flag, "origin",
         f"+refs/heads/{base}:{base_ref}", sha, lazy=True, deadline=deadline)
-    try:
-        merge_base = git("merge-base", sha, base_ref, deadline=deadline)
-    except Unknown as error:
-        raise Unknown(f"no merge base with {base} within {since}") from error
-    if not re.fullmatch(r"[0-9a-f]{40}", merge_base):
-        raise Unknown(f"unexpected merge base {merge_base!r}")
-    base_tip = git("rev-parse", base_ref, deadline=deadline)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_mb = pool.submit(git, "merge-base", sha, base_ref, deadline=deadline)
+        f_tip = pool.submit(git, "rev-parse", base_ref, deadline=deadline)
+        try:
+            merge_base = f_mb.result()
+        except Unknown as error:
+            raise Unknown(f"no merge base with {base} within {since}") from error
+        if not re.fullmatch(r"[0-9a-f]{40}", merge_base):
+            raise Unknown(f"unexpected merge base {merge_base!r}")
+        base_tip = f_tip.result()
     base_moved_gate = os.environ.get("CMUX_TUI_BRANCH_BASE_MOVED_GATE", "") != "0"
     # No haves: the server sends each commit's whole tree, not just what a shallow have implies.
     wanted = [rev for rev in dict.fromkeys((merge_base, base_tip if base_moved_gate else merge_base)) if rev != sha]
@@ -115,26 +168,30 @@ def verdict(ref: str, sha: str, base: str, since: str) -> tuple[bool, str]:
         depth_flag = ["--depth=1"] if shallow else []
         git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", "--filter=blob:none",
             *depth_flag, "origin", *wanted, lazy=True, deadline=deadline)
-    for revision in {sha, merge_base, *wanted}:
-        # tree_key reads the inputs list blob with lazy fetches off; bring that one blob in.
-        git("cat-file", "blob", f"{revision}:{tree_key.INPUTS_PATH}", lazy=True, deadline=deadline)
-    try:
-        head_key = tree_key.tree_key(sha, "v2")
-        base_key = tree_key.tree_key(merge_base, "v2")
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        raise Unknown(f"tree key: {error}") from error
-    if head_key == base_key:
-        return True, (f"{sha[:12]} has the tree key {head_key[:12]} of its merge base {merge_base[:12]} with {base}: "
-                      "it changes no tree-key input")
-    if base_moved_gate and not integration_head and base_tip != merge_base:
+    # tree_key reads the inputs list blob with lazy fetches off; bring all needed blobs in one batch.
+    _prefetch_inputs_blobs([sha, merge_base, *wanted], deadline)
+    need_tip = base_moved_gate and not integration_head and base_tip != merge_base
+    with ThreadPoolExecutor(max_workers=3 if need_tip else 2) as pool:
+        f_head = pool.submit(tree_key.tree_key, sha, "v2")
+        f_base = pool.submit(tree_key.tree_key, merge_base, "v2")
+        f_tip_key = pool.submit(tree_key.tree_key, base_tip, "v2") if need_tip else None
         try:
-            tip_key = tree_key.tree_key(base_tip, "v2")
+            head_key = f_head.result()
+            base_key = f_base.result()
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            raise Unknown(f"tree key of {base}: {error}") from error
-        if tip_key != base_key:
-            return True, (f"{base} moved its tree key since merge base {merge_base[:12]} ({base_key[:12]} -> "
-                          f"{tip_key[:12]} at {base_tip[:12]}): the pull request's merge has neither key, so no "
-                          f"route reads this head's tree {head_key[:12]}. Update the branch to build it")
+            raise Unknown(f"tree key: {error}") from error
+        if head_key == base_key:
+            return True, (f"{sha[:12]} has the tree key {head_key[:12]} of its merge base {merge_base[:12]} with {base}: "
+                          "it changes no tree-key input")
+        if f_tip_key is not None:
+            try:
+                tip_key = f_tip_key.result()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                raise Unknown(f"tree key of {base}: {error}") from error
+            if tip_key != base_key:
+                return True, (f"{base} moved its tree key since merge base {merge_base[:12]} ({base_key[:12]} -> "
+                              f"{tip_key[:12]} at {base_tip[:12]}): the pull request's merge has neither key, so no "
+                              f"route reads this head's tree {head_key[:12]}. Update the branch to build it")
     return False, f"tree key {head_key[:12]} differs from merge base {merge_base[:12]}'s {base_key[:12]}"
 
 

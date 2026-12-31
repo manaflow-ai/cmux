@@ -26,17 +26,26 @@ const MAX_SEARCH_TEXT: usize = 1024;
 fn search_text(text: &str) -> &str {
     let mut end = text.len().min(MAX_SEARCH_TEXT);
     while !text.is_char_boundary(end) {
-        end -= 1;
+        end = end.saturating_sub(1);
     }
-    &text[..end]
+    text.get(..end).unwrap_or("")
 }
 
 /// Whether `url`'s host is `site` or one of its subdomains.
 fn on_site(url: &str, site: &str) -> bool {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-        .is_some_and(|host| host == site || host.ends_with(&format!(".{site}")))
+    let Ok(parsed) = url::Url::parse(url) else { return false };
+    let Some(host) = parsed.host_str() else { return false };
+    if host.eq_ignore_ascii_case(site) {
+        return true;
+    }
+    let Some(prefix_len) = host.len().checked_sub(site.len().saturating_add(1)) else {
+        return false;
+    };
+    host.as_bytes().get(prefix_len) == Some(&b'.')
+        && host
+            .as_bytes()
+            .get(prefix_len.saturating_add(1)..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(site.as_bytes()))
 }
 
 impl Gate {
@@ -68,7 +77,7 @@ impl Gate {
             "history.entries.list",
             json!({"kinds": ["page"], "text": text, "limit": limit}),
         )?;
-        Ok(listed["entries"].as_array().cloned().unwrap_or_default())
+        Ok(listed.get("entries").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
     pub(super) fn history_op(&self, op: &str, args: &Value) -> Result<Value, String> {
@@ -107,10 +116,10 @@ impl Gate {
                     .take(limit as usize)
                     .map(|entry| {
                         json!({
-                            "id": entry["id"],
-                            "url": entry["url"],
-                            "title": entry["title"],
-                            "at": entry["at_ms"].as_str().and_then(|at| at.parse::<u64>().ok()),
+                            "id": entry.get("id").unwrap_or(&Value::Null),
+                            "url": entry.get("url").unwrap_or(&Value::Null),
+                            "title": entry.get("title").unwrap_or(&Value::Null),
+                            "at": entry.get("at_ms").and_then(Value::as_str).and_then(|at| at.parse::<u64>().ok()),
                         })
                     })
                     .collect();
@@ -173,10 +182,11 @@ impl Gate {
                         Value::Null,
                     ),
                 };
-                let answer =
-                    json!({"removed": removal["removed"], "restoreId": removal["restore_id"]});
+                let removed = removal.get("removed").unwrap_or(&Value::Null);
+                let restore_id = removal.get("restore_id").unwrap_or(&Value::Null);
+                let answer = json!({"removed": removed, "restoreId": restore_id});
                 self.record_private_data(
-                    json!({"op": "history.delete", "site": site, "visits": removal["removed"], "restoreId": removal["restore_id"]}),
+                    json!({"op": "history.delete", "site": site, "visits": removed, "restoreId": restore_id}),
                     None,
                 );
                 Ok(answer)
@@ -185,11 +195,12 @@ impl Gate {
                 let id = text("restoreId")
                     .ok_or("history.restore: restoreId must be a history:<id> restore id")?;
                 let restored = self.history_call("history.restore", json!({"restore_id": id}))?;
+                let restored_count = restored.get("restored").unwrap_or(&Value::Null);
                 self.record_private_data(
-                    json!({"op": "history.restore", "site": null, "visits": restored["restored"], "restoreId": id}),
+                    json!({"op": "history.restore", "site": null, "visits": restored_count, "restoreId": id}),
                     None,
                 );
-                Ok(json!({"restored": restored["restored"]}))
+                Ok(json!({"restored": restored_count}))
             }
             other => Err(format!("history: unknown operation {other:?}")),
         }

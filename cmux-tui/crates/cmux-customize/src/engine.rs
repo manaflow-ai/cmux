@@ -428,7 +428,7 @@ impl Customize {
             origin: origin.to_owned(),
             label: one_line(label),
             parent: index.current,
-            changed: changed.len() as u32,
+            changed: u32::try_from(changed.len()).unwrap_or(u32::MAX),
             parts,
             // A library that cannot be read records no on-state, and a
             // restore to this generation leaves the library as it is.
@@ -436,7 +436,7 @@ impl Customize {
         };
         self.store.put_tree(n, tree)?;
         index.version = 1;
-        index.next = n + 1;
+        index.next = n.saturating_add(1);
         index.generations.push(generation.clone());
         if matches!(kind, Kind::Baseline | Kind::Applied | Kind::ByHand) {
             index.current = Some(n);
@@ -617,7 +617,7 @@ fn first_change_after(asked_ms: u64, changes: &[Change], scan: &Scan) -> Option<
         .filter_map(|change| scan.mtimes.get(&change.path))
         .filter(|modified| **modified >= asked_ms)
         .min()
-        .map(|modified| modified - asked_ms)
+        .map(|modified| modified.saturating_sub(asked_ms))
 }
 
 fn file_diff(path: String, kind: ChangeKind, old: &[u8], new: &[u8], reader: Reader) -> FileDiff {

@@ -2,12 +2,18 @@ import { cloudOpMeta, type CloudMutationName, type CloudOps, type CloudReadName,
 import {
   CaptivePortalError,
   CloudV3FeatureDisabledError,
+  createCloudV3ConnectionController,
   createCloudV3HomeTransport,
+  createCloudV3WebviewAdapter,
   isCloudV3ResilientTransportEnabled,
   readJsonResponseOrThrowCaptivePortal,
   type CaptivePortalInfo,
+  type CloudV3ConnectionController,
+  type CloudV3ConnectionControllerOptions,
   type CloudV3HomeTransport,
-  type CloudV3HomeTransportOptions
+  type CloudV3HomeTransportOptions,
+  type CloudV3WebviewAdapter,
+  type CloudV3WebviewAdapterOptions
 } from "./v3/index.ts"
 
 /** Error shape of the cmux Cloud API (wire conventions, backend.md "APIs"). */
@@ -70,6 +76,28 @@ export interface CloudClientOptions {
 
 export type CloudClientHomeV3Options = Omit<
   CloudV3HomeTransportOptions,
+  "baseUrl" | "token" | "fetch" | "resilientTransportEnabled" | "env"
+> & {
+  readonly baseUrl?: string
+  readonly token?: () => string | Promise<string>
+  readonly fetch?: typeof fetch
+  readonly resilientTransportEnabled?: boolean
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+export type CloudClientHomeV3ControllerOptions = Omit<
+  CloudV3ConnectionControllerOptions,
+  "baseUrl" | "token" | "fetch" | "resilientTransportEnabled" | "env"
+> & {
+  readonly baseUrl?: string
+  readonly token?: () => string | Promise<string>
+  readonly fetch?: typeof fetch
+  readonly resilientTransportEnabled?: boolean
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+export type CloudClientHomeV3WebviewAdapterOptions = Omit<
+  CloudV3WebviewAdapterOptions,
   "baseUrl" | "token" | "fetch" | "resilientTransportEnabled" | "env"
 > & {
   readonly baseUrl?: string
@@ -176,6 +204,74 @@ export const createCloudClient = (options: CloudClientOptions) => {
         throw new CloudV3FeatureDisabledError()
       }
       return createCloudV3HomeTransport({
+        ...homeOptions,
+        baseUrl: homeOptions.baseUrl ?? base,
+        token: homeOptions.token ?? options.token,
+        fetch: homeOptions.fetch ?? doFetch,
+        resilientTransportEnabled: true,
+        onCaptivePortal:
+          options.onCaptivePortal || homeOptions.onCaptivePortal
+            ? (info) => {
+                options.onCaptivePortal?.(info)
+                homeOptions.onCaptivePortal?.(info)
+              }
+            : undefined,
+        onCaptivePortalCleared:
+          options.onCaptivePortalCleared || homeOptions.onCaptivePortalCleared
+            ? () => {
+                options.onCaptivePortalCleared?.()
+                homeOptions.onCaptivePortalCleared?.()
+              }
+            : undefined
+      })
+    },
+    /**
+     * Creates a UI-ready Cloud v3 Connection & Recovery Controller bound to this client's auth
+     * context and feature gate (`CLOUD_V3_RESILIENT_TRANSPORT` / `resilientTransportEnabled`).
+     */
+    createHomeV3ConnectionController(homeOptions: CloudClientHomeV3ControllerOptions): CloudV3ConnectionController {
+      const enabled = isCloudV3ResilientTransportEnabled({
+        resilientTransportEnabled: homeOptions.resilientTransportEnabled ?? options.resilientTransportEnabled,
+        env: homeOptions.env ?? options.env
+      })
+      if (!enabled) {
+        throw new CloudV3FeatureDisabledError()
+      }
+      return createCloudV3ConnectionController({
+        ...homeOptions,
+        baseUrl: homeOptions.baseUrl ?? base,
+        token: homeOptions.token ?? options.token,
+        fetch: homeOptions.fetch ?? doFetch,
+        resilientTransportEnabled: true,
+        onCaptivePortal:
+          options.onCaptivePortal || homeOptions.onCaptivePortal
+            ? (info) => {
+                options.onCaptivePortal?.(info)
+                homeOptions.onCaptivePortal?.(info)
+              }
+            : undefined,
+        onCaptivePortalCleared:
+          options.onCaptivePortalCleared || homeOptions.onCaptivePortalCleared
+            ? () => {
+                options.onCaptivePortalCleared?.()
+                homeOptions.onCaptivePortalCleared?.()
+              }
+            : undefined
+      })
+    },
+    /**
+     * Creates a `cmux-next` webview / mobile Cloud v3 transport adapter with prioritized status
+     * banners and `useSyncExternalStore`-ready snapshots.
+     */
+    createHomeV3WebviewAdapter(homeOptions: CloudClientHomeV3WebviewAdapterOptions): CloudV3WebviewAdapter {
+      const enabled = isCloudV3ResilientTransportEnabled({
+        resilientTransportEnabled: homeOptions.resilientTransportEnabled ?? options.resilientTransportEnabled,
+        env: homeOptions.env ?? options.env
+      })
+      if (!enabled) {
+        throw new CloudV3FeatureDisabledError()
+      }
+      return createCloudV3WebviewAdapter({
         ...homeOptions,
         baseUrl: homeOptions.baseUrl ?? base,
         token: homeOptions.token ?? options.token,

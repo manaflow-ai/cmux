@@ -44,7 +44,7 @@ impl Platform {
             Platform::Windows => {
                 let drive = matches!(
                     path.as_bytes(),
-                    [a, b':', b'\\' | b'/', ..] if a.is_ascii_alphabetic()
+                    [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()
                 );
                 drive || path.starts_with("\\\\")
             }

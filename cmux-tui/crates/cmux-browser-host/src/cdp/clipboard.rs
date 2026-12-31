@@ -161,13 +161,14 @@ impl Inner {
             return Ok(Value::Null);
         }
         if kind == "paste" {
-            if let Some(text) = result["insert"].as_str() {
+            if let Some(text) = result.get("insert").and_then(Value::as_str) {
                 self.send_until(&session, "Input.insertText", json!({"text": text}), deadline)?;
             }
             return Ok(Value::Null);
         }
-        let items: Vec<Value> = result["entries"]
-            .as_array()
+        let items: Vec<Value> = result
+            .get("entries")
+            .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|entry| {
@@ -204,7 +205,7 @@ impl Inner {
         if let Some(details) = reply.get("exceptionDetails") {
             return Err(super::evaluate::evaluation_error(details));
         }
-        Ok(reply["result"].get("value").cloned().unwrap_or(Value::Null))
+        Ok(reply.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
     }
 }
 

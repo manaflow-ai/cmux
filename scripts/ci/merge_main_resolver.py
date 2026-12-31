@@ -9,6 +9,7 @@ The caller owns branch selection and any subsequent push.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import re
@@ -132,6 +133,29 @@ class Repo:
 
     def stage_bytes(self, stage: int, path: str) -> bytes:
         return self.run("show", f":{stage}:{path}").stdout
+
+    def stages_bytes(self, path: str, stages: tuple[int, ...] = (1, 2, 3)) -> list[bytes]:
+        """Read multiple index stages for PATH in one `git cat-file --batch` call."""
+        specs = [f":{stage}:{path}" for stage in stages]
+        if any("\n" in s or "\r" in s for s in specs):
+            return [self.stage_bytes(stage, path) for stage in stages]
+        proc = self.run("cat-file", "--batch", input_bytes=("\n".join(specs) + "\n").encode("utf-8"))
+        data = proc.stdout
+        out: list[bytes] = []
+        pos = 0
+        for stage in stages:
+            nl = data.find(b"\n", pos)
+            if nl < 0:
+                return [self.stage_bytes(s, path) for s in stages]
+            header = data[pos:nl].decode("utf-8", errors="replace")
+            pos = nl + 1
+            parts = header.rsplit(" ", 2)
+            if len(parts) != 3 or parts[1] != "blob" or not parts[2].isdigit():
+                raise MergeResolverError(f"git show :{stage}:{path} failed: {header}")
+            size = int(parts[2])
+            out.append(data[pos : pos + size])
+            pos += size + 1
+        return out
 
     def unmerged(self) -> dict[str, set[int]]:
         """Conflicted paths mapped to the index stages present (1 base, 2 ours, 3 theirs)."""
@@ -498,6 +522,8 @@ class Resolver:
     tools_root: Path
     resolved: list[dict[str, str]] = field(default_factory=list)
     blocking: list[dict[str, str]] = field(default_factory=list)
+    _merge_bases: list[str] | None = field(default=None, init=False, repr=False)
+    _xcstrings_merger: object = field(default=None, init=False, repr=False)
 
     def block(self, path: str, reason: str) -> None:
         if any(item["path"] == path for item in self.blocking):
@@ -512,9 +538,11 @@ class Resolver:
         if problem := self.repo.unsafe(path):
             self.block(path, problem)
             return
-        merger = load_xcstrings_merger(self.tools_root)
+        if self._xcstrings_merger is None:
+            self._xcstrings_merger = load_xcstrings_merger(self.tools_root)
+        merger = self._xcstrings_merger
         try:
-            texts = [self.repo.stage_bytes(stage, path).decode("utf-8") for stage in (1, 2, 3)]
+            texts = [raw.decode("utf-8") for raw in self.repo.stages_bytes(path)]
             merged, conflicts, planned = merger.merge_catalog_text(*texts)
             reparsed = json.loads(merged)
             if not isinstance(reparsed, dict):
@@ -537,7 +565,7 @@ class Resolver:
             self.block(path, problem)
             return
         try:
-            texts = [self.repo.stage_bytes(stage, path).decode("utf-8") for stage in (1, 2, 3)]
+            texts = [raw.decode("utf-8") for raw in self.repo.stages_bytes(path)]
             merged = union_pbxproj(*texts)
         except (ValueError, UnicodeDecodeError) as error:
             self.block(path, f"project conflict is not two sets of additions ({error})")
@@ -555,13 +583,19 @@ class Resolver:
             return
         # Resolve only from one unambiguous merge base; a criss-cross history
         # or a rename needs a person.
-        bases = self.repo.text("merge-base", "--all", "HEAD", "MERGE_HEAD").split()
-        stage_base = self.repo.text("rev-parse", f":1:{path}")
-        if len(bases) != 1 or self.repo.blob_id(bases[0], path) != stage_base:
+        if self._merge_bases is None:
+            self._merge_bases = self.repo.text("merge-base", "--all", "HEAD", "MERGE_HEAD").split()
+        bases = self._merge_bases
+        if len(bases) != 1:
+            self.block(path, "both sides changed it")
+            return
+        rev_out = self.repo.run("rev-parse", "--verify", "--quiet", f":1:{path}", f"{bases[0]}:{path}", check=False)
+        oids = rev_out.stdout.decode().splitlines() if rev_out.returncode == 0 else []
+        if len(oids) != 2 or oids[0] != oids[1]:
             self.block(path, "both sides changed it")
             return
         try:
-            texts = [self.repo.stage_bytes(stage, path).decode("utf-8") for stage in (1, 2, 3)]
+            texts = [raw.decode("utf-8") for raw in self.repo.stages_bytes(path)]
             merged = merge_declarations(*texts)
         except (ValueError, UnicodeDecodeError):
             self.block(path, "both sides changed the same lines")
@@ -601,8 +635,12 @@ def schema_needs_regeneration(repo: Repo, unmerged: dict[str, set[int]]) -> bool
     """Both sides changed the schema, so neither side's Swift encodes the merge."""
     if SCHEMA_JSON in unmerged or not (repo.path / SCHEMA_JSON).is_file():
         return False
-    merged = repo.text("hash-object", "--", SCHEMA_JSON)
-    return merged not in {repo.blob_id("HEAD", SCHEMA_JSON), repo.blob_id("MERGE_HEAD", SCHEMA_JSON)}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_merged = pool.submit(repo.text, "hash-object", "--", SCHEMA_JSON)
+        f_head = pool.submit(repo.blob_id, "HEAD", SCHEMA_JSON)
+        f_merge = pool.submit(repo.blob_id, "MERGE_HEAD", SCHEMA_JSON)
+        merged = f_merged.result()
+        return merged not in {f_head.result(), f_merge.result()}
 
 
 def check_git_version() -> None:
@@ -614,15 +652,24 @@ def check_git_version() -> None:
 
 
 def merge_and_resolve(repo_path: Path, base_ref: str, tools_root: Path, note: str = "", title: str = "") -> Result:
-    check_git_version()
     repo = Repo(repo_path)
     result = Result(base_ref=base_ref)
-    if repo.run("rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode == 0:
-        raise MergeResolverError("a merge is already in progress")
-    if repo.text("status", "--porcelain", "--untracked-files=no"):
-        raise MergeResolverError("the working tree has uncommitted changes")
-    result.head_before = repo.text("rev-parse", "--verify", "HEAD^{commit}")
-    base = repo.run("rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}", check=False)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_ver = pool.submit(check_git_version)
+        f_mh = pool.submit(repo.run, "rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False)
+        f_st = pool.submit(repo.text, "status", "--porcelain", "--untracked-files=no")
+        f_head = pool.submit(repo.run, "rev-parse", "--verify", "--quiet", "HEAD^{commit}", check=False)
+        f_base = pool.submit(repo.run, "rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}", check=False)
+        f_ver.result()
+        if f_mh.result().returncode == 0:
+            raise MergeResolverError("a merge is already in progress")
+        if f_st.result():
+            raise MergeResolverError("the working tree has uncommitted changes")
+        head_res = f_head.result()
+        if head_res.returncode != 0:
+            raise MergeResolverError(f"git rev-parse --verify HEAD^{{commit}} failed: {head_res.stderr.decode(errors='replace').strip()}")
+        result.head_before = head_res.stdout.decode().strip()
+        base = f_base.result()
     if base.returncode != 0:
         raise MergeResolverError(f"unknown base ref: {base_ref}")
     result.base = base.stdout.decode().strip()

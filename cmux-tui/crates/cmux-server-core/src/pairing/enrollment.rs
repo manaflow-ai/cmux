@@ -51,10 +51,11 @@ pub fn jwk_thumbprint(jwk: &Value) -> Result<String, String> {
     ];
     let mut offset = 0usize;
     for part in parts {
-        if let Some(dst) = canonical.get_mut(offset..offset + part.len()) {
+        let end = offset.saturating_add(part.len());
+        if let Some(dst) = canonical.get_mut(offset..end) {
             dst.copy_from_slice(part);
         }
-        offset += part.len();
+        offset = end;
     }
     let digest = Sha256::digest(canonical);
     let mut encoded = [0u8; 43];
@@ -87,15 +88,20 @@ pub fn begin_request(
     }
     let proof = begin_proof(environment, &thumbprint, wg_public, issued_at);
     let signature = sign(proof.as_bytes())?;
+    let mut info_obj = match info {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    let mut take = |key: &str| info_obj.remove(key).unwrap_or(Value::Null);
     let mut public_info = json!({
-        "name": info.get("name").cloned().unwrap_or(Value::Null),
-        "platform": info.get("platform").cloned().unwrap_or(Value::Null),
-        "os_version": info.get("os_version").cloned().unwrap_or(Value::Null),
-        "arch": info.get("arch").cloned().unwrap_or(Value::Null),
-        "cmux_version": info.get("cmux_version").cloned().unwrap_or(Value::Null),
+        "name": take("name"),
+        "platform": take("platform"),
+        "os_version": take("os_version"),
+        "arch": take("arch"),
+        "cmux_version": take("cmux_version"),
     });
-    if let Some(capabilities) = info.get("capabilities") {
-        public_info.set("capabilities", capabilities.clone());
+    if let Some(capabilities) = info_obj.remove("capabilities") {
+        public_info.set("capabilities", capabilities);
     }
     Ok(json!({"public_jwk":public_jwk,"wg_public_key":wg_public,"info":public_info,
         "issued_at":issued_at,"signature":signature}))
