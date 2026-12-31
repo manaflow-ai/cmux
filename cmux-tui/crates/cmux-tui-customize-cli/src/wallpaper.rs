@@ -548,17 +548,56 @@ fn madesktop_kind(path: &Path) -> Option<&'static str> {
     Some(if flag("isSolar") { "sun" } else { "time of day" })
 }
 
+/// Finds the first index of `needle` inside `haystack` using a two-byte anchor filter.
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let (&first, tail) = needle.split_first()?;
+    let last_offset = tail.len();
+    let last_byte = tail.last().copied();
+    let limit = haystack.len().checked_sub(needle.len())?;
+    let mut pos = 0usize;
+    while pos <= limit {
+        let slice = haystack.get(pos..=limit)?;
+        let rel = slice.iter().position(|&b| b == first)?;
+        let at = pos.saturating_add(rel);
+        let tail_ok = match last_byte {
+            Some(lb) => {
+                haystack.get(at.saturating_add(last_offset)) == Some(&lb)
+                    && haystack.get(at.saturating_add(1)..at.saturating_add(needle.len()))
+                        == Some(tail)
+            }
+            None => true,
+        };
+        if tail_ok {
+            return Some(at);
+        }
+        pos = at.saturating_add(1);
+    }
+    None
+}
+
 /// A HEIC's dynamic metadata sits in its XMP, near the start of the file.
+/// Scans raw bytes directly without `String::from_utf8_lossy` decoding of binary image data.
 fn heic_kind(path: &Path) -> Option<&'static str> {
     use std::io::Read as _;
-    let mut head = Vec::new();
-    std::fs::File::open(path).ok()?.take(256 * 1024).read_to_end(&mut head).ok()?;
-    let text = String::from_utf8_lossy(&head);
-    let at = text.find("apple_desktop:")?;
-    let rest = text.get(at..)?;
-    Some(if rest.contains("apple_desktop:solar") {
+    const CAP: usize = 256 * 1024;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = vec![0u8; CAP];
+    let mut len = 0usize;
+    while len < CAP {
+        let Some(dst) = head.get_mut(len..CAP) else { break };
+        match file.read(dst) {
+            Ok(0) => break,
+            Ok(n) => len = len.saturating_add(n),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    let slice = head.get(..len)?;
+    let at = find_bytes(slice, b"apple_desktop:")?;
+    let rest = slice.get(at..)?;
+    Some(if find_bytes(rest, b"apple_desktop:solar").is_some() {
         "sun"
-    } else if rest.contains("apple_desktop:h24") {
+    } else if find_bytes(rest, b"apple_desktop:h24").is_some() {
         "time of day"
     } else {
         "light/dark"
@@ -574,12 +613,15 @@ pub(super) fn find_system_picture(
     dynamic_only: bool,
 ) -> Result<Option<SystemPicture>, String> {
     let wanted = name.trim().to_lowercase();
-    let pictures: Vec<SystemPicture> = system_pictures(folder)
+    let pictures: Vec<(SystemPicture, String)> = system_pictures(folder)
         .into_iter()
         .filter(|picture| !dynamic_only || picture.dynamic.is_some())
+        .map(|picture| {
+            let lowered = picture.name.to_lowercase();
+            (picture, lowered)
+        })
         .collect();
-    let lower = |picture: &SystemPicture| picture.name.to_lowercase();
-    if let Some(exact) = pictures.iter().find(|picture| lower(picture) == wanted) {
+    if let Some((exact, _)) = pictures.iter().find(|(_, lowered)| lowered == &wanted) {
         return Ok(Some(exact.clone()));
     }
     fn starts(p: &str, w: &str) -> bool {
@@ -589,8 +631,11 @@ pub(super) fn find_system_picture(
         p.contains(w)
     }
     for test in [starts as fn(&str, &str) -> bool, contains] {
-        let matches: Vec<&SystemPicture> =
-            pictures.iter().filter(|picture| test(&lower(picture), &wanted)).collect();
+        let matches: Vec<&SystemPicture> = pictures
+            .iter()
+            .filter(|(_, lowered)| test(lowered, &wanted))
+            .map(|(picture, _)| picture)
+            .collect();
         match matches.as_slice() {
             [] => {}
             [one] => return Ok(Some((*one).clone())),
@@ -770,7 +815,7 @@ pub(super) fn plan_recent(
         })?,
         Request::Recent { index: Some(index) } => {
             let choices = recent_choices(current, recents);
-            choices.get(index - 1).cloned().ok_or_else(|| match choices.len() {
+            index.checked_sub(1).and_then(|i| choices.get(i)).cloned().ok_or_else(|| match choices.len() {
                 0 => "no recent backgrounds yet: they are kept as the background changes".to_string(),
                 count => format!(
                     "cmux wallpaper recent {index}: there are {count} (run `cmux wallpaper recent` to list them)"

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
@@ -365,6 +365,11 @@ export function EnvironmentScript({
   const { t } = strings;
   const script = state.draft?.script ?? state.derivedScript ?? "";
   const [copied, setCopied] = useState(false);
+  const [prevScript, setPrevScript] = useState(script);
+  if (prevScript !== script) {
+    setPrevScript(script);
+    setCopied(false);
+  }
   const lines = useRef<HTMLPreElement>(null);
   const mountedRef = useRef(true);
   const copyGenRef = useRef(0);
@@ -378,11 +383,10 @@ export function EnvironmentScript({
       copyTimerRef.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     copyGenRef.current += 1;
     clearTimeout(copyTimerRef.current);
     copyTimerRef.current = undefined;
-    setCopied(false);
   }, [script]);
   return (
     <div className="env-fields">

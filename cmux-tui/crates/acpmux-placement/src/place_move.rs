@@ -100,7 +100,7 @@ pub fn ssh_tunnel(command: &str) -> Option<String> {
     for (i, t) in rest.iter().enumerate() {
         for flag in ["-L", "-R", "-D"] {
             if *t == flag
-                && let Some(spec) = rest.get(i + 1)
+                && let Some(spec) = rest.get(i.saturating_add(1))
             {
                 return Some(format!("{flag} {spec}"));
             }

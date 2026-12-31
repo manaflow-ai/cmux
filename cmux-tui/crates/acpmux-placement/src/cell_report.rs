@@ -113,7 +113,7 @@ pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64, own: &s
     for row in sessions.iter().filter(|r| row_live(r, now_ms)) {
         if let Some(h) = row_host(row, own) {
             let n = live_by_host.get(&h).and_then(Value::as_u64).unwrap_or(0);
-            live_by_host.insert(h, json!(n + 1));
+            live_by_host.insert(h, json!(n.saturating_add(1)));
         }
     }
     let total_live: u64 = live_by_host.values().filter_map(Value::as_u64).sum();
@@ -129,21 +129,21 @@ pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64, own: &s
     for (names, lanes) in &lane_hosts {
         let live: u64 =
             names.iter().filter_map(|n| live_by_host.get(n).and_then(Value::as_u64)).sum();
-        counted += live;
+        counted = counted.saturating_add(live);
         let cap = lanes.get("max_lanes").and_then(Value::as_u64);
         let over = cap.map(|c| live.saturating_sub(c)).filter(|o| *o > 0);
         let why = registry.and_then(|r| kept_off(r, names, lanes));
         let disagrees = why.is_some() && live > 0;
         if let Some(o) = over {
-            over_hosts += 1;
-            live_over += o;
+            over_hosts = over_hosts.saturating_add(1);
+            live_over = live_over.saturating_add(o);
         }
         if disagrees {
-            disagree += 1;
-            on_kept_off += live;
+            disagree = disagree.saturating_add(1);
+            on_kept_off = on_kept_off.saturating_add(live);
         }
         hosts.push(json!({
-            "host": names[0],
+            "host": names.first().map(String::as_str).unwrap_or_default(),
             "live": live,
             "cap": cap,
             "over": over,
@@ -168,7 +168,7 @@ pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64, own: &s
             "liveOverCap": live_over,
             "disagreeingHosts": disagree,
             "liveOnStopped": on_kept_off,
-            "liveElsewhere": total_live - counted,
+            "liveElsewhere": total_live.saturating_sub(counted),
         },
     })
 }

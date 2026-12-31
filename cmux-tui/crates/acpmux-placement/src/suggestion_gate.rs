@@ -82,11 +82,11 @@ impl Tally {
 
     /// Whether a new suggestion is shown, counting the ones withheld.
     pub fn admit(&mut self) -> bool {
-        if self.estimate() >= THRESHOLD || self.withheld + 1 >= EXPLORE_EVERY {
+        if self.estimate() >= THRESHOLD || self.withheld.saturating_add(1) >= EXPLORE_EVERY {
             self.withheld = 0;
             true
         } else {
-            self.withheld += 1;
+            self.withheld = self.withheld.saturating_add(1);
             false
         }
     }

@@ -22,12 +22,15 @@ export function RawRecord({
   const [chunk, setChunk] = useState<RawChunk>();
   const [failed, setFailed] = useState(false);
   const [previous, setPrevious] = useState<number[]>([]);
-  useEffect(() => {
-    if (matchOffset === undefined) return;
-    setPrevious([]);
-    setOffset(matchOffset);
-    setOpen(true);
-  }, [matchOffset]);
+  const [prevMatchOffset, setPrevMatchOffset] = useState(matchOffset);
+  if (prevMatchOffset !== matchOffset) {
+    setPrevMatchOffset(matchOffset);
+    if (matchOffset !== undefined) {
+      setPrevious([]);
+      setOffset(matchOffset);
+      setOpen(true);
+    }
+  }
   useEffect(() => {
     if (!open) return;
     let current = true;

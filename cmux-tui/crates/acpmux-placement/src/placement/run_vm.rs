@@ -330,12 +330,12 @@ pub async fn on_fork<M: Machines, L: ForkLink>(
         Ok(id) => id,
         Err(e) => return here(row, format!("fork: {e}")),
     };
-    row.fork_ms = Some(fork_began.elapsed().as_millis() as u64);
+    row.fork_ms = Some(u64::try_from(fork_began.elapsed().as_millis()).unwrap_or(u64::MAX));
     row.fork = Some(fork.clone());
     let guard = ForkGuard::new(machines, fork.clone());
     let ran = stream(link, &fork, &checkout, &base, call, &began, &mut row, out).await;
     row.fork_deleted = Some(guard.delete().await);
-    row.wall_ms = Some(began.elapsed().as_millis() as u64);
+    row.wall_ms = Some(u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX));
     match ran {
         Ok(exit) => {
             row.ran = "fork";
@@ -368,7 +368,7 @@ async fn stream<L: ForkLink>(
 ) -> Result<i32, (bool, String)> {
     let woke = Instant::now();
     link.start(fork).await.map_err(|e| (false, format!("waking the fork: {e}")))?;
-    row.start_ms = Some(woke.elapsed().as_millis() as u64);
+    row.start_ms = Some(u64::try_from(woke.elapsed().as_millis()).unwrap_or(u64::MAX));
     let (env, env_held) = super::run_vm_env::forward(call.env.iter().cloned());
     let job = Job {
         checkout: checkout.to_owned(),
@@ -410,10 +410,12 @@ async fn stream<L: ForkLink>(
                     Frame::Out(text) => (1, format!("{text}\n").into_bytes()),
                     _ => continue,
                 };
-                *row.out_bytes.get_or_insert(0) += data.len();
+                let out_b = row.out_bytes.get_or_insert(0);
+                *out_b = out_b.saturating_add(data.len());
                 if !started {
                     started = true;
-                    row.first_output_ms = Some(began.elapsed().as_millis() as u64);
+                    row.first_output_ms =
+                        Some(u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX));
                 }
                 out(fd, &data);
             }
@@ -543,7 +545,7 @@ pub async fn fork_or_here(
     // AutoCloud's per-plan caps (`autocloud.tierCaps`, off until measured): past the cap the start
     // waits in line and says why; one the plan cannot hold runs here.
     if super::tier_gate::on() {
-        let ram_mb = sized.as_ref().map(|s| (s.mem_gib * 1024.0) as u64);
+        let ram_mb = sized.as_ref().map(|s| crate::clock_text::f64_to_u64_sat(s.mem_gib * 1024.0));
         let gate = super::tier_gate::admit(
             &*machines,
             machine,

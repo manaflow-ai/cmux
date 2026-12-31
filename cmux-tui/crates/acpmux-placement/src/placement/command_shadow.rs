@@ -323,7 +323,7 @@ pub fn class_of(script: &str) -> String {
 /// Classes that listen when first seen: dev servers and services.
 /// More than half.
 fn most(count: usize, of: usize) -> bool {
-    count * 2 > of
+    count.saturating_mul(2) > of
 }
 
 fn listens_by_class(class: &str) -> bool {

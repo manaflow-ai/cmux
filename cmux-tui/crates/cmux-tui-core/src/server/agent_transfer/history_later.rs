@@ -2,7 +2,8 @@
 //! chat goes live on the target with only its last turns, its packed history
 //! following on the same link once the chat runs there.
 //!
-//! The client (`cmux link agent move --history-later TURNS`, or
+//! The client (`cmux link agent move`, with auto-enable for large `>= 4 MiB`
+//! or forked `forkSeq > 0` chats, `--history-later TURNS`, or
 //! `ACPMUX_MOVE_HISTORY_LATER`) asks for it only when both daemons list the
 //! capability and both acpmux daemons answer `agent-transfer-history-ready`:
 //!
@@ -43,6 +44,88 @@ use crate::panic_free::JsonFields;
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(120);
 /// At most this many turns kept by a prepare.
 const MAX_KEEP_TURNS: u64 = 1 << 20;
+
+/// Event logs at least this large (or forked chats, whose flattened ancestor
+/// history can dwarf their local segment size) move tail-first automatically
+/// when both daemons support `agent-transfer-history-later-v1`.
+pub const AUTO_HISTORY_LATER_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Recent turns carried upfront in the freeze when `historyLater` triggers
+/// automatically (matching `acpmux`'s `session_move_hub.rs`).
+pub const AUTO_HISTORY_LATER_KEEP_TURNS: u64 = 4;
+
+/// Fields of `_acpmux/info` forwarded by `agent-transfer-info` (used by
+/// preflight and auto-`historyLater` size/fork detection).
+pub(super) const INFO_KEYS: &[&str] =
+    &["harness", "family", "ownershipEpoch", "manifestEnv", "historyBytes", "forkSeq"];
+
+/// Caller preference for tail-first moves (`--history-later` / `ACPMUX_MOVE_HISTORY_LATER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryLaterPolicy {
+    /// No explicit flag or env override: auto-enable for large (`>= 4 MiB`) or
+    /// forked (`forkSeq > 0`) chats.
+    Auto,
+    /// Explicitly enabled with `keep_turns` (`> 0`).
+    KeepTurns(u64),
+    /// Explicitly disabled (`--history-later 0`, or `ACPMUX_MOVE_HISTORY_LATER`
+    /// set to `"0"`, `"false"`, `"off"`, or another non-positive value).
+    Disabled,
+}
+
+impl HistoryLaterPolicy {
+    /// Builds a policy from the CLI `--history-later` flag alone (`None` → [`Self::Auto`]).
+    pub fn from_flag(flag: Option<u64>) -> Self {
+        match flag {
+            Some(0) => Self::Disabled,
+            Some(turns) => Self::KeepTurns(turns),
+            None => Self::Auto,
+        }
+    }
+
+    /// Applies `ACPMUX_MOVE_HISTORY_LATER` when the CLI flag did not already
+    /// choose an explicit mode.
+    pub fn or_env(self, env: Option<&str>) -> Self {
+        if self != Self::Auto {
+            return self;
+        }
+        let Some(raw) = env.map(str::trim).filter(|raw| !raw.is_empty()) else {
+            return Self::Auto;
+        };
+        if raw.eq_ignore_ascii_case("false") || raw.eq_ignore_ascii_case("off") {
+            return Self::Disabled;
+        }
+        match raw.parse::<u64>() {
+            Ok(turns) if turns > 0 => Self::KeepTurns(turns),
+            _ => Self::Disabled,
+        }
+    }
+
+    /// Resolves policy from both CLI flag and `ACPMUX_MOVE_HISTORY_LATER` env.
+    pub fn resolve(flag: Option<u64>, env: Option<&str>) -> Self {
+        Self::from_flag(flag).or_env(env)
+    }
+
+    /// Returns the number of recent turns to carry upfront given source session
+    /// info (`historyBytes`, `forkSeq`), or `None` for a full transfer.
+    pub fn keep_turns(self, info: Option<&Value>) -> Option<u64> {
+        match self {
+            Self::KeepTurns(turns) => Some(turns),
+            Self::Disabled => None,
+            Self::Auto => {
+                info.filter(|info| should_auto_enable(info)).map(|_| AUTO_HISTORY_LATER_KEEP_TURNS)
+            }
+        }
+    }
+}
+
+/// Whether `info` (from `_acpmux/info` / `agent-transfer-info`) qualifies for
+/// automatic tail-first transfer: large (`historyBytes >= 4 MiB`) or forked
+/// (`forkSeq > 0`).
+pub fn should_auto_enable(info: &Value) -> bool {
+    let history_bytes = info.get("historyBytes").and_then(Value::as_u64).unwrap_or(0);
+    let fork_seq = info.get("forkSeq").and_then(Value::as_u64).unwrap_or(0);
+    history_bytes >= AUTO_HISTORY_LATER_BYTES || fork_seq > 0
+}
 
 impl HistoryLater {
     /// The prepare `prepare_id` made here, if it is `session`'s.
@@ -308,7 +391,13 @@ pub(super) fn run(
         }
         Prepared::StageFinish { stage_id } => {
             let params = json!({"stageId": stage_id});
-            let answer = call("_acpmux/transfer_stage_finish", params, HISTORY_TIMEOUT)?;
+            let answer = match call("_acpmux/transfer_stage_finish", params, HISTORY_TIMEOUT) {
+                Ok(answer) => answer,
+                Err(err) => {
+                    lock(&later.stages).remove(&stage_id);
+                    return Err(err);
+                }
+            };
             Ok(json!({"after_seq": answer.field("afterSeq"), "records": answer.field("records")}))
         }
         Prepared::Have { session } => {
@@ -332,3 +421,7 @@ pub(super) fn run(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "history_later_tests.rs"]
+mod tests;

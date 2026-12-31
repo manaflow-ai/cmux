@@ -8,9 +8,9 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::{Mux, PONG};
+use super::{Mux, PONG, ServiceRefusal};
 
 impl Mux {
     /// Whether the circuit ended under its dialer, not by the dialer's choice: the carrier opens
@@ -24,6 +24,39 @@ impl Mux {
     /// Whether the far machine said it is pausing and nothing came from it since.
     pub(crate) fn far_pausing(&self) -> bool {
         self.far_pausing.load(Ordering::SeqCst)
+    }
+
+    /// How long the circuit has had no stream (since its last one ended, or it opened); zero
+    /// while it is held.
+    pub(crate) fn quiet_for(&self) -> Duration {
+        if self.streams() > 0 || self.is_held() {
+            return Duration::ZERO;
+        }
+        self.quiet_since().elapsed()
+    }
+
+    pub(super) fn quiet_since(&self) -> Instant {
+        *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Carry forward the previous circuit's idle age onto a reopened, rehomed, or restored
+    /// circuit so periodic relay/peer drops do not reset `kept_idle` forever.
+    pub(crate) fn preserve_quiet(&self, quiet: Duration) {
+        let since = Instant::now().checked_sub(quiet).unwrap_or_else(Instant::now);
+        *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner()) = since;
+    }
+
+    /// Log a refused stream on this kept circuit: repeated `consent_required` refusals on the
+    /// same kept circuit log once at INFO and thereafter at DEBUG so steady-state probes against
+    /// a host without remote-control consent do not flood INFO.
+    pub(super) fn log_stream_refusal(&self, refusal: &ServiceRefusal) {
+        if refusal.reason == crate::machine_record::CONSENT_REQUIRED
+            && self.consent_refusal_logged.swap(true, Ordering::Relaxed)
+        {
+            tracing::debug!("hub carrier: a kept circuit's stream was refused: {refusal}");
+        } else {
+            tracing::info!("hub carrier: a kept circuit's stream was refused: {refusal}");
+        }
     }
 }
 

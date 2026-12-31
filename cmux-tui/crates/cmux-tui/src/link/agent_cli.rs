@@ -131,8 +131,8 @@ struct Args {
     syncs: Vec<Sync>,
     /// `--login-stdin`: the owner's agent login comes on stdin (module docs).
     login_stdin: bool,
-    /// `--history-later TURNS` ([`history_later`]); `ACPMUX_MOVE_HISTORY_LATER` when absent.
-    history_later: Option<u64>,
+    /// `--history-later TURNS` ([`history_later`]); `ACPMUX_MOVE_HISTORY_LATER` or auto when absent.
+    history_later: history_later::Policy,
     /// `--tool-wait SECS` (module docs); `CMUX_MOVE_TOOL_WAIT` when absent.
     tool_wait: Option<Duration>,
 }
@@ -172,15 +172,13 @@ const UNTAKEN_FILE: &str = "is not a file a guarded move takes";
 struct Failed {
     code: String,
     error: String,
-    /// Boxed, as `retry_after_seconds` is 32-bit: `Failed` is every call's error, kept under
-    /// clippy's large-error size.
+    /// Boxed to keep the error small.
     transfer_id: Option<Box<str>>,
     /// When a rerun may find the chat free (the source's lease).
-    retry_after_seconds: Option<u32>,
-    /// The daemon the failure is about, when it is one side's.
+    retry_after_seconds: Option<std::num::NonZeroU32>,
+    answer_lost: bool,
     side: Option<&'static str>,
-    /// The move step that failed (`state`, `gate`, `bulk_sync`, `connect`, `begin`,
-    /// `frozen_sync`, `receive`, `copy`, `finish`, `commit`, `give_back`, `resolve`).
+    /// The move step that failed.
     step: Option<&'static str>,
     /// `sync_conflict`: the paths changed on both sides (boxed: `Failed` is every call's error).
     conflicts: Option<Box<[String]>>,
@@ -193,6 +191,7 @@ impl Failed {
             error: error.into(),
             transfer_id: None,
             retry_after_seconds: None,
+            answer_lost: false,
             side: None,
             step: None,
             conflicts: None,
@@ -215,6 +214,7 @@ impl Failed {
             }
             CallError::Lost(message) => {
                 let mut failed = Self::new(format!("{side}_unreachable"), message.clone());
+                failed.answer_lost = true;
                 failed.side = Some(side);
                 failed
             }
@@ -365,7 +365,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         return 64;
     };
     let env = std::env::var("ACPMUX_MOVE_HISTORY_LATER").ok();
-    args.history_later = history_later::turns(args.history_later, env.as_deref());
+    args.history_later = args.history_later.or_env(env.as_deref());
     let env = std::env::var("CMUX_MOVE_TOOL_WAIT").ok();
     args.tool_wait = tool_wait(args.tool_wait, env.as_deref());
     let mut clock = Clock::new();
@@ -436,7 +436,7 @@ fn parse(args: &[String]) -> Option<Args> {
     // Each `--sync` group's flags, in any order: a flag its group has already starts the next group.
     let mut groups: Vec<SyncFlags> = Vec::new();
     let (mut interrupt, mut ask_first, mut login_stdin) = (false, false, false);
-    let (mut history_later, mut tool_wait) = (None, None);
+    let (mut history_later, mut tool_wait) = (history_later::Policy::Auto, None);
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -447,7 +447,7 @@ fn parse(args: &[String]) -> Option<Args> {
             "--state-dir" => state_dir = Some(PathBuf::from(rest.next()?)),
             "--vm-kind" => vm_kind = Some(rest.next()?.clone()),
             "--to-pid" => to_pid = Some(rest.next()?.parse::<u32>().ok()?),
-            "--history-later" => history_later = Some(rest.next()?.parse::<u64>().ok()?),
+            "--history-later" => history_later = history_later::flag(rest.next()?.parse().ok()?),
             "--tool-wait" => {
                 tool_wait = Some(Duration::from_secs(rest.next()?.parse::<u64>().ok()?));
             }
@@ -733,12 +733,10 @@ fn fresh(
     // Recorded before the begin: a run whose begin answer is lost knows the move it began by
     // this token, which the source hands back when it refuses a begin as `transfer.moving`.
     let pinned = if keeps_token { pin_begin(args, records, token, earlier_tab) } else { None };
-    // Asked for: the chat's last turns are staged there while it still runs here.
-    let staged = args.history_later.and_then(|keep| {
-        let staged = history_later::stage(args, &mut source, keep, &vm_kind, &mut clock.pages);
+    let staged = history_later::stage(args, &mut source, &vm_kind, &mut clock.pages);
+    if staged.is_some() {
         clock.lap("prepare");
-        staged
-    });
+    }
     let mut params = match pinned.as_ref().and_then(|pinned| pinned.source_tab.as_ref()) {
         Some(tab) => json!({"tab": tab, "interrupt": interrupt}),
         None => json!({"surface": args.surface, "interrupt": interrupt}),
@@ -1770,7 +1768,7 @@ fn source_tab(args: &Args, record: &Record) -> Value {
 fn frozen(error: &str, transfer_id: Option<&str>) -> Failed {
     let mut failed = Failed::new("move_unresolved", error);
     failed.transfer_id = transfer_id.map(Into::into);
-    failed.retry_after_seconds = Some(SOURCE_LEASE_SECONDS);
+    failed.retry_after_seconds = std::num::NonZeroU32::new(SOURCE_LEASE_SECONDS);
     failed
 }
 

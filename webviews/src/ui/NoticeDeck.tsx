@@ -201,14 +201,24 @@ export function NoticeDeck({
   // Follow the queue during render, so the first frame of a change already holds its phases.
   let shown = cards;
   if (seen !== entries) {
-    const live = new Map(entries.map((entry) => [entry.spec.id, entry]));
-    const known = new Set(cards.map((card) => card.entry.spec.id));
-    const next: Card[] = [...entries].reverse().map((entry) => {
+    const live = new Set<string>();
+    for (let i = 0; i < entries.length; i += 1) live.add(entries[i]!.spec.id);
+    const known = new Set<string>();
+    const activeById = new Map<string, Card>();
+    for (let i = 0; i < cards.length; i += 1) {
+      const card = cards[i]!;
+      const cid = card.entry.spec.id;
+      known.add(cid);
+      if (card.phase !== "leaving" && !activeById.has(cid)) activeById.set(cid, card);
+    }
+    const next: Card[] = [];
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i]!;
       const id = entry.spec.id;
-      const was = cards.find((card) => card.entry.spec.id === id && card.phase !== "leaving");
+      const was = activeById.get(id);
       const fresh: Phase = flights?.has(id) ? "fly" : "from";
-      return { entry, phase: was ? was.phase : known.has(id) ? "shown" : fresh };
-    });
+      next.push({ entry, phase: was ? was.phase : known.has(id) ? "shown" : fresh });
+    }
     // A card gone from the queue stays to play its exit where it was; one that went to another
     // anchor's deck is drawn there, from where it was dropped, and goes from here at once.
     for (const [index, card] of cards.entries()) {

@@ -108,13 +108,15 @@ pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let rest =
         words.split_first().filter(|(scope, _)| *scope == "agent-config").map(|(_, rest)| rest)?;
     let at = rest.iter().position(|word| word != "--json")?;
-    if rest[at] != "commands" {
+    if rest.get(at).map(String::as_str) != Some("commands") {
         return None;
     }
     // `--json` anywhere but as a flag's value (a prompt may be the word itself).
     let mut words = Vec::new();
     let mut value_next = false;
-    for word in rest.iter().skip(at + 1).chain(rest[..at].iter()) {
+    let before = rest.get(..at).unwrap_or_default();
+    let after = rest.get(at.saturating_add(1)..).unwrap_or_default();
+    for word in after.iter().chain(before.iter()) {
         if !value_next && word == "--json" {
             global.output = OutputMode::Json;
             continue;

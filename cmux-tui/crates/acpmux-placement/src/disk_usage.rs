@@ -156,8 +156,9 @@ fn home_dir() -> Option<PathBuf> {
 pub fn read_cached(path: &Path, now_ms: u64) -> (Option<DiskSplit>, bool) {
     let split: Option<DiskSplit> =
         std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    let due =
-        split.as_ref().is_none_or(|s| now_ms.saturating_sub(s.at) >= WALK_EVERY.as_millis() as u64);
+    let due = split.as_ref().is_none_or(|s| {
+        now_ms.saturating_sub(s.at) >= u64::try_from(WALK_EVERY.as_millis()).unwrap_or(u64::MAX)
+    });
     (split, due)
 }
 
@@ -316,7 +317,7 @@ pub fn walk(home: &Path, budget: Duration, max_entries: u64) -> Walked {
     'walk: while let Some((dir, in_cache)) = stack.pop() {
         let Ok(read) = std::fs::read_dir(&dir) else { continue };
         for entry in read.flatten() {
-            entries += 1;
+            entries = entries.saturating_add(1);
             if entries >= max_entries
                 || (entries.is_multiple_of(1024) && started.elapsed() >= budget)
             {
@@ -339,12 +340,13 @@ pub fn walk(home: &Path, budget: Duration, max_entries: u64) -> Walked {
                 out.build_dirs.push(path.clone());
             }
             if let Some(chat) = chat_of(rel) {
-                *chats.entry(chat.to_owned()).or_default() += bytes;
+                let entry = chats.entry(chat.to_owned()).or_default();
+                *entry = entry.saturating_add(bytes);
             }
             if cache {
-                out.caches += bytes;
+                out.caches = out.caches.saturating_add(bytes);
             } else {
-                out.project += bytes;
+                out.project = out.project.saturating_add(bytes);
             }
             let key: PathBuf = rel.components().take(2).collect();
             let key = if meta.is_dir() || rel.components().count() > 2 {
@@ -353,7 +355,8 @@ pub fn walk(home: &Path, budget: Duration, max_entries: u64) -> Walked {
                 // A file directly in home, or directly in a top-level directory: that directory.
                 rel.parent().filter(|p| !p.as_os_str().is_empty()).map_or(key, Path::to_path_buf)
             };
-            *buckets.entry(key).or_default() += bytes;
+            let entry = buckets.entry(key).or_default();
+            *entry = entry.saturating_add(bytes);
             if meta.is_dir() {
                 stack.push((path, cache));
             }

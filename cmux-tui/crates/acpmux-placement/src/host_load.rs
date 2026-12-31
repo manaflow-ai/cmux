@@ -263,22 +263,33 @@ pub fn for_each_command(script: &str, each: &mut dyn FnMut(&[&str])) {
     commands_at(script, each, 0);
 }
 
+fn is_leading_skip(w: &str) -> bool {
+    WRAPPERS.contains(&w)
+        || w.starts_with('-')
+        || w.bytes().all(|b| b.is_ascii_digit())
+        || w.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+}
+
 fn commands_at(script: &str, each: &mut dyn FnMut(&[&str]), depth: usize) {
     let Some(lexed) = crate::shell_words::lex(script).filter(|_| depth < DEPTH) else {
         return loose_commands(script, each);
     };
+    let next_depth = depth.saturating_add(1);
     let mut bare_shells = Vec::new();
+    let mut argv: Vec<&str> = Vec::new();
     for command in &lexed.commands {
-        let words: Vec<&str> = command.words.iter().map(String::as_str).collect();
-        let argv = argv_of(&words);
+        argv.clear();
+        argv.extend(command.words.iter().map(String::as_str).skip_while(|w| is_leading_skip(w)));
         match (shell_script(&argv), argv.first()) {
-            (Some(Some(inner)), _) => commands_at(inner, each, depth + 1),
+            (Some(Some(inner)), _) => commands_at(inner, each, next_depth),
             (Some(None), _) => {
                 bare_shells.push(command.pipeline);
                 each(&argv);
             }
             (None, Some(&"eval")) => {
-                commands_at(&argv.get(1..).unwrap_or_default().join(" "), each, depth + 1)
+                commands_at(&argv.get(1..).unwrap_or_default().join(" "), each, next_depth)
             }
             (None, Some(_)) => each(&argv),
             (None, None) => {}
@@ -288,11 +299,11 @@ fn commands_at(script: &str, each: &mut dyn FnMut(&[&str]), depth: usize) {
     // heredoc into anything else is data, though an unquoted one's substitutions run (`subs`).
     for (pipeline, body) in &lexed.heredocs {
         if bare_shells.contains(pipeline) {
-            commands_at(body, each, depth + 1);
+            commands_at(body, each, next_depth);
         }
     }
     for sub in &lexed.subs {
-        commands_at(sub, each, depth + 1);
+        commands_at(sub, each, next_depth);
     }
 }
 

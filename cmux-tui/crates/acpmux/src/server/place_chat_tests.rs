@@ -454,6 +454,7 @@ fn place_chat_ranks_healthy_peers_and_respects_caller_headroom_and_registry_hold
     let hint = crate::placement::repo_manifest::RepoPlacementHint {
         prefer: Some(crate::placement::repo_manifest::PlacementPreference::Devbox),
         local_git_fetch_restricted: false,
+        ..Default::default()
     };
     let registry = json!({
         "machines": {
@@ -526,5 +527,323 @@ fn place_chat_ignores_peers_with_expired_or_failed_health_readings() {
         Some("devbox-stale"),
     );
     assert_eq!(picked["placement"], json!({"at": "there", "place": "devbox-fresh"}));
-    assert_eq!(picked["reason"], json!({"code": "repo_manifest", "prefer": "devbox"}));
+    assert_eq!(
+        picked["reason"],
+        json!({
+            "code": "default_machine_offline_failover",
+            "defaultMachine": "devbox-stale",
+            "prefer": "devbox"
+        })
+    );
+}
+
+#[test]
+fn place_chat_default_machine_and_fallback_machines_failover_in_order() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    write_repo_setup(
+        repo.path(),
+        r#"{
+            "schema": "cmux.setup/v1",
+            "version": 1,
+            "steps": [],
+            "placement": {
+                "prefer": "devbox",
+                "defaultMachine": "devbox1",
+                "fallbackMachines": ["devbox2", "devbox3"]
+            }
+        }"#,
+    );
+    let params = json!({
+        "where": "auto",
+        "cwd": repo.path().to_str().unwrap(),
+        "targets": []
+    });
+
+    let all_up = vec![
+        healthy_peer("devbox1", 5),
+        healthy_peer("devbox2", 0),
+        healthy_peer("devbox3", 0),
+        healthy_peer("devbox4", 0),
+    ];
+    let primary =
+        super::place_chat_decision_with_peers(&params, within(), &all_up, Some("devbox4"));
+    assert_eq!(primary["placement"], json!({"at": "there", "place": "devbox1"}));
+    assert_eq!(
+        primary["reason"],
+        json!({"code": "repo_manifest", "prefer": "devbox", "defaultMachine": "devbox1"})
+    );
+
+    let devbox1_offline = json!({
+        "name": "devbox1",
+        "connected": false,
+        "state": "offline",
+        "health": {"pressure": {"ok": true}}
+    });
+    let first_fallback = super::place_chat_decision_with_peers(
+        &params,
+        within(),
+        &[
+            devbox1_offline.clone(),
+            healthy_peer("devbox2", 4),
+            healthy_peer("devbox3", 0),
+            healthy_peer("devbox4", 0),
+        ],
+        None,
+    );
+    assert_eq!(first_fallback["placement"], json!({"at": "there", "place": "devbox2"}));
+    assert_eq!(
+        first_fallback["reason"],
+        json!({
+            "code": "default_machine_offline_failover",
+            "defaultMachine": "devbox1",
+            "fromFallbackMachines": true,
+            "prefer": "devbox"
+        })
+    );
+    let why = first_fallback["why"].as_str().unwrap();
+    assert!(
+        why.contains("devbox1") && why.contains("fallbackMachines") && why.contains("devbox2"),
+        "{why}"
+    );
+
+    let devbox2_overloaded = json!({
+        "name": "devbox2",
+        "connected": true,
+        "state": "connected",
+        "health": {"pressure": {"ok": false, "over": ["load"]}}
+    });
+    let second_fallback = super::place_chat_decision_with_peers(
+        &params,
+        within(),
+        &[
+            devbox1_offline.clone(),
+            devbox2_overloaded.clone(),
+            healthy_peer("devbox3", 3),
+            healthy_peer("devbox4", 0),
+        ],
+        None,
+    );
+    assert_eq!(second_fallback["placement"], json!({"at": "there", "place": "devbox3"}));
+    assert_eq!(
+        second_fallback["reason"],
+        json!({
+            "code": "default_machine_offline_failover",
+            "defaultMachine": "devbox1",
+            "fromFallbackMachines": true,
+            "prefer": "devbox"
+        })
+    );
+
+    let devbox3_degraded = json!({
+        "name": "devbox3",
+        "connected": true,
+        "state": "degraded",
+        "health": {"pressure": {"ok": true}}
+    });
+    let other_peer = super::place_chat_decision_with_peers(
+        &params,
+        within(),
+        &[devbox1_offline, devbox2_overloaded, devbox3_degraded, healthy_peer("devbox4", 1)],
+        None,
+    );
+    assert_eq!(other_peer["placement"], json!({"at": "there", "place": "devbox4"}));
+    assert_eq!(
+        other_peer["reason"],
+        json!({
+            "code": "default_machine_offline_failover",
+            "defaultMachine": "devbox1",
+            "prefer": "devbox"
+        })
+    );
+    assert!(other_peer["reason"].get("fromFallbackMachines").is_none());
+
+    let caller_stale = json!({
+        "where": "auto",
+        "cwd": repo.path().to_str().unwrap(),
+        "targets": [{"place": "devbox1", "headroom": "stale"}]
+    });
+    let via_caller_stale = super::place_chat_decision_with_peers(
+        &caller_stale,
+        within(),
+        &[healthy_peer("devbox1", 0), healthy_peer("devbox2", 2)],
+        None,
+    );
+    assert_eq!(via_caller_stale["placement"], json!({"at": "there", "place": "devbox2"}));
+    assert_eq!(via_caller_stale["reason"]["code"], "default_machine_offline_failover");
+    assert_eq!(via_caller_stale["reason"]["fromFallbackMachines"], true);
+}
+
+#[test]
+fn place_chat_fallback_machines_can_failover_to_cloud_entry() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    write_repo_setup(
+        repo.path(),
+        r#"{"placement":{"prefer":"devbox","defaultMachine":"devbox1","fallbackMachines":["devbox2","cloud"]}}"#,
+    );
+    let params = json!({
+        "where": "auto",
+        "cwd": repo.path().to_str().unwrap(),
+        "targets": [{"place": "cloud", "headroom": "room"}]
+    });
+    let v = super::place_chat_decision_with_peers(&params, within(), &[], None);
+    assert_eq!(v["placement"], json!({"at": "there", "place": "cloud"}));
+    assert_eq!(
+        v["reason"],
+        json!({
+            "code": "default_machine_offline_failover",
+            "defaultMachine": "devbox1",
+            "fromFallbackMachines": true,
+            "prefer": "devbox"
+        })
+    );
+}
+
+#[test]
+fn place_chat_local_builds_blocked_steers_idle_host_to_healthy_peer_or_cloud() {
+    use crate::placement::repo_manifest::{
+        LocalBuildGuard, PlacementPreference, RepoPlacementHint,
+    };
+
+    let guard_env = LocalBuildGuard::blocked("env", Some("CMUX_LOCAL_BUILD_GUARD_ACTIVE=1".into()));
+    let guard_caps = LocalBuildGuard::blocked(
+        "host_capabilities",
+        Some("devbox0: interactive personal workstation".into()),
+    );
+
+    let params = json!({"where": "auto", "targets": [{"place": "cloud", "headroom": "room"}]});
+    let steered = super::place_chat_decision_with_context(
+        &params,
+        within(),
+        &[healthy_peer("devbox2", 2), healthy_peer("devbox1", 0)],
+        None,
+        None,
+        None,
+        &guard_env,
+    );
+    assert_eq!(steered["placement"], json!({"at": "there", "place": "devbox1"}));
+    assert_eq!(
+        steered["reason"],
+        json!({
+            "code": "local_builds_blocked",
+            "source": "env",
+            "detail": "CMUX_LOCAL_BUILD_GUARD_ACTIVE=1"
+        })
+    );
+    assert!(steered["why"].as_str().unwrap().contains("local builds are blocked"));
+
+    let steered_cloud = super::place_chat_decision_with_context(
+        &params,
+        within(),
+        &[],
+        None,
+        None,
+        None,
+        &guard_caps,
+    );
+    assert_eq!(steered_cloud["placement"], json!({"at": "there", "place": "cloud"}));
+    assert_eq!(
+        steered_cloud["reason"],
+        json!({
+            "code": "local_builds_blocked",
+            "source": "host_capabilities",
+            "detail": "devbox0: interactive personal workstation"
+        })
+    );
+
+    let devbox_hint =
+        RepoPlacementHint { prefer: Some(PlacementPreference::Devbox), ..Default::default() };
+    let rescued_cloud = super::place_chat_decision_with_context(
+        &params,
+        within(),
+        &[],
+        None,
+        Some(&devbox_hint),
+        None,
+        &guard_env,
+    );
+    assert_eq!(rescued_cloud["placement"], json!({"at": "there", "place": "cloud"}));
+    assert_eq!(
+        rescued_cloud["reason"],
+        json!({
+            "code": "local_builds_blocked",
+            "source": "env",
+            "detail": "CMUX_LOCAL_BUILD_GUARD_ACTIVE=1",
+            "prefer": "devbox"
+        })
+    );
+
+    let failover_hint = RepoPlacementHint {
+        prefer: Some(PlacementPreference::Devbox),
+        default_machine: Some("devbox1".into()),
+        fallback_machines: vec!["devbox2".into()],
+        ..Default::default()
+    };
+    let failover = super::place_chat_decision_with_context(
+        &params,
+        within(),
+        &[healthy_peer("devbox2", 1), healthy_peer("devbox3", 0)],
+        None,
+        Some(&failover_hint),
+        None,
+        &guard_caps,
+    );
+    assert_eq!(failover["placement"], json!({"at": "there", "place": "devbox2"}));
+    assert_eq!(
+        failover["reason"],
+        json!({
+            "code": "default_machine_offline_failover",
+            "defaultMachine": "devbox1",
+            "fromFallbackMachines": true,
+            "prefer": "devbox",
+            "localBuildsBlocked": true,
+            "source": "host_capabilities",
+            "detail": "devbox0: interactive personal workstation"
+        })
+    );
+
+    let local_hint =
+        RepoPlacementHint { prefer: Some(PlacementPreference::Local), ..Default::default() };
+    let stayed_local = super::place_chat_decision_with_context(
+        &params,
+        within(),
+        &[healthy_peer("devbox1", 0)],
+        None,
+        Some(&local_hint),
+        None,
+        &guard_env,
+    );
+    assert_eq!(stayed_local["placement"], json!({"at": "here"}));
+    assert_eq!(stayed_local["reason"], json!({"code": "repo_manifest", "prefer": "local"}));
+
+    let explicit_here =
+        json!({"where": "here", "targets": [{"place": "cloud", "headroom": "room"}]});
+    let asked_here = super::place_chat_decision_with_context(
+        &explicit_here,
+        within(),
+        &[healthy_peer("devbox1", 0)],
+        None,
+        None,
+        None,
+        &guard_env,
+    );
+    assert_eq!(asked_here["placement"], json!({"at": "here"}));
+    assert_eq!(asked_here["reason"], json!({"code": "asked_here"}));
+
+    let no_targets = json!({"where": "auto", "targets": []});
+    let fallback_here = super::place_chat_decision_with_context(
+        &no_targets,
+        within(),
+        &[],
+        None,
+        None,
+        None,
+        &guard_env,
+    );
+    assert_eq!(fallback_here["placement"], json!({"at": "here"}));
+    assert_eq!(
+        fallback_here["reason"],
+        json!({"code": "within_budget", "level": "normal", "localBuildsBlocked": true})
+    );
 }

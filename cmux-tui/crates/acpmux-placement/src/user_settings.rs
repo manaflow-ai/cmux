@@ -123,7 +123,11 @@ impl Stamp {
         #[cfg(unix)]
         let changed = u64::try_from(self.changed.0).ok().map(|secs| {
             std::time::UNIX_EPOCH
-                + std::time::Duration::new(secs, u32::try_from(self.changed.1).unwrap_or(0))
+                .checked_add(std::time::Duration::new(
+                    secs,
+                    u32::try_from(self.changed.1).unwrap_or(0),
+                ))
+                .unwrap_or(std::time::UNIX_EPOCH)
         });
         #[cfg(not(unix))]
         let changed = None;
@@ -173,7 +177,7 @@ fn trusted_project(cwd: &Path) -> Option<cmux_config::project::ProjectLayer> {
     let folder = cmux_config::project::find(cwd, home.as_deref())?;
     let paths = crate::trust::Paths::current()?;
     let reply = crate::trust::get(&paths, &folder.to_string_lossy()).ok()?;
-    (reply["level"] == "trusted")
+    (reply.get("level").and_then(Value::as_str) == Some("trusted"))
         .then(|| cmux_config::project::ProjectLayer::read(&folder, cmux_config::Schema::embedded()))
 }
 

@@ -136,7 +136,7 @@ fn derive_for(machine: Option<&Value>, maker: Option<&Value>, name: &str) -> Opt
     let text = |v: Option<&Value>| match v {
         Some(Value::Number(n)) => n
             .as_f64()
-            .and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0))
+            .and_then(|s| chrono::DateTime::from_timestamp(crate::clock_text::f64_to_i64_sat(s), 0))
             .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
         v => v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
     };

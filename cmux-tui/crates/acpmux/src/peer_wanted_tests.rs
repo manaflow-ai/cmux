@@ -415,3 +415,61 @@ async fn forward_refused_grows_wanted_backoff_during_young_outage() {
         start.elapsed()
     );
 }
+
+/// A peer that previously reported `listener.json` treats an absent record as daemon-down even
+/// while the shutting-down daemon's old `run/peer.token` is still on disk. An older peer that only
+/// ever reported `peer.token` (never `listener.json`) is not treated as down while `peer.token`
+/// is present.
+#[test]
+fn known_remote_daemon_down_catches_shutdown_stale_peer_token_when_listener_absent() {
+    let modern = peer();
+    modern.note_remote_listener(Some("127.0.0.1:39815".parse().unwrap()));
+    modern.note_remote_listener(None);
+    let old_tok = Some("a".repeat(64));
+    assert!(modern.remote_listener_absent());
+    assert!(
+        modern.known_remote_daemon_down(false, &old_tok),
+        "absent listener.json on a listener-recording peer means the daemon is not serving"
+    );
+    assert!(
+        !modern.known_remote_daemon_down(true, &old_tok),
+        "cached tokens do not reflect a fresh SSH read"
+    );
+    modern.set_forward_refused(true);
+    assert!(
+        modern.should_skip_token_rereads(&old_tok),
+        "repeat retry skips TOKEN_REREADS while listener.json stays absent even with a stale token"
+    );
+
+    // Older daemon that never wrote `listener.json` (only `peer.token`):
+    let legacy = peer();
+    legacy.note_saw_remote_listener();
+    assert!(!legacy.remote_listener_absent());
+    assert!(
+        !legacy.known_remote_daemon_down(false, &old_tok),
+        "legacy peer with peer.token present and no listener.json is still reachable"
+    );
+    assert!(
+        legacy.known_remote_daemon_down(false, &None),
+        "legacy peer with neither peer.token nor listener.json is down"
+    );
+
+    // Static token peer never reads dynamic tokens over SSH:
+    let (tx, _rx) = mpsc::channel(4);
+    let static_peer = Peer::new("s", "ssh://box", Some("dash".into()), Some("b".repeat(64)), tx);
+    static_peer.note_remote_listener(Some("127.0.0.1:39815".parse().unwrap()));
+    static_peer.note_remote_listener(None);
+    assert!(!static_peer.remote_listener_absent());
+    assert!(!static_peer.known_remote_daemon_down(false, &Some("b".repeat(64))));
+}
+
+/// Repointing after `FORWARD_REFUSED` always drops cached tokens so the repointed dial reads fresh
+/// tokens for the newly discovered listener instead of reusing a stale peer token.
+#[test]
+fn repoint_tokens_always_forgets_cached_tokens() {
+    let p = peer();
+    p.read_tokens.keep(&("dash".to_owned(), Some("a".repeat(64))));
+    assert!(p.read_tokens.get().is_some());
+    assert!(p.repoint_tokens().is_none());
+    assert!(p.read_tokens.get().is_none());
+}

@@ -76,8 +76,12 @@ export function useAvatarPicture(participant: string | undefined): string | null
     if (!service || !participant) return;
     return service.watch(participant, () => setGeneration((n) => n + 1));
   }, [service, participant]);
-  // A new participant starts from its initials; a changed picture stays until the new one loads.
-  useEffect(() => setPicture(null), [participant]);
+  // A new participant starts from its initials on frame 0; a changed picture stays until the new one loads.
+  const [trackedParticipant, setTrackedParticipant] = useState(participant);
+  if (trackedParticipant !== participant) {
+    setTrackedParticipant(participant);
+    if (picture !== null) setPicture(null);
+  }
   useEffect(() => {
     if (!service || !participant) return;
     let live = true;

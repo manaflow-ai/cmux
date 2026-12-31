@@ -32,24 +32,58 @@ const UNTRACKED_SHOWN = 6;
 const READ_FAILURES = 5;
 let lastMachine: string | undefined;
 
-/** Whether `due` has passed, re-rendering once when it does (one timer, gone on unmount). */
+/** Whether `due` has passed, re-rendering once when it does (one timer, paused while hidden, gone on unmount). */
 function usePast(due: number | undefined, now: () => number = Date.now): boolean {
-  const [past, setPast] = useState(() => due !== undefined && now() >= due);
+  const initialPast = due !== undefined && now() >= due;
+  const [past, setPast] = useState(initialPast);
+  const [prevDue, setPrevDue] = useState(due);
+  if (prevDue !== due) {
+    setPrevDue(due);
+    if (past !== initialPast) setPast(initialPast);
+  }
   useEffect(() => {
-    if (due === undefined) {
-      setPast(false);
-      return;
-    }
-    const left = due - now();
-    if (left <= 0) {
+    if (due === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let stopVis = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      stopVis();
       setPast(true);
-      return;
-    }
-    setPast(false);
-    const timer = setTimeout(() => setPast(true), left);
-    return () => clearTimeout(timer);
+    };
+    const arm = () => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const left = due - now();
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        fire();
+      }, left);
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm();
+    });
+    arm();
+    return () => {
+      done = true;
+      clear();
+      stopVis();
+    };
   }, [due, now]);
-  return past;
+  return due !== undefined && (past || now() >= due);
 }
 
 /** acpmux's answer to whether row `toolCallId` gets the chip at once (`offerNow`), asked once per

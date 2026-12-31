@@ -149,12 +149,11 @@ function NewTaskField({ store, strings, request }: { store: TasksStore; strings:
     if (store.takeNewTaskRequest()) input.current?.focus();
   }, [request, store]);
   const settled = outcome?.state === "done" || outcome?.state === "refused" ? outcome.state : undefined;
-  useEffect(() => {
-    if (!settled) return;
+  if (settled) {
     // Done: the next task starts empty. Refused: the text stays for the person to fix.
     if (settled === "done") setTitle("");
     setSent(undefined);
-  }, [settled]);
+  }
   const unsentKey = outcome?.state === "unsent" ? outcome.key : undefined;
   const busy = outcome?.state === "sending" || unsentKey !== undefined;
   return (
@@ -479,7 +478,14 @@ function useRows({ store, state, strings }: LayoutProps): {
   const { statuses, me } = state.mirror;
   const menu = useMemo(() => ({ store, statuses, entries, me }), [store, statuses, entries, me]);
   // A status event keeps the objects of the statuses it did not change: a row's own one holds.
-  const statusById = useMemo(() => new Map(statuses.map((status) => [status.id, status])), [statuses]);
+  const statusById = useMemo(() => {
+    const map = new Map<string, (typeof statuses)[number]>();
+    for (let i = 0; i < statuses.length; i += 1) {
+      const status = statuses[i]!;
+      map.set(status.id, status);
+    }
+    return map;
+  }, [statuses]);
   const shared: RowShared = { store, strings };
   return { shared, marks, menu, statusById };
 }
@@ -636,7 +642,14 @@ function InboxLayout({ store, state, strings }: LayoutProps) {
     picked.current = true;
     if (!state.selection) store.select(firstInboxTask(groups)?.id);
   }, [groups, state.connection, state.selection, store]);
-  const byId = useMemo(() => new Map(state.tasks.map((task) => [task.id, task])), [state.tasks]);
+  const byId = useMemo(() => {
+    const map = new Map<string, (typeof state.tasks)[number]>();
+    for (let i = 0; i < state.tasks.length; i += 1) {
+      const task = state.tasks[i]!;
+      map.set(task.id, task);
+    }
+    return map;
+  }, [state.tasks]);
   const selected = state.selection === undefined ? undefined : byId.get(state.selection);
   const { shared, marks, menu, statusById } = useRows({ store, state, strings });
   return (
@@ -924,7 +937,13 @@ const BoardCard = memo(function BoardCard({
   index,
   measure,
 }: BoardCardProps) {
-  const done = session ? session.plan.filter((step) => step.status === "completed").length : 0;
+  let done = 0;
+  if (session) {
+    const plan = session.plan;
+    for (let i = 0; i < plan.length; i += 1) {
+      if (plan[i]!.status === "completed") done += 1;
+    }
+  }
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a virtualized row (absolute, transformed), not a flow <li>
     <div ref={measure} data-index={index} style={style} className="tasks-card-slot" role="listitem">

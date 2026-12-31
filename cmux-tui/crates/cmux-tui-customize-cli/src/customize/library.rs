@@ -638,9 +638,10 @@ fn read_source(source: &str) -> Result<String, Failure> {
     }
     let mut text = String::new();
     let read = if source == "-" {
-        std::io::stdin().take(limit + 1).read_to_string(&mut text)
+        std::io::stdin().take(limit.saturating_add(1)).read_to_string(&mut text)
     } else {
-        std::fs::File::open(source).and_then(|file| file.take(limit + 1).read_to_string(&mut text))
+        std::fs::File::open(source)
+            .and_then(|file| file.take(limit.saturating_add(1)).read_to_string(&mut text))
     };
     read.map_err(|error| Failure::from(Error::Library(format!("{source}: {error}"))))?;
     Ok(text)
@@ -660,7 +661,7 @@ pub(super) fn from_link(payload: &str) -> Result<String, String> {
     let limit = cmux_customize::library::MAX_COLLECTION_BYTES as u64;
     let mut text = String::new();
     flate2::read::DeflateDecoder::new(bytes.as_slice())
-        .take(limit + 1)
+        .take(limit.saturating_add(1))
         .read_to_string(&mut text)
         .map_err(|_| "not a cmux collection link (its text is cut or changed)".to_owned())?;
     Ok(text)

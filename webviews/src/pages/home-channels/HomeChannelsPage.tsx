@@ -2,7 +2,7 @@
 // timeline, composer) on the other, with the thread sheet over the timeline. A view over the Home
 // owners (HomeChannelsStore); no business rules live here. View state only: the palette, the
 // create popover, the inline editor, the keyboard's current message and a short notice.
-import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Strings } from "../shared/i18n";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AttachmentContext } from "./AttachmentViews";
@@ -325,17 +325,38 @@ export function HomeChannelsPage({
   useEffect(() => {
     if (measured === undefined) return;
     store.setShown(!listShown);
+  }, [store, measured, listShown]);
+  useLayoutEffect(() => {
+    if (measured === undefined) return;
     // Only a pane change moves focus (Back, a row), never the first measured render (the page may
     // load in the background of the Home dock).
     const changed = lastPane.current !== undefined && lastPane.current !== listShown;
     lastPane.current = listShown;
     if (!narrow || !changed) return;
-    const target = listShown
-      ? (document.querySelector<HTMLElement>("[data-list-row][aria-current]") ??
-        document.querySelector<HTMLElement>("[data-list-row]"))
-      : document.querySelector<HTMLElement>(".lg-back");
-    target?.focus({ preventScroll: true });
-  }, [store, measured, narrow, listShown]);
+    const doc = shell.current?.ownerDocument ?? document;
+    const focusPaneTarget = () => {
+      if (isPageHidden(doc)) return false;
+      const target = listShown
+        ? (doc.querySelector<HTMLElement>("[data-list-row][aria-current]") ??
+          doc.querySelector<HTMLElement>("[data-list-row]"))
+        : doc.querySelector<HTMLElement>(".lg-back");
+      target?.focus({ preventScroll: true });
+      return true;
+    };
+    if (focusPaneTarget()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusPaneTarget();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [measured, narrow, listShown]);
   const openThread = (root: string | undefined) => {
     if (root) setWorkConversation(undefined);
     setEditing(undefined);

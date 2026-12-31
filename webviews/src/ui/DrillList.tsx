@@ -364,7 +364,30 @@ export function DrillList<T>(props: DrillListProps<T>) {
   // same index names a new result set (a filter that keeps the first row first).
   const scrollKey = `${props.listLabel}\0${query}\0${total}\0${current}\0${currentItem === undefined ? "" : getKey(currentItem)}`;
   useLayoutEffect(() => {
-    if (current >= 0) scrollIntoViewRef(document.getElementById(optionId(current)));
+    if (current < 0) return;
+    const targetId = optionId(current);
+    const scrollNow = () => {
+      const element = document.getElementById(targetId);
+      if (!element) return false;
+      if (isPageHidden(element.ownerDocument)) return false;
+      scrollIntoViewRef(element);
+      return true;
+    };
+    if (scrollNow()) return;
+    const doc = document.getElementById(targetId)?.ownerDocument ?? document;
+    if (!isPageHidden(doc)) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      scrollNow();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- scrollKey names everything the scroll follows.
   }, [scrollKey]);
 

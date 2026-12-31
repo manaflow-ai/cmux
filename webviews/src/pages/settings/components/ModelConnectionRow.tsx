@@ -55,6 +55,15 @@ export type RowAction =
       hasOtherStackAccounts?: boolean;
     };
 
+function findBuiltinClaudeAccount(listed: readonly unknown[] | null | undefined) {
+  if (!listed) return undefined;
+  for (let i = 0; i < listed.length; i += 1) {
+    const account = parseAccountRow(listed[i]);
+    if (account && account.family === "claude" && account.builtin) return account;
+  }
+  return undefined;
+}
+
 export function ModelConnectionRow({
   connection,
   index,
@@ -515,9 +524,7 @@ export function ModelConnectionRow({
                     onSetup({ id: "claude-login", useSettingsClaudeLogin: true }, reconnect.current);
                 };
                 if (!signIn.inPlace) return fallback();
-                const own = (listed ?? [])
-                  .flatMap((raw) => parseAccountRow(raw) ?? [])
-                  .find((account) => account.family === "claude" && account.builtin);
+                const own = findBuiltinClaudeAccount(listed);
                 return signIn.begin("claude", own?.id ?? "claude-login", fallback);
               }
               if (reconnect.current) onSetup({ id: reauthProvider, target: reauthTarget }, reconnect.current);
@@ -618,9 +625,7 @@ export function ModelConnectionRow({
                         if (menu.current) onSetup({ id: "claude-login", useSettingsClaudeLogin: true }, menu.current);
                       };
                       if (!signIn.inPlace) return fallback();
-                      const own = (listed ?? [])
-                        .flatMap((raw) => parseAccountRow(raw) ?? [])
-                        .find((account) => account.family === "claude" && account.builtin);
+                      const own = findBuiltinClaudeAccount(listed);
                       return signIn.begin("claude", own?.id ?? "claude-login", fallback);
                     }
                     if (

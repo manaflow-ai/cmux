@@ -88,7 +88,7 @@ pub fn fork_env(
     own: impl Fn(&str) -> Option<OsString>,
 ) -> Vec<(OsString, OsString)> {
     use std::os::unix::ffi::OsStringExt as _;
-    let mut out = Vec::with_capacity(sent.len() + held.len());
+    let mut out = Vec::with_capacity(sent.len().saturating_add(held.len()));
     for kv in sent {
         let Some(eq) = kv.iter().position(|b| *b == b'=') else { continue };
         let (k, rest) = kv.split_at(eq);

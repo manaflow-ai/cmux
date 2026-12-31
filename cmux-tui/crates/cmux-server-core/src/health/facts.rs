@@ -98,8 +98,9 @@ impl HealthSettings {
     /// the smaller of the two. The I/O crate sizes its next disk re-check
     /// from the headroom above this line.
     pub fn disk_warning_line(&self, total_bytes: u64) -> u64 {
-        let pct = u128::from(total_bytes) * u128::from(self.disk_warning_percent) / 100;
-        (pct as u64).min(self.disk_warning_bytes)
+        let pct =
+            u128::from(total_bytes).saturating_mul(u128::from(self.disk_warning_percent)) / 100;
+        u64::try_from(pct).unwrap_or(u64::MAX).min(self.disk_warning_bytes)
     }
 }
 

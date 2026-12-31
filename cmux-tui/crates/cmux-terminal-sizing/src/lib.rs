@@ -172,9 +172,12 @@ impl TerminalSizingParticipant {
         let device = self.device_id.as_deref().filter(|id| !id.is_empty());
         let prefix_len = match &self.user_id {
             Some(user) => user.len(),
-            None => 5 + self.id.len(),
+            None => self.id.len().saturating_add(5),
         };
-        let total = prefix_len + 1 + kind.len() + device.map_or(0, |d| 1 + d.len());
+        let total = prefix_len
+            .saturating_add(1)
+            .saturating_add(kind.len())
+            .saturating_add(device.map_or(0, |d| d.len().saturating_add(1)));
         let mut out = String::with_capacity(total);
         match &self.user_id {
             Some(user) => out.push_str(user),
@@ -198,9 +201,10 @@ impl TerminalSizingParticipant {
         let kind = self.device_kind.as_str();
         let prefix_len = match &self.user_id {
             Some(user) => user.len(),
-            None => 5 + self.id.len(),
+            None => self.id.len().saturating_add(5),
         };
-        let mut out = String::with_capacity(prefix_len + 1 + kind.len());
+        let mut out =
+            String::with_capacity(prefix_len.saturating_add(1).saturating_add(kind.len()));
         match &self.user_id {
             Some(user) => out.push_str(user),
             None => {
@@ -445,7 +449,7 @@ impl TerminalSizingEngine {
     /// glance from a phone never takes the grid from a desktop in use. A
     /// handheld that is the only counting view still sets the grid.
     pub fn attach(&mut self, participant: TerminalSizingParticipant) -> bool {
-        self.activity_clock += 1;
+        self.activity_clock = self.activity_clock.saturating_add(1);
         let mut participant = participant;
         participant.viewport = participant.viewport.map(TerminalGridSize::clamped);
         let activity = if participant.device_kind.is_handheld() { 0 } else { self.activity_clock };
@@ -482,7 +486,7 @@ impl TerminalSizingEngine {
     pub fn note_activity(&mut self, id: &str) -> bool {
         let Some(index) = self.index(id) else { return false };
         let already_sole_latest = self.sole_latest() == Some(id);
-        self.activity_clock += 1;
+        self.activity_clock = self.activity_clock.saturating_add(1);
         if let Some(entry) = self.entries.get_mut(index) {
             entry.activity = self.activity_clock;
         }
@@ -639,7 +643,10 @@ impl TerminalSizingEngine {
         })
     }
 
-    fn decide(&self, counting: &[&Entry]) -> (TerminalGridSize, Vec<String>, TerminalSizingReason) {
+    fn decide<'a>(
+        &self,
+        counting: &[&'a Entry],
+    ) -> (TerminalGridSize, Vec<&'a str>, TerminalSizingReason) {
         if self.policy.mode == TerminalSizingMode::Fixed
             && let Some(fixed) = self.policy.fixed
         {
@@ -652,8 +659,8 @@ impl TerminalSizingEngine {
         // (activity 0): the later entry wins. `max_by_key` keeps the last
         // maximum; an attach again replaces its entry in place, so it keeps its
         // place. The Swift twin breaks ties the same way.
-        let single = |owner: Option<&Entry>, reason| match owner.and_then(|o| {
-            o.participant.viewport.map(|vp| (vp, vec![o.participant.id.clone()], reason))
+        let single = |owner: Option<&'a Entry>, reason| match owner.and_then(|o| {
+            o.participant.viewport.map(|vp| (vp, vec![o.participant.id.as_str()], reason))
         }) {
             Some(result) => result,
             None => (self.held, Vec::new(), TerminalSizingReason::Held),
@@ -715,7 +722,7 @@ impl TerminalSizingEngine {
                             .viewport
                             .is_some_and(|vp| vp.cols == cols || vp.rows == rows)
                     })
-                    .map(|entry| entry.participant.id.clone())
+                    .map(|entry| entry.participant.id.as_str())
                     .collect();
                 let reason = if smallest {
                     TerminalSizingReason::Smallest
@@ -755,25 +762,41 @@ impl TerminalSizingEngine {
             }
             self.held = size;
         }
+        let counts_at = |i: usize| {
+            if use_bits {
+                (counts_bits & (1u64 << i)) != 0
+            } else {
+                counts_vec.get(i).copied().unwrap_or(false)
+            }
+        };
+        let unchanged = size.cols == self.state.cols
+            && size.rows == self.state.rows
+            && reason == self.state.reason
+            && owners.len() == self.state.owners.len()
+            && owners.iter().zip(&self.state.owners).all(|(a, b)| *a == b.as_str())
+            && self.policy == self.state.policy
+            && self.entries.len() == self.state.participants.len()
+            && self.entries.iter().zip(&self.state.participants).enumerate().all(
+                |(i, (entry, prev))| {
+                    prev.counts == counts_at(i) && prev.participant == entry.participant
+                },
+            );
+        if unchanged {
+            return false;
+        }
+        let owners = owners.into_iter().map(str::to_owned).collect();
         let participants = self
             .entries
             .iter()
             .enumerate()
-            .map(|(i, entry)| {
-                let counts = if use_bits {
-                    (counts_bits & (1u64 << i)) != 0
-                } else {
-                    counts_vec.get(i).copied().unwrap_or(false)
-                };
-                TerminalSizingParticipantState {
-                    participant: entry.participant.clone(),
-                    counts,
-                    priority_key: entry.participant.priority_key(),
-                }
+            .map(|(i, entry)| TerminalSizingParticipantState {
+                participant: entry.participant.clone(),
+                counts: counts_at(i),
+                priority_key: entry.participant.priority_key(),
             })
             .collect();
-        let next = TerminalSizingState {
-            generation: self.state.generation,
+        self.state = TerminalSizingState {
+            generation: self.state.generation.saturating_add(1),
             cols: size.cols,
             rows: size.rows,
             reason,
@@ -781,10 +804,6 @@ impl TerminalSizingEngine {
             policy: self.policy.clone(),
             participants,
         };
-        if next == self.state {
-            return false;
-        }
-        self.state = TerminalSizingState { generation: self.state.generation + 1, ..next };
         true
     }
 }

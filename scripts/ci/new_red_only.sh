@@ -289,14 +289,31 @@ print(len(to_copy))
 git_worktree_add_base() {
   local n="${GIT_CONFIG_COUNT:-0}"
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
-  env "GIT_CONFIG_COUNT=$((n + 3))" \
+  env "GIT_CONFIG_COUNT=$((n + 4))" \
       "GIT_CONFIG_KEY_${n}=checkout.workers" \
       "GIT_CONFIG_VALUE_${n}=0" \
       "GIT_CONFIG_KEY_$((n + 1))=gc.auto" \
       "GIT_CONFIG_VALUE_$((n + 1))=0" \
       "GIT_CONFIG_KEY_$((n + 2))=maintenance.auto" \
       "GIT_CONFIG_VALUE_$((n + 2))=false" \
+      "GIT_CONFIG_KEY_$((n + 3))=core.fsync" \
+      "GIT_CONFIG_VALUE_$((n + 3))=none" \
       git worktree add --detach "$1" "$2" >/dev/null 2>&1
+}
+
+# Remove an ephemeral base worktree via 2-level parallel unlink + `git worktree prune`
+# instead of single-threaded `git worktree remove --force` across ~94k files.
+fast_remove_worktree() {
+  local target="$1" rm_jobs
+  [[ -n "$target" ]] || return 0
+  if [[ -d "$target" ]]; then
+    rm_jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)"
+    [[ "$rm_jobs" =~ ^[0-9]+$ && "$rm_jobs" -ge 1 ]] || rm_jobs=8
+    (( rm_jobs > 16 )) && rm_jobs=16
+    find "$target" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P "$rm_jobs" -n 64 rm -rf -- 2>/dev/null || true
+    rm -rf -- "$target" 2>/dev/null || true
+  fi
+  git -c gc.auto=0 -c maintenance.auto=false worktree prune >/dev/null 2>&1 || true
 }
 
 shared_tree_used=false
@@ -310,12 +327,12 @@ base_reds_file=""
 cleanup() {
   if [[ -n "$held_shared_lock" ]]; then
     if [[ -n "$held_shared_tree" && ! -f "${held_shared_tree%.tree}.ready" ]]; then
-      git worktree remove --force "$held_shared_tree" >/dev/null 2>&1 || rm -rf "$held_shared_tree" >/dev/null 2>&1 || true
+      fast_remove_worktree "$held_shared_tree"
     fi
     rmdir "$held_shared_lock" >/dev/null 2>&1 || true
   fi
   if [[ "$shared_tree_used" != true && -n "$tree" ]]; then
-    git worktree remove --force "$tree" >/dev/null 2>&1 || true
+    fast_remove_worktree "$tree"
   fi
   clean_output
 }

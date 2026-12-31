@@ -139,17 +139,31 @@ pub const CAPABILITY: &str = "planted-module-v1";
 EOF
 cat > "$tmp/cmux-tui/crates/acpmux/src/capabilities.rs" <<'EOF'
 pub const LOCAL: &str = "planted-local-v1";
+pub const IDLE: &str = acpmux_placement::rebalance::IDLE_FACTS;
+pub const UNUSED: &str = acpmux_placement::rebalance::OTHER;
 pub const CAPABILITIES: &[Capability] = &[
+    Capability { id: IDLE, wire: &[] },
     Capability { id: LOCAL, wire: &[] },
     Capability { id: crate::hub::row_log::CAPABILITY, wire: &[] },
     Capability { id: crate::hub::row_log::RETIRED, wire: &[] },
     Capability { id: crate::missing::CAPABILITY, wire: &[] },
 ];
 EOF
-for kept in planted-local-v1 planted-module-v1; do
+placement="$tmp/cmux-tui/crates/acpmux-placement/src"
+mkdir -p "$placement"
+cat > "$placement/rebalance.rs" <<'EOF'
+pub const IDLE_FACTS: &str = "planted-placement-v1";
+pub const OTHER: &str = "unlisted-placement-v1";
+EOF
+for kept in planted-local-v1 planted-module-v1 planted-placement-v1; do
   write_app "        struct AcpmuxFeature { static let capability = \"$kept\" }"
   out="$(run)" || fail "a gate on $kept, a constant in acpmux's CAPABILITIES, failed: $out"
 done
+write_app '        struct AcpmuxFeature { static let capability = "unlisted-placement-v1" }'
+if out="$(run)"; then fail "a sibling constant outside CAPABILITIES passed: $out"; fi
+echo '// pub const IDLE_FACTS: &str = "planted-placement-v1";' > "$placement/rebalance.rs"
+write_app '        struct AcpmuxFeature { static let capability = "planted-placement-v1" }'
+if out="$(run)"; then fail "a commented sibling constant passed: $out"; fi
 write_app '        struct AcpmuxFeature { static let capability = "planted-module-retired-v1" }'
 if out="$(run)"; then fail "a gate on a constant only a comment holds passed: $out"; fi
 rm -rf "$tmp/cmux-tui/crates/acpmux/src/hub"

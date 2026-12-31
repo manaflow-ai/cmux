@@ -57,14 +57,19 @@ export function EnvVarsSection({
 }: EnvVarsSectionProps) {
   const t = useT();
   const id = useId();
-  const [listed, setListed] = useState<readonly CloudEnvironment[] | undefined>(environments);
+  const [listed, setListed] = useState<readonly CloudEnvironment[] | undefined>(undefined);
   const [folder, setFolder] = useState<FolderState | undefined>();
+  const [folderRequestKey, setFolderRequestKey] = useState<{ cwd: string | undefined; post: Post }>(() => ({
+    cwd,
+    post,
+  }));
+  if (folderRequestKey.cwd !== cwd || folderRequestKey.post !== post) {
+    setFolderRequestKey({ cwd, post });
+    if (folder !== undefined) setFolder(undefined);
+  }
 
   useEffect(() => {
-    if (environments) {
-      setListed(environments);
-      return;
-    }
+    if (environments) return;
     let live = true;
     post("cloud.environment.list", {})
       .then((list) => live && setListed(Array.isArray(list) ? (list as CloudEnvironment[]) : []))
@@ -75,12 +80,8 @@ export function EnvVarsSection({
   }, [environments, post]);
 
   useEffect(() => {
-    if (!cwd) {
-      setFolder(undefined);
-      return;
-    }
+    if (!cwd) return;
     let live = true;
-    setFolder({ cwd, state: "loading" });
     readFolderEnv(post, cwd)
       .then((answer) => live && setFolder({ cwd, state: "ready", answer }))
       .catch(() => live && setFolder({ cwd, state: "failed" }));
@@ -89,15 +90,21 @@ export function EnvVarsSection({
     };
   }, [cwd, post]);
 
+  const activeListed = environments ?? listed;
+  const activeFolder: FolderState | undefined = !cwd
+    ? undefined
+    : folder && folder.cwd === cwd
+      ? folder
+      : { cwd, state: "loading" };
   const environment = value.environment ?? AUTO_ENVIRONMENT;
   const own = environment === AUTO_ENVIRONMENT ? undefined : environment;
-  const dependencies = dependencyEnvironments(listed ?? [], own);
-  const variables = folder?.state === "ready" ? folder.answer.variables : [];
+  const dependencies = dependencyEnvironments(activeListed ?? [], own);
+  const variables = activeFolder?.state === "ready" ? activeFolder.answer.variables : [];
   const sendable = variables.filter(folderSendable);
   const allFolder = sendable.length > 0 && sendable.every((v) => folderPicked(value.envVars, v.name));
   const openEditor = (section: "variables" | "secrets") => {
     onOpenEditor?.();
-    const target = own ?? autoEditEnvironment(listed ?? []);
+    const target = own ?? autoEditEnvironment(activeListed ?? []);
     openCloudEnvironment(target ? { environmentId: target, section } : { section });
   };
 
@@ -122,7 +129,7 @@ export function EnvVarsSection({
           onChange={(event) => onChange({ environment: event.target.value })}
         >
           <option value={AUTO_ENVIRONMENT}>{t("composer.auto")}</option>
-          {(listed ?? []).map((item) => (
+          {(activeListed ?? []).map((item) => (
             <option key={item.id} value={item.id}>
               {item.name}
             </option>
@@ -149,10 +156,10 @@ export function EnvVarsSection({
               </label>
             )}
           </div>
-          {folder?.state === "failed" && (
+          {activeFolder?.state === "failed" && (
             <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderUnreadable")}</p>
           )}
-          {folder?.state === "ready" && variables.length === 0 && (
+          {activeFolder?.state === "ready" && variables.length === 0 && (
             <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderNone")}</p>
           )}
           {variables.length > 0 && (
@@ -202,7 +209,7 @@ export function EnvVarsSection({
         <div className="acpmux-cloud-env-group-head">
           <span id={`${id}-deps`}>{t("cloudOptions.env.dependencies")}</span>
         </div>
-        {listed && dependencies.length === 0 && (
+        {activeListed && dependencies.length === 0 && (
           <p className="acpmux-cloud-env-note">{t("cloudOptions.env.dependencyNone")}</p>
         )}
         {dependencies.length > 0 && (

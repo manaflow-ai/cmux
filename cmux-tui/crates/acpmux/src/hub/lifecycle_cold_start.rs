@@ -884,8 +884,16 @@ impl Hub {
             .filter(|(k, _)| replayed_mode.is_none() || k != "mode")
             .cloned()
             .collect();
+        let live_config_options = session.read_meta(|m| m.config_options.clone());
         for (id, value) in ordered {
             if value.is_null() {
+                continue;
+            }
+            if guard::should_skip_unoffered_replay(live_config_options.as_deref(), &id) {
+                tracing::debug!(
+                    session = %session.id,
+                    "replay {id}: omitted by harness configOptions; skipping"
+                );
                 continue;
             }
             if value.as_str().is_some_and(super::start_mode::is_full_access)

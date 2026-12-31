@@ -1,7 +1,7 @@
 // Virtualized, memoized right-sidebar File Explorer: renders only visible rows via
 // @tanstack/react-virtual so large directories stay smooth and editor typing never re-renders rows.
 // Supports full keyboard navigation (Up/Down/Left/Right/Home/End/Enter/typeahead).
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { FileIcon } from "../../file-icons";
 import { Button } from "../../ui/Button";
@@ -183,8 +183,28 @@ export function InlineCreatorRow({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const doneRef = useRef(false);
 
-  useEffect(() => {
-    focusRoute(inputRef.current, "person", "focus inline new-file input in file tree");
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusInput = () => {
+      if (isPageHidden(doc)) return false;
+      focusRoute(input, "person", "focus inline new-file input in file tree");
+      return true;
+    };
+    if (focusInput()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusInput();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, []);
 
   const finish = (cancelled: boolean) => {

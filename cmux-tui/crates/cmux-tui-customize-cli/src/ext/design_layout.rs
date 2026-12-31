@@ -67,7 +67,7 @@ fn position_problem(position: &Value) -> Option<String> {
 }
 
 pub(super) struct Layers<'a> {
-    node: &'a Node,
+    node: &'a Node<'a>,
     has_child: bool,
     has_sizer: bool,
 }
@@ -77,7 +77,7 @@ impl Layers<'_> {
         if !self.has_child || self.has_sizer {
             return;
         }
-        let frame = self.node.props.get("frame").and_then(Value::as_object);
+        let frame = self.node.prop("frame").and_then(Value::as_object);
         // A maximum alone only caps the natural size, which starts at zero.
         let sized = AXES.iter().all(|&(axis, low, _)| {
             let value = |key: &str| number(frame.and_then(|f| f.get(key)));
@@ -97,13 +97,13 @@ impl Layers<'_> {
 /// Return the enclosing ZStack index for the node's children. Carry it through inline
 /// wrappers only, using the outline walk's cycle guard and declaration order.
 pub(super) fn visit<'a>(
-    node: &'a Node,
+    node: &'a Node<'a>,
     parent: Option<usize>,
     layers: &mut Vec<Layers<'a>>,
     findings: &mut Findings,
 ) -> Option<usize> {
-    let inline = matches!(node.kind.as_str(), "Group" | "ForEach");
-    let prop = |name: &str| node.props.get(name).filter(|value| !value.is_null());
+    let inline = matches!(node.kind, "Group" | "ForEach");
+    let prop = |name: &str| node.prop(name).filter(|value| !value.is_null());
     let frame = prop("frame");
     if let Some(problem) = frame.and_then(frame_problem) {
         findings.add(
@@ -115,7 +115,7 @@ pub(super) fn visit<'a>(
     }
     // AppSceneShapeNSView has no intrinsic height without a side or frame.
     // Line is different: its stroke supplies the height.
-    if matches!(node.kind.as_str(), "Circle" | "Capsule" | "Rectangle" | "RoundedRectangle") {
+    if matches!(node.kind, "Circle" | "Capsule" | "Rectangle" | "RoundedRectangle") {
         let side = number(prop("size"));
         let height = |key: &str| number(frame.and_then(|f| f.get(key)));
         let invalid_side = prop("size").is_some() && side.is_none_or(|v| v <= 0.0);

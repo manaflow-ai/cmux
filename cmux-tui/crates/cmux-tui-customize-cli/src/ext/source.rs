@@ -116,8 +116,10 @@ fn split_tree(spec: &str) -> (&str, Vec<String>) {
     let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
     match parts.as_slice() {
         [_, _, _, tree, tail @ ..] if *tree == "tree" && !tail.is_empty() => {
-            let cut = spec.len() - rest.len()
-                + parts.iter().take(3).copied().collect::<Vec<_>>().join("/").len();
+            let prefix_len = parts.iter().take(3).enumerate().fold(0usize, |acc, (i, part)| {
+                acc.saturating_add(part.len()).saturating_add(usize::from(i > 0))
+            });
+            let cut = spec.len().saturating_sub(rest.len()).saturating_add(prefix_len);
             (spec.get(..cut).unwrap_or(spec), tail.iter().map(|part| part.to_string()).collect())
         }
         _ => (spec, Vec::new()),
