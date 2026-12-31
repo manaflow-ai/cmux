@@ -145,6 +145,44 @@ test("signed out: one plain line asks to sign in, with no buttons", async () => 
   page.unmount();
 });
 
+test("How usage counts, this period and machine hours by day draw the CLI's numbers", async () => {
+  const page = await renderCard(<BillingCard />);
+  const element = card(page.container)!;
+  const rates = element.querySelector("[data-billing-rates]")!;
+  expect(rates.textContent).toContain("How usage counts");
+  expect(rates.querySelector('[data-billing-line="time-left"]')!.textContent).toBe(
+    "Machine time leftAbout 625 hr on 4 CPU / 16 GB",
+  );
+  expect(rates.querySelector('[data-billing-line="disk"]')!.textContent).toContain("per GB-month, running or paused");
+  // No overage rate on this plan: no "Past the plan" line.
+  expect(rates.querySelector('[data-billing-line="overage"]')).toBeNull();
+  const period = element.querySelector('[data-billing-period="2026-12"]')!;
+  expect(period.querySelector('[data-billing-line="vcpu"]')!.textContent).toBe(
+    "Awake vCPU time1,250 vCPU-hours (312.5 hr standard)",
+  );
+  const byDay = element.querySelector("[data-billing-by-day]")!;
+  expect(byDay.querySelectorAll("[data-billing-day]").length).toBe(30);
+  expect(byDay.textContent).toContain("Busiest day:");
+  expect(byDay.querySelector("[data-billing-by-day-partial]")).toBeNull();
+  page.unmount();
+});
+
+test("a quiet month says no machine was awake; hidden machines say the days may read low", async () => {
+  const quiet = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.quietMonth)),
+  });
+  const quietDays = card(quiet.container)!.querySelector("[data-billing-by-day]")!;
+  expect(quietDays.querySelectorAll("[data-billing-day]").length).toBe(0);
+  expect(quietDays.textContent).toContain("No machine was awake in this time.");
+  quiet.unmount();
+
+  const hidden = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.hiddenMachines)),
+  });
+  expect(card(hidden.container)!.querySelector("[data-billing-by-day-partial]")).not.toBeNull();
+  hidden.unmount();
+});
+
 test("Model usage is one bar: the window closest to its limit, with its data tier and the credits bought on top", async () => {
   const page = await renderCard(<BillingCard />, {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.inferenceCredits)),
