@@ -53,8 +53,27 @@ impl WorkspaceRegistry {
     /// bytes per byte returned when live pages move, 0.01 when the free
     /// pages end the file), while a free page a new row reuses costs
     /// nothing. Only whole steps, so a free list that sits at the reserve
-    /// is not trimmed a few pages a commit.
+    /// is not trimmed a few pages a commit. Only tests step without a budget; the maintenance
+    /// tick passes one (`incremental_journal_vacuum_within`).
+    #[cfg(test)]
     pub(crate) fn incremental_journal_vacuum(&self, keep_free_pages: u64) -> anyhow::Result<bool> {
+        self.incremental_journal_vacuum_within(keep_free_pages, Duration::MAX)
+    }
+
+    /// [`Self::incremental_journal_vacuum`], stopped once `budget` is spent
+    /// (after one page at least, so every call moves). The pages it returned
+    /// stay returned: the step's statement ends early, and SQLite commits
+    /// what it did. True while a later call has a whole step to return.
+    ///
+    /// Why a time bound: each page the step returns walks the free list,
+    /// and on a registry whose free list holds millions of pages (one held
+    /// 9.0M of 13.1M, 69%) that walk reads pages, so a 256-page step held
+    /// the registry, and every request waiting on it, for seconds.
+    pub(crate) fn incremental_journal_vacuum_within(
+        &self,
+        keep_free_pages: u64,
+        budget: Duration,
+    ) -> anyhow::Result<bool> {
         let db = self.connection.get();
         // A legacy registry (auto_vacuum 0) keeps its free pages until it is
         // converted, so they are no work for this call or a later one.
@@ -78,8 +97,13 @@ impl WorkspaceRegistry {
         // until done: `execute_batch` steps once and freed a single page.
         let mut vacuum =
             db.prepare(&format!("PRAGMA incremental_vacuum({JOURNAL_VACUUM_STEP_PAGES})"))?;
+        let started = Instant::now();
         let mut steps = vacuum.raw_query();
-        while steps.next()?.is_some() {}
+        while steps.next()?.is_some() {
+            if started.elapsed() >= budget {
+                break;
+            }
+        }
         drop(steps);
         drop(vacuum);
         step_due()
