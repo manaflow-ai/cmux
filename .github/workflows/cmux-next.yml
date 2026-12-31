@@ -916,7 +916,8 @@ jobs:
     uses: ./.github/workflows/base-coalesce.yml
     with:
       key: cmux-next-postmerge-batch
-      hold_minutes: ${{ fromJSON(vars.CI_POSTMERGE_BATCH_MINUTES || '30') }}
+      # Keep the post-merge window at 30 minutes so the machine channel's H is bounded at 30.
+      hold_minutes: 30
       # A hand push still runs on its own commit (base-coalesce.yml); lander merges batch.
       run_direct_pushes: true
 
