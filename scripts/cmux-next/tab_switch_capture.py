@@ -243,7 +243,12 @@ class Marker:
                 self.send("quit")
                 self.process.wait(timeout=5)
             except (OSError, subprocess.TimeoutExpired):
-                os.killpg(self.process.pid, signal.SIGKILL)  # this run's own marker, by its own process group
+                pass
+        # This run's own marker, by its own process group, whatever the leader's state: a child it left goes too.
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def transitions(series, threshold=128.0):

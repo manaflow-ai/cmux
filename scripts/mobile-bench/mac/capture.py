@@ -175,7 +175,12 @@ class Marker:
                 self.process.stdin.flush()
                 self.process.wait(timeout=5)
             except (OSError, subprocess.TimeoutExpired):
-                os.killpg(self.process.pid, signal.SIGKILL)  # our own marker, by its own process group
+                pass
+        # Our own marker, by its own process group, whatever the leader's state: a child it left goes too.
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 class Display:
@@ -208,7 +213,12 @@ class Display:
             try:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)  # our own display holder
+                pass
+        # Our own display holder, by its own process group, whatever the leader's state: a child it left goes too.
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 class Run:
@@ -492,7 +502,10 @@ class Run:
                 if '"ready"' in line:
                     ready = json.loads(line)
             if ready is None:
-                rec.kill()
+                try:
+                    os.killpg(rec.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+                except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                    pass
                 out, err = rec.communicate(timeout=10)
                 meta["error"] = f"the recorder never started: {(err or out).strip()[-300:]}"
                 return self.write_meta(folder, meta)

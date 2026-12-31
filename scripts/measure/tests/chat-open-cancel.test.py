@@ -74,8 +74,13 @@ class ChatOpenCancellation(unittest.TestCase):
                     os.killpg(run.pid, signal.SIGTERM)
                     output, _ = run.communicate(timeout=5)
                 finally:
-                    if run.poll() is None:
+                    # Its own group, whatever the leader's state: a child of an exited leader goes too.
+                    try:
                         os.killpg(run.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                        pass
+                    if run.poll() is None:
+                        run.wait()
 
             self.assertEqual(run.returncode, 143, output)
             self.assertIn("chat-open: interrupted while building the app.", output)

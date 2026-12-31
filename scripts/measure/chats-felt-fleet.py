@@ -164,13 +164,14 @@ class Daemon:
         raise RuntimeError("acpmux not ready within 60 s")
 
     def stop(self):
-        if self.proc and self.proc.poll() is None:
+        if self.proc:
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
             for sig, wait in ((signal.SIGTERM, 30), (signal.SIGKILL, 10)):
                 try:
                     os.killpg(self.proc.pid, sig)
                     self.proc.wait(timeout=wait)
                     return
-                except (ProcessLookupError, subprocess.TimeoutExpired):
+                except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):  # EPERM: only zombies left (macOS)
                     continue
 
 

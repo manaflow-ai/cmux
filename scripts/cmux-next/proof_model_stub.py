@@ -19,6 +19,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import signal
 import re
 import secrets
 import shlex
@@ -279,13 +281,20 @@ def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen 
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
         if proc.poll() is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # what the exited stub left in its own group
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
             return None, "", f"the check stub exited {proc.returncode}{stderr_tail()}"
         try:
             port = int(json.loads(ready.read_text())["port"])
             return proc, f"http://127.0.0.1:{port}", ""
         except (OSError, ValueError, KeyError, TypeError):
             time.sleep(0.2)
-    proc.kill()
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+    except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+        pass
     return None, "", f"the check stub wrote no port in {wait_s:.0f} s{stderr_tail()}"
 
 

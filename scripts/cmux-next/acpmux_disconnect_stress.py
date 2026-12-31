@@ -546,9 +546,13 @@ class Stress:
                                  stdin=subprocess.DEVNULL, start_new_session=True)
             if now() < self.send_kill_until and self.rng.random() < 0.5:
                 time.sleep(self.rng.uniform(0, 0.15))
+                # The sender's own group, whatever its leader's state: a child of an exited sender goes too.
                 if p.poll() is None:
-                    os.killpg(p.pid, signal.SIGKILL)
                     row["killed"] += 1
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                    pass
                 p.communicate()
                 continue  # the sender saw no answer: it sends again with the same prompt id
             try:
@@ -754,11 +758,11 @@ class Stress:
             except (OSError, ValueError):
                 pass
         for p in reversed(self.procs):
-            if p.poll() is None:
-                try:
-                    os.killpg(p.pid, signal.SIGTERM)
-                except (ProcessLookupError, PermissionError):
-                    pass
+            # Each one's own group, whatever its leader's state: a child of an exited leader goes too.
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
         for p in self.procs:
             try:
                 p.wait(timeout=20)

@@ -372,7 +372,13 @@ class Recorder:
                 try:
                     proc.wait(60)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    pass
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
+            proc.wait()
             self.log.append(f"[{' '.join(args)}] exit {proc.poll()}")
             return False
         time.sleep(1.5)  # test harness: recording is under way before the burst starts
