@@ -42,9 +42,12 @@ env:
 
 jobs:
   preflight:
+    # Skip the classic runner before checkout. The independent sealed checkpoint
+    # recovery job still needs workflow_run events from nightly-next.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       ((github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'success') &&
+      github.event.workflow_run.head_branch != 'nightly-next' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     # Room for gh_budget_wait.sh to wait out an exhausted API budget (at most an hour).
@@ -149,8 +152,7 @@ jobs:
           [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "invalid source run id" >&2; exit 1; }
           [[ "$SOURCE_RUN_ATTEMPT" =~ ^[0-9]+$ ]] || { echo "invalid source run attempt" >&2; exit 1; }
           [[ "$SOURCE_HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "invalid source head SHA" >&2; exit 1; }
-          # nightly-next continues on its own track (below), so its runs, most of this
-          # workflow's triggers, need no API read to be turned away.
+          # A manual dispatch can still name nightly-next. Reject it before any API read.
           if [ "$SOURCE_BRANCH" = nightly-next ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "reason=nightly-next-continues-on-its-own-track" >> "$GITHUB_OUTPUT"
