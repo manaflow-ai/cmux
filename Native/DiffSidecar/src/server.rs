@@ -591,7 +591,10 @@ async fn open_session(
         DiffSource::Unstaged { repo_root }
         | DiffSource::Staged { repo_root }
         | DiffSource::Branch { repo_root, .. } => repo_root,
-        DiffSource::Patch { .. } => unreachable!(),
+        // Patch sessions return above because they reference an already
+        // authorized resource. Keep this arm recoverable if that invariant
+        // changes instead of aborting the whole sidecar.
+        DiffSource::Patch { .. } => return Err(SessionOpenError::Failed),
     };
     if !authorize_repo_for_token(state, &params.capability_token, repo).await {
         return Err(SessionOpenError::Unauthorized);
