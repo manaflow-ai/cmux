@@ -1,4 +1,5 @@
 import { accountAccessForIdentity } from "./accountAccess";
+import { CHATMUX_VM_AUTHORIZATION_HEADER } from "./chatmuxVmToken";
 import { FALLBACK_REFUSAL_MESSAGES, noAccountConfiguredMessage } from "./noAccountMessage";
 import {
   defaultClaudeFallbackSpend,
@@ -98,6 +99,7 @@ const API_KEY_FORWARDED_HEADERS = [
  * hop-by-hop and platform headers.
  */
 const STRIPPED_HEADERS = new Set([
+  CHATMUX_VM_AUTHORIZATION_HEADER,
   "authorization",
   "x-api-key",
   "x-coderouter-route-token",
