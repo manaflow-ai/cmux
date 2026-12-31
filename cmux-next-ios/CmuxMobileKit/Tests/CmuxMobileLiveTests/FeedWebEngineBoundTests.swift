@@ -91,6 +91,17 @@ import UIKit
         }
     }
 
+    /// Waits for `done` to become true, looking once per display frame (laying `window` out first). It has no time
+    /// of its own: the web views are made and painted by other processes at a pace a loaded runner sets, so the
+    /// event itself is awaited, and a test that never sees it ends by its `timeLimit` (the task is cancelled).
+    static func waitForState(in window: UIWindow, until done: () -> Bool) async {
+        while !Task.isCancelled {
+            window.layoutIfNeeded()
+            if done() { return }
+            await frames(window, 1)
+        }
+    }
+
     /// Until the list is still (it has not scrolled for its settle time), its rows on screen hold web views, their
     /// drawings show, and no height is waiting for the next settle.
     static func settled(_ window: UIWindow, _ list: FeedListController, seconds: Double = 10) async {
