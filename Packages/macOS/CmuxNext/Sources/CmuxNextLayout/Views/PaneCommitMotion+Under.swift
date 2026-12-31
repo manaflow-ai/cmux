@@ -9,8 +9,8 @@ extension PaneCommitMotion {
     /// a chain of ``PaneHoleMaskLayer``s on its clip whose holes move with `changes` on `token`. Single-pane moves use
     /// one mask layer directly; multi-neighbour moves (such as closing the middle pane of three) chain one mask per
     /// overlapping neighbour so translucent panes never bleed through any of them. Interrupted acts reuse existing mask
-    /// layers matched by moving host identity (`cutterID`) so additive animations never drift. The caller disables
-    /// implicit actions.
+    /// layers matched by moving host identity (`cutterID`) so additive animations never drift; a new mask also gets what
+    /// is left of the acts before (``PaneEarlierMove``). The caller disables implicit actions.
     func cut(_ under: [PaneHostView], by changes: [Change], _ token: MotionSpring) {
         let ids = changes.isEmpty ? Set<ObjectIdentifier>() : Set(under.map(ObjectIdentifier.init))
         for (id, host) in cuts where !ids.contains(id) { Self.uncut(host.clipView.layer) }
@@ -21,17 +21,22 @@ extension PaneCommitMotion {
                 .filter { !$0.isHidden && $0.alphaValue > 0 }
                 .map(ObjectIdentifier.init)
         )
+        let current = "pane.commit.\(serial)"
+        var earlier: [ObjectIdentifier: [String: PaneEarlierMove]] = [:]
+        for change in changes { earlier[ObjectIdentifier(change.host)] = change.host.layer.map { PaneEarlierMove.moves(on: $0, besides: current) } }
         for host in under {
             let id = ObjectIdentifier(host)
             guard let clip = host.clipView.layer else { continue }
-            let hostRect = host.clipView.convert(host.clipView.bounds, to: screen).insetBy(dx: -1, dy: -1)
+            // A pane that this act took out can still move with an act before, and its clip and holes with it.
+            let rides = host.layer.map { PaneEarlierMove.moves(on: $0, besides: current) } ?? [:]
+            let hostRect = PaneEarlierMove.reach(of: host.clipView.convert(host.clipView.bounds, to: screen), rides.values).insetBy(dx: -1, dy: -1)
             let existing = Self.maskChain(of: clip)
             let existingByCutter = Dictionary(existing.compactMap { mask in mask.cutterID.map { ($0, mask) } },
                                               uniquingKeysWith: { first, _ in first })
             let updated = changes.filter { change in
                 guard change.host !== host else { return false }
                 return existingByCutter[ObjectIdentifier(change.host)] != nil
-                    || change.old.union(change.new).intersects(hostRect)
+                    || PaneEarlierMove.reach(of: change.old.union(change.new), (earlier[ObjectIdentifier(change.host)] ?? [:]).values).intersects(hostRect)
             }
             let updatedIDs = Set(updated.map { ObjectIdentifier($0.host) })
             let retained = host.isLeaving ? existing.filter { mask in
@@ -60,12 +65,16 @@ extension PaneCommitMotion {
             }
             for change in updated {
                 let cutterID = ObjectIdentifier(change.host)
-                let mask = existingByCutter[cutterID] ?? PaneHoleMaskLayer()
+                let reused = existingByCutter[cutterID]
+                let mask = reused ?? PaneHoleMaskLayer()
                 mask.cutterID = cutterID
                 let maskBounds = chain.isEmpty ? clip.bounds : CGRect(origin: .zero, size: clip.bounds.size)
                 let hole = local(change.new), old = local(change.old)
-                mask.place(maskBounds, hole: hole, from: old)
+                // A reused mask got the acts before in the act that made it.
+                let before = reused == nil ? PaneEarlierMove.hole(of: earlier[cutterID] ?? [:], less: rides) : [:]
+                mask.place(maskBounds, hole: hole, from: PaneEarlierMove.reach(of: old.union(hole), before.values))
                 mask.moveHole(from: old) { part, origin, size in move(part, token, origin: origin, size: size) }
+                moved += PaneEarlierMove.add(before, toHoleOf: mask)
                 chain.append(mask)
             }
             for index in 0..<(chain.count - 1) { chain[index].mask = chain[index + 1] }
@@ -78,7 +87,8 @@ extension PaneCommitMotion {
     /// Masks returning panes' overlay chrome during an unzoom under the same cutout as their content so borders, rings
     /// and dims never draw unmasked over a shrinking translucent pane. When a ring carries an exclusion `CAShapeLayer`
     /// (`PaneOverlayView.setExcluded(_:)`), chains the `PaneHoleMaskLayer` behind `shape.mask`; any other non-hole
-    /// mask falls back to a discrete render-server opacity step until `duration`.
+    /// mask falls back to a discrete render-server opacity step until `duration`. A new mask also gets what is left of
+    /// the acts before (``PaneEarlierMove``), as a content mask does.
     func cutChrome(_ others: [PaneHostView], by change: Change, _ token: MotionSpring, duration: TimeInterval) {
         let ids = Set(others.map(ObjectIdentifier.init))
         for (id, host) in chromeCuts where !ids.contains(id) {
@@ -87,6 +97,10 @@ extension PaneCommitMotion {
         }
         chromeCuts = chromeCuts.filter { ids.contains($0.key) }
         let cutterID = ObjectIdentifier(change.host)
+        // An unzoom in a zoom's motion: the pane that closes still goes on with the rest of the zoom, and a zoom took
+        // every chrome mask away, so each mask here is new.
+        let current = "pane.commit.\(serial)"
+        let earlier = change.host.layer.map { PaneEarlierMove.moves(on: $0, besides: current) } ?? [:]
         for host in others {
             guard let ring = host.chrome.layer, ring.opacity > 0 else { continue }
             let target: CALayer
@@ -101,13 +115,19 @@ extension PaneCommitMotion {
             }
             ring.removeAnimation(forKey: Self.endOpacityKey)
             let existing = Self.detachMaskChain(from: target)
-            let mask = existing.first(where: { $0.cutterID == cutterID }) ?? PaneHoleMaskLayer()
+            let reused = existing.first(where: { $0.cutterID == cutterID })
+            let mask = reused ?? PaneHoleMaskLayer()
             mask.cutterID = cutterID
             let bounds = CGRect(origin: .zero, size: host.bounds.size)
             let dx = -host.frame.minX, dy = -host.frame.minY
             let hole = change.new.offsetBy(dx: dx, dy: dy), old = change.old.offsetBy(dx: dx, dy: dy)
-            mask.place(bounds, hole: hole, from: old)
+            // The mask is in the ring's coordinates (its host's, in the overlay plane) and goes with the ring, so the hole
+            // gets its pane's moves less the ring's own. A move is a change of a frame: the same in any frame of reference
+            // that differs by a shift, as the screen's and the ring's do. A reused mask got the acts before when it was made.
+            let before = reused == nil ? PaneEarlierMove.hole(of: earlier, less: PaneEarlierMove.moves(on: ring, besides: current)) : [:]
+            mask.place(bounds, hole: hole, from: PaneEarlierMove.reach(of: old.union(hole), before.values))
             mask.moveHole(from: old) { part, origin, size in move(part, token, origin: origin, size: size) }
+            moved += PaneEarlierMove.add(before, toHoleOf: mask)
             target.mask = mask
             chromeCuts[ObjectIdentifier(host)] = host
         }
@@ -129,7 +149,7 @@ extension PaneCommitMotion {
         uncutChrome()
     }
 
-    private static func maskChain(of layer: CALayer) -> [PaneHoleMaskLayer] {
+    static func maskChain(of layer: CALayer) -> [PaneHoleMaskLayer] {
         var chain: [PaneHoleMaskLayer] = []
         var cursor = layer.mask as? PaneHoleMaskLayer
         while let current = cursor {
