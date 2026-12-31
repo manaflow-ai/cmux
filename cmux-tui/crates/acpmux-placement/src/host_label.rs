@@ -23,7 +23,7 @@ fn read_host_name() -> Option<String> {
         return None;
     }
     let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-    Some(String::from_utf8_lossy(&buf[..end]).into_owned())
+    Some(String::from_utf8_lossy(buf.get(..end).unwrap_or_default()).into_owned())
 }
 
 #[cfg(not(unix))]

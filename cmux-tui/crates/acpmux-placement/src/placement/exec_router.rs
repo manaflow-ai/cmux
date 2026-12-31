@@ -249,7 +249,7 @@ pub fn trace_line(row: &serde_json::Value) -> String {
     if let Some(x) = row.get("exit").and_then(serde_json::Value::as_i64) {
         line.push_str(&format!(", exit {x}"));
     }
-    let bytes = n("patchBytes").unwrap_or(0) + n("outBytes").unwrap_or(0);
+    let bytes = n("patchBytes").unwrap_or(0).saturating_add(n("outBytes").unwrap_or(0));
     if row.get("patchBytes").is_some() || row.get("outBytes").is_some() {
         line.push_str(&format!(", {bytes} B back"));
     }

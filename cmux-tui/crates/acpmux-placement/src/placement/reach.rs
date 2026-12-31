@@ -180,13 +180,13 @@ impl Failures {
             return Some(format!(
                 "start refused: {why} {}s ago; tried again in {} min, or at once after a start there works (`acpmux new --machine {host}`; `acpmux machine unreachable {host} --clear` forgets it)",
                 age / 1000,
-                (COOLDOWN_MS - age).div_ceil(60_000)
+                COOLDOWN_MS.saturating_sub(age).div_ceil(60_000)
             ));
         }
         Some(format!(
             "unreachable: {why} {}s ago; tried again in {} min (`acpmux machine unreachable {host} --clear` now)",
             age / 1000,
-            (COOLDOWN_MS - age).div_ceil(60_000)
+            COOLDOWN_MS.saturating_sub(age).div_ceil(60_000)
         ))
     }
 

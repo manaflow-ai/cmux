@@ -58,7 +58,8 @@ pub(super) fn with_badge(readme: &str, owner: &str, repo: &str, title: &str) -> 
     if !lines.iter().any(|line| line.starts_with("# ")) {
         lines.insert(0, format!("# {title}"));
     }
-    let at = lines.iter().position(|line| line.starts_with("# ")).map_or(0, |i| i + 1);
+    let at =
+        lines.iter().position(|line| line.starts_with("# ")).map_or(0, |i| i.saturating_add(1));
     // The blank lines under the heading (the old badge's too) go; one goes on each side of it.
     while lines.get(at).is_some_and(|line| line.trim().is_empty()) {
         lines.remove(at);
@@ -66,7 +67,7 @@ pub(super) fn with_badge(readme: &str, owner: &str, repo: &str, title: &str) -> 
     let rest = at < lines.len();
     lines.splice(at..at, [String::new(), badge]);
     if rest {
-        lines.insert(at + 2, String::new());
+        lines.insert(at.saturating_add(2), String::new());
     }
     let mut out = lines.join("\n");
     out.push('\n');

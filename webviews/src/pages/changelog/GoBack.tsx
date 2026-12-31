@@ -66,6 +66,12 @@ export function GoBack({
   const goingRef = useRef(false);
   const goAttempt = useRef(0);
   const shown = fixedOpen ?? open;
+  if (!shown && buildsFailed) setBuildsFailed(false);
+  const [prevRunning, setPrevRunning] = useState(running);
+  if (prevRunning !== running) {
+    setPrevRunning(running);
+    if (!running && state.kind === "going") setState({ kind: "idle" });
+  }
   const now = fixedState ?? state;
   useEffect(() => {
     mounted.current = true;
@@ -76,10 +82,7 @@ export function GoBack({
     };
   }, []);
   useEffect(() => {
-    if (!shown) {
-      setBuildsFailed(false);
-      return;
-    }
+    if (!shown) return;
     if (builds || buildsFailed || fixedBuilds || !actions.builds) return;
     let live = true;
     const loadBuilds = actions.builds;
@@ -106,11 +109,10 @@ export function GoBack({
   }, [shown, builds, buildsFailed, fixedBuilds, actions]);
   // A go-back that ended without the app quitting (the quit refused at its dialog, cmux#41013 review):
   // the host stops saying it runs, so the buttons work again.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!running) {
       goAttempt.current += 1;
       goingRef.current = false;
-      setState((current) => (current.kind === "going" ? { kind: "idle" } : current));
     }
   }, [running]);
   // Inherit the composer scroller fade/near-widen behavior (MarkdownField.tsx followShownScrollerFade)

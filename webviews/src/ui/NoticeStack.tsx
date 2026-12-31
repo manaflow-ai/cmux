@@ -18,7 +18,16 @@
 // Timers: one setTimeout for the oldest running toast, armed only while the stack is visible and
 // not held; cleared on every change, on hold, and on unmount. A toast with `duration: 0` never
 // times out and arms nothing. With no toasts there is no timer and no listener but visibilitychange.
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { createPortal } from "react-dom";
 import { Notice, type NoticeAction, type NoticeKind, type NoticeProps } from "./Notice";
@@ -316,7 +325,7 @@ export function NoticeStack({
   const flights = useMemo<Flights>(() => new Map(), []);
   // A toast removed from under the pointer or focus (its × or Undo) sends no leave or blur: read the
   // stack's real state whenever the toasts change, so the hold never sticks.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = stack.current;
     if (!element || layout === "stacked") return;
     setHovered(element.matches(":hover"));

@@ -179,11 +179,11 @@ pub fn parse(command: &str, started_at_ms: u64) -> Option<Wait> {
         let value = match value {
             Some(v) => v,
             None => {
-                i += 1;
+                i = i.saturating_add(1);
                 *rest.get(i)?
             }
         };
-        i += 1;
+        i = i.saturating_add(1);
         let slot = match flag {
             "--repo" | "-R" if !inline_repo => &mut repo,
             "--sha" if form.takes_sha() => &mut sha,

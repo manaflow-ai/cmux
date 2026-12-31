@@ -190,62 +190,147 @@ struct Word {
     lit: Option<String>,
 }
 
-fn is_meta(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>')
+/// Lookup table: `1` for bytes that are shell metacharacters (` `, `\t`, `\n`, `;`, `&`, `|`,
+/// `(`, `)`, `<`, `>`). Every metacharacter is ASCII `< 0x80`.
+const META_BYTE: [u8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, // 0x00..0x0F (\t=9, \n=10)
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x10..0x1F
+    1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, // 0x20..0x2F (sp, &, (, ))
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, // 0x30..0x3F (;, <, >)
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x40..0x4F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x50..0x5F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x60..0x6F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, // 0x70..0x7F (|=0x7C)
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x80..0x8F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x90..0x9F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xA0..0xAF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xB0..0xBF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xC0..0xCF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xD0..0xDF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xE0..0xEF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xF0..0xFF
+];
+
+/// Lookup table: `1` for bytes that are plain unquoted word characters (not metachar, not quote,
+/// escape, `$`, or `` ` ``).
+const WORD_PLAIN_BYTE: [u8; 256] = [
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, // 0x00..0x0F (\t=9, \n=10)
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x10..0x1F
+    0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, // 0x20..0x2F (sp, ", $, &, ', (, ))
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, // 0x30..0x3F (;, <, >)
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x40..0x4F
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, // 0x50..0x5F (\=0x5C)
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x60..0x6F (`=0x60)
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, // 0x70..0x7F (|=0x7C)
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x80..0x8F
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x90..0x9F
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0xA0..0xAF
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0xB0..0xBF
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0xC0..0xCF
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0xD0..0xDF
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0xE0..0xEF
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0xF0..0xFF
+];
+
+#[inline]
+fn is_meta_byte(b: u8) -> bool {
+    META_BYTE.get(usize::from(b)).copied().unwrap_or(0) != 0
 }
 
-/// A cursor over the command's characters; every read is checked, so no input panics.
-struct Src {
-    s: Vec<char>,
+#[inline]
+fn is_word_plain_byte(b: u8) -> bool {
+    WORD_PLAIN_BYTE.get(usize::from(b)).copied().unwrap_or(0) != 0
+}
+
+/// A zero-copy byte cursor over the command's UTF-8 text; every read is checked, so no input panics.
+struct Src<'a> {
+    src: &'a str,
+    b: &'a [u8],
     i: usize,
 }
 
-impl Src {
-    fn at(&self, k: usize) -> Option<char> {
-        self.s.get(self.i.checked_add(k)?).copied()
+impl<'a> Src<'a> {
+    #[inline]
+    fn at(&self, k: usize) -> Option<u8> {
+        self.b.get(self.i.checked_add(k)?).copied()
     }
 
-    fn peek(&self) -> Option<char> {
-        self.at(0)
+    #[inline]
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
     }
 
+    #[inline]
+    fn rest_bytes(&self) -> &'a [u8] {
+        self.b.get(self.i..).unwrap_or_default()
+    }
+
+    #[inline]
+    fn rest_str(&self) -> &'a str {
+        self.src.get(self.i..).unwrap_or_default()
+    }
+
+    #[inline]
     fn bump(&mut self, n: usize) {
         self.i = self.i.saturating_add(n);
     }
 
-    fn text(&self, from: usize) -> String {
-        self.s.get(from..self.i).unwrap_or_default().iter().collect()
+    #[inline]
+    fn next_char(&mut self) -> Option<char> {
+        let ch = self.rest_str().chars().next()?;
+        self.i = self.i.saturating_add(ch.len_utf8());
+        Some(ch)
     }
 
-    /// Past the next `close`; `None` when there is none.
-    fn past(&mut self, close: char, escapes: bool) -> Option<()> {
+    #[inline]
+    fn slice(&self, from: usize) -> &'a str {
+        self.src.get(from..self.i).unwrap_or_default()
+    }
+
+    #[inline]
+    fn text(&self, from: usize) -> String {
+        self.slice(from).to_owned()
+    }
+
+    /// Past the next `close` byte; `None` when there is none.
+    fn past(&mut self, close: u8, escapes: bool) -> Option<()> {
+        if !escapes {
+            let rel = self.rest_bytes().iter().position(|&c| c == close)?;
+            self.i = self.i.saturating_add(rel).saturating_add(1);
+            return Some(());
+        }
         loop {
-            match self.peek()? {
-                '\\' if escapes => self.bump(2),
-                c if c == close => {
-                    self.bump(1);
-                    return Some(());
-                }
-                _ => self.bump(1),
+            let rel = self.rest_bytes().iter().position(|&c| c == close || c == b'\\')?;
+            let hit = self.i.saturating_add(rel);
+            let ch = self.b.get(hit).copied()?;
+            self.i = hit.saturating_add(1);
+            if ch == close {
+                return Some(());
+            }
+            let _ = self.next_char();
+        }
+    }
+
+    /// One line as a borrowed slice, without its newline (which it steps past).
+    fn line_str(&mut self) -> &'a str {
+        let from = self.i;
+        match self.rest_bytes().iter().position(|&c| c == b'\n') {
+            Some(rel) => {
+                let end = from.saturating_add(rel);
+                self.i = end.saturating_add(1);
+                self.src.get(from..end).unwrap_or_default()
+            }
+            None => {
+                self.i = self.b.len();
+                self.src.get(from..).unwrap_or_default()
             }
         }
-    }
-
-    /// One line, without its newline (which it steps past).
-    fn line(&mut self) -> String {
-        let from = self.i;
-        while self.peek().is_some_and(|c| c != '\n') {
-            self.bump(1);
-        }
-        let line = self.text(from);
-        self.bump(1);
-        line
     }
 }
 
 /// The command as tokens; `None` for what it does not read (module docs).
 fn lex(command: &str) -> Option<Vec<Tok>> {
-    let mut src = Src { s: command.chars().collect(), i: 0 };
+    let mut src = Src { src: command, b: command.as_bytes(), i: 0 };
     let mut out = Vec::new();
     // Heredocs whose body starts after the next newline: (delimiter, strip leading tabs).
     let mut heredocs: Vec<(String, bool)> = Vec::new();
@@ -253,62 +338,69 @@ fn lex(command: &str) -> Option<Vec<Tok>> {
     while let Some(c) = src.peek() {
         let next = src.at(1);
         match c {
-            ' ' | '\t' => src.bump(1),
-            '\\' if next == Some('\n') => src.bump(2),
-            '#' => {
-                while src.peek().is_some_and(|c| c != '\n') {
+            b' ' | b'\t' => {
+                src.bump(1);
+                while matches!(src.peek(), Some(b' ' | b'\t')) {
                     src.bump(1);
                 }
             }
-            '\n' => {
+            b'\\' if next == Some(b'\n') => src.bump(2),
+            b'#' => {
+                if let Some(rel) = src.rest_bytes().iter().position(|&b| b == b'\n') {
+                    src.bump(rel);
+                } else {
+                    src.i = src.b.len();
+                }
+            }
+            b'\n' => {
                 out.push(Tok::Newline);
                 src.bump(1);
                 for (delim, strip) in heredocs.drain(..) {
                     loop {
                         src.peek()?;
-                        let line = src.line();
-                        let line = if strip { line.trim_start_matches('\t') } else { &line };
+                        let line = src.line_str();
+                        let line = if strip { line.trim_start_matches('\t') } else { line };
                         if line == delim {
                             break;
                         }
                     }
                 }
             }
-            ';' if matches!(next, Some(';' | '&')) => return None,
-            ';' => {
+            b';' if matches!(next, Some(b';' | b'&')) => return None,
+            b';' => {
                 out.push(Tok::Semi);
                 src.bump(1);
             }
-            '&' => match next {
-                Some('&') => {
+            b'&' => match next {
+                Some(b'&') => {
                     out.push(Tok::And);
                     src.bump(2);
                 }
-                Some('>') => {
+                Some(b'>') => {
                     out.push(Tok::Redir);
-                    src.bump(if src.at(2) == Some('>') { 3 } else { 2 });
+                    src.bump(if src.at(2) == Some(b'>') { 3 } else { 2 });
                 }
                 _ => {
                     out.push(Tok::Amp);
                     src.bump(1);
                 }
             },
-            '|' => {
-                out.push(if next == Some('|') { Tok::Or } else { Tok::Pipe });
-                src.bump(if matches!(next, Some('|' | '&')) { 2 } else { 1 });
+            b'|' => {
+                out.push(if next == Some(b'|') { Tok::Or } else { Tok::Pipe });
+                src.bump(if matches!(next, Some(b'|' | b'&')) { 2 } else { 1 });
             }
-            '(' | ')' => {
+            b'(' | b')' => {
                 out.push(Tok::Paren);
                 src.bump(1);
             }
-            '<' | '>' if next == Some('(') => {
+            b'<' | b'>' if next == Some(b'(') => {
                 // Process substitution: one opaque word.
                 let from = src.i;
                 src.bump(1);
                 skip_balanced(&mut src)?;
                 out.push(Tok::Word(Word { raw: src.text(from), lit: None }));
             }
-            '<' | '>' => {
+            b'<' | b'>' => {
                 let (len, heredoc) = redir_len(&src);
                 if let Some(strip) = heredoc {
                     want_delim = Some(strip);
@@ -336,80 +428,127 @@ fn lex(command: &str) -> Option<Vec<Tok>> {
 }
 
 /// The redirection operator's length at the cursor, and for a heredoc whether it strips tabs.
-fn redir_len(src: &Src) -> (usize, Option<bool>) {
+fn redir_len(src: &Src<'_>) -> (usize, Option<bool>) {
     match (src.at(0), src.at(1), src.at(2)) {
-        (Some('<'), Some('<'), Some('<')) => (3, None),
-        (Some('<'), Some('<'), Some('-')) => (3, Some(true)),
-        (Some('<'), Some('<'), _) => (2, Some(false)),
-        (Some('<'), Some('>' | '&'), _) | (Some('>'), Some('>' | '&' | '|'), _) => (2, None),
+        (Some(b'<'), Some(b'<'), Some(b'<')) => (3, None),
+        (Some(b'<'), Some(b'<'), Some(b'-')) => (3, Some(true)),
+        (Some(b'<'), Some(b'<'), _) => (2, Some(false)),
+        (Some(b'<'), Some(b'>' | b'&'), _) | (Some(b'>'), Some(b'>' | b'&' | b'|'), _) => (2, None),
         _ => (1, None),
     }
 }
 
 /// How many digits start here when a redirection follows them (`2>`), else `None`.
-fn fd_digits(src: &Src) -> Option<usize> {
+fn fd_digits(src: &Src<'_>) -> Option<usize> {
     let mut k = 0;
     while src.at(k).is_some_and(|c| c.is_ascii_digit()) {
         k = k.saturating_add(1);
     }
-    matches!(src.at(k), Some('<' | '>')).then_some(k)
+    matches!(src.at(k), Some(b'<' | b'>')).then_some(k)
 }
 
 /// One word: its raw text and its literal value.
-fn lex_word(src: &mut Src) -> Option<Word> {
+fn lex_word(src: &mut Src<'_>) -> Option<Word> {
     let from = src.i;
+    // Fast path: pure plain unquoted word (no quotes, escapes, or expansions).
+    if let Some(first) = src.peek()
+        && is_word_plain_byte(first)
+    {
+        let mut end = src.i.saturating_add(1);
+        while let Some(&nb) = src.b.get(end) {
+            if is_word_plain_byte(nb) {
+                end = end.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        if src.b.get(end).is_none_or(|&nb| is_meta_byte(nb)) {
+            src.i = end;
+            let raw = src.slice(from);
+            return Some(Word { raw: raw.to_owned(), lit: Some(raw.to_owned()) });
+        }
+    }
     let mut lit = String::new();
     let mut expands = false;
-    while let Some(c) = src.peek().filter(|&c| !is_meta(c)) {
-        match c {
-            '\\' => {
-                match src.at(1)? {
-                    '\n' => {}
-                    c => lit.push(c),
+    while let Some(c) = src.peek().filter(|&c| !is_meta_byte(c)) {
+        if is_word_plain_byte(c) {
+            let start = src.i;
+            let mut end = start.saturating_add(1);
+            while let Some(&nb) = src.b.get(end) {
+                if is_word_plain_byte(nb) {
+                    end = end.saturating_add(1);
+                } else {
+                    break;
                 }
-                src.bump(2);
             }
-            '\'' => {
+            src.i = end;
+            lit.push_str(src.slice(start));
+            continue;
+        }
+        match c {
+            b'\\' => {
+                src.bump(1);
+                match src.next_char()? {
+                    '\n' => {}
+                    ch => lit.push(ch),
+                }
+            }
+            b'\'' => {
                 src.bump(1);
                 let start = src.i;
-                src.past('\'', false)?;
-                lit.push_str(&src.text(start));
-                lit.pop();
+                let rel = src.rest_bytes().iter().position(|&b| b == b'\'')?;
+                let hit = start.saturating_add(rel);
+                if let Some(chunk) = src.src.get(start..hit) {
+                    lit.push_str(chunk);
+                }
+                src.i = hit.saturating_add(1);
             }
-            '"' => {
+            b'"' => {
                 src.bump(1);
                 loop {
+                    let start = src.i;
+                    let rel = src
+                        .rest_bytes()
+                        .iter()
+                        .position(|&b| matches!(b, b'"' | b'\\' | b'$' | b'`'))?;
+                    let hit = start.saturating_add(rel);
+                    if hit > start
+                        && let Some(chunk) = src.src.get(start..hit)
+                    {
+                        lit.push_str(chunk);
+                    }
+                    src.i = hit;
                     match src.peek()? {
-                        '"' => break,
-                        '\\' => {
-                            let next = src.at(1)?;
+                        b'"' => {
+                            src.bump(1);
+                            break;
+                        }
+                        b'\\' => {
+                            src.bump(1);
+                            let next = src.next_char()?;
                             if !matches!(next, '$' | '`' | '"' | '\\' | '\n') {
                                 lit.push('\\');
                             }
                             if next != '\n' {
                                 lit.push(next);
                             }
-                            src.bump(2);
                         }
-                        '$' | '`' => {
+                        b'$' | b'`' => {
                             expands = true;
                             skip_expansion(src)?;
                         }
-                        c => {
-                            lit.push(c);
-                            src.bump(1);
-                        }
+                        _ => {}
                     }
                 }
-                src.bump(1);
             }
-            '$' | '`' => {
+            b'$' | b'`' => {
                 expands = true;
                 skip_expansion(src)?;
             }
-            c => {
-                lit.push(c);
-                src.bump(1);
+            _ => {
+                if let Some(ch) = src.next_char() {
+                    lit.push(ch);
+                }
             }
         }
     }
@@ -418,23 +557,23 @@ fn lex_word(src: &mut Src) -> Option<Word> {
 
 /// Past an expansion at the cursor (`$name`, `$?`, `$(...)`, `$((...))`, `${...}`, `$'...'`,
 /// a backtick).
-fn skip_expansion(src: &mut Src) -> Option<()> {
-    if src.peek()? == '`' {
+fn skip_expansion(src: &mut Src<'_>) -> Option<()> {
+    if src.peek()? == b'`' {
         src.bump(1);
-        return src.past('`', true);
+        return src.past(b'`', true);
     }
     match src.at(1) {
-        Some('(') => {
+        Some(b'(') => {
             src.bump(1);
             skip_balanced(src)
         }
-        Some('{') => {
+        Some(b'{') => {
             src.bump(2);
-            src.past('}', false)
+            src.past(b'}', false)
         }
-        Some('\'') => {
+        Some(b'\'') => {
             src.bump(2);
-            src.past('\'', true)
+            src.past(b'\'', true)
         }
         _ => {
             src.bump(1);
@@ -444,32 +583,40 @@ fn skip_expansion(src: &mut Src) -> Option<()> {
 }
 
 /// Past the `)` that closes the `(` at the cursor, minding quotes inside.
-fn skip_balanced(src: &mut Src) -> Option<()> {
+fn skip_balanced(src: &mut Src<'_>) -> Option<()> {
     let mut depth = 0usize;
     loop {
+        let rel = src
+            .rest_bytes()
+            .iter()
+            .position(|&b| matches!(b, b'(' | b')' | b'\\' | b'\'' | b'"'))?;
+        src.i = src.i.saturating_add(rel);
         match src.peek()? {
-            '(' => depth = depth.saturating_add(1),
-            ')' => {
+            b'(' => {
+                depth = depth.saturating_add(1);
+                src.bump(1);
+            }
+            b')' => {
                 depth = depth.saturating_sub(1);
+                src.bump(1);
                 if depth == 0 {
-                    src.bump(1);
                     return Some(());
                 }
             }
-            '\\' => src.bump(1),
-            '\'' => {
+            b'\\' => {
                 src.bump(1);
-                src.past('\'', false)?;
-                continue;
+                let _ = src.next_char();
             }
-            '"' => {
+            b'\'' => {
                 src.bump(1);
-                src.past('"', true)?;
-                continue;
+                src.past(b'\'', false)?;
             }
-            _ => {}
+            b'"' => {
+                src.bump(1);
+                src.past(b'"', true)?;
+            }
+            _ => src.bump(1),
         }
-        src.bump(1);
     }
 }
 

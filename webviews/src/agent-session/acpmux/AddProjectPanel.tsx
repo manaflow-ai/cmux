@@ -1,8 +1,9 @@
 import { KeyHint } from "../../ui/KeyHint";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Dialog } from "../../ui/Dialog";
 import { KeyboardScope } from "../../ui/KeyboardScope";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useAutoRetry } from "./autoRetry";
 import { browseFailureMessage } from "./browseFailureModel";
 import { useT } from "./i18n";
@@ -62,8 +63,28 @@ export function AddProjectPanel({
       revealRequest.current += 1;
     };
   }, []);
-  useEffect(() => {
-    input.current?.focus();
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const doc = field.ownerDocument;
+    const focusInput = () => {
+      if (isPageHidden(doc)) return false;
+      field.focus();
+      return true;
+    };
+    if (focusInput()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusInput();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [step, directory?.path]);
   useEffect(() => {
     if (step !== "directory") return;

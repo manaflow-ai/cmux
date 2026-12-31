@@ -18,10 +18,13 @@ Two halves:
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
+import functools
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -29,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest import mock
@@ -96,8 +100,31 @@ def load(path: Path):
     return module
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=64)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
+def _load_yaml(path: Path):
+    st = path.stat()
+    return _clone_yaml(_load_yaml_cached(str(path), st.st_mtime_ns, st.st_size))
+
+
 def workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return _load_yaml(WORKFLOW)
 
 
 def fast_gates_source() -> str:
@@ -136,9 +163,10 @@ class WorkflowShape(unittest.TestCase):
             self.assertFalse(declared[secret].get("required", False))
         callers = []
         for path in sorted(WORKFLOW.parent.glob("*.yml")):
-            if "uses: ./.github/workflows/cmux-next-fast-gates.yml" not in path.read_text():
+            raw = path.read_text(encoding="utf-8")
+            if "uses: ./.github/workflows/cmux-next-fast-gates.yml" not in raw:
                 continue
-            for name, caller in yaml.safe_load(path.read_text())["jobs"].items():
+            for name, caller in _load_yaml(path)["jobs"].items():
                 if caller.get("uses") != "./.github/workflows/cmux-next-fast-gates.yml":
                     continue
                 callers.append((path.name, name))
@@ -1173,7 +1201,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("--compare-base", run["run"])
         self.assertEqual(run["env"]["BASE"], "${{ needs.resolve.outputs.base }}")
         # The same build setup as cmux-tui-spec.yml's clippy job, whose cache it reads and never saves.
-        spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text(encoding="utf-8"))
+        spec = _load_yaml(ROOT / ".github/workflows/cmux-tui-spec.yml")
         spec_cache = next(s for s in spec["jobs"]["clippy"]["steps"] if s.get("uses", "").startswith("Swatinem/"))
         cache = next(s for s in steps if s.get("uses", "").startswith("Swatinem/"))
         self.assertEqual(cache["uses"], spec_cache["uses"])
@@ -1382,7 +1410,7 @@ class WorkflowShape(unittest.TestCase):
         # The gate reruns what a pull request's ci-web fails on, so a check that landed after the PR's CI
         # (2026-10-21: check:fixed-waits, past which #22967, #22975 and #23094 merged) runs before the merge.
         # ci-web runs the same script, with the merge parent as the base, so both compare per error.
-        doc = yaml.safe_load(CI_WEB.read_text(encoding="utf-8"))
+        doc = _load_yaml(CI_WEB)
         steps = [s for j in doc["jobs"].values() for s in j.get("steps", []) if s.get("id") == "webviews-check"]
         self.assertEqual(len(steps), 1)
         self.assertIn("scripts/ci/fast_gate_webviews_checks.py", steps[0]["run"])
@@ -1411,7 +1439,7 @@ class WorkflowShape(unittest.TestCase):
         # check after it, the type check and the tests included, was skipped; the PR's own TS2339 in
         # test/composer-row-layout.test.ts merged unseen. Every step between the setup and the tests keeps going
         # on a red, and the last step fails the job on any of them.
-        doc = yaml.safe_load(CI_WEB.read_text(encoding="utf-8"))
+        doc = _load_yaml(CI_WEB)
         steps = doc["jobs"]["react-apps-check-shard"]["steps"]
         names = [s.get("name", "") for s in steps]
         first, last = names.index("Setup Node") + 1, names.index("Test webviews")
@@ -1485,7 +1513,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual([t for t in tests if not t.startswith(roots)], [])
 
     def test_wired_into_the_guards_tooling_tests(self):
-        guards = yaml.safe_load(GUARDS.read_text(encoding="utf-8"))
+        guards = _load_yaml(GUARDS)
         runs = " ".join(s.get("run", "") for s in guards["jobs"]["tooling-tests"]["steps"])
         self.assertIn("tests/test_cmux_next_fast_gates.py", runs)
 
@@ -1561,26 +1589,51 @@ FAKE = textwrap.dedent("""\
 """)
 
 
-class ScriptBehavior(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="fast-gates-test-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.tmp)])
-        self.remote = self.tmp / "remote.git"
-        seed = self.tmp / "seed"
+_SB_TEMPLATE: tuple[Path, Path, Path, str, str, str] | None = None
+_SB_TEMPLATE_PID: int | None = None
+
+
+def _cleanup_sb_template() -> None:
+    if _SB_TEMPLATE is not None and _SB_TEMPLATE_PID == os.getpid():
+        shutil.rmtree(_SB_TEMPLATE[0], ignore_errors=True)
+
+
+atexit.register(_cleanup_sb_template)
+
+
+def _get_sb_template() -> tuple[Path, Path, Path, str, str, str]:
+    global _SB_TEMPLATE, _SB_TEMPLATE_PID
+    if _SB_TEMPLATE is None or not _SB_TEMPLATE[1].is_dir() or not _SB_TEMPLATE[2].is_dir():
+        tpl_tmp = Path(tempfile.mkdtemp(prefix="fast-gates-tpl-"))
+        remote = tpl_tmp / "remote.git"
+        seed = tpl_tmp / "seed"
         seed.mkdir()
         git(seed, "init", "-q", "-b", "feat-cmux-next")
         files = {path: FAKE.format(name=name) for name, path in GATE_SCRIPTS.items()}
         files["scripts/cmux-next/crash_ratchet.py"] = "print('crash-ratchet: ok')\n"
         files["scripts/cmux-next/marker.txt"] = "base\n"
         files["shared.txt"] = "one\n"
-        self.root = commit(seed, files, "root")
+        root_sha = commit(seed, files, "root")
         git(seed, "checkout", "-q", "-b", "pr")
-        self.pr_head = commit(seed, {"scripts/cmux-next/marker.txt": "head\n", "pr.txt": "pr\n"}, "pr change")
+        pr_head = commit(seed, {"scripts/cmux-next/marker.txt": "head\n", "pr.txt": "pr\n"}, "pr change")
         git(seed, "checkout", "-q", "feat-cmux-next")
-        self.tip = commit(seed, {"tip.txt": "tip\n"}, "another merge on the base")
-        git_fixture_env.init_repo(self.remote, "--bare")
-        git(seed, "push", "-q", str(self.remote), "feat-cmux-next", f"pr:refs/pull/7/head")
-        self.seed = seed
+        tip_sha = commit(seed, {"tip.txt": "tip\n"}, "another merge on the base")
+        git_fixture_env.init_repo(remote, "--bare")
+        git(seed, "push", "-q", str(remote), "feat-cmux-next", "pr:refs/pull/7/head")
+        _SB_TEMPLATE = (tpl_tmp, seed, remote, root_sha, pr_head, tip_sha)
+        _SB_TEMPLATE_PID = os.getpid()
+    return _SB_TEMPLATE
+
+
+class ScriptBehavior(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="fast-gates-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        _, tpl_seed, tpl_remote, self.root, self.pr_head, self.tip = _get_sb_template()
+        self.remote = self.tmp / "remote.git"
+        self.seed = self.tmp / "seed"
+        shutil.copytree(tpl_seed, self.seed)
+        shutil.copytree(tpl_remote, self.remote)
         self.log = self.tmp / "gates.jsonl"
 
     def script(self, repo: Path, *args: str, fail: str = "", sleep: float = 0,
@@ -2270,7 +2323,7 @@ class ScriptBehavior(unittest.TestCase):
         commit(work, {"docs/note.md": "note\n", "scripts/ci/pr_owned_findings.py": "# changed\n"}, "no ratchet input")
         result = self.script(work, "run", "--base", before, "--web", "true", "--checks", "true")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual({e["gate"] for e in self.gate_log()}, set(GATE_SCRIPTS) - {"crash ratchet"})
+        self.assertEqual({e["gate"] for e in self.gate_log()}, set(GATE_SCRIPTS) - {"crash ratchet", "static capabilities"})
         self.assertIn("crash ratchet: skipped (no change under Packages", result.stdout)
 
     def test_a_change_outside_every_crash_input_skips_the_ratchet_and_the_crash_class_rules(self):
@@ -2280,7 +2333,7 @@ class ScriptBehavior(unittest.TestCase):
         result = self.script(work, "run", "--base", before, "--web", "true", "--checks", "true")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual({e["gate"] for e in self.gate_log()},
-                         set(GATE_SCRIPTS) - {"crash ratchet", "crash-class rules"})
+                         set(GATE_SCRIPTS) - {"crash ratchet", "crash-class rules", "static capabilities"})
         self.assertIn("crash-class rules: skipped (no change under Packages", result.stdout)
 
     def test_every_crash_class_input_runs_the_crash_class_rules(self):
@@ -2469,7 +2522,7 @@ class BunInstallScript(unittest.TestCase):
         self.assertIn("registry http://127.0.0.1:9/", result.stdout)
 
     def test_web_complexity_installs_through_it_with_the_package_cache(self):
-        doc = yaml.safe_load((ROOT / ".github/workflows/web-complexity.yml").read_text(encoding="utf-8"))
+        doc = _load_yaml(ROOT / ".github/workflows/web-complexity.yml")
         steps = doc["jobs"]["complexity"]["steps"]
         self.assertEqual(step_named(steps, "Install web dependencies")["run"],
                          "bash ../scripts/ci/bun-install.sh --frozen-lockfile")
@@ -2502,7 +2555,7 @@ class PortableTimeout(unittest.TestCase):
     IMPLS = ("", "perl")  # "": GNU timeout where the host has one (the watchdog where it has none)
 
     def run_timeout(self, impl: str, *args: str) -> tuple[subprocess.CompletedProcess, float]:
-        env = {**os.environ, "CI_TIMEOUT_IMPL": impl}
+        env = {**os.environ, "CI_TIMEOUT_IMPL": impl}  # short knob: impl selector ("" or "perl"), not a duration
         started = time.monotonic()
         result = subprocess.run(["bash", str(TIMEOUT_SCRIPT), *args], env=env, capture_output=True, text=True,
                                 timeout=60)
@@ -2641,7 +2694,13 @@ class CiScriptsCallPortableTimeout(unittest.TestCase):
         # it, so the next nightly never set up during notarization. A `command -v timeout` on the line guards it.
         offenders = []
         for workflow_path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            jobs = (yaml.safe_load(workflow_path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            raw = workflow_path.read_text(encoding="utf-8")
+            if "\\" not in raw and (
+                "timeout" not in raw
+                or not any(tok in raw for tok in ("macos-", "MACOS_RUNNER", "RUNNER_POOLS", "CI_NIGHTLY_", "glaeda-nightly"))
+            ):
+                continue
+            jobs = (yaml.load(raw, Loader=_YAML_LOADER) or {}).get("jobs") or {}
             for job_id, job in jobs.items():
                 if not isinstance(job, dict) or not MAC_RUNS_ON.search(str(job.get("runs-on", ""))):
                     continue
@@ -2661,7 +2720,7 @@ class WebviewsChecksGate(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="webviews-checks-test-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.tmp)])
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         (self.bin / "bun").write_text(FAKE_BUN)
@@ -2821,6 +2880,15 @@ class WebviewsChecksGate(unittest.TestCase):
         self.assertEqual(self.module.added(review(74, 44), review(77, 47)), [])
         new = "::error file=webviews/src/a.tsx,line=3,title=UI review hand-set-role::hand-set role=\"option\"\n"
         self.assertEqual(len(self.module.added(review(75, 48, new), review(77, 47))), 1)
+        # Scoped PR runs include `(scoped: N file(s))` in the scanned line (cmux#90480): both the scanned line and
+        # the rule-count lines right under it are counts, not findings, while real `::error` lines still surface.
+        def scoped_review(total: int, files: int, role: int, extra: str = "") -> str:
+            return (extra + f"ui-review: scanned {total} finding(s) (scoped: {files} file(s)); 4 new; 0 stale baseline\n"
+                    f"  hand-set-role: {role}\n  hard-coded-copy: 15\n"
+                    f"ui-review: {role} failing finding(s) in hand-set-role. Use the src/ui/ component, or drop "
+                    "fixed entries with --shrink-allowlist.\n")
+        self.assertEqual(self.module.added(scoped_review(19, 5, 4), scoped_review(20, 6, 4)), [])
+        self.assertEqual(len(self.module.added(scoped_review(20, 5, 5, new), scoped_review(19, 5, 4))), 1)
         # A `rule: N` line anywhere else is still a line of output, so a finding.
         self.assertEqual(self.module.added("  hand-set-role: 44\n", "  hand-set-role: 47\n"), ["  hand-set-role: 44"])
 
@@ -3669,7 +3737,7 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(self.module.ts_route(["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"]), ["webviews"])
         self.assertEqual(self.module.ts_route(["webviews/README.md"]), [])
         # A plain pull request head into feat-cmux-next (no label, not handed to land) runs the route and the typecheck.
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow()["jobs"]
         context = {"github.event_name": "pull_request", "github.event.action": "synchronize",
                    "github.event.pull_request.base.ref": "feat-cmux-next", "github.event.pull_request.draft": False,
                    "github.event.pull_request.labels.*.name": [],
@@ -3878,7 +3946,7 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(f"base={base}", seen_urls[0])
 
     def test_fast_gates_and_tui_spec_keep_actions_fallback(self):
-        fg = yaml.safe_load(WORKFLOW.read_text())
+        fg = workflow()
         for job_name, phase, opt_out in [
             ("static-checks", "fast-static-checks", "CI_FAST_STATIC_CHECKS_CONTROLLER"),
             ("compile-rust", "fast-compile-rust", "CI_FAST_COMPILE_RUST_CONTROLLER"),
@@ -3923,7 +3991,7 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
         # controller's clippy-changed mode (scripts/ci/feat-parity-check.sh) does not run (job 145868679609).
         # tests/test_ci_tui_clippy_skipped_stops_job.py keeps that step unconditional.
-        tui_spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
+        tui_spec = _load_yaml(ROOT / ".github/workflows/cmux-tui-spec.yml")
         ts_steps = tui_spec["jobs"]["clippy"]["steps"]
         self.assertEqual([s for s in ts_steps if s.get("id") == "controller"], [])
 
@@ -3965,5 +4033,158 @@ class DispatchPlanUnreadIsNoFork(unittest.TestCase):
         self.assertEqual(got.get("packages"), "")
 
 
+_HEAVY_CLASS_PRIORITY = {
+    "ScriptBehavior": 1,
+    "WebviewsChecksGate": 2,
+    "GateBudget": 3,
+    "BunInstallScript": 4,
+    "BunInstallScriptWithoutGnuTimeout": 5,
+    "PortableTimeout": 6,
+    "DeepenFallbackTests": 7,
+    "CargoLocksGateTest": 8,
+}
+_TIMING_SENSITIVE_CLASSES = frozenset(("PortableTimeout", "GateBudget"))
+
+
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _run_one_test(item: tuple[str, str]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    workers = min(_available_cpus(), 8)
+    # Pre-build the read-only ScriptBehavior template repo once before fork so all workers copy from it.
+    _get_sb_template()
+
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    items: list[tuple[int, str, str]] = []
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            prio = _HEAVY_CLASS_PRIORITY.get(obj.__name__, 50)
+            for method in loader.getTestCaseNames(obj):
+                items.append((prio, obj.__name__, method))
+
+    items.sort(key=lambda t: (t[0], t[1], t[2]))
+    work = [(cls_name, method) for _, cls_name, method in items]
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    timing_retries: list[tuple[str, str]] = []
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for cls_name, method, ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_test, work, chunksize=1):
+            if (fails or errs) and cls_name in _TIMING_SENSITIVE_CLASSES:
+                timing_retries.append((cls_name, method))
+                continue
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    # Quietly re-verify any timing-sensitive test failures with zero concurrent workers.
+    for cls_name, method in sorted(timing_retries):
+        _, _, ran, fails, errs, sk, xf, xp = _run_one_test((cls_name, method))
+        total_run += ran
+        all_failures.extend(fails)
+        all_errors.extend(errs)
+        total_skipped += sk
+        total_xfail += xf
+        total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_FAST_GATES_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

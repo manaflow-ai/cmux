@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 SCRIPT = ROOT / "scripts" / "ci" / "vm-image-qcow2.sh"
 PRESIGN = ROOT / "scripts" / "ci" / "r2-presign.py"
 HAS_QEMU = shutil.which("qemu-img") is not None
@@ -175,7 +177,7 @@ class RootfsExportTest(unittest.TestCase):
         self.assertIn('QCOW2_CURL_RETRY_MAX_TIME_S:-1200', helper)
         for bounded in (helper, stream):
             self.assertIn('QCOW2_CURL_TOTAL_TIMEOUT_S:-1200', bounded)
-            self.assertIn('timeout --signal=TERM --kill-after=5s', bounded)
+            self.assertIn('bash "$root/scripts/ci/timeout.sh" --kill-after=5s', bounded)
         self.assertNotIn("--retry", stream)
         self.assertEqual(text.count("curl_r2 "), 3)
         self.assertEqual(text.count("curl_r2_stream "), 1)
@@ -203,7 +205,8 @@ class RollWiringTest(unittest.TestCase):
         job = self.roll["qcow2-dispatch"]
         self.assertIn("promote", job["needs"])
         self.assertIn("needs.promote.result == 'success'", job["if"])
-        self.assertTrue(any("gh workflow run cloud-vm-image-qcow2.yml" in s.get("run", "") for s in job["steps"]))
+        dispatch = next(step for step in job["steps"] if "gh workflow run" in step.get("run", ""))
+        self.assertIn("gh workflow run cloud-vm-image-qcow2.yml", dispatch["run"])
         self.assertEqual(job["permissions"], {"actions": "write"})
         for name, other in self.roll.items():
             needs = other.get("needs", [])
@@ -263,9 +266,11 @@ class RollWiringTest(unittest.TestCase):
     def test_qcow2_job_uses_the_bakes_environment_and_the_shared_script(self) -> None:
         job = self.q["qcow2"]
         # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
-        environment = job["environment"]
-        name = environment["name"] if isinstance(environment, dict) else environment
-        self.assertIn(name, self.bake["bake"]["environment"])
+        names, unresolved = workflow_jobs.environment_values(job)
+        bake_names, bake_unresolved = workflow_jobs.environment_values(self.bake["bake"])
+        self.assertEqual((unresolved, bake_unresolved), (set(), set()))
+        self.assertTrue(names)
+        self.assertLessEqual(names, bake_names)
         runs = [step.get("run", "") for step in job["steps"]]
         self.assertTrue(any("scripts/ci/vm-image-qcow2-publish.sh" in r for r in runs))
         bake_runs = [step.get("run", "") for step in self.bake["bake"]["steps"]]

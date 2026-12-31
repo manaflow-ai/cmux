@@ -64,3 +64,26 @@ fn unreadable_input_is_none() {
         assert_eq!(lex(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn byte_lexer_handles_utf8_escapes_heredocs_and_quoted_parity() {
+    let script =
+        "echo 'café 🚀' \"naïve\\n\\$x\" $(printf '%s' 'λ') && cat <<'END'\nhello λ\nEND\n";
+    let lexed = lex(script).expect("lex utf8 script");
+    assert_eq!(lexed.commands.len(), 2);
+    assert_eq!(lexed.commands[0].words, vec!["echo", "café 🚀", "naïve\\n$x", ""]);
+    assert_eq!(lexed.subs, vec!["printf '%s' 'λ'"]);
+    assert_eq!(lexed.heredocs, vec![(1, "hello λ\n".to_string())]);
+
+    // Parity test for single-alloc quoted() vs reference replace+format+join
+    let cases: &[&[&str]] = &[&[], &["simple"], &["a", "b c", "it's", "'''", "café's 🚀", "a'b'c"]];
+    for case in cases {
+        let words: Vec<String> = case.iter().map(|s| (*s).to_owned()).collect();
+        let expected = words
+            .iter()
+            .map(|w| format!("'{}'", w.replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(quoted(&words), expected);
+    }
+}

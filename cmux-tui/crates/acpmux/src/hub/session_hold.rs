@@ -242,7 +242,9 @@ fn tag_of(session: &Session) -> Option<String> {
 
 /// Whether a prompt only points at messages already in the inbox: acpmux's inbox notice or digest.
 fn points_at_inbox(provenance: Option<&Value>) -> bool {
-    super::inbox::is_notice(provenance) || super::digest::inbox_digest::is_digest(provenance)
+    super::inbox::is_notice(provenance)
+        || super::digest::inbox_digest::is_digest(provenance)
+        || super::surge_triage::is_digest(provenance)
 }
 
 /// Whether the prompt is its person's ask to run a held chat. Their own message does not bring an
@@ -349,6 +351,7 @@ impl Hub {
             );
         } else if was {
             self.resume_restored(std::slice::from_ref(session));
+            self.resume_surge_triage_if_held(session);
         }
         Ok(answer)
     }
@@ -406,6 +409,7 @@ impl Hub {
             tracing::info!(session = %session.id, "the person asked for a held chat: released");
             self.append(session, "mux", "session_hold", json!({"held": false, "by": "person"}));
             self.resume_restored(std::slice::from_ref(session));
+            self.resume_surge_triage_if_held(session);
         }
     }
 
