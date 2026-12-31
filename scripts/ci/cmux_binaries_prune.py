@@ -47,12 +47,29 @@ Everything else is a branch head nobody pins or an old trunk build that is not a
 deleted, metadata first (`manifest.json`, `source.json`,
 `completion*.json`) so a reader never finds a manifest naming a missing binary, oldest prefix first,
 at most MAX_DELETES objects a run. A write-once upload only checks that the key exists, so a pruned
-prefix can be published again. Trees are kept until their owner's rule lands. The run stops before
+prefix can be published again. The run stops before
 any delete when the listing is incomplete, the trunk list looks truncated, or a `latest` manifest or
 tree's metadata cannot be read, or the pin history names no commit. A deployment pinned through
 CMUX_VM_CMUX_TUI_MANIFEST_URL is not visible here; point it at a trunk commit. R2 requests run
 PARALLEL at a time, and one that fails transiently (5xx, 429, timeout, dropped connection) is tried
 again up to R2_TRIES times before the run stops.
+
+A `cmux-tui/tree/<key>/` tree (kept whole until 2026-12-03, while its rule was pending) is kept
+when any of:
+
+- its key is named in a pin file's history (--pin-file) or by a `cmux-tui/channels/*.json`;
+- a tree-commit marker (`cmux-tui/tree-commits/<sha>.json`, scripts/cmux-next/tree-commit-marker.sh)
+  names it for a protected commit: pinned, named by a latest manifest, in any --windows line (every
+  tip's and tag's history and the commits behind every nightly-next build still on its release, so
+  the tree a shipped build resolved stays), or a trunk commit marked within TRUNK_DAYS;
+- it was written within TREE_DAYS (a publish in flight has no source.json yet).
+
+Only kept trees keep their source commits' prefixes. Every other tree is deleted, metadata first.
+
+Deletes go DELETE_PARALLEL at a time until MAX_DELETES objects or --delete-seconds have gone, then
+stop between prefixes: the next run plans again from a fresh listing, so a backlog drains over runs.
+With --manifest-out, every planned key (size, last_modified) is written there before the first
+delete, so what a run removed can be read back from the workflow's artifact.
 
 Without --delete this is a dry run. Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
 """
@@ -88,7 +105,12 @@ TRUNK_DAYS = 30
 WINDOW_KEEP = 3  # newest published commits kept per --windows line, per family
 COLD_MAX_BYTES = 20 * 1024**3  # queued for the SSDs per run; the rest wait a day
 PRESIGN_SECONDS = 7 * 86400
-MAX_DELETES = 5000
+TREE_DAYS = BRANCH_DAYS
+# 2026-12-02: a 5,000-object cap per run fell behind the superseded backlog while trees had no rule
+# and the bucket kept growing. A run now stops on time instead.
+MAX_DELETES = 2_000_000
+DELETE_SECONDS = 3600
+DELETE_PARALLEL = 64
 # R2 requests in flight at once. Every read and delete was one at a time: the 2026-10-16 run listed
 # 476,231 objects and read 7,612 trees' metadata in 55 of its 75 minutes, and as the bucket grew
 # no daily run from 2026-10-17 on finished: most hit the timeout (run 46123449617).
@@ -102,6 +124,8 @@ SHA = re.compile(r"\b[0-9a-f]{40}\b")
 METADATA = re.compile(r"^(manifest|source|completion[^/]*)\.json$")
 COMMIT_FAMILIES = ("cmux-tui", "cmux-relay", "chatmux-relay", "cmux-tui-windows")
 RELAY_FAMILIES = ("cmux-relay", "chatmux-relay")
+MARKER = re.compile(r"^cmux-tui/tree-commits/(?P<sha>[0-9a-f]{40})\.json$")
+CHANNEL = re.compile(r"^cmux-tui/channels/[^/]+\.json$")
 LATEST = tuple(f"{family}/latest/manifest.json" for family in ("cmux-tui", "cmux-relay", "chatmux-relay"))
 
 
@@ -128,6 +152,7 @@ class Context:
     pins: set[str]
     latest: set[str]
     tree_commits: set[str]
+    tree_refs: set[str] = field(default_factory=set)
     kept_relays: set[str] = field(default_factory=set)
     windows: dict[str, set[str]] = field(default_factory=dict)  # family -> kept by a window
     snapshots: dict[str, set[str]] = field(default_factory=dict)  # family -> a day's newest old trunk build
@@ -165,8 +190,14 @@ def keep_commit(group: Group, ctx: Context) -> str:
 
 
 def keep_tree(group: Group, ctx: Context) -> str:
-    # op-ci-tiers owns the tree rule (source.json "family": trunk|branch); until it lands, keep all.
-    return "keep: tree (owner rule pending)"
+    if group.id in ctx.pins:
+        return "keep: tree pinned at a tip"
+    if group.id in ctx.tree_refs:
+        return "keep: tree named by a channel or a protected commit's marker"
+    age = census.age_days(group.newest, ctx.now)
+    if age is None or age < TREE_DAYS:
+        return f"keep: tree under {TREE_DAYS} days old"
+    return "delete"
 
 
 # Relays first: a kept relay keeps its commit's cmux-tui prefix.
@@ -222,13 +253,13 @@ def latest_commits(bucket, keys: set[str]) -> set[str]:
     return commits
 
 
-def in_parallel(fn: Callable, items: list) -> list:
+def in_parallel(fn: Callable, items: list, workers: int | None = None) -> list:
     """fn over items, PARALLEL at a time, results in items' order. The first failure cancels every
     call not yet started and is raised once those in flight finish, so a run still stops on any
     unreadable object or failed delete."""
     if len(items) <= 1:
         return [fn(item) for item in items]
-    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+    with ThreadPoolExecutor(max_workers=workers or PARALLEL) as pool:
         futures = [pool.submit(fn, item) for item in items]
         try:
             return [future.result() for future in futures]
@@ -255,6 +286,34 @@ def tree_commits(bucket, trees: list[Group]) -> set[str]:
     for (_, field_name), data in zip(reads, in_parallel(lambda read: read_json(bucket, read[0]), reads)):
         commits.update(SHA.findall(str((data or {}).get(field_name, ""))))
     return commits
+
+
+def strings(data) -> set[str]:
+    """Every string value in a JSON document, at any depth."""
+    if isinstance(data, str):
+        return {data}
+    if isinstance(data, dict):
+        return set().union(*(strings(value) for value in data.values())) if data else set()
+    if isinstance(data, list):
+        return set().union(*(strings(value) for value in data)) if data else set()
+    return set()
+
+
+def tree_refs(bucket, modified: dict[str, str], protected: set[str], trunk: set[str], now: dt.datetime) -> set[str]:
+    """Tree keys something can still ask for: every channel's, and the marker's of each protected
+    commit and each trunk commit marked within TRUNK_DAYS. Every string in those documents counts."""
+    reads = []
+    for key, stamp in modified.items():
+        match = MARKER.match(key)
+        if CHANNEL.match(key):
+            reads.append(key)
+        elif match and (match.group("sha") in protected or (
+                match.group("sha") in trunk and (census.age_days(stamp, now) or 0) < TRUNK_DAYS)):
+            reads.append(key)
+    refs: set[str] = set()
+    for data in in_parallel(lambda key: read_json(bucket, key), reads):
+        refs |= strings(data)
+    return refs
 
 
 def window_keeps(by_family: dict[str, list[Group]], windows: list[list[str]]) -> dict[str, set[str]]:
@@ -370,7 +429,9 @@ def write_cold_queue(bucket, cold: list[Group], out: Path, now: dt.datetime, sig
 
 
 def prune(bucket, now: dt.datetime, *, trunk: set[str], pins: set[str], delete: bool,
-          windows: list[list[str]] | None = None, cold_out: Path | None = None, signer=None) -> dict:
+          windows: list[list[str]] | None = None, cold_out: Path | None = None, signer=None,
+          manifest_out: Path | None = None, delete_seconds: float = DELETE_SECONDS,
+          clock: Callable[[], float] = time.monotonic) -> dict:
     if len(trunk) < MIN_TRUNK_COMMITS:
         raise RuntimeError(f"only {len(trunk)} trunk commits; refusing to prune from a shallow history")
     progress("listing the bucket")
@@ -378,12 +439,17 @@ def prune(bucket, now: dt.datetime, *, trunk: set[str], pins: set[str], delete: 
     if not complete:
         raise RuntimeError("bucket listing is incomplete; refusing to prune")
     by_family = group_objects(objects)
-    progress(f"listed {len(objects)} objects; reading {len(by_family['cmux-tui-tree'])} trees' metadata")
-    ctx = Context(now=now, trunk=trunk, pins=pins,
-                  latest=latest_commits(bucket, {item["key"] for item in objects}),
-                  tree_commits=tree_commits(bucket, by_family["cmux-tui-tree"]),
+    modified = {item["key"]: item["last_modified"] for item in objects}
+    latest = latest_commits(bucket, set(modified))
+    protected = pins | latest | {sha for window in windows or [] for sha in window}
+    ctx = Context(now=now, trunk=trunk, pins=pins, latest=latest, tree_commits=set(),
+                  tree_refs=tree_refs(bucket, modified, protected, trunk, now),
                   windows=window_keeps(by_family, windows or []),
                   snapshots=daily_snapshots(by_family, trunk, now))
+    kept_trees = [group for group in by_family["cmux-tui-tree"] if keep_tree(group, ctx) != "delete"]
+    progress(f"listed {len(objects)} objects; {len(kept_trees)} of {len(by_family['cmux-tui-tree'])} trees kept, "
+             f"reading their metadata")
+    ctx.tree_commits = tree_commits(bucket, kept_trees)
     deletes, kept, cold = plan(by_family, ctx)
     progress(f"planned: {len(deletes)} prefixes to delete, {len(cold)} cold snapshots")
     summary = {"objects": len(objects), "kept": kept, "candidates": {}, "deleted_objects": 0,
@@ -408,15 +474,30 @@ def prune(bucket, now: dt.datetime, *, trunk: set[str], pins: set[str], delete: 
         chosen.append(group)
         planned += len(group.objects)
 
-    # Prefixes go PARALLEL at a time; inside one prefix the keys stay in delete_order (metadata first).
-    def delete_group(group: Group) -> None:
+    if manifest_out is not None:
+        manifest_out.parent.mkdir(parents=True, exist_ok=True)
+        with manifest_out.open("w") as handle:
+            for group in chosen:
+                for item in group.objects:
+                    handle.write(json.dumps({"key": item["key"], "size": item["size"],
+                                             "last_modified": item["last_modified"]}) + "\n")
+    deadline = clock() + delete_seconds
+
+    # Prefixes go DELETE_PARALLEL at a time; inside one prefix the keys stay in delete_order (metadata
+    # first). Past the deadline no new prefix starts; one already started finishes.
+    def delete_group(group: Group) -> bool:
+        if clock() > deadline:
+            return False
         for key in delete_order(group):
             bucket.delete(key)
+        return True
 
     progress(f"deleting {planned} objects in {len(chosen)} prefixes")
-    in_parallel(delete_group, chosen)
-    summary["deleted_objects"] = planned
-    summary["deleted_bytes"] = sum(group.size for group in chosen)
+    done = [group for group, went in zip(chosen, in_parallel(delete_group, chosen, DELETE_PARALLEL)) if went]
+    if len(done) < len(chosen):
+        summary["capped"] = True
+    summary["deleted_objects"] = sum(len(group.objects) for group in done)
+    summary["deleted_bytes"] = sum(group.size for group in done)
     return summary
 
 
@@ -494,6 +575,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pin-file", action="append", default=[], type=Path)
     parser.add_argument("--windows", type=Path, help="one line per window: commits newest first")
     parser.add_argument("--cold-out", type=Path, help="write queue.json and deletes.json here (with --delete)")
+    parser.add_argument("--manifest-out", type=Path, help="write every key planned for deletion here first")
+    parser.add_argument("--delete-seconds", type=float, default=DELETE_SECONDS,
+                        help="start no new prefix's deletes after this many seconds")
     parser.add_argument("--delete", action="store_true")
     args = parser.parse_args(argv)
     trunk = set(SHA.findall(args.trunk_commits.read_text()))
@@ -512,7 +596,8 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         cold_out = None
     summary = prune(bucket, now, trunk=trunk, pins=pins, delete=args.delete, windows=windows,
-                    cold_out=cold_out, signer=signer)
+                    cold_out=cold_out, signer=signer, manifest_out=args.manifest_out,
+                    delete_seconds=args.delete_seconds)
     print(render(summary, args.delete))
     return 0
 
