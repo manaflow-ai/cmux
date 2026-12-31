@@ -177,6 +177,57 @@ def _ensure_fork_pool():
         _FORK_RESULTS[key] = outcome
 
 
+@patch.dict(os.environ, {"CMUX_VERIFY_NO_PRISM_CACHE": "0"})
+class CacheIsolationTests(unittest.TestCase):
+    def test_unavailable_caches_do_not_delay_each_component_or_its_receipt(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text("print('ok')\n")
+            tests = repo / "tests/test_normalize_pbxproj.py"
+            for jobs, summary, expected in ((1, "Ran 1 test in 0s", "passed"), (2, "Ran 0 tests in 0s", "failed")):
+                tests.write_text(f"print({summary!r})\nprint('OK')\n")
+                with patch.object(verify, "_prism_resolve_socket", return_value="fixture"), \
+                     patch.object(verify, "_prism_resolve_https_ac", return_value={"url": "https://cache.invalid", "token": "fixture"}), \
+                     patch.object(verify, "_PrismUnixHTTP") as local, \
+                     patch.object(verify, "urlopen", side_effect=TimeoutError("private-error")) as remote:
+                    local.return_value.request.side_effect = ConnectionResetError("private-error")
+                    result = verify.run(repo, ["xcstrings", "project-tests"], 5, io.StringIO(), jobs=jobs)
+                self.assertEqual(local.return_value.request.call_count, 1)
+                self.assertEqual(remote.call_count, 1)
+                self.assertEqual(result["evidence"]["unavailable_caches"], ["prismd", "prism-https"])
+                self.assertNotIn("private-error", json.dumps(result))
+                executions = result["evidence"]["executions"]
+                self.assertEqual([(e["id"], e["status"]) for e in executions],
+                                 [("xcstrings", "passed"), ("project-tests", expected)])
+                self.assertTrue(all(e["executed"] and "cache" not in e for e in executions))
+                self.assertEqual(result["outcome"]["status"], expected)
+
+    def test_secondary_cache_must_supply_real_test_counts_or_run_the_check(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text("print('ok')\n")
+            tests = repo / "tests/test_normalize_pbxproj.py"
+            item = next(item for item in verify.CHECKS if item[0] == "project-tests")
+            valid = {"executed": 1, "runner_reported": 1, "skipped": 0}
+            for change in ({"tests": None}, {"tests": {}}, {"tests": dict(valid, executed=0, skipped=1)},
+                           {"tests": dict(valid, executed=True)}, {"tests": dict(valid, runner_reported=2)},
+                           {"status": "failed"}, {"script_sha256": "b" * 64}, {"schema": "stale"},
+                           {"output_sha256": None}, {}):
+                tests.write_text("raise SystemExit(1)\n" if change else "print('Ran 1 test in 0s\\nOK')\n")
+                cached = {"schema": verify._PRISM_VERIFY_AC_SCHEMA, "id": item[0], "argv": list(item[3]),
+                          "status": "passed", "script_sha256": verify.receipt.digest(tests.read_bytes()),
+                          "output_sha256": "a" * 64, "tests": valid, **change}
+                with self.subTest(change=change), \
+                     patch.object(verify, "_prism_resolve_socket", return_value="fixture"), \
+                     patch.object(verify, "_PrismUnixHTTP") as local, \
+                     patch.object(verify, "_prism_resolve_https_ac", return_value={"read_only": True}), \
+                     patch.object(verify, "_prism_https_ac_has_batch", return_value=None), \
+                     patch.object(verify, "_prism_https_ac_get", return_value=cached):
+                    local.return_value.request.side_effect = TimeoutError()
+                    result = verify.run(repo, ["xcstrings", "project-tests"], 5, io.StringIO())
+                    execution = result["evidence"]["executions"][1]
+                    self.assertEqual(result["outcome"]["status"], "failed" if change else "passed")
+                    self.assertEqual(execution.get("cache"), None if change else "prism-https")
+
+
 class PreflightTests(unittest.TestCase):
 
     @classmethod
