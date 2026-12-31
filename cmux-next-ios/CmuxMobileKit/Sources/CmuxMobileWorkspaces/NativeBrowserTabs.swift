@@ -39,9 +39,18 @@ public final class NativeBrowserTabs {
         var handOff: Bool?
     }
 
-    /// The tabs shown on the phone: the one observed state (a page or toolbar
-    /// re-renders when a tab flips; where the page is changes nothing they show).
-    private var nativeKeys: Set<String>
+    /// The tabs shown on the phone. Not observed as a whole: a reader observes its own tab's
+    /// flag only (``shownHere(_:)``), so a tab opened, mirrored or dropped elsewhere (another
+    /// screen's close drops its tab, shown here or not) re-renders and rebuilds no other tab.
+    /// Every write to the whole set told every browser tab of every screen.
+    @ObservationIgnored private var nativeKeys: Set<String> {
+        didSet {
+            for key in oldValue.symmetricDifference(nativeKeys) { flags[key]?.isNative = nativeKeys.contains(key) }
+        }
+    }
+    /// One observed flag per tab key a page, toolbar or tab build read: the one observed state
+    /// (a page or toolbar re-renders when its tab flips; where the page is changes nothing they show).
+    @ObservationIgnored private var flags: [String: ShownHere] = [:]
     @ObservationIgnored var entries: BrowserTabPages
     @ObservationIgnored private var models: [String: BrowserTabModel] = [:]
     /// The `localhost` ports each tab opened: they stay forwarded until the tab
@@ -394,13 +403,21 @@ public final class NativeBrowserTabs {
     }
 
     public func isNative(tab: String, macID: String?) -> Bool {
-        nativeKeys.contains(Self.key(tab: tab, macID: macID))
+        shownHere(Self.key(tab: tab, macID: macID))
+    }
+
+    /// Whether the tab `key` shows here, observing that tab's flag only.
+    private func shownHere(_ key: String) -> Bool {
+        if let flag = flags[key] { return flag.isNative }
+        let flag = ShownHere(nativeKeys.contains(key))
+        flags[key] = flag
+        return flag.isNative
     }
 
     /// The phone's page of a tab shown on this iPhone (nil: the tab is mirrored).
     public func model(tab: String, macID: String?) -> BrowserTabModel? {
         let key = Self.key(tab: tab, macID: macID)
-        guard nativeKeys.contains(key) else { return nil }
+        guard shownHere(key) else { return nil }
         if let model = models[key] { return model }
         // Shown on the phone before this launch: the page opens where it was (a page the rule
         // placed and that never loaded here still brings the Mac's sign-in when allowed).
@@ -607,7 +624,8 @@ public final class NativeBrowserTabs {
     private func forget(_ key: String) {
         if chosen.removeValue(forKey: key) != nil { resourceKeys[key] = nil }
         models.removeValue(forKey: key)?.pause()
-        nativeKeys.remove(key)
+        // Its readers heard it go (its flag flipped): a later read makes a new flag.
+        if nativeKeys.remove(key) != nil { flags[key] = nil }
         if entries.removeValue(forKey: key) != nil { setNeedsSave() }
         retainPorts()
     }
@@ -764,4 +782,13 @@ enum PhoneReach: Equatable {
         self = .web
     }
 }
+
+/// Whether one tab shows on this iPhone: what its page, toolbar and tab build observe.
+@MainActor
+@Observable
+final class ShownHere {
+    var isNative: Bool
+    init(_ isNative: Bool) { self.isNative = isNative }
+}
+
 #endif
