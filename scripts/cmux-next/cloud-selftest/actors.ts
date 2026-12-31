@@ -12,6 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ActionResult, ActorSpec } from "./engine";
+import { TEST_MACHINE_TTL_S } from "../cloud-journey";
 
 export type Identity = {
   email: string;
@@ -114,7 +115,9 @@ export class Actor {
     return apiResult(res.status, await res.text());
   }
   op(op: string, params: unknown, key?: string, opts: { team?: string | null; token?: string } = {}): Promise<ActionResult> {
-    return this.request("POST", "/v1/ops", { op, params, ...(key ? { idempotency_key: key } : {}) }, opts).then(unwrap);
+    const p = op === "cloud.machine.create" && params && typeof params === "object" && !Array.isArray(params) && (params as any).ttl_seconds === undefined
+      ? { ...(params as Record<string, unknown>), ttl_seconds: TEST_MACHINE_TTL_S } : params;
+    return this.request("POST", "/v1/ops", { op, params: p, ...(key ? { idempotency_key: key } : {}) }, opts).then(unwrap);
   }
   read(op: string, params: unknown, opts: { team?: string | null; token?: string } = {}): Promise<ActionResult> {
     return this.request("POST", "/v1/read", { op, params }, opts).then(unwrap);
