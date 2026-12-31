@@ -9,6 +9,9 @@ on:
       - "scripts/cmux-next/appcast-require-arm64.py"
       - ".github/scripts/public_release_prepare.py"
       - ".github/scripts/public_release_tag.py"
+      # The sync itself: a fix to this job re-runs it, so a red it caused clears on merge.
+      - ".github/workflows/sync-reviewed-release-producers.yml"
+      - ".github/scripts/sync_reviewed_release_producers.py"
   workflow_dispatch:
 
 permissions: {}
