@@ -66,6 +66,16 @@ export function dynamicImportFailed(message: string | null | undefined): boolean
   );
 }
 
+/**
+ * Whether a load's failed requests include Chromium's net::ERR_NETWORK_CHANGED: a network interface
+ * came or went on the runner (a container or tunnel coming up) while the page's modules loaded, and
+ * Chromium fails every request in flight. The failure is the runner's, not the stage's, so the stage
+ * loads again on a fresh page, as papercutChat.ts's loadThroughNetworkChange does.
+ */
+export function networkChanged(failed: readonly string[]): boolean {
+  return failed.some((line) => line.startsWith("net::ERR_NETWORK_CHANGED"));
+}
+
 /** At most this many failed requests are named in a mount failure; the rest are counted. */
 const NAMED_FAILURES = 8;
 
@@ -324,7 +334,7 @@ export async function warmGalleryFrame(
             // settle, so the reload it sends for that is counted before deciding.
             const importFailed = ready === "error" && dynamicImportFailed(message);
             if (typeof server !== "string" && (ready !== "error" || importFailed)) await optimizerSettled(server, left);
-            raced = ready === "error" && outdatedOptimizeDep(message);
+            raced = ready === "error" && (outdatedOptimizeDep(message) || networkChanged(failed));
             // A reload since this load began (the optimizer's own signal), or Vite's 504 for a
             // stale optimized dependency: load again. Any other mount error fails below at once.
             if (reloadsSent(server) === sent && !raced) break;
@@ -334,7 +344,7 @@ export async function warmGalleryFrame(
           }
           if (Date.now() >= deadline)
             throw new Error(
-              `warmGalleryFrame: ${entry}: ${raced ? message : "the dependency optimizer was still reloading the page"} at the ${timeoutMs} ms deadline`,
+              `warmGalleryFrame: ${entry}: ${raced ? mountFailure(message ?? "", failed) : "the dependency optimizer was still reloading the page"} at the ${timeoutMs} ms deadline`,
             );
           await closeWarmPage(page);
           page = await open();
