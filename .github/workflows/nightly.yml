@@ -2761,6 +2761,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: *head-sha

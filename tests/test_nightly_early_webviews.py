@@ -47,6 +47,8 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         self.assertIn("needs.decide.outputs.one_job == 'true'", cond)
         self.assertIn("needs.decide.outputs.track == 'nightly-next'", cond)
         checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        self.assertEqual(checkout["timeout-minutes"], 3)
+        self.assertFalse(checkout.get("continue-on-error", False))
         self.assertEqual(checkout["with"]["ref"], "${{ needs.decide.outputs.head_sha }}")
         self.assertFalse(checkout["with"]["persist-credentials"])
         run = next(s for s in job["steps"] if s.get("id") == "checks")["run"]
