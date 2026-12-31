@@ -21,8 +21,10 @@ import {
   includedIsDefault,
 } from "./cloudV2Inference";
 import type { InferenceTiers } from "./inferenceConsent";
-import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudStartEnded, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
 import {
+  CLOUD_START_READY,
+  cloudStartReady,
   cloudV2ConsentAgreed,
   cloudV2ConsentCard,
   cloudV2ConsentDeclined,
@@ -367,7 +369,12 @@ test("a start that waits for consent is its own card: agreed it offers Retry, de
   const agreed = cloudV2ConsentAgreed(card, "s1")!;
   expect(cloudV2RefusedCard(agreed)).toBe(true);
   expect(agreed.task).toBe("fix the build");
-  expect(agreed.code).toBe("cloud_start_failed");
+  // Agreed is not a failure: the card waits for Retry (the Agree press's one grant went to the agreement), drawn as
+  // ready, never the failed "Set up a Cloud machine" start Austin saw on 2026-12-08.
+  expect(agreed.code).toBe(CLOUD_START_READY);
+  expect(cloudStartReady(agreed)).toBe(true);
+  expect(agreed.message).toBe("Shared-data mode is on. Retry sends your prompt again.");
+  expect(cloudStartWayOn(agreed)).toEqual(["retry", "run-here"]);
   expect(agreed.cloudSetup).toBeUndefined();
   const declined = cloudV2ConsentDeclined(card, "s1")!;
   expect(declined.code).toBe("cloud_setup_required");
