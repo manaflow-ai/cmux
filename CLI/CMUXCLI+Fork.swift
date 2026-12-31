@@ -210,7 +210,8 @@ extension CMUXCLI {
             preparedArgumentsWorkingDirectory: normalizedRestoreWorkingDirectory(
                 record.forkArgumentsWorkingDirectory
             ),
-            observedPermissionMode: record.permissionMode
+            observedPermissionMode: record.permissionMode,
+            observedModelName: record.modelName
         )
         guard var invocation = AgentRestorePlanner(
             executableFileResolver: AgentRestoreExecutableFileResolver()

@@ -20,6 +20,8 @@ public struct AgentRestoreRequest: Equatable, Sendable {
     public let preparedArgumentsWorkingDirectory: String?
     /// The last observed Claude permission mode.
     public let observedPermissionMode: String?
+    /// The last hook-observed Antigravity model name, re-applied as `--model`.
+    public let observedModelName: String?
 
     /// Creates a structured restore or fork request.
     public init(
@@ -32,7 +34,8 @@ public struct AgentRestoreRequest: Equatable, Sendable {
         launchCommand: AgentLaunchCommand?,
         preparedArguments: [String]?,
         preparedArgumentsWorkingDirectory: String? = nil,
-        observedPermissionMode: String?
+        observedPermissionMode: String?,
+        observedModelName: String? = nil
     ) {
         self.mode = mode
         self.kind = kind
@@ -44,5 +47,6 @@ public struct AgentRestoreRequest: Equatable, Sendable {
         self.preparedArguments = preparedArguments
         self.preparedArgumentsWorkingDirectory = preparedArgumentsWorkingDirectory
         self.observedPermissionMode = observedPermissionMode
+        self.observedModelName = observedModelName
     }
 }

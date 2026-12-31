@@ -28,6 +28,8 @@ public struct ControlSurfaceResumeBinding: Sendable, Equatable {
     public let launchCommand: ControlAgentLaunchCommand?
     /// Last provider permission mode captured by an agent hook.
     public let permissionMode: String?
+    /// Last hook-observed Antigravity model, re-applied as `--model` on restore.
+    public let modelName: String?
     /// Whether the binding allows automatic resume
     /// (`effectiveBinding.allowsAutomaticResume`).
     public let autoResume: Bool
@@ -85,7 +87,8 @@ public struct ControlSurfaceResumeBinding: Sendable, Equatable {
         remoteSurfaceID: UUID?,
         remotePTYSessionID: String?,
         updatedAt: Double,
-        resumeEvidenceProvenance: String? = nil
+        resumeEvidenceProvenance: String? = nil,
+        modelName: String? = nil
     ) {
         self.name = name
         self.kind = kind
@@ -96,6 +99,7 @@ public struct ControlSurfaceResumeBinding: Sendable, Equatable {
         self.environment = environment
         self.launchCommand = launchCommand
         self.permissionMode = permissionMode
+        self.modelName = modelName
         self.autoResume = autoResume
         self.resumeEvidenceProvenance = resumeEvidenceProvenance
         self.approvalPolicyRawValue = approvalPolicyRawValue

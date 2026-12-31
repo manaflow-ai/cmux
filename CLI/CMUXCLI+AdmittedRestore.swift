@@ -60,7 +60,8 @@ extension CMUXCLI {
                         workingDirectory: workingDirectory, environment: environment,
                         verificationHome: record.launchCommand?.verificationHome
                     ),
-                    preparedArguments: legacy.arguments, observedPermissionMode: record.permissionMode
+                    preparedArguments: legacy.arguments, observedPermissionMode: record.permissionMode,
+                    observedModelName: record.modelName
                 )
                 if let invocation = AgentRestorePlanner(executableFileResolver: AgentRestoreExecutableFileResolver())
                     .invocation(for: request, ambientEnvironment: processEnvironment) {

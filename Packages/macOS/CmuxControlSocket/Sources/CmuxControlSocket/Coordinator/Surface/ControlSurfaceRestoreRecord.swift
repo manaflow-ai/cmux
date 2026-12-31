@@ -28,6 +28,8 @@ public struct ControlSurfaceRestoreRecord: Sendable, Equatable {
     public let forkArgumentsWorkingDirectory: String?
     /// The last observed provider permission mode.
     public let permissionMode: String?
+    /// The last hook-observed Antigravity model, re-applied as `--model`.
+    public let modelName: String?
     /// Compatibility shell input retained for records persisted by older builds.
     public let legacyCommand: String?
     /// Compatibility fork command retained when structured fork argv is unavailable.
@@ -67,7 +69,8 @@ public struct ControlSurfaceRestoreRecord: Sendable, Equatable {
         legacyCommand: String?,
         forkArguments: [String]? = nil,
         forkArgumentsWorkingDirectory: String? = nil,
-        legacyForkCommand: String? = nil
+        legacyForkCommand: String? = nil,
+        modelName: String? = nil
     ) {
         self.modeRawValue = modeRawValue
         self.kind = kind
@@ -81,6 +84,7 @@ public struct ControlSurfaceRestoreRecord: Sendable, Equatable {
         self.forkArguments = forkArguments
         self.forkArgumentsWorkingDirectory = forkArgumentsWorkingDirectory
         self.permissionMode = permissionMode
+        self.modelName = modelName
         self.legacyCommand = legacyCommand
         self.legacyForkCommand = legacyForkCommand
     }

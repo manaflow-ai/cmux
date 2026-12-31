@@ -15,6 +15,7 @@ extension CMUXCLI {
         let forkArguments: [String]?
         let forkArgumentsWorkingDirectory: String?
         let permissionMode: String?
+        let modelName: String?
         let legacyCommand: String?
         let legacyForkCommand: String?
 
@@ -41,6 +42,7 @@ extension CMUXCLI {
                 forkArguments: nil,
                 forkArgumentsWorkingDirectory: nil,
                 permissionMode: permissionMode,
+                modelName: modelName,
                 legacyCommand: legacyCommand,
                 // A compatibility fork command also embeds the superseded
                 // checkpoint; never replay it after Hermes identity recovery.
