@@ -939,7 +939,7 @@ jobs:
         if: ${{ steps.macos-pool.outputs.persistent == 'true' }}
         continue-on-error: true
         env:
-          POOL: ${{ steps.macos-pool.outputs.runner }}
+          POOL: ${{ steps.macos-pool.outputs.pool }}
         run: |
           set -euo pipefail
           marker="$RUNNER_TEMP/macos-pool-persistent.json"
@@ -952,7 +952,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           # The janitor reads the run's peak, placed jobs and pool from the name.
-          name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.macos-pool.outputs.jobs }}p${{ steps.macos-pool.outputs.placed }}-${{ steps.macos-pool.outputs.runner }}
+          name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.macos-pool.outputs.jobs }}p${{ steps.macos-pool.outputs.placed }}-${{ steps.macos-pool.outputs.pool }}
           path: ${{ steps.macos-pool-marker.outputs.path }}
           if-no-files-found: error
           retention-days: 1
