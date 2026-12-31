@@ -1,0 +1,101 @@
+name: pack pause-to-disk bench (lane throwaway)
+
+# One-off measurement (lane own-microvm-bakeoff, goal agent-packing-measured): .github/pack-bench/pack_microvm.py
+# with --pause-to-disk against a fresh cmux-vmd (feat-cmux-next) on a throwaway runner with /dev/kvm.
+# agents_per_thread_at_bound is a ratio, so the runner's shape is printed beside it. Runs on pushes to its own lane branch only.
+on:
+  push:
+    branches: [lane/pack-ptd-bench]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/pack-bench
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: manaflow-ai/cmux
+          ref: feat-cmux-next
+          path: cmux
+          persist-credentials: false
+      - name: Host shape
+        run: |
+          set -x
+          nproc; free -g; df -h / "$RUNNER_TEMP"; ls -l /dev/kvm; uname -r; git -C cmux rev-parse HEAD
+          sudo apt-get install -y -qq squashfs-tools e2fsprogs zstd jq >/dev/null
+      - name: Build cmux-vmd
+        working-directory: cmux/cmux-tui
+        run: cargo build --release --locked -p cmux-vmd --bin cmux-vmd --bin cmux-vmd-guest
+      - name: Artifacts
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/art"; mkdir -p "$d"; cd "$d"
+          curl -fsSL -o fc.tgz https://github.com/firecracker-microvm/firecracker/releases/download/v1.18.0/firecracker-v1.18.0-x86_64.tgz
+          echo "1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd  fc.tgz" | sha256sum -c
+          tar -xzf fc.tgz
+          sudo install -m 0755 release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64 /usr/local/bin/firecracker
+          curl -fsSL -o vmlinux https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155
+          echo "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2  vmlinux" | sha256sum -c
+          curl -fsSL -o root.squashfs https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/ubuntu-24.04.squashfs
+          sudo unsquashfs -q -d sq root.squashfs
+          sudo tar -C sq -c --numeric-owner --xattrs . | zstd -q -T0 -o root.tar.zst
+          sudo rm -rf sq
+          bins="$GITHUB_WORKSPACE/cmux/cmux-tui/target/release"
+          sudo env ROOTFS_FAKEROOT=0 bash "$GITHUB_WORKSPACE/cmux/scripts/cmux-vmd/host-artifacts.sh" rootfs root.tar.zst "$bins/cmux-vmd-guest" rootfs.ext4.zst
+          img=/var/lib/cmux-vmd/images/pack
+          sudo mkdir -p "$img"
+          sudo install -m 0644 vmlinux "$img/vmlinux"
+          zstd -dc rootfs.ext4.zst | sudo tee "$img/rootfs.ext4" >/dev/null
+          sudo install -m 0755 "$bins/cmux-vmd" /usr/local/bin/cmux-vmd
+      - name: Start cmux-vmd
+        run: |
+          set -euo pipefail
+          head -c 32 /dev/urandom | base64 | tr -d '/+=\n' > "$RUNNER_TEMP/token"
+          sudo install -m 0600 "$RUNNER_TEMP/token" /root/vmd-token
+          sudo systemd-run --unit cmux-vmd --slice cmux-vmd.slice /usr/local/bin/cmux-vmd --listen 127.0.0.1:7070 \
+            --token-file /root/vmd-token --pause-to-disk
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:7070/healthz >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:7070/healthz
+      - name: Bake the pack template
+        run: |
+          set -euo pipefail
+          T="$(cat "$RUNNER_TEMP/token")"
+          api() { curl -sS -H "Authorization: Bearer $T" -H 'Content-Type: application/json' "$@"; }
+          V=http://127.0.0.1:7070
+          id="$(api -X POST $V/v1/machines -d '{"name":"pack-tpl","image":"pack","vcpus":2,"mem_mib":4096,"egress":{"mode":"internet"}}' | tee /dev/stderr | jq -r .machine.id)"
+          ok=""
+          for _ in $(seq 90); do
+            r="$(api -X POST $V/v1/vms/$id/exec -d '{"command":"echo up","timeout_ms":5000}' || true)"
+            [ "$(echo "$r" | jq -r .exit_code 2>/dev/null)" = 0 ] && { ok=1; break; }; sleep 2
+          done
+          [ -n "$ok" ] || { echo "guest never answered: $r"; sudo journalctl -u cmux-vmd --no-pager | tail -80; exit 1; }
+          sid="$(api -X POST $V/v1/machines/$id/snapshot -d '{}' | tee /dev/stderr | jq -r .snapshot.id)"
+          for n in pack pack@2x4096; do api -X PUT "$V/v1/templates/$n" -d "{\"snapshot_id\":\"$sid\"}"; echo; done
+          api -X DELETE $V/v1/machines/$id || true
+      - name: Pack (pause to disk)
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          mem=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
+          share=$(( mem - 4 ))
+          sudo python3 -I .github/pack-bench/pack_microvm.py --token-file /root/vmd-token --template pack \
+            --pause-to-disk --max-agents 400 --share-gib "$share" --disk-floor-gib 8 --out "$RUNNER_TEMP/pack" --latest "$RUNNER_TEMP/latest.json" || { rc=$?; echo "pack exit $rc"; echo "PACK_RC=$rc" >> "$GITHUB_ENV"; }
+      - name: Result
+        if: always()
+        run: |
+          sudo find "$RUNNER_TEMP/pack" -name result.json | head -3
+          f=$(sudo find "$RUNNER_TEMP/pack" -name result.json | head -1)
+          [ -n "$f" ] && sudo cat "$f" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "host: $(nproc) threads, $(free -g | awk '/Mem/{print $2}') GiB RAM, disk $(df -h / | awk 'NR==2{print $2}')"
+          sudo journalctl -u cmux-vmd --no-pager | tail -80
+          sudo dmesg | tail -30 || true
+          free -m; cat /proc/pressure/memory || true
+          [ "${PACK_RC:-0}" = 0 ] || { echo "::error::pack bench exited $PACK_RC"; exit 1; }
