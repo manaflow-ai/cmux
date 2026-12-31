@@ -69,4 +69,14 @@ public final class SidebarDocument {
               let ref = SidebarDocSections.ref(of: workspace, session: session) else { return false }
         return shown.items[ref] == nil
     }
+
+    /// The document is shown and does not place `workspace` (of `session`), whether or not `shown` lags: its item is
+    /// still on the way (this Mac's daemon adopts a new workspace in its create's own commit, but the app can hear of
+    /// the workspace before the document change), or it was refused. Its row would list where an unplaced workspace
+    /// lists (`SidebarDocSections.newRowsPlace`), which under `top` is first in the section even for a create made in
+    /// a group.
+    public func lacksPlace(_ workspace: WorkspaceModel, session: String?) -> Bool {
+        guard isActive, let shown = store?.shown, let ref = SidebarDocSections.ref(of: workspace, session: session) else { return false }
+        return shown.items[ref] == nil
+    }
 }
