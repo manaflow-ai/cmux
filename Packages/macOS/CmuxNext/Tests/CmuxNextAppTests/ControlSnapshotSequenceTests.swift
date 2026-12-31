@@ -10,8 +10,9 @@ import Testing
 /// - a daemon batch that changes nothing the topology shows (a busy terminal's activity, a status tick in another
 ///   workspace) moves the published sequence, so a CLI read waiting on its write barrier still wakes, but maps no
 ///   topology: each such batch rebuilt it (10 printing terminals in STRESS; perf-lead.md issue 5);
-/// - a model change publishes on the next frame with one frame asked for: it waited for 100 ms after the last
-///   publish (`modelChangeInterval`), asking for a frame on every display frame until then.
+/// - a model change with no reader asks for no frame and builds nothing (it published on the frame after every
+///   change, read or not: 237 to 336 publishes in a 10 s sidebar scroll at 1,500 workspaces while agents streamed);
+///   the next read builds the snapshot once and shows the change, and so does a read that starts to wait for it.
 @MainActor @Suite(.serialized)
 struct ControlSnapshotSequenceTests {
     @MainActor final class Executor: ControlActionExecutor {
@@ -86,18 +87,58 @@ struct ControlSnapshotSequenceTests {
         #expect(rig.publisher.sequencePublishes > 0)
     }
 
-    @Test func aModelChangePublishesOnTheNextFrame() async {
+    /// The first tab's title in `snapshot` (read off the main actor too: a wait's predicate runs under the store's lock).
+    nonisolated private static func title(_ snapshot: ControlSnapshot) -> String? {
+        snapshot.topology.workspaces.first?.panes.first?.tabs.first?.title
+    }
+
+    /// Ten changes with no control read between them: no frame is asked for and no topology is built. The one read
+    /// after them builds the snapshot once and shows the last change; a second read builds nothing.
+    @Test func modelChangesWithNoReaderBuildNothingAndTheNextReadShowsThem() async {
         let rig = await Self.rig()
         defer { rig.publisher.stop() }
-        func title() -> String? { rig.router.snapshots.current.topology.workspaces.first?.panes.first?.tabs.first?.title }
-        let asked = rig.frames.asked
-        rig.store.apply(.titleChanged(surface: 1, title: "changed"))
-        for _ in 0..<8 { await Task.yield() } // the observation hop that asks for the frame
-        #expect(rig.frames.asked - asked == 1, "\(rig.frames.asked - asked) frames asked for one change (want 1)")
-        rig.frames.fire() // the next display frame
-        #expect(title() == "changed", "the change was not published on the next frame")
-        for _ in 0..<8 { await Task.yield() }
-        #expect(rig.frames.isEmpty, "the publisher asked for another frame after publishing (a re-arm)")
-        #expect(rig.frames.asked - asked == 1)
+        let (asked, builds) = (rig.frames.asked, rig.publisher.builds)
+        for step in 1...10 {
+            rig.store.apply(.titleChanged(surface: 1, title: "changed \(step)"))
+            await Self.settle(rig) // the observation hops, and any frame they asked for
+        }
+        #expect(rig.frames.asked - asked == 0, "\(rig.frames.asked - asked) frames asked for 10 changes with no reader (want 0)")
+        #expect(rig.publisher.builds - builds == 0, "\(rig.publisher.builds - builds) topology builds for 10 changes with no reader (want 0)")
+        #expect(rig.router.snapshots.isStale, "the changes left the snapshot fresh: the next read answers with the old title")
+        let read = await rig.router.snapshots.fresh()
+        #expect(Self.title(read) == "changed 10", "the read after the changes shows \(Self.title(read) ?? "no title")")
+        #expect(rig.publisher.builds - builds == 1, "\(rig.publisher.builds - builds) builds for one read after 10 changes (want 1)")
+        _ = await rig.router.snapshots.fresh()
+        #expect(rig.publisher.builds - builds == 1, "a second read with nothing changed built the snapshot again")
+    }
+
+    /// A read that starts to wait after the change it waits for (the change built nothing: no reader was there)
+    /// gets the snapshot built for it; it does not wait out its deadline for a publish nobody would make.
+    @Test func aReadThatStartsToWaitOnAStaleSnapshotIsBuiltFor() async {
+        let rig = await Self.rig()
+        defer { rig.publisher.stop() }
+        let builds = rig.publisher.builds
+        rig.store.apply(.titleChanged(surface: 1, title: "waited for"))
+        await Self.settle(rig)
+        #expect(rig.publisher.builds == builds, "fixture: the change was built with no reader")
+        // The deadline only bounds a failure: the build is asked for when the wait starts.
+        let shown = await rig.router.snapshots.snapshot(where: { Self.title($0) == "waited for" }, deadline: .now + .seconds(20))
+        #expect(shown != nil, "the wait ended at its deadline: nothing built the stale snapshot for it")
+        #expect(rig.publisher.builds - builds == 1, "\(rig.publisher.builds - builds) builds for one waiting read (want 1)")
+    }
+
+    /// A read waiting when the change lands is published to on the change's turn, with no frame asked for. (The
+    /// read starts on another thread: when it has not begun to wait within these turns, the change lands first and
+    /// the wait asks for its own build. Either order answers it; neither asks for a frame.)
+    @Test func aChangeWithAReadWaitingIsPublishedWithoutAFrame() async {
+        let rig = await Self.rig()
+        defer { rig.publisher.stop() }
+        let (asked, snapshots) = (rig.frames.asked, rig.router.snapshots)
+        let waiting = Task { await snapshots.snapshot(where: { Self.title($0) == "awaited" }, deadline: .now + .seconds(20)) }
+        for _ in 0..<2_000 where !snapshots.hasWaiters { await Task.yield() }
+        rig.store.apply(.titleChanged(surface: 1, title: "awaited"))
+        let shown = await waiting.value
+        #expect(shown != nil, "the waiting read was not published to")
+        #expect(rig.frames.asked - asked == 0, "the publish for a waiting read asked for \(rig.frames.asked - asked) frames (want 0)")
     }
 }

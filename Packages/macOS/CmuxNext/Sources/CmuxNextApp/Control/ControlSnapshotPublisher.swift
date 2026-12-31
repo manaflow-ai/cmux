@@ -5,15 +5,15 @@ import CmuxNextDaemon
 import CmuxNextFocusUI
 import os
 
-/// Publishes the control snapshot (architecture.md 5a) after the model
-/// settles: at most once per display frame, on the frame after something the
-/// snapshot reads changed. A publish maps only the workspaces whose entries
-/// went stale (``ControlWorkspaceInfoCache``), so there is no interval between
-/// publishes to hide its cost.
+/// Publishes the control snapshot (architecture.md 5a) when a read needs it: a change to something it reads marks it
+/// stale, and the next control read builds it first (`ControlSnapshotStore.fresh`), as does a read waiting on its write
+/// barrier. A change no read asks about builds nothing: the publish on the frame after every change mapped the topology
+/// on each display frame while agents streamed (237 to 336 publishes in a 10 s sidebar scroll at 1,500 workspaces).
+/// A publish maps only the workspaces whose entries went stale (``ControlWorkspaceInfoCache``).
 ///
 /// The build runs inside Observation tracking (one armed at a time, `SingleArmedTracking`), so any daemon record, window
-/// state, focus, or settings property it read schedules the next publish; key-window changes (not observable) and every
-/// main-actor work queue frame invalidate explicitly. Readers never touch main-actor state: they get the last published value.
+/// state, focus, or settings property it read marks the snapshot stale inside the mutation; key-window changes (not
+/// observable) and every main-actor work queue frame mark it explicitly. Readers never touch main-actor state.
 ///
 /// The daemon sequences (read-your-writes barriers) are tracked apart from the build: a daemon batch
 /// that changes nothing the topology shows (busy terminals' activity, a status tick elsewhere) only
@@ -49,12 +49,12 @@ final class ControlSnapshotPublisher {
     }
 
     func start() {
-        workspaceInfos.onStale = { [weak self] in self?.modelChanged() }
+        workspaceInfos.onStale = { [weak self] in self?.modelChanged() } // a cached value's own tracking fired: stale too
         workspaceInfos.onTitlesStale { [snapshots = router.snapshots] in snapshots.markStale() } // inside the mutation: a read before the hop builds the new title
         // Read-your-writes for local state: a CLI mutation's effect on focus or selection is in the snapshot before
         // the next request is read. A work-queue frame only marks the snapshot stale; the next read builds it
         // (`ControlSnapshotStore.fresh`), once for any number of frames, and a read waiting on its barrier now.
-        router.workQueue.setAfterFrame { [weak self] in self?.workQueueFrameRan() }
+        router.workQueue.setAfterFrame { [weak self] in self?.modelChanged() }
         router.snapshots.setRefresher { [weak self] in await self?.publishIfStale() }
         let center = notifications
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
@@ -74,22 +74,19 @@ final class ControlSnapshotPublisher {
         observers.removeAll()
     }
 
-    /// Schedules one publish on the next frame (coalesced: every change before it lands in that publish).
+    /// A change Observation does not report (the key window, the app's activation, a closing window): stale now, and
+    /// once more on the next frame (coalesced), where a waiting read gets its publish. The second mark is for what the
+    /// notification only announces: a window leaves the list after it, and a read between would end the mark too early.
     func invalidate() {
-        guard !isScheduled, !isStopped else { return }
+        guard !isStopped else { return }
+        router.snapshots.markStale()
+        guard !isScheduled else { return }
         isScheduled = true
         frames.scheduleFrame { [weak self] in
             guard let self else { return }
             self.isScheduled = false
-            self.publishNow()
+            self.modelChanged()
         }
-    }
-
-    /// A control work-queue frame ran (a CLI call changed main-actor state): mark the snapshot stale; build it now
-    /// only for a read waiting on its write barrier.
-    private func workQueueFrameRan() {
-        router.snapshots.markStale()
-        if router.snapshots.hasWaiters { publishNow() }
     }
 
     /// A read found the snapshot stale: build and publish it, unless a publish since did.
@@ -97,14 +94,16 @@ final class ControlSnapshotPublisher {
         if router.snapshots.isStale { publishNow() }
     }
 
-    /// A compat read waiting on the write barrier publishes on this turn
-    /// (the store just applied a batch); otherwise the next frame does.
+    /// Something the snapshot reads changed (a tracking fired, a control work-queue frame ran): mark it stale, and build
+    /// it on this turn only for a read already waiting on its write barrier. No frame is asked for: the next read builds
+    /// it, and a read that starts to wait on a stale one asks for its build (`ControlSnapshotStore.snapshot(where:deadline:)`).
     private func modelChanged() {
-        if router.snapshots.hasWaiters { publishNow() } else { invalidate() }
+        router.snapshots.markStale()
+        if router.snapshots.hasWaiters { publishNow() }
     }
 
-    /// Publishes now. Compat intents call this so a CLI read that follows a
-    /// CLI write sees it (the scheduled publish lands a frame later).
+    /// Builds the snapshot and publishes it now: at the start, for a read that found it stale, and for a read
+    /// waiting on its write barrier.
     func publishNow() {
         guard !isStopped else { return }
         let started = ContinuousClock.now
@@ -117,7 +116,7 @@ final class ControlSnapshotPublisher {
         let (built, settings, tabSearch) = tracking.track(shape: shape + (services.windows.active.map { [ObjectIdentifier($0)] } ?? [])) {
             (Self.topology(services, cache: workspaceInfos, sequences: false), services.settings?.snapshot.root, TabSearchFactsBuilder.facts(services, cache: workspaceInfos))
         } onChange: { [weak self, snapshots = router.snapshots] in
-            // Runs synchronously inside the mutation: the next read builds it, whatever made the change; publish after it lands.
+            // Runs synchronously inside the mutation: the next read builds it, whatever made the change; a waiting read's publish after it lands.
             self?.topologyDirty.store(true, ordering: .releasing)
             snapshots.markStale()
             Task { @MainActor in self?.modelChanged() }
