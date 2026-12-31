@@ -502,6 +502,11 @@ fn semantic_kind(
             "agent.error.reported"
         }
         ("opencode", "sessiondeleted") => "agent.session.ended",
+        // Pi ends each model request with `turn_end` and each low-level run
+        // with `agent_end`, then may still retry, compact or run queued
+        // messages. Only `agent_settled` (pi 0.80.4 and later) says it will
+        // not continue, so it alone completes the turn.
+        ("pi", "turnend" | "agentend") => "agent.state.changed",
         (_, event) if is_child_spawn(event) => "agent.child.spawned",
         (_, event) if is_child_completion(event) => "agent.child.completed",
         (_, "subagentfailed" | "childfailed") => "agent.child.failed",
@@ -1163,6 +1168,21 @@ mod tests {
         assert_eq!(ingress.payload["normalized"]["cwd"], "/tmp/project");
         assert_eq!(ingress.payload["normalized"]["tool_name"], "Bash");
         assert_eq!(ingress.payload["normalized"]["message"], REDACTED_AGENT_VALUE);
+    }
+
+    #[test]
+    fn pi_completes_a_turn_only_when_it_settles() {
+        let kind =
+            |event: &str| agent_hook_journal_ingress("pi", event, None, json!({})).unwrap().kind;
+        assert_eq!(kind("turn_end"), "agent.state.changed");
+        assert_eq!(kind("agent_end"), "agent.state.changed");
+        assert_eq!(kind("agent_settled"), "agent.turn.completed");
+        assert_eq!(kind("turn_start"), "agent.turn.started");
+        // Other providers keep their own `agent_end` and `turn_end` boundaries.
+        for (source, event) in [("campfire", "agent_end"), ("campfire", "turn_end")] {
+            let ingress = agent_hook_journal_ingress(source, event, None, json!({})).unwrap();
+            assert_eq!(ingress.kind, "agent.turn.completed", "{source}:{event}");
+        }
     }
 
     #[test]
