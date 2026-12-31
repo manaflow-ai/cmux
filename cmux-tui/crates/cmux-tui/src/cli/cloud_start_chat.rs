@@ -15,9 +15,7 @@ use crate::block_on::BlockOnErased as _;
 pub(super) mod fault;
 
 pub(super) mod internal {
-    pub(crate) use cmux_tui_cloud_chat_cli::cloud_start_chat::internal::{
-        bounded, chat_tab, link_wait,
-    };
+    pub(crate) use cmux_tui_cloud_chat_cli::cloud_start_chat::internal::{bounded, link_wait};
 
     pub(crate) mod fault_routes;
 }
