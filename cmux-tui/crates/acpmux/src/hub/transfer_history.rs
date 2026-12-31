@@ -898,6 +898,9 @@ impl Hub {
         let records = self
             .adopt_history(&session.id, &file)
             .map_err(|e| transfer_error("history", format!("{e:#}")))?;
+        // A prompt may have indexed just the tail. Segment zero arrived outside the append
+        // path, so rebuild on the next lookup before treating an older prompt ID as new.
+        *session.prompt_index.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let waited_ms = self
             .pending_note(&session.id)
             .and_then(|note| read_json(&note))
