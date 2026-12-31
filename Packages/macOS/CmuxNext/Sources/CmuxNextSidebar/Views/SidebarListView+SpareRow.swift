@@ -35,10 +35,42 @@ extension SidebarListViewComponents {
         return windowShowsRows(window)
     }
 
+    /// The row views this list makes for later once it and the person are quiet (`SidebarIdleRowViews`,
+    /// `SidebarRowViewPool.idleSpares`): what a group's first lift takes. Its card grows back to the rows a landing
+    /// in this window shows, in views of its own, and the list is owed one for each row whose view it lent or
+    /// handed on: a page of workspace rows (`SidebarRowViewPool.pageRows`, the rows of the list's window with its
+    /// overscan), never more than the list has rows, less the spares and the parked views, which a card takes
+    /// first. After a first drag the card's views wait parked and this is none. The count follows the window's
+    /// height, not the session's size.
+    var idleRowsWanted: Int {
+        min(rowPool.pageRows, displayed.rows.count) - rowPool.parkedWorkspaceRows - rowPool.spares.count
+    }
+
+    /// Whether this list lacks row views for later and could make one: as `wantsSpareRow`, and no drag is held.
+    /// Not whether it is quiet.
+    var lacksIdleRows: Bool {
+        guard keepsSpareRow, drag == nil, rowPool.idleSpares.count < idleRowsWanted, let window, !isHiddenOrHasHiddenAncestor else {
+            return false
+        }
+        return windowShowsRows(window)
+    }
+
+    /// Whether a row view for later is made now: the list lacks one, and it and the person are quiet. While they
+    /// are not, one deadline waits and asks again (`SidebarIdleRowViews.wait`); until it does there is nothing to
+    /// answer (this runs for every row view a scroll takes). A list that lacks none, or does not show, has no
+    /// deadline.
+    private func idleRowIsDue() -> Bool {
+        guard !rowPool.idle.isWaiting, lacksIdleRows else { return false }
+        if rowPool.idle.isQuiet { return true }
+        rowPool.idle.wait { [weak self] in self?.scheduleSpareRow() }
+        return false
+    }
+
     /// Makes one spare after this run-loop pass committed its frame, when the list wants one; each spare made schedules
-    /// the next for the pass after, so no pass makes more than one row view.
+    /// the next for the pass after, so no pass makes more than one row view. A row view for later is made the same
+    /// way, one a pass while the list and the person stay quiet: the first input ends it before the next one.
     func scheduleSpareRow() {
-        guard wantsSpareRow, !spareRowScheduled else { return }
+        guard !spareRowScheduled, wantsSpareRow || idleRowIsDue() else { return }
         spareRowScheduled = true
         afterFrameCommit { [weak self] in
             guard let self else { return }
@@ -48,14 +80,20 @@ extension SidebarListViewComponents {
     }
 
     /// A spare, hidden in the list where a new row's view goes, above the drag gap (its controls register with the
-    /// window now, not in a key's turn): a scroll that takes it shows it in place, as it shows a parked view.
+    /// window now, not in a key's turn): a scroll that takes it shows it in place, as it shows a parked view. A row
+    /// view for later is in no superview until a row takes it: it costs a scroll and a layout nothing.
     func makeSpareRow() {
-        guard wantsSpareRow else { return }
+        let spare = wantsSpareRow
+        guard spare || idleRowIsDue() else { return }
         let view = WorkspaceRowView(key: Self.spareRowKey)
         SidebarPerfCounters.add(.spareRowViews)
         view.isHidden = true
-        addSubview(view, positioned: .above, relativeTo: decorations)
-        rowPool.spares.append(view)
+        if spare {
+            addSubview(view, positioned: .above, relativeTo: decorations)
+            rowPool.spares.append(view)
+        } else {
+            rowPool.idleSpares.append(view)
+        }
         scheduleSpareRow()
     }
 }
