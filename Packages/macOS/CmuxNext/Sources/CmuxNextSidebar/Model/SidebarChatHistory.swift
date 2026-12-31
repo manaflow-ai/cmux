@@ -62,20 +62,45 @@ public nonisolated struct SidebarChatHistoryState: Hashable, Sendable {
     public static func make(newest: some Sequence<SidebarHistoryChat>, chat: (String) -> SidebarHistoryChat?,
                             live: Set<String>, pinned: [String], limit: Int, folded: Bool, more: Bool = false,
                             loading: Bool = false) -> SidebarChatHistoryState {
-        var state = SidebarChatHistoryState(earlierFolded: folded, loading: loading)
-        state.pinned = pinned.compactMap(chat)
         let skipped = live.union(pinned)
-        let wanted = folded ? 0 : max(0, limit)
-        for item in newest where !skipped.contains(item.id) {
-            state.hasEarlier = true
-            guard state.earlier.count < wanted else { break }
-            state.earlier.append(item)
-            if state.earlier.count == wanted { break }
+        // Rust reads at most the page plus every skipped chat plus one (the Earlier header's chat).
+        let window = Array(newest.prefix((folded ? 0 : max(0, limit)) + skipped.count + 1))
+        let known = pinned.compactMap(chat)
+        let byID = Dictionary((window + known).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let request = MakeRequest(newest: window.map(WireChat.init), known: Dictionary(known.map { ($0.id, WireChat($0)) },
+                                  uniquingKeysWith: { first, _ in first }), live: live.sorted(), pinned: pinned,
+                                  limit: limit, folded: folded, more: more, loading: loading)
+        guard let reply = RustSidebarClient.call("sidebar_chat_history", request, as: MakeReply.self) else {
+            return SidebarChatHistoryState(earlierFolded: folded, loading: loading)
         }
-        state.hasMore = more && !folded
-        // Chats wait past the page even while the local skip leaves it empty: Earlier keeps its header.
-        if state.hasMore { state.hasEarlier = true }
-        return state
+        let history = reply.history
+        return SidebarChatHistoryState(pinned: history.pinned.compactMap { byID[$0.id] },
+                                       earlier: history.earlier.compactMap { byID[$0.id] }, hasEarlier: history.has_earlier,
+                                       hasMore: history.has_more, earlierFolded: folded, loading: loading)
+    }
+
+    private struct WireChat: Codable {
+        var id, title: String
+        var updated_at: Double
+        var harness: String?
+        init(_ chat: SidebarHistoryChat) {
+            id = chat.id; title = chat.title; updated_at = chat.updatedAt.timeIntervalSince1970; harness = chat.harness
+        }
+    }
+
+    private struct MakeRequest: Encodable {
+        var op = "make"
+        var newest: [WireChat]
+        var known: [String: WireChat]
+        var live: [String]
+        var pinned: [String]
+        var limit: Int
+        var folded, more, loading: Bool
+    }
+
+    private struct MakeReply: Decodable {
+        struct History: Decodable { var pinned, earlier: [WireChat]; var has_earlier, has_more: Bool }
+        var history: History
     }
 
     // MARK: Heights (the list's layout and the views share them)
