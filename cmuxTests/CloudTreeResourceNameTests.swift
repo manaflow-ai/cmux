@@ -184,6 +184,22 @@ struct CloudTreeResourceNameTests {
             url: nil
         )
         #expect(CloudTreeOutlineView.canRenameRemoteView(resource: onDevice, remoteView: view(name: nil)) == false)
+
+        // A forwarded port is a browser-kind resource with a `port:` key. Its
+        // row shows the forwarded link or the port number, never a name, so
+        // the predicate itself must keep the verb away from it.
+        let port = SurfaceResource(
+            id: SurfaceResourceID(machine: machine, kind: .browser, key: SurfaceResourceID.portKey(3000)),
+            title: "localhost:3000",
+            detail: nil,
+            lifecycle: .running,
+            agent: nil,
+            remoteWorkspace: nil,
+            remoteViews: [],
+            port: nil,
+            url: nil
+        )
+        #expect(CloudTreeOutlineView.canRenameRemoteView(resource: port, remoteView: view(name: nil)) == false)
     }
 
     /// The prompt and the drag payload hold a resource, not a row, so they
