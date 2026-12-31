@@ -1,0 +1,20 @@
+# Throwaway fixture for verifying hq#52754 (not for merge): fails with the stale-SwiftPM resolve error on one named
+# Mac worker (FIXTURE_FAIL_ON, from --env) and passes elsewhere, inside the job's own work dir.
+[step.zz-swiftpm-handback-fixture]
+job = "mac"
+timeout = 120
+title = "stale SwiftPM hand-back fixture"
+about = "prints the resolve error hq#52754 hands back on, only on the worker named by FIXTURE_FAIL_ON"
+inputs = ["ci/steps.d/zz-swiftpm-handback-fixture.toml"]
+run = '''
+host="$(hostname)"
+echo "fixture: running on $host (FIXTURE_FAIL_ON=${FIXTURE_FAIL_ON:-unset})"
+mkdir -p .build/repositories .build/manifests
+case "$host" in cmux8s-*) fail=1;; *) fail=0;; esac
+if [ "$fail" = 1 ]; then
+  echo "error: no versions of 'sparkle' match the requirement 2.9.6..<3.0.0" >&2
+  echo "error: binary target 'CCmuxAppFFI' could not be mapped" >&2
+  exit 1
+fi
+echo "fixture: passed on $host"
+'''
