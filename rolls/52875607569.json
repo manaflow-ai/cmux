@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52875607569",
+  "recorded_at": "2026-12-31T01:26:51Z",
+  "reason": "cmux-tui 4e62ccf74873 changes the image's cmux-tui (pinned 6c3df59d52d8)",
+  "dry_run": false,
+  "cmux_tui": "4e62ccf74873b34ef18a142b8f00751df499e5fb",
+  "fixes": [
+    {
+      "sha": "4e62ccf74873b34ef18a142b8f00751df499e5fb",
+      "mergedAt": "2026-12-31T00:46:07Z",
+      "subject": "fix(acpmux): pause surge triage on non-deliverable chats and add per-harness model cooldown (#91843)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T01:26:51Z",
+    "snapshot_id": "sh-2eac02cc14444b26812270b39b2ad255",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52875607569): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b57ba85b3f18d6185bb2e7c74dc1f814fe0db701",
+    "image": "cloud-native-auto-4e62ccf7-52875607569-1",
+    "revision": "ci-52875607569-1",
+    "at": "2026-12-31T01:26:51Z"
+  },
+  "rolled_back": false
+}
