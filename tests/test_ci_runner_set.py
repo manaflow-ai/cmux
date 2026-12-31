@@ -158,6 +158,23 @@ class RunnerSetTests(unittest.TestCase):
                     self.assertIsNone(hosted.search(line), line)
                     self.assertNotIn("hosted_saturated", line)
 
+    def test_netem_guests_exclude_general_linux_jobs(self) -> None:
+        # A runner with both labels can take a job asking only for cmux-linux
+        # before the job that requested the VM gets a chance to start.
+        for workflow, name in (
+            ("backend.yml", "test"),
+            ("billing.yml", "billing"),
+            ("ci-web.yml", "web-db-migrations"),
+            ("cloud-vm-guest-install.yml", "guest-install"),
+            ("cmux-projection-publish.yml", "build"),
+            ("release-rails.yml", "rails"),
+            ("web-validation.yml", "database"),
+        ):
+            with self.subTest(workflow=workflow, job=name):
+                jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+                runs_on = runs_on_text(jobs[name], f"{workflow}#{name}")
+                self.assertTrue(runs_on.endswith("|| 'cmux-has-netem' }}"), runs_on)
+
     def test_stalled_paths_use_the_live_linux_pool(self) -> None:
         for workflow, names in TARGETS.items():
             document = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8")) or {}
