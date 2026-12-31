@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve で公開するポート"
           }
         },
         "km" : {

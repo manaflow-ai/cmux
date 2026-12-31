@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "参加したマシンがオフラインになったら、tailnet から削除します。"
           }
         },
         "km" : {

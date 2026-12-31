@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "tailnet のポリシーでまだ許可されていない場合は、これらの行をポリシーに貼り付けてください。cmux がポリシーを書き換えることはありません。"
           }
         },
         "km" : {

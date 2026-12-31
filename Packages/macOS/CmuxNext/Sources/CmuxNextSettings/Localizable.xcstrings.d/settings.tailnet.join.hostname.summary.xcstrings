@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "新しい tailnet デバイスの名前を設定する"
           }
         },
         "km" : {

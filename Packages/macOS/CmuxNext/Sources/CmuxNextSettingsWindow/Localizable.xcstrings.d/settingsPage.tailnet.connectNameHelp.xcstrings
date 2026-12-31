@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "空欄の場合は、ご自身の名前に -cmux を付けたものが使われます。"
           }
         },
         "km" : {

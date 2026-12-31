@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Offline"
+            "state" : "translated",
+            "value" : "オフライン"
           }
         },
         "km" : {

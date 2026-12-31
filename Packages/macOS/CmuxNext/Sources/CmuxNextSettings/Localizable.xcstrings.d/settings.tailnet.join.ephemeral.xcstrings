@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "エフェメラルデバイス"
           }
         },
         "km" : {

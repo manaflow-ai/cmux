@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "今回の参加で入力するキーを使って、Cloud マシンを Tailscale または Headscale に追加します。"
           }
         },
         "km" : {

@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "このマシンはすでに別の tailnet に参加しています。ご自身の tailnet を 2 つ目のプロファイルとして追加してください。"
           }
         },
         "km" : {

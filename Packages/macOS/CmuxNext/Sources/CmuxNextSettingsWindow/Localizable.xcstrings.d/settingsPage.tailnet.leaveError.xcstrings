@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave failed: %@"
+            "state" : "translated",
+            "value" : "離脱できませんでした: %@"
           }
         },
         "km" : {

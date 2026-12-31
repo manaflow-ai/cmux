@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "接続できませんでした: %@"
           }
         },
         "km" : {

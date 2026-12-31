@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Tailscale SSH が使える固定の cmux デバイスを、tailnet 上に 1 台作成します。Vault に保存されるため、別のマシンに移っても作業と一緒に引き継がれます。"
           }
         },
         "km" : {

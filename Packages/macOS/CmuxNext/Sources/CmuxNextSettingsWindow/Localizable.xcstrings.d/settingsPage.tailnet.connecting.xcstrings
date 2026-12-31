@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connecting…"
+            "state" : "translated",
+            "value" : "接続中…"
           }
         },
         "km" : {

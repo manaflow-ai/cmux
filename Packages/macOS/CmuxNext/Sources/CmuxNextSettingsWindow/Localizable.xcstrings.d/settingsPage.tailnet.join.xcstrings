@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join"
+            "state" : "translated",
+            "value" : "参加"
           }
         },
         "km" : {
