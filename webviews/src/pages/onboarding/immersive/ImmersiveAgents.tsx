@@ -53,7 +53,6 @@ const AGENT_PRIORITY: Record<string, number> = {
 };
 const noop = () => {};
 const emptyParams: Record<string, unknown> = {};
-const nameCollator = intl.Collator();
 
 function statusRank(row: AgentRow): number {
   if (row.install && row.install.state !== "installed") return 2;
@@ -82,9 +81,10 @@ function curateAgents(agents: AgentRow[]): AgentRow[] {
     ranked.push({ row, ready: statusRank(row), prio });
   }
   if (ranked.length > 1) {
+    const collator = intl.Collator();
     // 1. Ready / Connected first, then Installed, then Available to install
     // 2. Priority agents (Claude Code, Codex, ...)
-    ranked.sort((a, b) => a.ready - b.ready || a.prio - b.prio || nameCollator.compare(a.row.name, b.row.name));
+    ranked.sort((a, b) => a.ready - b.ready || a.prio - b.prio || collator.compare(a.row.name, b.row.name));
   }
   const out: AgentRow[] = [];
   for (let i = 0; i < ranked.length; i += 1) out.push(ranked[i]!.row);
