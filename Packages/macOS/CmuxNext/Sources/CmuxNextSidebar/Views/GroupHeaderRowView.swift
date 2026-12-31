@@ -176,11 +176,11 @@ final class GroupHeaderRowView: SidebarRowView {
     /// Shows `group`. A collapsed header shows its loading spinner on the right; `details` turns
     /// on its member count, unread total and other states (all off by default).
     ///
-    /// `status` is the header's roll-up over its whole subtree (``SidebarGroup/statusRollUp(collapsed:)``
-    /// of the group and its subgroups); nil rolls up `group`'s own members.
-    func configure(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails = GroupHeaderDetails(),
-                   status rollUp: StatusIndicatorState? = nil, busyAndUnread: Bool? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil, animated: Bool) {
-        let content = Content(group, row: row, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread, busyUnreadMark: busyUnreadMark)
+    /// `status`, `busyAndUnread` and `spinner` are the header's roll-up over its whole subtree (``SidebarGroup/headerRollUp(collapsed:)``
+    /// of the group and its subgroups, one read of the members); nil rolls up `group`'s own members.
+    func configure(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails = GroupHeaderDetails(), status rollUp: StatusIndicatorState? = nil,
+                   busyAndUnread: Bool? = nil, spinner: StatusIndicatorState? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil, animated: Bool) {
+        let content = Content(group, row: row, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread, spinner: spinner, busyUnreadMark: busyUnreadMark)
         guard needsConfigure(content) else { return }
         tint = group.tint
         backgroundStyle = details.background
