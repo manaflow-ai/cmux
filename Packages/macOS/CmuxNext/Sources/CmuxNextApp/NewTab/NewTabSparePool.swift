@@ -201,13 +201,13 @@ final class NewTabSparePool {
     var preparedFor: [AnyHashable]?
     var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id, services.newTabChoices.revision] } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
-    func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
     func schedulePrepare() { prepareTimer.schedule(after: Self.fitSettle) { @MainActor [weak self] in self?.prepareParked() } }
     /// Prepares put off before handshake/first paint (tests wait on it); tracks parked & reserved waits.
     private(set) var deferredPrepares = 0; private var preparer = AgentPaneNewTabPreparer()
     /// Prepares parked spares and the reserved Cmd-N workspace once handshaked and painted; never while an open settles.
     private func prepareParked() {
+        preparer.folder.watch(shape: targetIdentity ?? [], folder: { [weak self] in self.flatMap { pool in pool.targetPane.flatMap { pane -> String? in pane.daemon.isLocal ? NewTabPageMachine(pool.services, selected: pane.selectedTab, pane: pane).cwd : nil } } }, changed: { [weak self] in self?.schedulePrepare() }) // the folder changes with no change of pane or tab (a `cd`): the watch asks for this prepare again
         guard !refills.isOpening else { return }
         services.agentTabs.prepareReservedWorkspace(on: services.daemon, using: &preparer) { [weak self] in self?.schedulePrepare() }
         let page = preparedPage
