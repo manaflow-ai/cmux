@@ -1699,6 +1699,55 @@ describe("guest carrier timeline", () => {
     }
   });
 
+  // Run only the existing journal pipeline. No guest, system journal or privileged command.
+  function relayFacts(rows: Array<[number, string, string]>) {
+    const input = rows.map(([ms, pid, message]) => JSON.stringify({
+      __MONOTONIC_TIMESTAMP: String(ms * 1000), _PID: pid, MESSAGE: "cmux-tui: " + message,
+    })).join("\n") + "\n";
+    const filter = journey.guestCarrierJournal("vm_test");
+    const r = spawnSync("sh", ["-c", filter], { input, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    const out = "guest_now 20000 10000\n" + r.stdout;
+    const facts = journey.guestTimelineFacts(out, 15000, 19950, 20050);
+    expect(facts.uncertainty_ms).toBe(50);
+    expect(JSON.stringify(facts)).not.toMatch(/PRIVATE|vm_test|example/);
+    return facts.events;
+  }
+
+  const admitted = "carrier grants admitted for vm_test";
+  const relay = "relay registration on relay+do://example: ";
+  const registered = relay + "registered on slot PRIVATE after 624 ms";
+  test("failure facts keep registration and retry times even after eight unrelated messages", () => {
+    const rows: Array<[number, string, string]> = [
+      [100, "4", admitted], [200, "4", registered],
+      [210, "4", registered], [250, "4", relay + "attempt 1 failed, retrying in 5000 ms: PRIVATE"],
+      [300, "4", relay + "attempt 2 failed, retrying in 5000 ms: PRIVATE"],
+      [5500, "4", relay + "registered again, 5200 ms after the drop, on slot PRIVATE after 5400 ms and 1 failed attempt"],
+      [5700, "4", relay + "renewing the registration failed, retrying in 5000 ms: PRIVATE"],
+    ];
+    for (let i = 0; i < 12; i++) rows.push([6000 + i, "4", "carrier ticket: issued"]);
+    const events = relayFacts(rows);
+    expect(events.slice(0, 5)).toEqual([
+      { event: "guest boot", ms: -5000 }, { event: "relay_registered", ms: -4800 },
+      { event: "relay_attempt_failed", ms: -4700 }, { event: "relay_registered", ms: 500 },
+      { event: "relay_renewal_failed", ms: 700 },
+    ]);
+    expect(events.slice(5)).toEqual(Array.from({ length: 8 }, (_, i) => ({ event: "journal:carrier", ms: 1004 + i })));
+  });
+
+  test("relay evidence requires a matching admission, sender and time in the retained journal", () => {
+    const cases: Array<Array<[number, string, string]>> = [
+      [[100, "4", registered]],
+      [[100, "4", admitted + "2"], [200, "4", registered]],
+      [[100, "4", admitted], [200, "5", registered]],
+      [[100, "", admitted], [200, "", registered]],
+      [[200, "4", admitted], [100, "4", registered]],
+      [[100, "4", admitted], [200, "4", registered], [300, "4", "carrier grants refused (PRIVATE)"]],
+      [[100, "4", admitted], [200, "4", relay + "attempt failed: registered on slot PRIVATE"]],
+    ];
+    for (const rows of cases) expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
   test("the journal field reader reads a message past its escaped quotes", () => {
     const line = '{"__MONOTONIC_TIMESTAMP":"5900000","MESSAGE":"carrier \\"relay:0\\" registered","X":"y"}';
     const r = spawnSync("awk", [`${JOURNAL_FIELD} { print field("MESSAGE") "|" field("__MONOTONIC_TIMESTAMP") "|" field("missing") }`], { input: `${line}\n`, encoding: "utf8" });
