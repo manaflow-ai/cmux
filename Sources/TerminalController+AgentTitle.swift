@@ -5,11 +5,11 @@ import Foundation
 
 /// Agent callbacks name stable projections through the Cloud authority boundary.
 extension TerminalController {
-    /// `surface.sync_codex_native_title`: applies Codex's already-resolved
-    /// native thread title to the panel's raw title tier, the same tier used
-    /// by OSC terminal-title updates. The detached CLI hook owns the database
-    /// read; this app-side handler only resolves the panel and mutates
-    /// in-memory workspace state.
+    /// `surface.sync_native_title` (and legacy alias `surface.sync_codex_native_title`):
+    /// applies an agent's already-resolved native session/thread title to the
+    /// panel's raw title tier, the same tier used by OSC terminal-title updates.
+    /// The detached CLI hook owns the database read; this app-side handler only
+    /// resolves the panel and mutates in-memory workspace state.
     /// Applies the title on the main actor for the asynchronous socket bridge.
     func v2SurfaceSyncCodexNativeTitle(params: [String: Any]) -> V2CallResult {
         guard let tabManager = v2ResolveTabManager(params: params) else {

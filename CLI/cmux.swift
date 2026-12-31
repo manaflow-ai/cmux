@@ -38752,6 +38752,17 @@ export default {
             return
         }
 
+        if def.name == "antigravity", subcommand == "sync-native-title" {
+            runAntigravityNativeTitleSyncHook(
+                commandArgs: hookArgs,
+                environment: env,
+                client: client,
+                telemetry: telemetry
+            )
+            print("OK")
+            return
+        }
+
         if subcommand == "auto-name", autoNamingSource(for: def) != nil {
             // Detached re-invocation spawned from the codex Stop hook (see
             // spawnDetachedAgentAutoName): runs the full naming pass without
@@ -40404,6 +40415,18 @@ export default {
                     )
                 }
             }
+            if def.name == "antigravity", !relayOrigin, !suppressVisibleMutations, !sessionId.isEmpty {
+                spawnDetachedAntigravityNativeTitleSync(
+                    def: def,
+                    sessionId: sessionId,
+                    workspaceId: workspaceId,
+                    surfaceId: surfaceId,
+                    artifactDirectoryPath: input.rawObject?["artifactDirectoryPath"] as? String,
+                    retry: false,
+                    environment: env,
+                    telemetry: telemetry
+                )
+            }
             printCodexForkSessionStartResult(bound: true)
 
         case .promptSubmit:
@@ -40834,6 +40857,22 @@ export default {
                     surfaceId: surfaceId,
                     leasePath: leasePath,
                     env: env,
+                    telemetry: telemetry
+                )
+            }
+            if def.name == "antigravity",
+               !relayOrigin,
+               !suppressVisibleMutations,
+               !sessionId.isEmpty,
+               (input.rawObject?["invocationNum"] as? Int ?? 0) == 0 {
+                spawnDetachedAntigravityNativeTitleSync(
+                    def: def,
+                    sessionId: sessionId,
+                    workspaceId: workspaceId,
+                    surfaceId: surfaceId,
+                    artifactDirectoryPath: input.rawObject?["artifactDirectoryPath"] as? String,
+                    retry: false,
+                    environment: env,
                     telemetry: telemetry
                 )
             }
@@ -41427,6 +41466,18 @@ export default {
                     sessionId: sessionId,
                     workspaceId: workspaceId,
                     surfaceId: surfaceId,
+                    environment: env,
+                    telemetry: telemetry
+                )
+            }
+            if def.name == "antigravity", !relayOrigin, !suppressVisibleMutations, !sessionId.isEmpty {
+                spawnDetachedAntigravityNativeTitleSync(
+                    def: def,
+                    sessionId: sessionId,
+                    workspaceId: workspaceId,
+                    surfaceId: surfaceId,
+                    artifactDirectoryPath: input.rawObject?["artifactDirectoryPath"] as? String,
+                    retry: true,
                     environment: env,
                     telemetry: telemetry
                 )
