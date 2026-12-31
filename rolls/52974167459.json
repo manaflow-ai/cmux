@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52974167459",
+  "recorded_at": "2026-12-31T13:44:03Z",
+  "reason": "cmux-tui 8cbbbce37147 changes the image's cmux-tui (pinned 8dc4f927f319)",
+  "dry_run": false,
+  "cmux_tui": "8cbbbce37147a6ce34ed07b119dca084f3fd1057",
+  "fixes": [
+    {
+      "sha": "8cbbbce37147a6ce34ed07b119dca084f3fd1057",
+      "mergedAt": "2026-12-31T05:19:43-08:00",
+      "subject": "Merge pull request #91893 from manaflow-ai/leo/relay-resume-ticket-wait"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T13:44:03Z",
+    "snapshot_id": "sh-fd2939080394406b8b526c9dcec9e654",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52974167459): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "271d6f4b12cb2914798e764451f7683c63b92462",
+    "image": "cloud-native-auto-8cbbbce3-52974167459-1",
+    "revision": "ci-52974167459-1",
+    "at": "2026-12-31T13:44:03Z"
+  },
+  "rolled_back": false
+}
