@@ -158,6 +158,24 @@ impl Inspector {
         }
     }
 
+    /// The persister replaces backup.json beside this Chief's traces directory.
+    /// Read it on each status request, including after a restart. Keep the
+    /// destination, account and failure details out of the inspector reply.
+    fn backup_blocked(&self) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Report {
+            state: String,
+        }
+
+        self.traces
+            .parent()
+            .and_then(|root| std::fs::File::open(root.join("backup.json")).ok())
+            .and_then(|file| {
+                serde_json::from_reader::<_, Report>(std::io::BufReader::new(file)).ok()
+            })
+            .is_some_and(|report| report.state == "blocked")
+    }
+
     /// The live state: memory counts, compactor work and failures, the
     /// settle wait, the running turn (a `turn.start` with no `turn.end`).
     pub fn status(&self) -> Value {
@@ -190,6 +208,7 @@ impl Inspector {
             "budget": s.budget,
             "unbuilt": s.unbuilt,
             "nodes_built": s.built,
+            "backup_blocked": self.backup_blocked(),
             "busy": s.busy.iter().map(|n| n.name()).collect::<Vec<_>>(),
             "failures": s.failures.iter().map(|f| json!({"node": f.node.name(), "error": crate::trace::prefix(&f.error)})).collect::<Vec<_>>(),
             "fatal": s.fatal,

@@ -27,6 +27,11 @@ public struct ChiefMemoryInspectorView: View {
             } else if model.status?.editable == false {
                 banner(ChiefMemoryStrings.readOnly, symbol: "lock")
             }
+            if let warning = model.status?.backupWarning {
+                banner(warning, symbol: "exclamationmark.triangle")
+                    .accessibilityLabel(Text(warning))
+                    .accessibilityIdentifier("chief-memory.backup-blocked")
+            }
             HSplitView {
                 list.frame(minWidth: 240, idealWidth: 340)
                 detailColumn.frame(minWidth: 320)

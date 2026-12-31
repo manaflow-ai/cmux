@@ -30,6 +30,10 @@ private actor FakeMemory: ChiefMemorySource {
         return Data(answer.utf8)
     }
 
+    func setStatus(_ status: String) {
+        answers["/api/status"] = status
+    }
+
     func setFailure(_ failure: ChiefMemoryError, for path: String) {
         failures[path] = failure
     }
@@ -61,6 +65,29 @@ private final class Person {
         #expect(model.changes[1].target == .message(5))
         #expect(model.changes[0].target == .line("0+8"))
         #expect(model.isStale("4+4"))
+    }
+
+    @Test func backupWarningSurvivesReopeningAndClearsOnReload() async {
+        let source = FakeMemory()
+        let model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        await model.reload()
+        #expect(model.status?.backupWarning == nil, "An older Chief has no backup status")
+
+        await source.setStatus(#"{"backup_blocked":true,"editable":false,"error":"private-marker"}"#)
+        await model.reload()
+        let warning = model.status?.backupWarning
+        #expect(warning?.isEmpty == false)
+        #expect(warning?.contains("private-marker") == false)
+        #expect(model.status?.editable == false)
+        #expect(model.shownError == nil)
+        let reopened = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        await reopened.reload()
+        #expect(reopened.status?.backupWarning == warning)
+
+        await source.setStatus(#"{"backup_blocked":false}"#)
+        await reopened.reload()
+        #expect(reopened.status?.backupWarning == nil)
+        #expect(reopened.lines.count == 2)
     }
 
     @Test func openingALineZoomsAndBackReturns() async {

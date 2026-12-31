@@ -132,6 +132,137 @@
         }
       }
     },
+    "chiefMemory.backupBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم حظر آخر محاولة لإجراء نسخ احتياطي تلقائي لذاكرة Chief عن بُعد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posljednji pokušaj automatskog pravljenja rezervne kopije memorije Chiefa na udaljenom serveru je blokiran."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den seneste automatiske fjernsikkerhedskopiering af Chiefs hukommelse blev blokeret."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die letzte automatische Sicherung von Chiefs Speicher auf einem entfernten Server wurde blockiert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last automatic remote backup of Chief’s memory was blocked."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se bloqueó la última copia de seguridad remota automática de la memoria de Chief."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La dernière sauvegarde automatique à distance de la mémoire de Chief a été bloquée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’ultimo backup remoto automatico della memoria di Chief è stato bloccato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief のメモリの前回の自動リモートバックアップはブロックされました。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការបម្រុងទុកអង្គចងចាំរបស់ Chief ដោយស្វ័យប្រវត្តិពីចម្ងាយលើកចុងក្រោយត្រូវបានរារាំង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 메모리의 마지막 자동 원격 백업이 차단되었습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den siste automatiske sikkerhetskopieringen av Chiefs minne til en ekstern server ble blokkert."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ostatnia próba automatycznego utworzenia zdalnej kopii zapasowej pamięci Chief została zablokowana."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O último backup remoto automático da memória do Chief foi bloqueado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Последнее автоматическое резервное копирование памяти Chief на удалённый сервер было заблокировано."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การสำรองข้อมูลหน่วยความจำของ Chief ไปยังเซิร์ฟเวอร์ระยะไกลโดยอัตโนมัติครั้งล่าสุดถูกบล็อก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief belleğinin son otomatik uzaktan yedeklemesi engellendi."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Останнє автоматичне резервне копіювання пам’яті Chief на віддалений сервер заблоковано."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lần tự động sao lưu bộ nhớ của Chief từ xa gần nhất đã bị chặn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次自动远程备份 Chief 记忆时受阻。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次自動遠端備份 Chief 記憶時受阻。"
+          }
+        }
+      }
+    },
     "chiefMemory.cancel": {
       "extractionState": "manual",
       "localizations": {
