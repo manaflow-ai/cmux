@@ -168,7 +168,9 @@ async function settle(): Promise<void> {
   });
 }
 
-const regionsOf = (container: HTMLElement, state: ErgoState) => [...container.querySelectorAll(state.region)];
+// Dialogs use Base UI's portal when the fixture is mounted without App's UiProvider. Search the
+// mounted document so a state whose visible surface is a dialog still counts as rendered.
+const regionsOf = (container: HTMLElement, state: ErgoState) => [...container.ownerDocument.querySelectorAll(state.region)];
 const labelOf = (node: Element) =>
   (node.getAttribute("aria-label") || visibleText(node) || node.getAttribute("title") || node.tagName).slice(0, 80);
 

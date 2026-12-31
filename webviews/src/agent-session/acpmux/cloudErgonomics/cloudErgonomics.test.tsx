@@ -101,6 +101,9 @@ test("a whole run renders every state and adds up", async () => {
   expect(byId.get("cloud-start.not_signed_in.timed-out")?.class).toBe("next-step");
   expect(byId.get("cloud-start.cloud_disabled")?.class).toBe("next-step");
   expect(byId.get("cloud-start.cloud_disabled")?.text).not.toContain("cloud_disabled");
+  // A plan refusal renders the portaled pricing dialog, outside the synthetic root.
+  expect(byId.get("cloud-start.cloud_plan_required")?.missing).toBeUndefined();
+  expect(byId.get("cloud-start.cloud_plan_required")?.controls?.length).toBeGreaterThan(0);
   expect(byId.get("cloud-start.cloud_folder_missing")?.class).toBe("next-step");
   expect(byId.get("turn-failure.trust-pending")?.class).toBe("next-step");
   expect(byId.get("repo-recovery.no-access")?.class).toBe("next-step");
