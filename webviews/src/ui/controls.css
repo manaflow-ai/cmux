@@ -89,7 +89,7 @@
 .ui-btn[data-variant="ghost"]:hover:not([data-disabled], :disabled, [data-popup-open]) {
   background: var(--ds-color-hover);
 }
-/* subtle (the default): a quiet fill at rest, one step stronger on hover. */
+/* subtle: the legacy filled control, one step stronger on hover. */
 .ui-btn[data-variant="subtle"] {
   background: var(--ds-color-hover);
 }
