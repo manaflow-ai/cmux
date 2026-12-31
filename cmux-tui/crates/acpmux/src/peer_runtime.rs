@@ -534,14 +534,7 @@ impl Peer {
 
     /// The address the machine's daemon recorded at the last read, kept for the next tunnels.
     pub(super) fn note_remote_listener(&self, recorded: Option<std::net::SocketAddr>) {
-        if recorded.is_some() {
-            self.note_saw_remote_listener();
-        }
-        let mut kept = self.remote_listen.lock_or_recover();
-        if *kept != recorded {
-            tracing::info!(peer = %self.name, ?recorded, "the machine's daemon listener, as recorded");
-        }
-        *kept = recorded;
+        self.note_remote_listener_recorded(recorded);
     }
 
     /// The forward to `tried` (a port on the machine) was refused: read the machine's
