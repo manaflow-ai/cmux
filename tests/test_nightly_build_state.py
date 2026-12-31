@@ -1092,6 +1092,52 @@ class CrossTierHostSeeding(unittest.TestCase):
         self.assertFalse((rc_seeded / "DerivedData" / "Build" / "Intermediates.noindex" / "XCBuildData").exists())
 
 
+    def test_concurrent_compilation_cache_and_packages_share_quiescent_donor_lock(self):
+        """Regression for Wave 149: seed_compilation_cache and seed_packages run concurrently in prepare_host
+        and must both acquire LOCK_SH on the same quiescent donor lock without self-contending, while still
+        skipping an active LOCK_EX donor."""
+        import fcntl
+        import threading
+
+        donor = self.root / "nightly-next"
+        (donor / "CompilationCache" / "v1").mkdir(parents=True)
+        (donor / "CompilationCache" / "v1" / "cas.bin").write_bytes(b"cas-shared")
+        (donor / "SourcePackages" / "checkouts" / "pkg").mkdir(parents=True)
+        (donor / "SourcePackages" / "checkouts" / "pkg" / "a.swift").write_text("pkg-shared")
+        lock_file = donor / "lock"
+        lock_file.write_text("holder")
+
+        empty_ws = self.root / "ws-concurrent"
+        empty_ws.mkdir()
+        rc = self.root / "rc"
+        (rc / "src").mkdir(parents=True)
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def barrier_clone(src: Path, dst: Path) -> bool:
+            barrier.wait()
+            shutil.copytree(src, dst, symlinks=True)
+            return True
+
+        # Active LOCK_EX donor must still be refused by _sibling_lock_handle.
+        with open(lock_file, "r+", encoding="utf-8") as exclusive:
+            fcntl.flock(exclusive, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                self.assertIsNone(state._sibling_lock_handle(donor))
+            finally:
+                fcntl.flock(exclusive, fcntl.LOCK_UN)
+
+        # Quiescent donor: both threads hold LOCK_SH simultaneously through the barrier and seed both trees.
+        with mock.patch.object(state, "_apfs_clone_tree", side_effect=barrier_clone), \
+                mock.patch.object(state, "prune_reason", return_value=""), \
+                mock.patch.object(state, "input_key", return_value="k-conc"), \
+                mock.patch.object(state, "seed_derived_data", return_value=""), \
+                mock.patch.object(state, "git", return_value="a" * 40 + "\n"):
+            state.prepare_host(rc, empty_ws, "Xcode 27.2")
+        self.assertEqual((rc / "CompilationCache" / "v1" / "cas.bin").read_bytes(), b"cas-shared")
+        self.assertEqual((rc / "SourcePackages" / "checkouts" / "pkg" / "a.swift").read_text(), "pkg-shared")
+
+
 class EarlyOneJobRelease(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

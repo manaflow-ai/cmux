@@ -999,18 +999,19 @@ def sibling_host_roots(root: Path) -> list[Path]:
 
 
 def _sibling_lock_handle(sib: Path):
-    """Try a non-blocking exclusive flock on SIB/lock so we never clone a sibling mid-compile.
+    """Try a non-blocking shared flock on SIB/lock so we never clone a sibling mid-compile while allowing
+    concurrent read-only seeding (CompilationCache + SourcePackages) from the same quiescent donor.
     Returns an open file handle (caller must close) when safe to clone, or None when busy."""
     lock_path = sib / 'lock'
     if not lock_path.exists():
         return False  # no lock file: quiescent
     import fcntl
     try:
-        fh = open(lock_path, 'r+', encoding='utf-8')
+        fh = open(lock_path, 'r', encoding='utf-8')
     except OSError:
         return None
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         fh.close()
         return None
