@@ -175,7 +175,7 @@ struct Failed {
     /// Boxed to keep the error small.
     transfer_id: Option<Box<str>>,
     /// When a rerun may find the chat free (the source's lease).
-    retry_after_seconds: Option<u32>,
+    retry_after_seconds: Option<std::num::NonZeroU32>,
     answer_lost: bool,
     side: Option<&'static str>,
     /// The move step that failed.
@@ -1768,7 +1768,7 @@ fn source_tab(args: &Args, record: &Record) -> Value {
 fn frozen(error: &str, transfer_id: Option<&str>) -> Failed {
     let mut failed = Failed::new("move_unresolved", error);
     failed.transfer_id = transfer_id.map(Into::into);
-    failed.retry_after_seconds = Some(SOURCE_LEASE_SECONDS);
+    failed.retry_after_seconds = std::num::NonZeroU32::new(SOURCE_LEASE_SECONDS);
     failed
 }
 
