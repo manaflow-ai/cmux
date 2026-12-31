@@ -756,20 +756,28 @@ _cmux_tmux_publish_cmux_environment() {
     [[ "$signature" == "$_CMUX_TMUX_PUSH_SIGNATURE" ]] && return 0
 
     local key value tmux_error
+    local -a cmds=()
     for key in "${_CMUX_TMUX_SYNC_KEYS[@]}"; do
         value="${(P)key}"
         [[ -n "$value" ]] || continue
-        if ! tmux_error="$(tmux set-environment -g "$key" "$value" 2>&1 >/dev/null)"; then
-            if _cmux_tmux_error_means_no_server "$tmux_error"; then
-                : 2>/dev/null >| "$stale_marker"
-            fi
-            return 0
-        fi
+        # tmux treats a trailing ';' in an argument as a command separator.
+        [[ "$value" == *';' ]] && value="${value%;}\\;"
+        (( ${#cmds[@]} )) && cmds+=(';')
+        cmds+=(set-environment -g "$key" "$value")
     done
 
     for key in "${_CMUX_TMUX_SURFACE_SCOPED_KEYS[@]}"; do
-        tmux set-environment -gu "$key" >/dev/null 2>&1 || return 0
+        (( ${#cmds[@]} )) && cmds+=(';')
+        cmds+=(set-environment -gu "$key")
     done
+
+    (( ${#cmds[@]} )) || return 0
+    if ! tmux_error="$(tmux "${cmds[@]}" 2>&1 >/dev/null)"; then
+        if _cmux_tmux_error_means_no_server "$tmux_error"; then
+            : 2>/dev/null >| "$stale_marker"
+        fi
+        return 0
+    fi
 
     _CMUX_TMUX_PUSH_SIGNATURE="$signature"
 }
