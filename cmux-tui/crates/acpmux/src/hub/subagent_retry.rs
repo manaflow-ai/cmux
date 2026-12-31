@@ -10,7 +10,7 @@
 //! subagent `running` again (`claude_stdio/inbound.rs`).
 //!
 //! - A top-level subagent that ended `failed` with an agent id and a transient error
-//!   ([`super::turn_errors::transient_cause`]: capacity or transport) waits `autoResumeDelaysMs`
+//!   ([`retry_cause`]: capacity, rate limit or transport) waits `autoResumeDelaysMs`
 //!   (the turn retry's waits, staggered alike), then the parent chat gets one prompt, in the same
 //!   session, that tells its agent to resume that subagent with SendMessage to its agent id, and
 //!   to start a new one only when the resume fails. Its `user_message` carries
@@ -34,9 +34,10 @@
 //!   asked about once, not every few minutes for an outage's 6 h (one chat, 2026-11-30: 14
 //!   prompts for each of two dismissed helpers). A turn that failed, was cut or cancelled did
 //!   not answer it: as when the subagent fails again, the next attempt waits; after the
-//!   configured attempts it is given up (`exhausted`). An outage (capacity, a refused connection) is waited out instead, as a cut
-//!   turn's is: capped, jittered waits until `outage::OUTAGE_HORIZON_MS` after the failure
-//!   (`subagent_retry_outage.rs`). A person's retry (`_acpmux/retry {sessionId, subagentId}`) fires a waiting
+//!   configured attempts it is given up (`exhausted`). Capacity and HTTP 429 outages are waited
+//!   out indefinitely, as a cut turn's is: capped, jittered waits (`subagent_retry_outage.rs`).
+//!   A refused connection is waited out for its bounded outage horizon. A person's retry
+//!   (`_acpmux/retry {sessionId, subagentId}`) fires a waiting
 //!   attempt now, or sends one more (`subagent_retry/manual.rs`).
 //! - While a retry waits, the subagent's entry in `_meta.acpmux.subagents` carries
 //!   `retry: {attempt, of, reason, nextAt}` (`nextAt` in Unix ms). `retryable` says whether a
@@ -108,6 +109,16 @@ const MAX_FAILED: usize = 32;
 #[path = "subagent_retry_outage.rs"]
 mod outage;
 use outage::{attempt_delay, waits_out};
+
+/// A failed subagent has no turn whose account rate-limit hold can own an HTTP 429. Admit explicit
+/// 429s to the same durable retry path, while leaving other usage-limit wording unchanged.
+fn retry_cause(error: &str) -> Option<&'static str> {
+    super::turn_errors::transient_cause(error).or_else(|| {
+        (super::turn_errors::is_usage_limit_error(error)
+            && super::turn_errors::has_status(&error.to_ascii_lowercase(), "429"))
+        .then_some("rate_limit")
+    })
+}
 
 /// The retries, and `steps`: held through each change that logs a record together with that
 /// record (a failure observed, a Stop or close, a wait planned, given up, fired or skipped), so
@@ -348,8 +359,11 @@ fn with_reset_hint(
 ) -> u64 {
     use crate::protocol::session::RetryReason;
     let reset = super::auto_resume::reset_hint::reset_at(&failure.error, None, now);
-    let reason =
-        if failure.reason == "capacity" { RetryReason::Capacity } else { RetryReason::Transport };
+    let reason = match failure.reason {
+        "capacity" => RetryReason::Capacity,
+        "rate_limit" => RetryReason::RateLimit,
+        _ => RetryReason::Transport,
+    };
     let key = format!("{session_id}#subagent#{attempts}");
     let reset = super::auto_resume::jittered_reset(reason, reset, now, &key);
     let hinted = reset.map_or(0, |at| at.saturating_sub(now)).min(MAX_HINTED_WAIT_MS);
@@ -438,7 +452,7 @@ impl Hub {
                             skipped.push((id.to_owned(), f, "superseded", "failed", false));
                         }
                         let error = text("error").unwrap_or_default();
-                        let reason = super::turn_errors::transient_cause(error);
+                        let reason = retry_cause(error);
                         if let (Some(agent_id), Some(reason)) = (text("agentId"), reason) {
                             // An attempt's resume failed again: the same outage, its horizon
                             // unmoved (each new failure restarting it retried for good).
@@ -533,8 +547,7 @@ impl Hub {
                     _ => "cancelled",
                 };
                 let error = text("summary").unwrap_or_default();
-                let transient =
-                    state == "failed" && super::turn_errors::transient_cause(error).is_some();
+                let transient = state == "failed" && retry_cause(error).is_some();
                 let none = Failure {
                     agent_id: task.to_owned(),
                     error: String::new(),
@@ -727,7 +740,7 @@ impl Hub {
         let (Some(agent_id), Some(error)) = (sub.agent_id.as_str(), sub.error.as_str()) else {
             return false;
         };
-        let Some(reason) = super::turn_errors::transient_cause(error) else { return false };
+        let Some(reason) = retry_cause(error) else { return false };
         let name = sub.task.as_str().map(str::to_owned);
         // The horizon counts from its first failure, not from this load: a daemon restarted
         // every few hours would otherwise retry an outage's subagent for good.
