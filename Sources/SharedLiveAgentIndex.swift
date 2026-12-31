@@ -122,6 +122,10 @@ final class SharedLiveAgentIndex {
     private var cancelledForkValidationRequestIDs: [ForkProbeKey: Set<UUID>] = [:]
     private var activeForkSupportValidationRequestIdentities: [ForkProbeKey: Set<String>] = [:]
     private var processScopeFingerprint: Set<String> = []
+    // Hook-store signatures taken as each loader started, and the one behind
+    // the published index. A watcher event that leaves it equal needs no scan.
+    private var hookStoreSignatureByLoaderGeneration: [UUID: [String]] = [:]
+    private var publishedHookStoreSignature: [String]?
     private var changePending = false
     private var deferredReloadTimer: DispatchSourceTimer?
     private var forkSupportValidationExpiryTimer: DispatchSourceTimer?
@@ -843,6 +847,10 @@ final class SharedLiveAgentIndex {
 
         let indexLoader = self.indexLoader
         let generation = UUID()
+        // Taken before the loader reads, so a write during the scan still differs.
+        hookStoreSignatureByLoaderGeneration[generation] = Self.hookStoreSignature(
+            directoryPath: hookStoreDirectoryProvider()
+        )
         let task = Task.detached(priority: .utility) {
             await indexLoader()
         }
@@ -927,6 +935,7 @@ final class SharedLiveAgentIndex {
             retiredIndexLoaderReplacementStarted = false
         }
         indexLoaderCompletionTasks.removeValue(forKey: generation)
+        hookStoreSignatureByLoaderGeneration.removeValue(forKey: generation)
     }
 
     private func retireTimedOutIndexLoader(generation: UUID) {
@@ -1523,6 +1532,7 @@ final class SharedLiveAgentIndex {
         panelIdsByWorkspaceId: [UUID: Set<UUID>]
     ) {
         let loader = startIndexLoaderIfNeeded()
+        let loaderHookStoreSignature = hookStoreSignatureByLoaderGeneration[loader.generation]
 #if DEBUG
         let loaderWaitStartedAt = ContinuousClock.now
 #endif
@@ -1563,6 +1573,7 @@ final class SharedLiveAgentIndex {
                 processScopeFingerprint: result.processScopeFingerprint,
                 forkValidatedPanels: result.forkValidatedPanels
             )
+            publishedHookStoreSignature = loaderHookStoreSignature
         } else {
             self.loadedAt = loadedAt
             self.processScopeFingerprint = result.processScopeFingerprint
@@ -2511,10 +2522,17 @@ final class SharedLiveAgentIndex {
             changePending = true
             return
         }
+        // The queued timer compares the stores itself when it fires. Each comparison
+        // reads the directory, and a streaming agent fires several events a second.
+        guard deferredReloadTimer == nil else { return }
+        // Locks, temp files and other stores in this directory fire events too.
+        if hookStoreUnchangedSincePublishedIndex() {
+            return
+        }
         let elapsed = loadedAt.map { dateProvider().timeIntervalSince($0) } ?? .infinity
         if elapsed >= Self.minEventReloadInterval {
             startReload()
-        } else if deferredReloadTimer == nil {
+        } else {
             // DispatchSourceTimer coalesces hook-store event bursts without Task.sleep in runtime code.
             let timer = DispatchSource.makeTimerSource(queue: watchQueue)
             timer.schedule(deadline: .now() + (Self.minEventReloadInterval - elapsed))
@@ -2529,6 +2547,29 @@ final class SharedLiveAgentIndex {
             deferredReloadTimer = timer
             timer.resume()
         }
+    }
+
+    private func hookStoreUnchangedSincePublishedIndex() -> Bool {
+        guard index?.isComplete == true, let publishedHookStoreSignature else { return false }
+        return Self.hookStoreSignature(directoryPath: hookStoreDirectoryProvider()) == publishedHookStoreSignature
+    }
+
+    /// Sorted name, inode, size and mtime of every agent hook store in the
+    /// directory; `nil` (never skip) when the directory or a store cannot be read.
+    nonisolated static func hookStoreSignature(directoryPath: String) -> [String]? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directoryPath) else {
+            return nil
+        }
+        var signature: [String] = []
+        for name in names.sorted() where !name.hasPrefix(".") && name.hasSuffix("-hook-sessions.json") {
+            var status = stat()
+            guard stat((directoryPath as NSString).appendingPathComponent(name), &status) == 0 else {
+                return nil
+            }
+            let mtime = status.st_mtimespec
+            signature.append("\(name)\u{0}\(status.st_ino)\u{0}\(status.st_size)\u{0}\(mtime.tv_sec).\(mtime.tv_nsec)")
+        }
+        return signature
     }
 
     private func ensureWatchingHookStoreDirectory() {

@@ -106,6 +106,31 @@ struct CmuxTopProcessSnapshotCaptureCoordinatorTests {
         #expect(reader.state.withLock { $0.counts.enumerations } == 1)
         #expect(reader.state.withLock { $0.counts.paths } == 999)
     }
+
+    @Test func enrichmentRejectsPIDReusedWhileItsScopeIsRead() async throws {
+        let reader = SyntheticProcessSnapshotReader(count: 1000)
+        reader.state.withLock { $0.replacedDuringScopeReadPID = 123 }
+        let sampler = CmuxTopProcessSampler(reader: reader)
+        let rich = try await Task.detached {
+            try sampler.enrich(sampler.capture(), fields: [.details, .scope])
+        }.value
+        #expect(rich.snapshot.process(pid: 123) == nil)
+        #expect(!rich.snapshot.enumerationIsComplete)
+        #expect(rich.snapshot.enumerationMissingProcessCount == 1)
+        #expect(rich.snapshot.processesByPID.count == 999)
+    }
+
+    @Test func enrichmentChecksIdentitiesWithTwoTableReadsHoweverManyProcesses() async throws {
+        let reader = SyntheticProcessSnapshotReader(count: 1000)
+        let sampler = CmuxTopProcessSampler(reader: reader)
+        _ = try await Task.detached {
+            try sampler.enrich(sampler.capture(), fields: [.details, .scope])
+        }.value
+        let counts = reader.state.withLock { $0.counts }
+        #expect(counts.identityTables == 2)
+        #expect(counts.identity == 0)
+    }
+
     @MainActor @Test func mainActorConsumerSuspendsWhileCensusAndEnrichmentRunOffMain() async {
         let reader = SyntheticProcessSnapshotReader(count: 100)
         let sampler = CmuxTopProcessSampler(reader: reader)

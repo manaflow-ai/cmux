@@ -150,6 +150,56 @@ struct AgentHibernationEvaluationSchedulingTests {
     }
 
     @MainActor
+    @Test(.timeLimit(.minutes(1)))
+    func hookDirectoryEventReloadsOnlyWhenAHookStoreChanged() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-hook-store-watch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = directory.appendingPathComponent("claude-hook-sessions.json")
+        let storeData = Data("{\"version\":1,\"sessions\":{}}".utf8)
+        try storeData.write(to: store, options: .atomic)
+        let loadCount = OSAllocatedUnfairLock(initialState: 0)
+        let loads = AsyncStream<Void>.makeStream()
+        let directoryReads = AsyncStream<Void>.makeStream()
+        var signalsDirectoryReads = false
+        var now = Date()
+        let sharedIndex = SharedLiveAgentIndex(
+            indexLoader: {
+                loadCount.withLock { $0 += 1 }
+                loads.continuation.yield()
+                return (
+                    index: RestorableAgentSessionIndex.empty,
+                    liveAgentProcessFingerprint: [],
+                    processScopeFingerprint: [],
+                    forkValidatedPanels: []
+                )
+            },
+            hookStoreDirectoryProvider: {
+                if signalsDirectoryReads { directoryReads.continuation.yield() }
+                return directory.path
+            },
+            dateProvider: { now }
+        )
+        _ = await sharedIndex.indexRefreshingNow()
+        await Self.waitForSignal(loads.stream)
+        #expect(loadCount.withLock { $0 } == 1)
+
+        // Past the event throttle, so only the store comparison can prevent a reload.
+        now += 60
+        signalsDirectoryReads = true
+        try Data().write(to: directory.appendingPathComponent("claude-hook-sessions.json.lock"))
+        await Self.waitForSignal(directoryReads.stream)
+        #expect(!sharedIndex.hasScheduledRefresh)
+        #expect(loadCount.withLock { $0 } == 1)
+
+        // The same bytes rewritten atomically are still a store change.
+        try storeData.write(to: store, options: .atomic)
+        await Self.waitForSignal(loads.stream)
+        #expect(loadCount.withLock { $0 } == 2)
+    }
+
+    @MainActor
     @Test
     func scheduledHibernationRevalidatesTheCachedIndexWithoutReloadingHookStores() async {
         let hookStoreDirectory = FileManager.default.temporaryDirectory
