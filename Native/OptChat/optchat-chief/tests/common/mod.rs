@@ -977,11 +977,14 @@ impl AgentPort for FakeAgents {
         if let Some(key) = spec.env.keys().find(|k| {
             !matches!(
                 k.as_str(),
-                "CMUX_WORKSPACE_ID" | "OPTCHAT_TURN_SEAL" | "CMUX_CHIEF_PARTICIPANT"
+                "CMUX_WORKSPACE_ID"
+                    | "OPTCHAT_TURN_SEAL"
+                    | "CMUX_CHIEF_PARTICIPANT"
+                    | "CMUX_TASK_FILE"
             )
         }) {
             return Err(format!(
-                "session/new: env key {key} is not one a session may set (allowed: CMUX_WORKSPACE_ID, OPTCHAT_TURN_SEAL, CMUX_CHIEF_PARTICIPANT)"
+                "session/new: env key {key} is not one a session may set (allowed: CMUX_WORKSPACE_ID, OPTCHAT_TURN_SEAL, CMUX_CHIEF_PARTICIPANT, CMUX_TASK_FILE)"
             ));
         }
         let mut inner = self.inner.lock().unwrap();
