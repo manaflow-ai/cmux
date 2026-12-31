@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52878174180",
+  "recorded_at": "2026-12-31T01:43:12Z",
+  "reason": "cmux-tui b0af2e2a9495 changes the image's cmux-tui (pinned 4e62ccf74873)",
+  "dry_run": false,
+  "cmux_tui": "b0af2e2a949585f4ad4b3fbb463615eff03dbac9",
+  "fixes": [
+    {
+      "sha": "b0af2e2a949585f4ad4b3fbb463615eff03dbac9",
+      "mergedAt": "2026-12-31T01:06:52Z",
+      "subject": "ci: declare the placement test's setup manifest input (#91859)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-31T01:43:12Z",
+    "snapshot_id": "sh-2c870f0a5996466eb6622e5f59c96a8b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52878174180): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f4c8b2d98cc8061c1cd9a5f8cb8e1a23d66f1d18",
+    "image": "cloud-native-auto-b0af2e2a-52878174180-1",
+    "revision": "ci-52878174180-1",
+    "at": "2026-12-31T01:43:12Z"
+  },
+  "rolled_back": false
+}
