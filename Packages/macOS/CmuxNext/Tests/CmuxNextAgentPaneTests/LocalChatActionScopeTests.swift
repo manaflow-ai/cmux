@@ -70,6 +70,17 @@ struct LocalChatActionScopeTests {
         #expect(opened == [Self.key])
     }
 
+    /// `/resume <id>` takes the tab it was typed in; it opened a new workspace, as a row of All chats does.
+    @Test func resumeTakesThisChatsTabNotTheOpenChatPath() async {
+        let model = AgentPaneModel(host: NoHost())
+        model.transport.acpmuxSocket = "/fixture/acpmux.sock"
+        var opened: [String] = [], resumed: [String] = []
+        model.onOpenChat = { opened.append($0) }
+        model.onResumeChat = { resumed.append($0) }
+        #expect(await model.resumeChat("shared-id") { _, _ in .success(Self.key) } == .opened)
+        #expect(resumed == [Self.key] && opened.isEmpty)
+    }
+
     @Test(arguments: ["remote", "closed", "socket changed"])
     func aResumeReplyCannotOutliveItsLocalContext(change: String) async {
         let model = AgentPaneModel(host: NoHost())

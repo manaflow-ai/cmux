@@ -981,6 +981,7 @@ import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
 import { replyElsewhere } from "./homeInboxModel";
+import { resumeSearch } from "./resumeCommand";
 import { quoteInReply } from "./conversation/selectionReplyModel";
 import { answerPrompt, askQuote } from "./conversation/nextStepAsk";
 import { type HatQuestionActions } from "./question/HatQuestions";
@@ -5104,6 +5105,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Show all chats opens the command palette's chats page (agentPane.searchChats, decision K1: one palette). The host pushes live bindings via applyShortcuts, so labels follow rebinds.
   const showAllChats = () =>
     void callNative("action.run", { id: "agentPane.searchChats" }).catch(sayActionRefusal(notices.transient));
+  // `/resume`: the same page, named for this chat, so the chat picked takes this tab.
+  const searchToResume = (sessionId: string | undefined) =>
+    void callNative("action.run", resumeSearch(sessionId)).catch(sayActionRefusal(notices.transient));
   // The + menu's Search chats and Search pages (Leo: "the chatgpt desktop app, let's do their +
   // symbol's capabiliities for our composer"): palette chats page and History search page, both
   // app actions the pane may run (AgentPaneModel.paletteActions). A refusal shows a toast.
@@ -10126,7 +10130,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         sessionInfo,
         setContinuing,
         setStatusCardOpen,
-        showAllChats,
+        searchToResume: () => searchToResume(fresh || quick ? undefined : snapshot.sessionId),
         signIn,
         snapshot,
         t,

@@ -100,6 +100,19 @@ struct AgentPaneConnectActionTests {
         #expect(ran == ["agentPane.searchChats", "history.search"])
     }
 
+    /// `/resume` names its chat, so the chat picked takes that chat's tab; a search that names none does not,
+    /// and one from a chat the tab no longer shows opens nothing.
+    @Test func resumeSearchAsksForThisChatsTab() async {
+        let model = AgentPaneModel(host: NoHost())
+        model.header = AgentPaneHeaderHooks(run: { _, _ in }, tabState: { AgentPaneHeaderState() }, showsChat: { $0 == "shown" })
+        var ran: [[String: String]] = []
+        model.onRunAction = { _, args in ran.append(args); return .ran }
+        #expect(await model.respond(to: .runAction("agentPane.searchChats", session: "shown"))["ok"] as? Bool == true)
+        #expect(await model.respond(to: .runAction("agentPane.searchChats"))["ok"] as? Bool == true)
+        #expect(await model.respond(to: .runAction("agentPane.searchChats", session: "left"))["ok"] as? Bool != true)
+        #expect(ran == [[AgentPaneModel.resumesHereArgument: "true"], [:]])
+    }
+
     /// An action the app did not run (turned off, or not available for this chat) is a failure, so
     /// the page can say so instead of nothing happening.
     @Test func anActionTheAppDidNotRunIsAFailure() async {

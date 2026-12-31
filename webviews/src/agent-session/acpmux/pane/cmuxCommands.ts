@@ -60,7 +60,8 @@ export type CmuxCommandDeps = {
   sessionInfo: ReturnType<typeof useSessionInfo>;
   setContinuing: Dispatch<SetStateAction<boolean>>;
   setStatusCardOpen: Dispatch<SetStateAction<boolean>>;
-  showAllChats: () => void;
+  /// The chats search whose pick opens in this chat's tab (`/resume`).
+  searchToResume: () => void;
   signIn: SignIn;
   snapshot: AcpmuxSnapshot;
   t: Translate;
@@ -96,7 +97,7 @@ export function handleCmuxCommand(
     sessionInfo,
     setContinuing,
     setStatusCardOpen,
-    showAllChats,
+    searchToResume,
     signIn,
     snapshot,
     t,
@@ -147,8 +148,8 @@ export function handleCmuxCommand(
   )
     return CMUX_PASS_THROUGH;
   // `/resume <id>`: the chat that session id (its start, its transcript's path or a pasted resume
-  // command) names resumes in a workspace of its own (resumeCommand.ts).
-  if (command.action === "resume") return runResume(args, callNative, showAllChats, t);
+  // command) names resumes in this chat's tab (resumeCommand.ts).
+  if (command.action === "resume") return runResume(args, callNative, searchToResume, t);
   if (command.action === "login") {
     // New Tab picks its own harness and machine, which this pane's sign-in answer is not about;
     // its sign-in card covers it. The default login runs only for a chat acpmux says is here.

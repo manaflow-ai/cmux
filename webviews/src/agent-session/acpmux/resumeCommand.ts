@@ -1,7 +1,8 @@
 // `/resume <ref>` (Lawrence 2026-11-07: "i paste in 920ab030-… and i want it to 'just work'"):
 // the app finds the chat a pasted session id, id start, transcript path or resume command names
-// (acpmux's `_acpmux/chat_resolve`) and resumes it in a workspace of its own, in its own folder,
-// with no further question. A bare `/resume` opens the chats search, as before.
+// (acpmux's `_acpmux/chat_resolve`) and resumes it in this chat's tab, in its own folder,
+// with no further question. A bare `/resume` opens the chats search. Either way the chat takes the tab
+// `/resume` was typed in, as in the harness's own terminal.
 import { CmuxCommandRefused } from "./cmuxCommands";
 import type { StringKey } from "./i18n";
 
@@ -19,18 +20,24 @@ const REFUSALS: Record<Exclude<ResumeStatus, "opened">, StringKey> = {
   unavailable: "composer.cmuxResumeUnavailable",
 };
 
-/// Runs `/resume` with `args`: bare, the chats search (`showAllChats`); with a reference, the app's
+/// The `action.run` a bare `/resume` sends: the chats search. `sessionId` names the chat it was typed in,
+/// whose tab the chat picked takes; absent (New Tab, Quick Chat), the app goes by the tab itself.
+export function resumeSearch(sessionId: string | undefined): { id: string; session?: string } {
+  return { id: "agentPane.searchChats", ...(sessionId && { session: sessionId }) };
+}
+
+/// Runs `/resume` with `args`: bare, the chats search (`searchToResume`); with a reference, the app's
 /// `chats.resume`. Resolves once the chat opens; rejects with the inline refusal otherwise, so the
 /// composer keeps the draft and says why.
 export function runResume(
   args: string | undefined,
   callNative: CallNative,
-  showAllChats: () => void,
+  searchToResume: () => void,
   t: Translate,
 ): true | Promise<void> {
   const ref = args?.trim() ?? "";
   if (!ref) {
-    showAllChats();
+    searchToResume();
     return true;
   }
   return callNative("chats.resume", { ref }).then(

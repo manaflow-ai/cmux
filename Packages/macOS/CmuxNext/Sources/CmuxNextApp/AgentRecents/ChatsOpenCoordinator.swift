@@ -39,7 +39,7 @@ final class ChatsOpenCoordinator {
     /// Open in Terminal (the row's right-click menu): the harness's own resume command.
     func openInTerminal(_ key: String) { open(key, inTerminal: true) }
 
-    /// `page`: the New Tab page the row was clicked on; the chat replaces it in its tab. `watch`: View
+    /// `page`: the New Tab page the row was clicked on, or the chat `/resume` was typed in; the chat takes its tab. `watch`: View
     /// Only (an All chats row's menu, `agentChat.view`, `cmux agent view`): a tab that shows the chat
     /// and follows the app that runs it, without running it, until Take Over. `reveal`: where it opens scrolled to.
     /// While this Mac's sessions are not ready (the session owner still restoring), the click waits and
@@ -107,18 +107,22 @@ final class ChatsOpenCoordinator {
     }
 
     /// The New Tab page `page` opens `seed`'s chat beside it (NewTabPage.opensBeside), else in its place;
-    /// the page closes once the chat's tab exists. False when the page is gone.
+    /// the page closes once the chat's tab exists. A chat gives its tab up the same way (`/resume`): its
+    /// session keeps running in acpmux and stays in All chats. False when the page is gone, or is a chat that
+    /// keeps its tab (Chief's, another machine's, a pinned one, one in Home's dock).
     private func replace(_ page: String, with seed: AgentPaneSeed) -> Bool {
         guard let services else { return false }
         // The page's store id (it may have been provisional at the click). The New Tab page is an
         // agent tab, not an internal page tab: its pane is found by its tab model.
         let page = services.agentTabs.resolve(page)
-        guard services.agentTabs.isNewTabPage(page), let (slot, model) = services.locateTab(page, onMachine: services.machines.local.machineID),
+        let isPage = services.agentTabs.isNewTabPage(page)
+        guard isPage || services.agentTabs.givesPlaceToResumedChat(page), let (slot, model) = services.locateTab(page, onMachine: services.machines.local.machineID),
               let pane = services.paneController(for: model) else { return false }
         // A page of another machine never becomes a chat of this Mac (cx-k21v): the chat opens in a
         // new workspace of this Mac instead, as before open-here.
         guard pane.daemon.isLocal else { return false }
-        if NewTabPage.opensBeside(page, in: pane, mainPane: false) {
+        if !isPage, slot.pinned || pane.daemon.store.pinnedDock(holding: model.handle) != nil { return false }
+        if isPage, NewTabPage.opensBeside(page, in: pane, mainPane: false) {
             let closePage = NewTabPage.closingPage(page, in: pane)
             return services.linkOpener.open(from: pane, mainPane: false, opening: .tool) { [services] target, placed in
                 services.agentTabs.openTab(in: target, seed: AgentPaneSeedSource(seed), select: placed == nil) { key in

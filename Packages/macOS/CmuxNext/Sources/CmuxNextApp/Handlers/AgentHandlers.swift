@@ -267,8 +267,9 @@ enum AgentHandlers {
         context.services.palette.sources.actionPages["agentPane.searchChats"] = { [weak services = context.services] in
             services.map { AgentChatsPalettePage(services: $0).page() }
         }
-        registry.bind("agentPane.searchChats", run: { _ in
-            context.services.palette.show(page: AgentChatsPalettePage(services: context.services).page(),
+        registry.bind("agentPane.searchChats", run: { invocation in
+            let services = context.services
+            services.palette.show(page: AgentChatsPalettePage(services: services, replacing: AgentChatsPalettePage.replacedTab(invocation, services: services)).page(),
                                           relativeTo: context.activeWindow?.window)
         })
         // The permission rows and their page commands (cmux-window-rules `chat::agent::tables`).
