@@ -69,6 +69,25 @@ import Testing
         #expect(seen.last == .sessionRevoked(sessionID: "s1", reason: "permission_changed"))
     }
 
+    /// A request the hub approved at once keeps the viewer ticket its answer carries, as the push would: the tab
+    /// streams without waiting for a push a reconnecting socket misses. A host ticket or another session's is not kept.
+    @Test func anApprovedRequestKeepsTheTicketItsAnswerCarries() async throws {
+        let host = phone.id, key = phone.signingKey
+        func answer(_ id: String, role: String) -> String {
+            #"{"session":{"id":"\#(id)","state":"approved","scope":"view"},"ticket":{"sessionId":"\#(id)","ticket":"t","signalURL":"wss://h/v1/sessions/\#(id)/ws","ice":[],"peer":{"id":"\#(host)","name":"Phone","signingKey":"\#(key)"},"role":"\#(role)","scope":"view"}}"#
+        }
+        let answers = AnswerQueue([answer("s1", role: "viewer"), answer("s2", role: "host")])
+        let stub = StubHub { request in
+            if request.url.path == "/v1/auth/stack" { return (200, #"{"session":"hub-session","userId":"u","expiresAt":1800003600000}"#) }
+            return (200, answers.next())
+        }
+        let hub = makeHub(stub)
+        #expect(try await hub.requestSession(host: host, scope: .view) == HubSession(id: "s1", state: .approved, scope: .view))
+        #expect(hub.tickets["s1"]?.role == .viewer && hub.tickets["s1"]?.peer.id == host)
+        _ = try await hub.requestSession(host: host, scope: .view)
+        #expect(hub.tickets["s2"] == nil)
+    }
+
     /// The socket coming back is a change: History reads its log again (a relaunched host's new entries).
     @Test func reconnectingCountsAsAChange() async {
         let hub = makeHub(StubHub.routes([:]))
