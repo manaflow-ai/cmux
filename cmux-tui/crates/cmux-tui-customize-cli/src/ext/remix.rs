@@ -496,7 +496,8 @@ fn remixed_readme(readme: &str, source: &SourceRef, commit: &str) -> String {
         short(commit)
     );
     let mut lines: Vec<&str> = readme.lines().filter(|line| !line.contains(BADGE_SVG)).collect();
-    let at = lines.iter().position(|line| line.starts_with("# ")).map_or(0, |i| i + 1);
+    let at =
+        lines.iter().position(|line| line.starts_with("# ")).map_or(0, |i| i.saturating_add(1));
     if at == 0 {
         lines.splice(0..0, [line.as_str(), ""]);
     } else {

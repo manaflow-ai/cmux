@@ -388,3 +388,49 @@ fn native_pane_sizing_rules_do_not_reject_widget_tile_layouts() {
     ]);
     assert!(check(&[&ops, &nested], Surface::Other).iter().any(|f| f.check == "layer-size"));
 }
+
+#[test]
+fn hex_lut_and_srgb_linear_lut_match_reference_exactly() {
+    for v in 0u8..=255 {
+        let s = format!("#{v:02x}{v:02X}{v:02x}");
+        let (rgb, a) = super::hex(&s).expect("valid 6-digit hex");
+        let expected = f64::from(v) / 255.0;
+        assert_eq!(rgb, [expected, expected, expected]);
+        assert_eq!(a, 1.0);
+
+        let s8 = format!("#{v:02x}0aF0{v:02X}");
+        let (rgb8, a8) = super::hex(&s8).expect("valid 8-digit hex");
+        assert_eq!(rgb8, [expected, 10.0 / 255.0, 240.0 / 255.0]);
+        assert_eq!(a8, expected);
+
+        // Exact IEEE-754 parity with direct powf(2.4) WCAG contrast formula
+        let ref_lin =
+            |x: f64| if x <= 0.040_45 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+        let ref_lum =
+            0.2126 * ref_lin(expected) + 0.7152 * ref_lin(expected) + 0.0722 * ref_lin(expected);
+        assert_eq!(super::luminance_u8([v, v, v]).to_bits(), ref_lum.to_bits());
+        assert_eq!(contrast(rgb, [0.0, 0.0, 0.0]).to_bits(), ((ref_lum + 0.05) / 0.05).to_bits());
+    }
+    assert!(super::hex("#12345").is_none());
+    assert!(super::hex("#12345g").is_none());
+    assert!(super::hex("112233").is_none());
+}
+
+#[test]
+fn scene_line_streaming_matches_debug_quoting_and_truncation() {
+    let tricky = "  hello\t'single'\n\"quoted\"  \\backslash\\  café 🚀  \x07  ";
+    let long = format!("{}  extra_tail_words", "abcdefghij ".repeat(12));
+    for raw in ["", "   ", "plain text", tricky, &long] {
+        let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cut: String = collapsed.chars().take(80).collect();
+        let ellipsis = if cut.len() < collapsed.len() { "…" } else { "" };
+        let expected = format!("Text title={:?}", format!("{cut}{ellipsis}"));
+
+        let ops = json!([
+            {"op": "create", "id": "r", "type": "Text", "props": {"title": raw}},
+            {"op": "root", "id": "r"}
+        ]);
+        let out = crate::ext::scene::outline(&[&ops]);
+        assert_eq!(out, vec![expected]);
+    }
+}

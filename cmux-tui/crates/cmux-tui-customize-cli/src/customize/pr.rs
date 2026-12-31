@@ -113,7 +113,7 @@ pub(super) fn web_abi_of(bundle: &Path) -> Option<u32> {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| value.get("abi").and_then(Value::as_u64))
-        .map(|abi| abi as u32)
+        .and_then(|abi| u32::try_from(abi).ok())
 }
 
 impl App {
@@ -492,7 +492,7 @@ pub(super) fn layer_from(
         .and_then(Value::as_array)
         .is_some_and(|files| !files.is_empty());
     let key = field("key");
-    let abi = pointer.get("abi").and_then(Value::as_u64).map(|abi| abi as u32);
+    let abi = pointer.get("abi").and_then(Value::as_u64).and_then(|abi| u32::try_from(abi).ok());
     let mut needs = needs_build(classify);
     let mut web = if has_web && code::valid_key(&key) { key } else { String::new() };
     if !web.is_empty()

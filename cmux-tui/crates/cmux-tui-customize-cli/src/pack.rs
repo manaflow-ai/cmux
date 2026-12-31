@@ -396,8 +396,8 @@ fn history(global: &GlobalArgs, store: &Store) -> i32 {
         .map(|(index, generation)| {
             lines.push(format!(
                 "{} {} {} ({}){}",
-                mark(index + 1),
-                index + 1,
+                mark(index.saturating_add(1)),
+                index.saturating_add(1),
                 generation.pack,
                 generation.theme,
                 match generation.edits.len() {
@@ -479,7 +479,7 @@ fn watch_and_reload(
         if !changed {
             continue;
         }
-        reloads += 1;
+        reloads = reloads.saturating_add(1);
         let started = Instant::now();
         // As `use`: the store picks the step's file when its name changed,
         // and keeps the history where it was when that fails.
