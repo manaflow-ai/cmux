@@ -1,5 +1,6 @@
 /// The chats page (`agentPane.searchChats`) as an agent page asks for it.
-public nonisolated enum AgentChatSearch {
+public nonisolated struct AgentChatSearch {
+    public nonisolated init() {}
     static let action = "agentPane.searchChats"
     /// The argument that has the chat picked take the tab it was asked from (`/resume`).
     public static let resumesHere = "resumesHere"
