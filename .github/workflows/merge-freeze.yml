@@ -76,6 +76,26 @@ jobs:
             scripts/ci/gh_budget_wait.cjs
             .gitmodules
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
@@ -125,6 +145,7 @@ jobs:
             scripts/ci/merge_freeze.py
             scripts/ci/api_call_log
             .github/actions/app-token-spread/
+            .github/actions/ci-infra-lay
             .gitmodules
           sparse-checkout-cone-mode: false
       # The manaflow-glaeda-route App's token, so these reads draw on the App's own budget
@@ -242,6 +263,7 @@ jobs:
             scripts/ci/merge_freeze.py
             scripts/ci/app_spend_mark.py
             scripts/ci/api_call_log
+            .github/actions/ci-infra-lay
             .gitmodules
           sparse-checkout-cone-mode: false
       # An App token (cmux-bot), so these reads draw on the App's own budget rather than the
