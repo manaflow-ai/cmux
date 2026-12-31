@@ -419,21 +419,24 @@ To investigate one failure: take the reference id, query Axiom `['cmux-prod-otel
 
 ## GitHub operations
 
-Cloud VM migrations and smoke checks are exposed as manual GitHub Actions:
-
-- `Cloud VM DB migration`
-- `Cloud VM smoke`
-
-They use these GitHub Environments:
+Cloud VM migrations run as the `Cloud VM DB migration` GitHub Action. It uses
+these GitHub Environments, each with secret `DATABASE_URL` for the target branch:
 
 - `cloud-vm-staging`
 - `cloud-vm-production`
 
-Each environment needs:
+Smoke checks run from a checkout with `bun run cloud-vm:smoke` (see above). The
+hourly `Cloud VM smoke sweep` Action deletes leftover production smoke users and
+their machines; it uses the `cloud-vm-canary` environment, which holds only the
+Stack keys (`NEXT_PUBLIC_STACK_PROJECT_ID`,
+`NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY` and secret `STACK_SECRET_SERVER_KEY`).
 
-- secret `DATABASE_URL` for the target branch
-- variables `NEXT_PUBLIC_STACK_PROJECT_ID` and `NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY`
-- secret `STACK_SECRET_SERVER_KEY` for smoke workflows
+Those are classic Cloud checks. NEXT Cloud's end-to-end check is the
+`Cloud journey (production, hourly)` Action
+(`.github/workflows/cloud-journey-prod.yml`): it creates a production machine,
+starts an agent, sends a chat, reads the reply back and deletes the machine.
+Both scheduled runs answer from a model stub on the machine, not a real model
+provider, so a green run does not show that production can reach the providers.
 
 Production migration runs staging migration first on the same commit, then waits on the protected production environment approval.
 
