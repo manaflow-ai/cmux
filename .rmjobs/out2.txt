@@ -1,0 +1,22 @@
+cmux-ci test: no open PR in manaflow-ai/cmux has head lane/remeasure-web; the fleet's Linux pool tests 792dfa9a85d26941fa70a28a1d53d8921ce5ae7d itself, its source sent from this checkout (no PR, no push, no Actions dispatch)
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-792dfa9a85d2-58e10e9b-cb69c7ee9efeaa55 (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-t4173e46ef12-58e10e9b-0b4d2a9a11fa8fc2.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-792dfa9a85d2-58e10e9b-cb69c7ee9efeaa55 reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 65bef94247fb as 739 tree part(s) (737 MiB; 0 put --public, 739 already put)
+cmux-ci test (fleet): source 792dfa9a85d26941fa70a28a1d53d8921ce5ae7d (2 MiB in 1 part(s) past 739 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 10.4 s (the commit's objects past base 739 part(s)), upload 1.2 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job e0501996906aab15616489ac (route fleet-linux-pool); log: cmux-ci log e0501996906aab15616489ac
+cmux-ci test (fleet): still waiting on `cmux-ci wait e0501996906aab15616489ac` after 60 s (bound 240 s); the job is running on owned-cherry-chi-2 since 2026-12-15T07:06:31Z, the controller answers; next: it ends when the job does, `cmux-ci log e0501996906aab15616489ac --tail 4000` shows its progress
+cmux-ci test (fleet): job e0501996906aab15616489ac is running on owned-cherry-chi-2 after 60 s; waiting for its verdict
+cmux-ci test (fleet): still waiting on `cmux-ci wait e0501996906aab15616489ac` after 60 s (bound 3480 s); the job is running on owned-cherry-chi-2 since 2026-12-15T07:06:31Z, the controller answers; next: it ends when the job does, `cmux-ci log e0501996906aab15616489ac --tail 4000` shows its progress
+cmux-ci test (fleet): still waiting on `cmux-ci wait e0501996906aab15616489ac` after 120 s (bound 3480 s); the job is running on owned-cherry-chi-2 since 2026-12-15T07:06:31Z, the controller answers; next: it ends when the job does, `cmux-ci log e0501996906aab15616489ac --tail 4000` shows its progress
+cmux-ci test (fleet): still waiting on `cmux-ci wait e0501996906aab15616489ac` after 181 s (bound 3480 s); the job is running on owned-cherry-chi-2 since 2026-12-15T07:06:31Z, the controller answers; next: it ends when the job does, `cmux-ci log e0501996906aab15616489ac --tail 4000` shows its progress
+MOREBELOW_COUNT base {"s1_ro_alloc":25,"s1_writes":25,"s1_read_runs":25,"s2_ro_create":30,"s2_ro_disconnect":30,"s2_writes":30,"s3_writes":25,"s3_read_runs":25,"s4_writes":20}
+MOREBELOW_COUNT head {"s1_ro_alloc":1,"s1_writes":25,"s1_read_runs":1,"s2_ro_create":0,"s2_ro_disconnect":0,"s2_writes":0,"s3_writes":25,"s3_read_runs":1,"s4_writes":0}
+ 1 pass
+ 0 fail
+ 10 expect() calls
+Ran 1 test across 1 file. [1392.00ms]
+CMUX_CI_FLEET_RECEIPT={"source_sha": "792dfa9a85d26941fa70a28a1d53d8921ce5ae7d", "head_after": "792dfa9a85d26941fa70a28a1d53d8921ce5ae7d", "exit_code": 0, "timed_out": false, "command_sha256": "58e10e9b374be2cd095f057846e6c336045c191b629f7ca094cad52ae8c4930d", "tree_sha": "4173e46ef125beb1e9271b1e5f1b8ec14e9964c2"}
+job e0501996906aab15616489ac done
+Full log: /Users/cmux/.cache/cmux-ci-fleet/e0501996906aab15616489ac.log (1692 lines)
+cmux-ci test: SUCCESS route=fleet-linux-pool source=792dfa9a85d26941fa70a28a1d53d8921ce5ae7d job=e0501996906aab15616489ac exit=0: the command exited 0
