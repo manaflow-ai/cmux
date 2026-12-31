@@ -41,10 +41,16 @@ fi
 # Swift packages clone from github.com with no token. One 403 from GitHub
 # failed the whole tour (job 139577219503: "Could not resolve package
 # dependencies", sentry-cocoa, Sparkle, swift-crypto 403 at once), so no clip
-# recorded. The base and head builds share one per-runner clone dir, so the
-# head reuses the base's bare repos, and a failed resolution is retried after
-# a pause. Any other build failure fails at once.
-export CMUX_SOURCE_PACKAGES_DIR="${CMUX_SOURCE_PACKAGES_DIR:-$HOME/Library/Caches/cmux-ci-media/source-packages/${RUNNER_NAME:-local}}"
+# recorded. The base and head builds share one clone dir per tour tag (the tag
+# without -base/-head: the warm slot media_tag_lock.py holds for this job), so
+# the head reuses the base's bare repos, and a failed resolution is retried
+# after a pause. Any other build failure fails at once.
+# Keyed by the slot, not RUNNER_NAME: a scheduler runner's name is new every
+# job (<node>-cv2-<stamp>-<hex>), so each tour left one more ~4 GiB clone that
+# nothing reused (three on one mini in 90 min took it to 2 GiB free).
+spm_slot="${tag%-base}"
+spm_slot="${spm_slot%-head}"
+export CMUX_SOURCE_PACKAGES_DIR="${CMUX_SOURCE_PACKAGES_DIR:-$HOME/Library/Caches/cmux-ci-media/source-packages/$spm_slot}"
 tries="${MEDIA_SPM_TRIES:-3}" pause="${MEDIA_SPM_RETRY_SECONDS:-60}"
 for try in $(seq 1 "$tries"); do
   if (cd "$dir" && ./scripts/reload.sh --tag "$tag" --no-global-cli-links) 2>&1 | tee "$log"; then
