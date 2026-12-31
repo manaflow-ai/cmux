@@ -17,7 +17,7 @@ public nonisolated struct LayoutGrid: Sendable {
     public static let row: CGFloat = 28
     public static let pillInset: CGFloat = 2
     public static let pill: CGFloat = 24
-    public static let composerText: CGFloat = 44
+    public static let composerText: CGFloat = 40
     public static let stripText: CGFloat = 44
     public static let queueText: CGFloat = 44
     public static let composerBox: CGFloat = 48
