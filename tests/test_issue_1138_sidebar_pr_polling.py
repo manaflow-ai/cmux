@@ -127,6 +127,20 @@ def _shell_command(kind: str, scenario: str) -> str:
             'sleep 1\n'
             '_cmux_cleanup\n'
         ),
+        "merge_action_flag_before_target": (
+            'cd "$CMUX_TEST_REPO"\n'
+            '_cmux_send_bg() { _cmux_send "$1"; }\n'
+            '_cmux_pr_command_entry "gh pr merge --squash 2580"\n'
+            '_cmux_prompt_entry\n'
+            '_cmux_cleanup\n'
+        ),
+        "close_action_flag_before_target": (
+            'cd "$CMUX_TEST_REPO"\n'
+            '_cmux_send_bg() { _cmux_send "$1"; }\n'
+            '_cmux_pr_command_entry "gh pr close --comment done --delete-branch 2580"\n'
+            '_cmux_prompt_entry\n'
+            '_cmux_cleanup\n'
+        ),
         "failed_merge_no_action": (
             'cd "$CMUX_TEST_REPO"\n'
             '_cmux_pr_command_entry "gh pr merge"\n'
@@ -241,10 +255,11 @@ def _run_case(base: Path, *, shell: str, shell_args: list[str], script: Path, sc
             return (1, f"{shell}/{scenario}: expected no gh invocations\n" + "\n".join(gh_args_lines))
         return (0, f"{shell}/{scenario}: ok")
 
-    if scenario == "close_action_target":
-        expected = "report_pr_action close --tab=00000000-0000-0000-0000-000000000001 --panel=00000000-0000-0000-0000-000000000002 --target=\"2580\""
+    if scenario in ("merge_action_flag_before_target", "close_action_target", "close_action_flag_before_target"):
+        action = scenario.partition("_")[0]
+        expected = f"report_pr_action {action} --tab=00000000-0000-0000-0000-000000000001 --panel=00000000-0000-0000-0000-000000000002 --target=\"2580\""
         if expected not in pr_action_lines:
-            return (1, f"{shell}/{scenario}: missing close action hint\n" + "\n".join(send_lines))
+            return (1, f"{shell}/{scenario}: missing {action} action hint with target\n" + "\n".join(send_lines))
         return (0, f"{shell}/{scenario}: ok")
 
     if scenario == "failed_merge_no_action":
@@ -277,7 +292,9 @@ def main() -> int:
     scenarios = [
         "prompt_does_not_call_gh",
         "merge_action",
+        "merge_action_flag_before_target",
         "close_action_target",
+        "close_action_flag_before_target",
         "failed_merge_no_action",
         "non_pr_gh_no_action",
         "head_change_clears_pr",
