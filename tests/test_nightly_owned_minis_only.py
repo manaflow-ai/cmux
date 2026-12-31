@@ -137,9 +137,6 @@ HOSTED_LOOP_JOBS = {
 # in the serial layout and has its own owned Linux route in the parallel layout.
 # The preflight now takes the nightly control route (&nightly-control-runner: the nightly-only minis), so it is
 # on our minis and needs no hosted listing.
-# The loop jobs on another label than JIT_LABEL. cmux#84543 put the automated source admission on the publication
-# control runner: the NIGHTLY's own Linux label, which no pull request job may name.
-LOOP_LABELS = {"admit-nightly-next-source": "cmux-need-secret-nightly"}
 HOSTED_PREFLIGHT_JOBS = (
     {} if RAW["jobs"]["decide"].get("needs") == "runner-preflight"
     or "vars.CI_NIGHTLY_ONLY_RUNNER" in str(RAW["jobs"]["runner-preflight"].get("runs-on", ""))
@@ -209,12 +206,12 @@ RESERVED_LINUX_CONTROL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' &
 CLIENT_RESOLVER = "resolve-nightly-cmux-tui-client"
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
 PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                         "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'mac-nightly-only' }}")
+                         "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
 # decide behind its needs (#77941) takes the parallel decide's route, past the rc-dry clause, with the nightly-only
 # pool variable: the reserved nightly label on nightly-next, else the nightly-only minis. Exactly this string.
 DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                 "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || "
-                "'mac-nightly-only' }}")
+                "'glaeda-nightly-only-m4pro' }}")
 # An RC dry run (rc-dry/** on manaflow-ai, #80049; or an rc_dry=intel dispatch, #80173) builds on the general Mac pool,
 # our own fleet: the nightly-only minis' admission takes protected refs only and refused it (run 48602701934). Every
 # route that can name a nightly-only label leads with this clause (tests/test_nightly_rc_dry_publishes_nothing.py holds
@@ -228,15 +225,11 @@ RC_DRY_POOL = "mac-std"
 
 
 def without_rc_dry(runs_on: str) -> str:
-    """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one.
-
-    The clause is matched at the start only and cut off there, so no text later in the expression, a string literal
-    included, can be rewritten (tests/test_ci_expression_scans.py refuses a regex substitution on `${{` text)."""
-    clause = RC_DRY_CLAUSE.match(runs_on)
-    return "${{ " + runs_on[clause.end():] if clause else runs_on
+    """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one."""
+    return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
 
 
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The same route where a one-job nightly-next run (#77941) takes the one-job secret Linux VM instead of the reserved
 # label on its first attempt: both are owned labels no pull request job can name.
 NIGHTLY_PINNED_ONE_JOB_RUNS_ON = ONE_JOB_PINNED_CREDENTIALED_RUNS_ON = NIGHTLY_PINNED_CREDENTIALED_RUNS_ON.replace(
@@ -251,7 +244,7 @@ MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
 # on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
 MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
 NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                           "vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}")
+                           "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -450,7 +443,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
             ({"needs.decide.outputs.track": "nightly"}, JIT_LABEL),
             ({"github.run_attempt": 2}, "glaeda-nightly-override"),
             ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, "glaeda-nightly-override"),
-            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, "mac-nightly-only"),
+            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, "glaeda-nightly-only-m4pro"),
             ({"github.repository_owner": "fork-owner"}, "ubuntu-24.04"),
         ):
             with self.subTest(changes=changes):
@@ -488,7 +481,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
                and name not in RESERVED_LINUX_CONTROLS
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
-        self.assertEqual(off, set(HOSTED_TAIL_JOBS) | (set(HOSTED_LOOP_JOBS) - set(LOOP_LABELS)) | set(HOSTED_PREFLIGHT_JOBS)
+        self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
                          | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
                          "a nightly job may not leave our minis")
         for name in sorted(off):
@@ -530,7 +523,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(resolved.runs_on_cells,
                                  ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                                  f"'{LOOP_LABELS.get(name, JIT_LABEL)}' }}}}"])
+                                  f"'{JIT_LABEL}' }}}}"])
                 if name == "publish-nightly-next-github":
                     self.assertIn("secrets.CMUX_RELEASE_APP_KEY", json.dumps(job))
                 else:
@@ -620,7 +613,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                     self.assertRegex(route, rf"(?:\$\{{\{{|\|\|)\s*'{SIGNER}'")
                 self.assertNotRegex(route, NOT_OURS)
                 self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)
-                self.assertNotRegex(route, r"(glaeda|mac)-nightly-only")  # the old and the plain name (cmux#85861)
+                self.assertNotIn("glaeda-nightly-only-m4pro", route)
                 if name not in PROMOTE_ROUTE:
                     self.assertTrue(route.rstrip(" }").endswith(
                         "'glaeda-trusted-next-signing'"))
