@@ -27,10 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 # The one Linux label (scripts/ci/one_linux_label.py) replaced the RUNNER_POOLS linux sizes.
 POOL = "'cmux-linux'"
-# A Docker job on the pool asks for a pool VM: cmux-linux and cmux-has-netem as one label array (645ed920,
-# "Docker jobs on cmux-linux ask for a pool VM"): web-validation.yml's database, cmux-next-terminal.yml's
-# swift-terminal-linux.
-POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
+# A guest requested for Docker services must not accept general Linux jobs.
+POOL_NETEM = "'cmux-has-netem'"
 # A Docker-only job asks for a one-job VM by cmux-has-docker instead (no netem needed).
 POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
@@ -157,6 +155,31 @@ class RunnerSetTests(unittest.TestCase):
                 with self.subTest(site=f"{path.name}:{number}"):
                     self.assertIsNone(hosted.search(line), line)
                     self.assertNotIn("hosted_saturated", line)
+
+    def test_guest_install_keeps_the_shared_vm_route(self) -> None:
+        # This workflow has a twin on main. The owned fallback must move
+        # together on both branches and still provide Docker for services.
+        workflow = "cloud-vm-guest-install.yml"
+        jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+        runs_on = runs_on_text(jobs["guest-install"], f"{workflow}#guest-install")
+        shared = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
+        self.assertTrue(runs_on.endswith(f"|| {shared} }}}}"), runs_on)
+
+    def test_netem_guests_exclude_general_linux_jobs(self) -> None:
+        # A runner with both labels can take a job asking only for cmux-linux
+        # before the job that requested the VM gets a chance to start.
+        for workflow, name in (
+            ("backend.yml", "test"),
+            ("billing.yml", "billing"),
+            ("ci-web.yml", "web-db-migrations"),
+            ("cmux-projection-publish.yml", "build"),
+            ("release-rails.yml", "rails"),
+            ("web-validation.yml", "database"),
+        ):
+            with self.subTest(workflow=workflow, job=name):
+                jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+                runs_on = runs_on_text(jobs[name], f"{workflow}#{name}")
+                self.assertTrue(runs_on.endswith("|| 'cmux-has-netem' }}"), runs_on)
 
     def test_stalled_paths_use_the_live_linux_pool(self) -> None:
         for workflow, names in TARGETS.items():
