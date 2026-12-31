@@ -23,7 +23,7 @@ final class ChromiumWindowGuard {
     private var observers: [any NSObjectProtocol] = []
     /// A window became key (``AgentRenderKeyReturn`` gives back keys a parked agent page took).
     var onBecameKey: ((NSWindow) -> Void)?
-    /// A window's occlusion changed (``ChromiumPageWindowVisibility/parentOcclusionChanged(_:post:)`` passes it on to
+    /// A window's occlusion changed (``ChromiumPageWindowVisibility/parentOcclusionChanged(_:offScreen:post:)`` passes it on to
     /// the window's embedded page windows).
     var onOcclusionChanged: ((NSWindow) -> Void)?
     private let logger: Logger
