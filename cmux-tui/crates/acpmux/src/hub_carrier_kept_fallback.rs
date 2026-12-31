@@ -65,6 +65,7 @@ impl HubCarrier {
         if kept.held {
             fresh.hold();
         }
+        fresh.preserve_quiet(old.quiet_for());
         self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
         kept.live = Some(fresh);
         kept.path = Some(Path::Relay);

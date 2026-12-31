@@ -20,7 +20,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::client::{Client, Entry, NotDeployed, Wrote};
+use super::backoff::FailureState;
+use super::client::{Client, Entry, Wrote};
 use super::merge::{self, Merged};
 use super::{MAX_FILE_BYTES, Scope, now_unix, sha256_hex, skipped_name};
 
@@ -954,7 +955,7 @@ impl Engine {
     pub async fn run(mut self, shutdown: &tokio::sync::Notify) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Change>();
         let watcher = watch_dir(&self.dir, tx);
-        let mut backoff = Duration::from_secs(1);
+        let mut failures = FailureState::default();
         let mut next: Option<BTreeSet<String>> = None; // None: a full pass
         let mut last_full = tokio::time::Instant::now();
         loop {
@@ -968,19 +969,10 @@ impl Engine {
             }
             let wait = match result {
                 Ok(report) => {
-                    if report != Report::default() {
-                        tracing::info!("memory sync {}: {report:?}", self.scope.as_str());
-                    }
-                    backoff = Duration::from_secs(1);
+                    failures.on_ok(self.scope, &report);
                     None
                 }
-                Err(e) if e.is::<NotDeployed>() => Some(Duration::from_secs(600)),
-                Err(e) => {
-                    tracing::warn!("memory sync {}: {e:#}", self.scope.as_str());
-                    let wait = backoff;
-                    backoff = (backoff * 2).min(Duration::from_secs(300));
-                    Some(wait)
-                }
+                Err(e) => Some(failures.on_err(self.scope, &e)),
             };
             // After a failure the next pass is a full one: what the failed pass held is not kept.
             let due_full = last_full + FULL_PASS_EVERY;
@@ -1016,6 +1008,9 @@ impl Engine {
                         break;
                     },
                     Some(first) = rx.recv() => {
+                        if wait.is_some() {
+                            continue;
+                        }
                         first.add_to(&mut changed, &mut rescan);
                         // Wait for 300 ms of quiet so an editor's burst is one pass.
                         loop {

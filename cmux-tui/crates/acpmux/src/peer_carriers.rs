@@ -947,7 +947,7 @@ impl Peer {
                 {
                     tracing::info!(peer = %self.name, from = remote_port, to = %moved,
                         "the machine's daemon listens on another port; dialing it");
-                    ssh_tokens = self.repoint_tokens(token, peer_token, kept);
+                    ssh_tokens = self.repoint_tokens();
                     continue;
                 }
             }

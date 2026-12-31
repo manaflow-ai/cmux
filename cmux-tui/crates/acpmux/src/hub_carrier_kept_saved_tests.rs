@@ -171,3 +171,84 @@ fn a_direct_path_reads_back_as_written() {
     assert_eq!(saved.lane(), Some(CircuitLane::Bulk));
     assert!(read(std::path::Path::new("/nonexistent/kept.json")).is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn punched_circuits_are_not_saved_or_reopened_without_a_fresh_punch() {
+    let (carrier, tickets) = carrier();
+    let (circuit, _said) = mux::start_dialer(
+        Box::new(Quiet),
+        carrier.stats.clone(),
+        Arc::downgrade(&carrier.alive),
+        Duration::from_secs(3600),
+        Duration::from_secs(3600),
+    );
+    {
+        let slot = carrier.direct.kept.slot("machine-p", CircuitLane::Cheap);
+        let mut kept = slot.lock().await;
+        kept.live = Some(circuit.clone());
+        kept.path = Some(Path::Punched);
+    }
+    assert!(
+        carrier.saved_now().is_empty(),
+        "punched circuits cannot be reopened across restart without a fresh punch"
+    );
+
+    // Even if an older saved file lists a punched entry, reopen_saved skips it cleanly.
+    let legacy = Saved {
+        daemon: "machine-p2".into(),
+        lane: "cheap".into(),
+        path: "punched".into(),
+        used_at: unix_now(),
+    };
+    assert_eq!(carrier.reopen_saved(&[legacy]).await, 0);
+    assert!(
+        !carrier.direct.kept.slot("machine-p2", CircuitLane::Cheap).lock().await.saved_waiting()
+    );
+
+    // When a live punched circuit closes under the dialer, reopen_closed clears it instead of
+    // retrying `open_punched` into "no punched connection waits".
+    circuit.close().await;
+    assert_eq!(carrier.reopen_closed().await, 0);
+    assert_eq!(tickets.asked.load(Ordering::SeqCst), 0);
+    assert!(carrier.direct.kept.slot("machine-p", CircuitLane::Cheap).lock().await.live.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keep_punched_drops_pending_socket_when_kept_circuit_is_already_live() {
+    use tokio::io::AsyncReadExt;
+
+    let (carrier, _tickets) = carrier();
+    let (live, _said) = mux::start_dialer(
+        Box::new(Quiet),
+        carrier.stats.clone(),
+        Arc::downgrade(&carrier.alive),
+        Duration::from_secs(3600),
+        Duration::from_secs(3600),
+    );
+    {
+        let slot = carrier.direct.kept.slot("machine-live", CircuitLane::Cheap);
+        let mut kept = slot.lock().await;
+        kept.live = Some(live);
+        kept.path = Some(Path::Punched);
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (client, server) = tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
+    let client = client.unwrap();
+    let (mut server, _) = server.unwrap();
+    carrier.direct.punch.pending_for_test("machine-live", CircuitLane::Cheap, client, addr);
+    assert!(carrier.punch_ready("machine-live", CircuitLane::Cheap));
+
+    carrier.keep_punched("machine-live", CircuitLane::Cheap).await;
+    assert!(
+        !carrier.punch_ready("machine-live", CircuitLane::Cheap),
+        "unused pending socket must not linger until PENDING_KEEP"
+    );
+    let mut buf = [0u8; 1];
+    let n = tokio::time::timeout(Duration::from_secs(2), server.read(&mut buf))
+        .await
+        .expect("far end should see immediate EOF, not hang for handshake timeout")
+        .unwrap();
+    assert_eq!(n, 0);
+}
