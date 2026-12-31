@@ -70,9 +70,18 @@ public struct LayoutSizingBatch {
         return close
     }
 
-    static func prepareSync(previous: [LayoutScreen], newScreens: [LayoutScreen], landed: Set<PaneID>, in model: LayoutModel) {
+    /// Before a daemon tree shows. With atomic close sizing the daemon sizes a close in the close's own commit, so its
+    /// tree is what shows and no size is kept or sent. That tree reaches the app as two events, though (the pane's
+    /// removal, then the layout): a tree between them has the pane out and the old sizes (`lagging`), and a shown
+    /// close keeps its sizes over it until the screen's layout arrives, whatever sizes that layout has.
+    static func prepareSync(previous: [LayoutScreen], newScreens: [LayoutScreen], landed: Set<PaneID>, lagging: Set<ScreenID> = [],
+                            in model: LayoutModel) {
         if model.atomicCloseSizing {
-            if !model.landedCloseSizes.isEmpty { model.landedCloseSizes = LandedCloseSizes() }
+            let late = lagging.isEmpty ? [] : newScreens.filter { lagging.contains($0.id) }
+            model.landedCloseSizes.keep(in: late)
+            guard !late.isEmpty else { return }
+            model.landedCloseSizes.pruneStale(from: previous, to: late)
+            model.noteLandedCloses(from: previous, to: late, landed: landed)
         } else {
             model.landedCloseSizes.pruneStale(from: previous, to: newScreens)
             model.noteLandedCloses(from: previous, to: newScreens, landed: landed)
