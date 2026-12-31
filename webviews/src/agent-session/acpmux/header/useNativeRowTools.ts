@@ -89,9 +89,13 @@ export function useNativeRowTools(
   });
   const sent = useRef<string | undefined>(undefined);
   const [failed, setFailed] = useState<string>();
+  const [trackedNative, setTrackedNative] = useState(() => ({ enabled, callNative }));
+  if (trackedNative.enabled !== enabled || trackedNative.callNative !== callNative) {
+    setTrackedNative({ enabled, callNative });
+    if (enabled && callNative && failed !== undefined) setFailed(undefined);
+  }
   useEffect(() => {
     if (!enabled || !callNative) return;
-    setFailed(undefined);
     return () => {
       sent.current = undefined;
       void callNative("pane.tabRowTools.set", EMPTY_TOOLS_PAYLOAD).catch(() => undefined);
