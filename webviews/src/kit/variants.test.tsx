@@ -31,7 +31,7 @@ const EXISTING: Record<string, ReactNode> = {
 
 const BEFORE: Record<string, string> = {
   buttonDefault:
-    '<button type="button" tabindex="0" data-variant="subtle" data-size="md" class="ui-button ui-btn">Save</button>',
+    '<button type="button" tabindex="0" data-variant="ghost" data-size="md" class="ui-button ui-btn">Save</button>',
   buttonGhostIcon:
     '<button type="button" tabindex="0" data-variant="ghost" data-size="sm" data-icon="" data-danger="" aria-label="x" class="ui-button ui-btn extra">x</button>',
   rowAction:
