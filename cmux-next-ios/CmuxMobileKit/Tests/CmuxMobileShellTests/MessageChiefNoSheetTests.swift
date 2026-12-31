@@ -12,7 +12,7 @@ import Testing
 /// conversation) with the message in its own message box and the keyboard up, as the Mac's Home
 /// message box gets the link chip. No sheet, nothing pushed over the root, and nothing is sent
 /// until the person sends it there.
-@MainActor @Suite(.serialized) struct MessageChiefNoSheetTests {
+@MainActor @Suite(.serialized, .sharedChiefScreen) struct MessageChiefNoSheetTests {
     func makeShell() -> ShellModel {
         let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
                                             devTag: nil, devBuild: false)
