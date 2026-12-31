@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "version": "0.1.0",
+  "build": 8,
+  "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "date": "2026-12-03T20:44:00Z",
+  "files": [
+    {
+      "name": "cmux-0.1.0-macos-arm64.dmg",
+      "system": "macos",
+      "arch": "arm64",
+      "kind": "dmg",
+      "size": 135491237,
+      "sha256": "d64ec6e498118ad9479c877aa80d32009028939044bd8e987498d9742eb198f9",
+      "signed": true,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux-0.1.0-macos-arm64.dmg"
+    },
+    {
+      "name": "cmux-0.1.0-windows-x64-setup.exe",
+      "system": "windows",
+      "arch": "x64",
+      "kind": "setup",
+      "size": 164373584,
+      "sha256": "e9b9b1a5c1afcf4cd33d5f384a507087a6b7651163c5112899e91c2f3d915b24",
+      "signed": true,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux-0.1.0-windows-x64-setup.exe"
+    },
+    {
+      "name": "cmux-0.1.0-windows-x64-portable.zip",
+      "system": "windows",
+      "arch": "x64",
+      "kind": "portable-zip",
+      "size": 220066958,
+      "sha256": "cf10ddc270edb47b1985e3724c98662031cc336c702db24d12461d0f1eb43d60",
+      "signed": true,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux-0.1.0-windows-x64-portable.zip"
+    },
+    {
+      "name": "cmux_0.1.0_amd64.deb",
+      "system": "linux",
+      "arch": "x64",
+      "kind": "deb",
+      "size": 136479040,
+      "sha256": "b868e54501d36f1fe5f7f682a55d32d2c2050976c5b005124296a880abf4838a",
+      "signed": false,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux_0.1.0_amd64.deb"
+    },
+    {
+      "name": "cmux_0.1.0_arm64.deb",
+      "system": "linux",
+      "arch": "arm64",
+      "kind": "deb",
+      "size": 128311944,
+      "sha256": "f61ebdc7dfffdad5b9370f0c1e30f14deef875d760c799cc01c8531ab181389f",
+      "signed": false,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux_0.1.0_arm64.deb"
+    },
+    {
+      "name": "cmux-0.1.0-1.x86_64.rpm",
+      "system": "linux",
+      "arch": "x64",
+      "kind": "rpm",
+      "size": 182350189,
+      "sha256": "335d1cd0f0d1cb7ce11fe8bd11f6f8de907f206e9cee8fc71ae64ad7eab83fa3",
+      "signed": false,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux-0.1.0-1.x86_64.rpm"
+    },
+    {
+      "name": "cmux-0.1.0-1.aarch64.rpm",
+      "system": "linux",
+      "arch": "arm64",
+      "kind": "rpm",
+      "size": 186455598,
+      "sha256": "e02fa7acb9b93ba75046fbb06a86ee5f3a22febef45af348071a05531fa0481b",
+      "signed": false,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux-0.1.0-1.aarch64.rpm"
+    },
+    {
+      "name": "cmux-0.1.0-linux-x86_64.tar.gz",
+      "system": "linux",
+      "arch": "x64",
+      "kind": "tar.gz",
+      "size": 179896297,
+      "sha256": "3ef965caecd03b98a2fd27d74ab7ca28f82eeee6eced7779efc319e095ff2b12",
+      "signed": false,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux-0.1.0-linux-x86_64.tar.gz"
+    },
+    {
+      "name": "cmux-0.1.0-linux-aarch64.tar.gz",
+      "system": "linux",
+      "arch": "arm64",
+      "kind": "tar.gz",
+      "size": 181774138,
+      "sha256": "33d24a0894baf70090020f4f9bd307763884cb1084727bdc9b73c865d66baa3f",
+      "signed": false,
+      "url": "https://builds.cmux.com/builds/0.1.0-8/cmux-0.1.0-linux-aarch64.tar.gz"
+    }
+  ],
+  "notes": ""
+}
