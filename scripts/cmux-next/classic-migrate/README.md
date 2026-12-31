@@ -136,6 +136,34 @@ VM's own scope; a team is deleted only once no VM under it is left, and the owne
 `PLATFORM_STAGING_INTERNAL_TOKEN` MIGRATE and ROLLBACK are reported not-run and the run passes with a notice. The
 job summary has each step's seconds and result; the artifact has `proof.json` and the ledgers.
 
+## 5. Census, admission preflight, batch, and the end-to-end run
+
+Read MIGRATION-PLAN.md first: the mapping of every customer-visible object, the safety rules and the rollback.
+
+```
+bun scripts/cmux-next/classic-migrate/main.ts census [--out DIR] [--allow-production-read] [--json]
+bun scripts/cmux-next/classic-migrate/main.ts batch (--subject user:ID|team:ID ... | --all-live) --ledger-dir DIR \
+  [--execute --test-tag migration-test-LABEL] [--allow-real-customers --approval REF] [--max-failures N]
+bun scripts/cmux-next/classic-migrate/e2e.ts --out DIR --tag migration-test-<label> [--teardown-only]
+```
+
+- `census` reads every classic account at once (READ ONLY, one transaction per read) and prints counts and shapes
+  only: VMs by bucket (copy admitted, refused by NEXT with the reason, needs a decision, not migrated), ownership
+  rules, plan × size, what stays on classic, and billing checks. VM ids appear only as salted hashes;
+  `--reveal-ids` is refused with `--allow-production-read`.
+- `admission.ts` is a pinned copy of cmux-platform's plan limits (`Plan.ts`): the platform refuses a migrated copy
+  when the plan grants no machines (`cloud.plan.required`) or does not offer the size (`cloud.size.locked`).
+  `admission-census-batch.test.ts` pins each row.
+- `batch` plans each subject, checks admission (with `STACK_SECRET_SERVER_KEY` set it reads plan metadata live from
+  the sign-in service, GET only, because classic's mirror can lag it), and sends only admitted copies. It is a dry run
+  unless `--execute`; `--execute` refuses any subject with a user who is not an e2e account of `--test-tag`. A copy that apply skips makes the subject `partial` (exit 1). One ledger per subject in
+  `--ledger-dir`, so a killed batch resumes.
+- `e2e.ts` is the customer journey on classic staging and NEXT staging with tagged test accounts: Pro in the payment
+  provider's TEST mode plus the `cmuxVmPlan` comp grant, two classic VMs with a git repository, settings and a 2 MiB
+  file, NEXT sign-in and entitlement, dry run, migrate, the workspace compared byte for byte on NEXT, an idempotent
+  re-run, new sign-ups and upgrades on both sides, the billing check, rollback and teardown. Only all-pass is a pass:
+  a blocked check (no `INTERNAL_TOKEN`) fails the run. Workflow: `classic-migration-e2e.yml` (manual dispatch).
+
 ## Layout and tests
 
 | file | what |
@@ -148,6 +176,11 @@ job summary has each step's seconds and result; the artifact has `proof.json` an
 | `apply.ts` | apply, rollback, status, verify |
 | `staging-proof.ts` | the staging proof (step order and teardown are pure and unit-tested) |
 | `ids.ts` | NEXT id derivation (same as backend/apps/api domains/user.ts) |
+| `admission.ts` | NEXT admission preflight (pinned platform plan limits) |
+| `census.ts` | all-accounts census, counts and shapes only |
+| `batch.ts` | many subjects, admission-checked, test-account guard |
+| `e2e.ts` | the staging end-to-end run |
+| `MIGRATION-PLAN.md` | mapping, safety, cutover and rollback |
 | `fixtures/staging-test.json` | a user with two VMs (one destroyed), a team with one VM, Stripe customers, a `crk_` key, a publication |
 
 ```

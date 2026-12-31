@@ -7,6 +7,8 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { apply, rollback, status, verify } from "./apply.ts"
 import { httpLegacyVmApi, httpPlatform, type PlatformImports } from "./clients.ts"
+import { runBatch, testEmailFor } from "./batch.ts"
+import { buildCensus, readCensusInput, renderCensusMarkdown, subjectsOf } from "./census.ts"
 import { Ledger } from "./ledger.ts"
 import { buildPlan, renderPlanMarkdown, renderPlanText, type Plan } from "./plan.ts"
 import {
@@ -15,6 +17,7 @@ import {
   fixtureSource,
   postgresSource,
   readFixture,
+  withReadOnlyTransaction,
   type ClassicSource,
   type Subject,
 } from "./source.ts"
@@ -29,6 +32,12 @@ const USAGE = `usage: bun scripts/cmux-next/classic-migrate/main.ts <command> [o
   rollback  --ledger FILE [--platform ORIGIN] [--vm-api ORIGIN] [--json]
   verify    --ledger FILE [--platform ORIGIN] [--json]
   status    --ledger FILE [--plan plan.json] [--json]
+  census    [--out DIR] [--allow-production-read] [--reveal-ids] [--salt S] [--json]
+            every classic account at once, counts and shapes only (READ ONLY)
+  batch     (--subject user:ID|team:ID ... | --all-live) --ledger-dir DIR [--stack-project ID]
+            [--execute --test-tag migration-test-LABEL] [--allow-real-customers --approval REF] [--max-failures N]
+            plans each subject, checks NEXT admission, and (only with --execute) applies the admitted copies.
+            Dry run by default; --execute refuses any subject with a user who is not an e2e account of --test-tag.
 
 env: CLASSIC_DATABASE_URL, CLASSIC_DB_HOST_ALLOW (plan --source postgres);
      CMUX_PLATFORM_ORIGIN, INTERNAL_TOKEN (apply, rollback, verify);
@@ -36,6 +45,19 @@ env: CLASSIC_DATABASE_URL, CLASSIC_DB_HOST_ALLOW (plan --source postgres);
 `
 
 class UsageError extends Error {}
+
+/** batch's live plan read: GET the sign-in service's user or team record (server key; a read, never a write). */
+const stackLiveMeta = (project: string, serverKey: string, api = "https://api.stack-auth.com") => async (kind: "user" | "team", id: string) => {
+  const r = await fetch(`${api.replace(/\/+$/, "")}/api/v1/${kind === "user" ? "users" : "teams"}/${encodeURIComponent(id)}`, {
+    method: "GET",
+    headers: { "x-stack-access-type": "server", "x-stack-project-id": project, "x-stack-secret-server-key": serverKey },
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`sign-in service ${kind} read: HTTP ${r.status}`)
+  const b = (await r.json()) as { client_read_only_metadata?: Record<string, unknown> | null }
+  return b.client_read_only_metadata ?? null
+}
 
 const need = (v: string | undefined, what: string) => {
   if (v === undefined || v === "") throw new UsageError(`missing ${what}`)
@@ -63,6 +85,16 @@ export const main = async (argv: string[], env: NodeJS.ProcessEnv = process.env)
       platform: { type: "string" },
       "vm-api": { type: "string" },
       json: { type: "boolean" },
+      "reveal-ids": { type: "boolean" },
+      salt: { type: "string" },
+      subject: { type: "string", multiple: true },
+      "all-live": { type: "boolean" },
+      "ledger-dir": { type: "string" },
+      execute: { type: "boolean" },
+      "test-tag": { type: "string" },
+      "allow-real-customers": { type: "boolean" },
+      approval: { type: "string" },
+      "max-failures": { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   })
@@ -187,6 +219,89 @@ export const main = async (argv: string[], env: NodeJS.ProcessEnv = process.env)
         process.stdout.write(`${[...by].map(([k, n]) => `${k} ${n}`).join(", ") || "empty ledger"}\n`)
       }
       return 0
+    }
+    case "census": {
+      const url = need(env["CLASSIC_DATABASE_URL"], "CLASSIC_DATABASE_URL")
+      const production = values["allow-production-read"] ?? false
+      const { host, via } = checkClassicHost(url, env["CLASSIC_DB_HOST_ALLOW"], production)
+      if (production && values["reveal-ids"]) throw new UsageError("--reveal-ids is refused with --allow-production-read")
+      log(`census of classic at ${host} (${via}, READ ONLY)`)
+      const connect = bunPostgresConnect(url)
+      const { input, unreadable } = await readCensusInput(async (fn) => withReadOnlyTransaction(await connect(), fn))
+      const salt = values.salt ?? crypto.randomUUID().replaceAll("-", "").slice(0, 16)
+      const census = buildCensus(input, `${via === "allowlist" ? "allowlisted" : "production read"} database`, {
+        salt,
+        revealIds: values["reveal-ids"] ?? false,
+      })
+      if (!values["reveal-ids"]) log(`hash salt (keep it private to re-find a hashed VM): ${salt}`)
+      const md = renderCensusMarkdown(census, unreadable)
+      if (values.out) {
+        mkdirSync(values.out, { recursive: true })
+        writeFileSync(join(values.out, "census.json"), `${JSON.stringify({ ...census, unreadable }, null, 2)}\n`)
+        writeFileSync(join(values.out, "census.md"), md)
+        log(`wrote ${join(values.out, "census.json")} and ${join(values.out, "census.md")}`)
+      }
+      if (values.json) printJson({ ...census, unreadable })
+      else process.stdout.write(md)
+      return 0
+    }
+    case "batch": {
+      const url = need(env["CLASSIC_DATABASE_URL"], "CLASSIC_DATABASE_URL")
+      const { host, via } = checkClassicHost(url, env["CLASSIC_DB_HOST_ALLOW"], values["allow-production-read"] ?? false)
+      const execute = values.execute ?? false
+      const real = values["allow-real-customers"] ?? false
+      if (real && !values.approval) throw new UsageError("--allow-real-customers needs --approval REF (the written go-ahead)")
+      if (execute && !values["test-tag"] && !real) throw new UsageError("--execute needs --test-tag migration-test-LABEL (the e2e harness's accounts only)")
+      let testEmail: RegExp | null = null
+      if (values["test-tag"]) {
+        try {
+          testEmail = testEmailFor(values["test-tag"])
+        } catch (e) {
+          throw new UsageError(`--test-tag: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+      const connect = bunPostgresConnect(url)
+      const source = postgresSource(connect, `postgres ${host} (read only, ${via})`)
+      let subjects: Subject[]
+      if (values["all-live"]) {
+        const { input } = await readCensusInput(async (fn) => withReadOnlyTransaction(await connect(), fn))
+        subjects = subjectsOf(input)
+      } else {
+        subjects = (values.subject ?? []).map((s) => {
+          const m = /^(user|team):(.+)$/.exec(s)
+          if (!m) throw new UsageError(`--subject ${s}: want user:ID or team:ID`)
+          return { kind: m[1] as "user" | "team", id: m[2]! }
+        })
+      }
+      if (subjects.length === 0) throw new UsageError("no subjects: pass --subject user:ID|team:ID or --all-live")
+      const maxFailures = Number(values["max-failures"] ?? "3")
+      if (!Number.isSafeInteger(maxFailures) || maxFailures < 1) throw new UsageError("--max-failures: a whole number >= 1")
+      log(`batch: ${subjects.length} subject(s), ${execute ? "EXECUTE" : "dry run"}, classic ${host} (${via})${real ? `, real customers allowed (${values.approval})` : ""}`)
+      const report = await runBatch(
+        subjects,
+        source,
+        execute ? { ...clients(), log } : { platform: { importMachine: () => Promise.reject(new Error("dry run")), deleteMachine: () => Promise.reject(new Error("dry run")), list: () => Promise.reject(new Error("dry run")) }, log },
+        {
+          stackProjectId: need(values["stack-project"] ?? env["STACK_PROJECT_ID"], "--stack-project (or STACK_PROJECT_ID)"),
+          ledgerDir: need(values["ledger-dir"], "--ledger-dir"),
+          execute,
+          testEmail,
+          allowRealCustomers: real,
+          maxFailures,
+          ...(env["STACK_SECRET_SERVER_KEY"] ? { liveMeta: stackLiveMeta(need(values["stack-project"] ?? env["STACK_PROJECT_ID"], "--stack-project"), env["STACK_SECRET_SERVER_KEY"], env["STACK_API_URL"]) } : {}),
+        },
+      )
+      if (values.json) printJson(report)
+      else {
+        for (const r of report.subjects)
+          process.stdout.write(
+            `${r.outcome.padEnd(16)} ${r.subject.kind}:${r.subject.id} -> ${r.next_team_id} copies ${r.copies} admitted ${r.admitted.length} refused ${r.refused.length} needs-decision ${r.needs_decision} sent ${r.sent} [${r.guard}]\n` +
+              r.refused.map((x) => `    refused ${x.classic_vm_id}: ${x.code} (${x.why})\n`).join("") +
+              r.failed.map((x) => `    failed ${x.classic_vm_id}: ${x.error}\n`).join(""),
+          )
+        process.stdout.write(`${Object.entries(report.totals).map(([k, n]) => `${k} ${n}`).join(", ")}${report.stopped_early ? " (stopped early: --max-failures)" : ""}\n`)
+      }
+      return report.subjects.some((r) => r.outcome === "failed" || r.outcome === "partial") || report.stopped_early ? 1 : 0
     }
     default:
       throw new UsageError(`unknown command ${cmd}`)
