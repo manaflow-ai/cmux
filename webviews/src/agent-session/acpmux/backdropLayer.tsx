@@ -5,6 +5,11 @@ import { createPortal } from "react-dom";
 import { naturalHeight } from "../../ui/popupHost";
 import { listPlacement } from "../../ui/listPlacement";
 import { backdropLayer, ListAnchor } from "./backdropLayerModel";
+
+const passiveOptions: AddEventListenerOptions = { passive: true };
+const capturePassiveOptions: AddEventListenerOptions = { capture: true, passive: true };
+const childSubtreeOptions: MutationObserverInit = { childList: true, subtree: true };
+
 /** The box the composer's lists float above (the chat's `.acpmux-composer-box`, New Tab's `.nt-box`). */
 export function ComposerListAnchor({
   box,
@@ -68,25 +73,22 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
         // size container) the offset parent while it places the layer against a box further up. So at
         // Compact the `@` and `/` lists drew 0.9 times the box's size, left of it and far over it.
         // One frame at the last place (or the origin) and the box's size measures both; the second is it.
-        const was = { left: Number.parseFloat(node.style.left) || 0, top: Number.parseFloat(node.style.top) || 0 };
-        Object.assign(node.style, {
-          left: `${was.left}px`,
-          top: `${was.top}px`,
-          width: `${at.width}px`,
-          height: `${at.height}px`,
-        });
+        const wasLeft = Number.parseFloat(node.style.left) || 0;
+        const wasTop = Number.parseFloat(node.style.top) || 0;
+        node.style.left = `${wasLeft}px`;
+        node.style.top = `${wasTop}px`;
+        node.style.width = `${at.width}px`;
+        node.style.height = `${at.height}px`;
         const drawn = node.getBoundingClientRect();
         const scaleX = at.width > 0 && drawn.width > 0 ? drawn.width / at.width : 1;
         scaleY = at.height > 0 && drawn.height > 0 ? drawn.height / at.height : scaleX;
         lastScaleY = scaleY;
         initialized = true;
-        Object.assign(node.style, {
-          left: `${was.left + (at.left - drawn.left) / scaleX}px`,
-          top: `${was.top + (at.top - drawn.top) / scaleY}px`,
-          // The rect's own fractions, not offsetHeight's rounding: the list's bottom stays 6 px off the box.
-          width: `${at.width / scaleX}px`,
-          height: `${at.height / scaleY}px`,
-        });
+        node.style.left = `${wasLeft + (at.left - drawn.left) / scaleX}px`;
+        node.style.top = `${wasTop + (at.top - drawn.top) / scaleY}px`;
+        // The rect's own fractions, not offsetHeight's rounding: the list's bottom stays 6 px off the box.
+        node.style.width = `${at.width / scaleX}px`;
+        node.style.height = `${at.height / scaleY}px`;
       }
       const list = node.firstElementChild instanceof HTMLElement ? node.firstElementChild : null;
       const view = box.ownerDocument.defaultView;
@@ -150,7 +152,7 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
       const at = box.getBoundingClientRect();
       // Ignore hidden-tab 0x0 collapse once placed so the composer list layer keeps its geometry across tab switches.
       if (initialized && at.width <= 0 && at.height <= 0) return undefined;
-      return () => place();
+      return place;
     };
     place();
     // A scroller around the box but not the layer moves one without the other; the transcript's
@@ -172,11 +174,11 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
     // outside `resizeTargets`, so aligning it before paint causes zero ResizeObserver loop and avoids
     // a one-frame detached backdrop on pane split, close, or resize.
     const stopResize = observeElementsResize(resizeTargets, placeOnResize);
-    window.addEventListener("resize", scheduleWithRadius, { passive: true });
-    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", scheduleWithRadius, passiveOptions);
+    window.addEventListener("scroll", onScroll, capturePassiveOptions);
     // The list's rows change as the query narrows it: its natural height decides the side.
     const rows = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(schedule);
-    rows?.observe(node, { childList: true, subtree: true });
+    rows?.observe(node, childSubtreeOptions);
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) {
         if (frame) {

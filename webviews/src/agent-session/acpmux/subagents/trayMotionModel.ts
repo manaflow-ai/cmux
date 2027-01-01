@@ -14,6 +14,34 @@ export const TRAY_ENTER_HEIGHT = "--acpmux-tray-enter-height";
 /// behind the composer without clamping its top corner radius below --acpmux-tray-radius.
 export const TRAY_LEAVE_HEIGHT = "--acpmux-tray-leave-height";
 
+const NOOP = () => {};
+const MOVING_SELECTOR =
+  "[data-enter], .acpmux-tick__in, .acpmux-tick__out, .acpmux-tick__roll-in, .acpmux-tick__roll-out";
+const FOLD_SELECTOR = ".acpmux-running-tray__fold";
+const SUBTREE_ANIMATION_OPTIONS = { subtree: true } as const;
+
+function stripAttrs(node: HTMLElement): void {
+  node.removeAttribute("id");
+  node.removeAttribute("tabindex");
+  node.removeAttribute("aria-controls");
+}
+
+function copyScrollOffsets(src: Element, dst: Element): void {
+  let srcChild = src.firstElementChild;
+  let dstChild = dst.firstElementChild;
+  while (srcChild && dstChild) {
+    if (srcChild.scrollTop !== 0 || srcChild.scrollLeft !== 0) {
+      dstChild.scrollTop = srcChild.scrollTop;
+      dstChild.scrollLeft = srcChild.scrollLeft;
+    }
+    if (srcChild.firstElementChild && dstChild.firstElementChild) {
+      copyScrollOffsets(srcChild, dstChild);
+    }
+    srcChild = srcChild.nextElementSibling;
+    dstChild = dstChild.nextElementSibling;
+  }
+}
+
 /// Whether a change may move now: the page shows, the host lets it move, and Reduce Motion is off.
 export function motionAllowed(node: Element): boolean {
   return typeof node.animate === "function" && entranceAllowed(node.ownerDocument) && !foldMotion.reducedMotion();
@@ -59,18 +87,14 @@ export function playTrayExit(card: HTMLElement): void {
   if (rect.height <= 0 || box.height <= 0) return;
   settleTrayExit(host);
   const ghost = card.cloneNode(true) as HTMLElement;
-  const stripAttrs = (node: HTMLElement) => {
-    node.removeAttribute("id");
-    node.removeAttribute("tabindex");
-    node.removeAttribute("aria-controls");
-  };
   stripAttrs(ghost);
   const flagged = ghost.querySelectorAll<HTMLElement>("[id], [tabindex], [aria-controls]");
   for (let i = 0; i < flagged.length; i += 1) stripAttrs(flagged[i]!);
   // A card still entering leaves from where it is drawn, not from its end: the copy takes its drawn
   // opacity and transform, over its laid-out box (its offsets, which no transform moves), so the
   // transform is applied once.
-  const drawn = card.ownerDocument.defaultView?.getComputedStyle(card);
+  const view = card.ownerDocument.defaultView;
+  const drawn = view?.getComputedStyle(card);
   const entering = card.hasAttribute(TRAY_ENTER_ATTR) && drawn !== undefined;
   if (entering) {
     ghost.style.opacity = drawn.opacity;
@@ -80,28 +104,29 @@ export function playTrayExit(card: HTMLElement): void {
   ghost.removeAttribute(TRAY_ENTER_ATTR);
   // Only the copy's own exit runs: a line still rising in, or words still ticking, hold where they are
   // drawn (the stylesheet stops every animation inside the copy). A handful at most: what animates.
-  const moving = "[data-enter], .acpmux-tick__in, .acpmux-tick__out, .acpmux-tick__roll-in, .acpmux-tick__roll-out";
-  const view = card.ownerDocument.defaultView;
-  const live = card.querySelectorAll<HTMLElement>(moving);
-  const copies = ghost.querySelectorAll<HTMLElement>(moving);
-  live.forEach((node, index) => {
-    const copy = copies[index];
-    // oxlint-disable-next-line cmux-perf/layout-thrash-in-loop -- the writes go to a detached copy, which lays out nothing
-    const style = view?.getComputedStyle(node);
-    if (!copy || !style) return;
-    copy.style.opacity = style.opacity;
-    if (style.translate && style.translate !== "none") copy.style.translate = style.translate;
-  });
+  const live = card.querySelectorAll<HTMLElement>(MOVING_SELECTOR);
+  if (live.length > 0 && view) {
+    const copies = ghost.querySelectorAll<HTMLElement>(MOVING_SELECTOR);
+    for (let index = 0; index < live.length; index += 1) {
+      const copy = copies[index];
+      if (!copy) continue;
+      // oxlint-disable-next-line cmux-perf/layout-thrash-in-loop -- the writes go to a detached copy, which lays out nothing
+      const style = view.getComputedStyle(live[index]!);
+      copy.style.opacity = style.opacity;
+      if (style.translate && style.translate !== "none") copy.style.translate = style.translate;
+    }
+  }
   // A fold still opening or closing (useFold clips it while it plays) leaves at its drawn height and
   // fade: the fold's own animation is cancelled as the card goes, and the copy would show it whole.
-  const FOLD = ".acpmux-running-tray__fold";
-  const fold = card.querySelector<HTMLElement>(FOLD);
-  const foldCopy = ghost.querySelector<HTMLElement>(FOLD);
-  if (fold && foldCopy && fold.style.overflow === "hidden") {
-    foldCopy.style.height = `${fold.offsetHeight}px`;
-    foldCopy.style.overflow = "hidden";
-    const faded = view?.getComputedStyle(fold).opacity;
-    if (faded) foldCopy.style.opacity = faded;
+  const fold = card.querySelector<HTMLElement>(FOLD_SELECTOR);
+  if (fold && fold.style.overflow === "hidden") {
+    const foldCopy = ghost.querySelector<HTMLElement>(FOLD_SELECTOR);
+    if (foldCopy) {
+      foldCopy.style.height = `${fold.offsetHeight}px`;
+      foldCopy.style.overflow = "hidden";
+      const faded = view?.getComputedStyle(fold).opacity;
+      if (faded) foldCopy.style.opacity = faded;
+    }
   }
   ghost.classList.add(TRAY_GHOST);
   ghost.setAttribute("aria-hidden", "true");
@@ -113,35 +138,25 @@ export function playTrayExit(card: HTMLElement): void {
   // jarring?"). React removes the card right after this; the copy stays where it was.
   // A crown caught mid-entrance holds its pocket (a negative bottom margin) inside its height: leave from
   // the height it shows, so a tuck then never jumps by the pocket.
-  // The card's own window, as every other read here: a closed popout or a page without a global window has none.
-  const pocket = Math.min(0, parseFloat(view?.getComputedStyle(card).marginBottom ?? "") || 0);
-  ghost.style.setProperty(TRAY_LEAVE_HEIGHT, `${card.offsetHeight + pocket}px`);
-  Object.assign(ghost.style, {
-    height: `${card.offsetHeight}px`,
-    minHeight: "0",
-    maxHeight: "none",
-    boxSizing: "border-box",
-    overflow: "hidden",
-    flexShrink: "0",
-    pointerEvents: "none",
-  });
+  // Reuse `drawn` computed above so we do not query getComputedStyle(card) twice.
+  const pocket = Math.min(0, parseFloat(drawn?.marginBottom ?? "") || 0);
+  const cardHeight = card.offsetHeight;
+  ghost.style.setProperty(TRAY_LEAVE_HEIGHT, `${cardHeight + pocket}px`);
+  ghost.style.height = `${cardHeight}px`;
+  ghost.style.minHeight = "0";
+  ghost.style.maxHeight = "none";
+  ghost.style.boxSizing = "border-box";
+  ghost.style.overflow = "hidden";
+  ghost.style.flexShrink = "0";
+  ghost.style.pointerEvents = "none";
   card.after(ghost);
   // A clone keeps no scroll offsets: the copy's scrolled parts (the list, a command's output) are put
-  // back where the card had them, before the frame paints. Only the scrolled ones, a handful.
+  // back where the card had them, before the frame paints. Walk in lockstep without allocating NodeLists.
   if (card.scrollTop !== 0 || card.scrollLeft !== 0) {
     ghost.scrollTop = card.scrollTop;
     ghost.scrollLeft = card.scrollLeft;
   }
-  const cardNodes = card.querySelectorAll<HTMLElement>("*");
-  const ghostNodes = ghost.querySelectorAll<HTMLElement>("*");
-  for (let i = 0; i < cardNodes.length; i += 1) {
-    const node = cardNodes[i]!;
-    if (node.scrollTop === 0 && node.scrollLeft === 0) continue;
-    const copy = ghostNodes[i];
-    if (!copy) continue;
-    copy.scrollTop = node.scrollTop;
-    copy.scrollLeft = node.scrollLeft;
-  }
+  copyScrollOffsets(card, ghost);
   // A tray that only moved within this host (another placement mounts it in the same commit) did not
   // leave: its copy goes before the frame paints. Only this host counts: another chat's tray, shown
   // or hidden, never cancels this exit.
@@ -200,9 +215,10 @@ function startOnFirstFrames(
   const doc = ghost.ownerDocument;
   if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function" || isPageHidden(doc)) return undefined;
   /// Holds the copy's clock to `to` ms where it has run past that.
-  const hold = (to: number) => {
+  const hold = (animations: readonly Animation[], to: number) => {
     let moved = false;
-    for (const animation of ghost.getAnimations()) {
+    for (let i = 0; i < animations.length; i += 1) {
+      const animation = animations[i]!;
       const at = animation.currentTime;
       if (typeof at !== "number" || at <= to) continue;
       animation.currentTime = to;
@@ -211,9 +227,8 @@ function startOnFirstFrames(
     if (moved) restarted();
   };
   /// How far the copy's fold has played, in ms (0 while it is still pending).
-  const played = () => {
+  const played = (animations: readonly Animation[]) => {
     let max = 0;
-    const animations = ghost.getAnimations();
     for (let i = 0; i < animations.length; i += 1) {
       const t = Number(animations[i]!.currentTime ?? 0) || 0;
       if (t > max) max = t;
@@ -251,13 +266,14 @@ function startOnFirstFrames(
       stop();
       return;
     }
-    if (last === undefined) hold(painted + FRAME_MS);
+    const animations = ghost.getAnimations();
+    if (last === undefined) hold(animations, painted + FRAME_MS);
     else if (now - last >= FOLD_DROP_MS) {
-      hold(painted + FRAME_MS);
+      hold(animations, painted + FRAME_MS);
       restarts += 1;
     }
     last = now;
-    painted = played();
+    painted = played(animations);
     if (restarts < RESTARTS && painted < ms / 2) frameId = view.requestAnimationFrame(step);
     else stop();
   };
@@ -271,7 +287,7 @@ const RESTARTS = 2;
 /// Calls `reduced` when the system's Reduce Motion turns on; returns the stop (none without matchMedia).
 function watchReducedMotion(node: Element, reduced: () => void): () => void {
   const query = getMediaQuery(REDUCED_MOTION_QUERY, node.ownerDocument.defaultView);
-  if (!query || typeof query.addEventListener !== "function") return () => {};
+  if (!query || typeof query.addEventListener !== "function") return NOOP;
   const changed = (event: MediaQueryListEvent) => {
     if (event.matches) reduced();
   };
@@ -282,10 +298,12 @@ function watchReducedMotion(node: Element, reduced: () => void): () => void {
 /// Finishes the finite animations on `node` and inside it (an entrance, a tick, a line rising in);
 /// spinners keep turning.
 function finishAnimations(node: Element): void {
-  const all = (node as Element & { getAnimations?: (options?: { subtree?: boolean }) => Animation[] }).getAnimations?.({
-    subtree: true,
-  });
-  for (const animation of all ?? []) {
+  const all = (node as Element & { getAnimations?: (options?: { subtree?: boolean }) => Animation[] }).getAnimations?.(
+    SUBTREE_ANIMATION_OPTIONS,
+  );
+  if (!all || all.length === 0) return;
+  for (let i = 0; i < all.length; i += 1) {
+    const animation = all[i]!;
     const end = animation.effect?.getComputedTiming?.().endTime;
     if (end === undefined || !Number.isFinite(Number(end))) continue;
     try {

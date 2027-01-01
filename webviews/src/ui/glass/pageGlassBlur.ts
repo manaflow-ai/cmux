@@ -28,6 +28,10 @@ import { attachSeeThroughBlur, type CoveredCandidates, useSeeThroughBlur } from 
 const COVER = ".ui-popup.ui-glass";
 const DRAWN = "data-host-glass-drawn";
 const ENDING = "data-ending-style";
+const NOOP = () => undefined;
+const SURFACE_ATTR_OPTIONS: MutationObserverInit = { attributes: true, attributeFilter: [DRAWN, ENDING] };
+const PORTAL_SUBTREE_OPTIONS: MutationObserverInit = { childList: true, subtree: true };
+const BODY_CHILD_OPTIONS: MutationObserverInit = { childList: true };
 
 /** <body>'s child that holds `element` (its portal), or null. */
 function portalOf(element: Element): Element | null {
@@ -94,9 +98,9 @@ type Attach = typeof attachSeeThroughBlur;
 export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeThroughBlur): () => void {
   const view = doc.defaultView;
   const body = doc.body;
-  if (!view || !body || typeof view.MutationObserver !== "function") return () => undefined;
+  if (!view || !body || typeof view.MutationObserver !== "function") return NOOP;
   const blurs = new Map<HTMLElement, () => void>();
-  let watchingSurfaces = false;
+  const observedSurfaces = new Set<HTMLElement>();
   let pendingBody = false;
   let pendingSync = false;
 
@@ -105,49 +109,75 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
   for (let i = 0; i < initialChildren.length; i += 1) page.add(initialChildren[i]!);
 
   const sync = () => {
+    let onlyOpen: HTMLElement | undefined;
     let open: Set<HTMLElement> | undefined;
+    const addOpen = (surface: HTMLElement) => {
+      if (open) {
+        open.add(surface);
+      } else if (onlyOpen === undefined) {
+        onlyOpen = surface;
+      } else if (onlyOpen !== surface) {
+        open = new Set([onlyOpen, surface]);
+        onlyOpen = undefined;
+      }
+    };
     const children = body.children;
     for (let i = 0; i < children.length; i += 1) {
       const child = children[i]!;
       if (page.has(child) || child.localName === "svg") continue;
       if (child.matches(COVER)) {
-        if (child instanceof view.HTMLElement) {
-          if (!open) open = new Set();
-          open.add(child);
-        }
+        if (child instanceof view.HTMLElement) addOpen(child);
       } else {
         const matches = child.querySelectorAll(COVER);
         for (let j = 0; j < matches.length; j += 1) {
           const surface = matches[j]!;
-          if (surface instanceof view.HTMLElement) {
-            if (!open) open = new Set();
-            open.add(surface);
-          }
+          if (surface instanceof view.HTMLElement) addOpen(surface);
         }
       }
     }
-    if (!open) {
+    if (onlyOpen === undefined && open === undefined) {
       if (blurs.size > 0) {
         for (const detach of blurs.values()) detach();
         blurs.clear();
       }
-      if (watchingSurfaces) {
+      if (observedSurfaces.size > 0) {
         surfaceWatch.disconnect();
-        watchingSurfaces = false;
+        observedSurfaces.clear();
       }
       return;
     }
+    const isOpen = (surface: HTMLElement) => (open !== undefined ? open.has(surface) : surface === onlyOpen);
     for (const [surface, detach] of blurs) {
-      if (!open.has(surface) || !pageBlursUnder(surface)) {
+      if (!isOpen(surface) || !pageBlursUnder(surface)) {
         detach();
         blurs.delete(surface);
       }
     }
-    surfaceWatch.disconnect();
-    watchingSurfaces = true;
-    for (const surface of open) {
-      surfaceWatch.observe(surface, { attributes: true, attributeFilter: [DRAWN, ENDING] });
-      if (!blurs.has(surface) && pageBlursUnder(surface)) blurs.set(surface, attach(surface, underBodyPortal));
+    let droppedObserved = false;
+    for (const prev of observedSurfaces) {
+      if (!isOpen(prev)) {
+        droppedObserved = true;
+        break;
+      }
+    }
+    if (droppedObserved) {
+      surfaceWatch.disconnect();
+      observedSurfaces.clear();
+    }
+    if (onlyOpen !== undefined) {
+      if (!observedSurfaces.has(onlyOpen)) {
+        surfaceWatch.observe(onlyOpen, SURFACE_ATTR_OPTIONS);
+        observedSurfaces.add(onlyOpen);
+      }
+      if (!blurs.has(onlyOpen) && pageBlursUnder(onlyOpen)) blurs.set(onlyOpen, attach(onlyOpen, underBodyPortal));
+    } else if (open !== undefined) {
+      for (const surface of open) {
+        if (!observedSurfaces.has(surface)) {
+          surfaceWatch.observe(surface, SURFACE_ATTR_OPTIONS);
+          observedSurfaces.add(surface);
+        }
+        if (!blurs.has(surface) && pageBlursUnder(surface)) blurs.set(surface, attach(surface, underBodyPortal));
+      }
     }
   };
 
@@ -156,7 +186,7 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
     const children = body.children;
     for (let i = 0; i < children.length; i += 1) {
       const child = children[i]!;
-      if (!page.has(child) && child.localName !== "svg") portals.observe(child, { childList: true, subtree: true });
+      if (!page.has(child) && child.localName !== "svg") portals.observe(child, PORTAL_SUBTREE_OPTIONS);
     }
   };
 
@@ -182,7 +212,7 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
     rebindPortals();
     sync();
   });
-  bodyWatch.observe(body, { childList: true });
+  bodyWatch.observe(body, BODY_CHILD_OPTIONS);
 
   const stopVisibility =
     typeof doc.addEventListener === "function"
@@ -198,7 +228,7 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
             sync();
           }
         }, doc)
-      : () => {};
+      : NOOP;
 
   if (isPageHidden(doc)) {
     pendingBody = true;
@@ -210,6 +240,7 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
     bodyWatch.disconnect();
     portals.disconnect();
     surfaceWatch.disconnect();
+    observedSurfaces.clear();
     for (const detach of blurs.values()) detach();
     blurs.clear();
   };

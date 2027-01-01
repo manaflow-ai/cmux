@@ -45,11 +45,15 @@ type Settled = {
   reset(): void;
 };
 
+const NOOP = () => {};
+const PASSIVE_OPTION: AddEventListenerOptions = { passive: true };
+const SCROLL_SELECTOR = ".ui-popup-scroll, .ui-combobox-scroll, .ui-scroll-area, [data-popup-scroll]";
+
 const open = new Map<HTMLElement, Settled>();
 
 function onInput(event: Event): void {
-  const target = event.target instanceof Node ? event.target : null;
   const press = event.type === "pointerdown";
+  const target = press && event.target instanceof Node ? event.target : null;
   for (const [element, settled] of open) {
     // A key or a typed letter may filter any open popup (a list beside the field it filters); a
     // press counts only inside the popup it lands in.
@@ -72,7 +76,7 @@ function listen(view: Window, on: boolean): void {
     view.addEventListener("pointerdown", onInput, true);
     view.addEventListener("pointerup", onPressEnd, true);
     view.addEventListener("pointercancel", onPressEnd, true);
-    view.addEventListener("resize", onResize, { passive: true });
+    view.addEventListener("resize", onResize, PASSIVE_OPTION);
   } else {
     view.removeEventListener("keydown", onInput, true);
     view.removeEventListener("input", onInput, true);
@@ -84,16 +88,11 @@ function listen(view: Window, on: boolean): void {
 }
 
 /** Whether the popup holds rows it does not show (a scroller inside, or its own scrolling overflow). */
-function scrolls(element: HTMLElement, overflowY: string): boolean {
-  return (
-    overflowY === "auto" ||
-    overflowY === "scroll" ||
-    element.classList.contains("ui-popup-scroll-shell") ||
-    element.querySelector(".ui-popup-scroll, .ui-combobox-scroll, .ui-scroll-area, [data-popup-scroll]") !== null
-  );
+function scrolls(element: HTMLElement, view: Window): boolean {
+  if (element.classList.contains("ui-popup-scroll-shell")) return true;
+  const overflowY = view.getComputedStyle(element).overflowY;
+  return overflowY === "auto" || overflowY === "scroll" || element.querySelector(SCROLL_SELECTOR) !== null;
 }
-
-const PROPERTIES = ["--popup-settled-width", "--popup-settled-floor", "--popup-settled-height"] as const;
 
 /** Settles `element` for as long as it is mounted; the answer stops it and gives its box back. */
 export function settlePopup(element: HTMLElement): () => void {
@@ -101,7 +100,7 @@ export function settlePopup(element: HTMLElement): () => void {
   const view = doc.defaultView;
   // A window with no layout (a test DOM without frames or a ResizeObserver) has no box to hold.
   if (!view || typeof view.ResizeObserver !== "function" || typeof view.requestAnimationFrame !== "function")
-    return () => {};
+    return NOOP;
   let frame = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let freeUntil = 0;
@@ -145,17 +144,14 @@ export function settlePopup(element: HTMLElement): () => void {
     const box = element.getBoundingClientRect();
     // Not drawn (closed in place, or not laid out yet): the next size change settles it.
     if (!(box.width > 0) || !(box.height > 0)) return;
-    const overflowY = view.getComputedStyle(element).overflowY;
+    const mode = box.height >= POPUP_SCROLL_MIN_PX && scrolls(element, view) ? "box" : "floor";
     settled = true;
     floor = Math.max(floor, box.width);
     element.style.setProperty("--popup-settled-width", `${box.width}px`);
     element.style.setProperty("--popup-settled-floor", `${floor}px`);
     element.style.setProperty("--popup-settled-height", `${box.height}px`);
     element.setAttribute("data-popup-floor", "");
-    element.setAttribute(
-      "data-popup-settled",
-      box.height >= POPUP_SCROLL_MIN_PX && scrolls(element, overflowY) ? "box" : "floor",
-    );
+    element.setAttribute("data-popup-settled", mode);
   };
   // The box counts as drawn once it stayed the same for STABLE_FRAMES frames.
   function arm(): void {
@@ -215,7 +211,7 @@ export function settlePopup(element: HTMLElement): () => void {
         freeUntil = 0;
       };
     }
-    if (!settled) return () => arm();
+    if (!settled) return arm;
   });
   const stopVisibility =
     typeof doc.addEventListener === "function"
@@ -230,7 +226,7 @@ export function settlePopup(element: HTMLElement): () => void {
             arm();
           }
         }, doc)
-      : () => {};
+      : NOOP;
   arm();
   return () => {
     if (closed) return;
@@ -240,7 +236,9 @@ export function settlePopup(element: HTMLElement): () => void {
     stopVisibility();
     element.removeAttribute("data-popup-settled");
     element.removeAttribute("data-popup-floor");
-    for (const property of PROPERTIES) element.style.removeProperty(property);
+    element.style.removeProperty("--popup-settled-width");
+    element.style.removeProperty("--popup-settled-floor");
+    element.style.removeProperty("--popup-settled-height");
     open.delete(element);
     if (open.size === 0) listen(view, false);
   };

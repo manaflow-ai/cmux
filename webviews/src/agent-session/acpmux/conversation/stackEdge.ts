@@ -13,6 +13,10 @@ export const UNDER_ATTRIBUTE = "data-under";
 /// The px of the body under its file name's bottom edge.
 export const UNDER_PROPERTY = "--stack-under";
 
+const NOOP = () => {};
+const PASSIVE_SCROLL_OPTIONS: AddEventListenerOptions = { passive: true };
+const CHILD_LIST_OPTIONS: MutationObserverInit = { childList: true };
+
 /// How far a body whose top is at `bodyTop` lies under a name whose bottom is at `nameBottom` (one
 /// coordinate space), px: 0 while the name is in its place above the body.
 export function underName(nameBottom: number, bodyTop: number): number {
@@ -24,8 +28,8 @@ export function underName(nameBottom: number, bodyTop: number): number {
 /// once a frame. Returns the remover.
 export function installStackEdge(stack: HTMLElement): () => void {
   // A window with no frames (a test DOM) gets nothing.
-  if (typeof requestAnimationFrame === "undefined") return () => {};
-  type FileEntry = { file: HTMLElement; name: HTMLElement | null; body: HTMLElement | null };
+  if (typeof requestAnimationFrame === "undefined") return NOOP;
+  type FileEntry = { file: HTMLElement; name: HTMLElement | null; body: HTMLElement | null; nextUnder: number };
   let entries: FileEntry[] = [];
   let entriesDirty = true;
   const writtenUnder = new WeakMap<HTMLElement, number>();
@@ -39,6 +43,7 @@ export function installStackEdge(stack: HTMLElement): () => void {
         file,
         name: file.querySelector<HTMLElement>(":scope > .cv-edit-diff__header"),
         body: file.querySelector<HTMLElement>(":scope > .cv-edit-diff__body"),
+        nextUnder: -1,
       });
     }
     entries = next;
@@ -61,16 +66,23 @@ export function installStackEdge(stack: HTMLElement): () => void {
           entry.body = entry.file.querySelector<HTMLElement>(":scope > .cv-edit-diff__body");
       }
     }
-    const marks: { body: HTMLElement; under: number }[] = [];
+    // Phase 1: measure every entry in place with zero per-frame array/object allocations.
     for (let i = 0; i < entries.length; i += 1) {
-      const { name, body } = entries[i]!;
-      if (!body) continue;
-      const under =
+      const entry = entries[i]!;
+      const { name, body } = entry;
+      if (!body) {
+        entry.nextUnder = -1;
+        continue;
+      }
+      entry.nextUnder =
         !name || body.hidden ? 0 : underName(name.getBoundingClientRect().bottom, body.getBoundingClientRect().top);
-      marks.push({ body, under });
     }
-    for (let i = 0; i < marks.length; i += 1) {
-      const { body, under } = marks[i]!;
+    // Phase 2: apply only changed style/attribute writes.
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      const body = entry.body;
+      const under = entry.nextUnder;
+      if (!body || under < 0) continue;
       const prev = writtenUnder.get(body);
       if (prev === under) continue;
       writtenUnder.set(body, under);
@@ -96,14 +108,22 @@ export function installStackEdge(stack: HTMLElement): () => void {
     entriesDirty = true;
     schedule();
   };
-  stack.addEventListener("scroll", schedule, { passive: true });
+  stack.addEventListener("scroll", schedule, PASSIVE_SCROLL_OPTIONS);
   const resize = createSharedResizeObserver(scheduleDirty);
   resize.observe(stack);
   const observed = new Set<Element>();
   const watch = () => {
     entriesDirty = true;
-    const next = new Set<Element>();
     const { children } = stack;
+    if (observed.size === 0) {
+      for (let i = 0; i < children.length; i += 1) {
+        const section = children[i]!;
+        resize.observe(section);
+        observed.add(section);
+      }
+      return;
+    }
+    const next = new Set<Element>();
     for (let i = 0; i < children.length; i += 1) next.add(children[i]!);
     for (const prev of observed) {
       if (!next.has(prev)) {
@@ -126,7 +146,7 @@ export function installStackEdge(stack: HTMLElement): () => void {
           watch();
           schedule();
         });
-  sections?.observe(stack, { childList: true });
+  sections?.observe(stack, CHILD_LIST_OPTIONS);
   const stopVisibility = onPageVisibilityChange((hidden) => {
     if (hidden) {
       if (frame) {
