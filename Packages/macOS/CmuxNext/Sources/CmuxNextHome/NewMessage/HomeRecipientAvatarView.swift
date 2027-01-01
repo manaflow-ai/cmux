@@ -47,12 +47,12 @@ final class HomeRecipientAvatarView: NSView {
     var onLoadFinished: (@MainActor (Bool) -> Void)?
     /// Pictures already read, by file: the list rebuilds its rows on every keystroke.
     /// Each New Message list starts empty (``forgetPictures()``), so a changed picture shows.
-    private static var pictures: [URL: NSImage] = [:]
+    private static var pictures: (entries: [URL: NSImage], order: [URL], head: Int) = ([:], [], 0)
     private static let maxCachedPictures = 128
     /// 3x Retina cap for a ~32 pt suggestion disc; avoids retaining full-resolution 512 px+ bitmaps.
     private nonisolated static let maxDecodedPixels = 96
 
-    static func forgetPictures() { pictures = [:] }
+    static func forgetPictures() { pictures = ([:], [], 0) }
 
     nonisolated override var isFlipped: Bool { true }
 
@@ -60,7 +60,7 @@ final class HomeRecipientAvatarView: NSView {
     func show(_ avatar: HomeChiefAvatar?, name: String) {
         let pictureReady: Bool
         if case .picture(let url) = avatar {
-            pictureReady = (picture != nil && Self.pictures[url] === picture) || loading == url
+            pictureReady = (picture != nil && Self.pictures.entries[url] === picture) || loading == url
         } else {
             pictureReady = true
         }
@@ -85,7 +85,7 @@ final class HomeRecipientAvatarView: NSView {
 
     /// The picture file is read off the main thread, then drawn.
     private func load(_ url: URL) {
-        if let cached = Self.pictures[url] {
+        if let cached = Self.pictures.entries[url] {
             picture = cached
             return
         }
@@ -103,9 +103,17 @@ final class HomeRecipientAvatarView: NSView {
                 }
                 return
             }
-            let image = NSImage(cgImage: decoded, size: .zero)
-            if Self.pictures.count >= Self.maxCachedPictures { Self.pictures.removeAll(keepingCapacity: true) }
-            Self.pictures[url] = image
+            let image: NSImage
+            if let existing = Self.pictures.entries[url] {
+                image = existing
+            } else {
+                image = NSImage(cgImage: decoded, size: .zero)
+                while Self.pictures.entries.count >= Self.maxCachedPictures, Self.pictures.head < Self.pictures.order.count {
+                    Self.pictures.entries.removeValue(forKey: Self.pictures.order[Self.pictures.head]); Self.pictures.head += 1
+                }
+                if Self.pictures.head >= Self.maxCachedPictures { Self.pictures.order.removeFirst(Self.pictures.head); Self.pictures.head = 0 }
+                Self.pictures.entries[url] = image; Self.pictures.order.append(url)
+            }
             guard let self, loading == url else { return }
             loading = nil
             picture = image

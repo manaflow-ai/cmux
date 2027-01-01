@@ -119,8 +119,8 @@ final class UpdatedCardView: NSView {
     }
 
     private static let maxCachedMetrics = 32
-    private var cachedStyles: [StyleKey: NSParagraphStyle] = [:]
-    private var cachedBaselines: [BaselineKey: CGFloat] = [:]
+    private var cachedStyles: [StyleKey: NSParagraphStyle] = [:], styleOrder: [StyleKey] = [], styleOrderHead = 0
+    private var cachedBaselines: [BaselineKey: CGFloat] = [:], baselineOrder: [BaselineKey] = [], baselineOrderHead = 0
 
     func cachedStyle(_ line: CGFloat, wraps: Bool) -> NSParagraphStyle {
         let key = StyleKey(line: line, wraps: wraps)
@@ -131,8 +131,11 @@ final class UpdatedCardView: NSView {
         // `overflow-wrap: anywhere`: a word longer than the line breaks inside it rather than overflowing.
         style.lineBreakMode = wraps ? .byWordWrapping : .byClipping
         let immutable = (style.copy() as? NSParagraphStyle) ?? style
-        if cachedStyles.count >= Self.maxCachedMetrics { cachedStyles.removeAll(keepingCapacity: true) }
-        cachedStyles[key] = immutable
+        while cachedStyles.count >= Self.maxCachedMetrics, styleOrderHead < styleOrder.count {
+            cachedStyles.removeValue(forKey: styleOrder[styleOrderHead]); styleOrderHead += 1
+        }
+        if styleOrderHead >= Self.maxCachedMetrics { styleOrder.removeFirst(styleOrderHead); styleOrderHead = 0 }
+        cachedStyles[key] = immutable; styleOrder.append(key)
         return immutable
     }
 
@@ -199,8 +202,11 @@ final class UpdatedCardView: NSView {
         if let cached = cachedBaselines[key] { return cached }
         let s = NSAttributedString(string: "X", attributes: [.font: font, .paragraphStyle: cachedStyle(line, wraps: false)])
         let result = Self.baselines(s, width: 10_000).first ?? font.ascender
-        if cachedBaselines.count >= Self.maxCachedMetrics { cachedBaselines.removeAll(keepingCapacity: true) }
-        cachedBaselines[key] = result
+        while cachedBaselines.count >= Self.maxCachedMetrics, baselineOrderHead < baselineOrder.count {
+            cachedBaselines.removeValue(forKey: baselineOrder[baselineOrderHead]); baselineOrderHead += 1
+        }
+        if baselineOrderHead >= Self.maxCachedMetrics { baselineOrder.removeFirst(baselineOrderHead); baselineOrderHead = 0 }
+        cachedBaselines[key] = result; baselineOrder.append(key)
         return result
     }
 

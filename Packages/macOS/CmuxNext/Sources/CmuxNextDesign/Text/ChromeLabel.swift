@@ -183,7 +183,7 @@ open class ChromeLabel: NSView {
     }
 
     /// Measured layouts by text width (nil: unbounded); dropped on any text or scale change.
-    private var measured: [CGFloat: LabelText.Metrics] = [:]
+    private var measured: (entries: [CGFloat: LabelText.Metrics], order: [CGFloat], head: Int) = ([:], [], 0)
 
     /// Pixels per point for rounding widths, as the field rounds them.
     private var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
@@ -191,10 +191,10 @@ open class ChromeLabel: NSView {
     /// The text laid out with `width` points for its lines (nil: unbounded).
     func metrics(width: CGFloat?) -> LabelText.Metrics {
         let key = width ?? -1
-        if let known = measured[key] { return known }
+        if let known = measured.entries[key] { return known }
         let value = LabelText.measure(inkText(color: nil), font: font, shape: shape, width: width, scale: scale)
-        if measured.count >= 8 { measured.removeAll() }
-        measured[key] = value
+        while measured.entries.count >= 8, measured.head < measured.order.count { measured.entries.removeValue(forKey: measured.order[measured.head]); measured.head += 1 }
+        if measured.head >= 8 { measured.order.removeFirst(measured.head); measured.head = 0 }; measured.entries[key] = value; measured.order.append(key)
         return value
     }
 
@@ -255,7 +255,7 @@ open class ChromeLabel: NSView {
 
     private func textDidChange() {
         textVersion &+= 1
-        measured.removeAll()
+        measured.entries.removeAll(); measured.order.removeAll(keepingCapacity: true); measured.head = 0
         endSelection()
         invalidateIntrinsicContentSize()
         needsDisplay = true
@@ -328,7 +328,7 @@ open class ChromeLabel: NSView {
 
     override open func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        measured.removeAll()
+        measured.entries.removeAll(); measured.order.removeAll(keepingCapacity: true); measured.head = 0
         invalidateIntrinsicContentSize()
         needsDisplay = true
     }

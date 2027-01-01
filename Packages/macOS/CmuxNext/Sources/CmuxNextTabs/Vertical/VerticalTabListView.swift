@@ -75,6 +75,8 @@ public final class VerticalTabListView: NSView {
 
     private static let groupNameWidthCacheLimit = 128
     private var groupNameWidths: [GroupNameWidthKey: CGFloat] = [:]
+    private var groupNameWidthOrder: [GroupNameWidthKey] = []
+    private var groupNameWidthOrderHead = 0
     var measureGroupNameWidth: @MainActor (String, NSFont) -> CGFloat = { name, font in
         ceil((name as NSString).size(withAttributes: [.font: font]).width)
     }
@@ -84,8 +86,11 @@ public final class VerticalTabListView: NSView {
         let key = GroupNameWidthKey(name: name, font: font)
         if let cached = groupNameWidths[key] { return cached }
         let measured = measureGroupNameWidth(name, font)
-        if groupNameWidths.count >= Self.groupNameWidthCacheLimit { groupNameWidths.removeAll(keepingCapacity: true) }
-        groupNameWidths[key] = measured
+        while groupNameWidths.count >= Self.groupNameWidthCacheLimit, groupNameWidthOrderHead < groupNameWidthOrder.count {
+            groupNameWidths.removeValue(forKey: groupNameWidthOrder[groupNameWidthOrderHead]); groupNameWidthOrderHead += 1
+        }
+        if groupNameWidthOrderHead >= Self.groupNameWidthCacheLimit { groupNameWidthOrder.removeFirst(groupNameWidthOrderHead); groupNameWidthOrderHead = 0 }
+        groupNameWidths[key] = measured; groupNameWidthOrder.append(key)
         return measured
     }
 
