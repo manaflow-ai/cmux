@@ -13,7 +13,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPasskeyHost.swift	
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/CaptureSceneRegistry+HomeAgents.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAgentPaneClick.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugViewKey.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FileExplorerSectionView.swift	1
+Packages/macOS/CmuxNext/Sources/CmuxNextFilePages/FileExplorer/FileExplorerSectionView.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FindPaneService.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/DebugKey+Sequence.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/DebugKey.swift	1

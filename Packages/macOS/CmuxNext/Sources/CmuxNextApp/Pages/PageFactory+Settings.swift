@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import AppKit; import CmuxNextCompat; import CmuxNextAccounts; import CmuxNextActions; import CmuxNextAgentIntegrations; import CmuxNextAgentPane; import CmuxNextAgentUpdates; import CmuxNextApps; import CmuxNextCloud; import CmuxNextControl
 import CmuxNextCloudUI; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextDesign; import CmuxNextHistoryPages; import CmuxNextHomeEngine; import CmuxNextKeys; import CmuxNextMacScreen; import CmuxNextPages; import CmuxNextRemoteLayerPane; import CmuxNextRemoteLocalhostService; import CmuxNextServer; import CmuxNextSettings; import CmuxNextSettingsWindow; import CmuxNextSidebarActions; import CmuxNextTerminal; import CmuxNextUpdater; import Foundation; import UniformTypeIdentifiers; import CmuxNextMobileHost; import CmuxNextWebUpdates
 extension PageFactory {

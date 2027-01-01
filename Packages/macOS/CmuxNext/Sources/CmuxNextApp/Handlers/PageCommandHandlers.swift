@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import CmuxNextActions
 import CmuxNextPages
 
@@ -14,7 +15,7 @@ enum PageCommandHandlers {
                 guard let controller = services.windows.active, case let router = services.keyRouter,
                       let page = router.focusedPage(in: controller), page.descriptor.commands.contains(command),
                       page.send(command: command) else {
-                    throw ActionFailure(message: FilePageStrings.noFilePage)
+                    throw ActionFailure(message: FilePageStrings().noFilePage)
                 }
             })
         }

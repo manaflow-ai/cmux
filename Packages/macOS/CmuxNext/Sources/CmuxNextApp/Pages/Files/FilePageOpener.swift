@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextBrowser
@@ -61,8 +62,8 @@ final class FilePageOpener: FileOpening {
     /// `position` (a Find result): the code editor puts the cursor there; other pages ignore it.
     func open(_ file: URL, in pane: PaneController?, userChose: Bool, asText: Bool = false, at position: FilePosition? = nil,
               placed: (@MainActor (SurfaceID) -> Void)? = nil, shownInPlace: (@MainActor () -> Void)? = nil) -> String? {
-        guard let url = AgentPaneFileOpen.resolve(file.path) else { return FilePageStrings.notAFile }
-        guard let pane = pane ?? services.windows.active?.focusedPane else { return FilePageStrings.noPane }
+        guard let url = AgentPaneFileOpen.resolve(file.path) else { return FilePageStrings().notAFile }
+        guard let pane = pane ?? services.windows.active?.focusedPane else { return FilePageStrings().noPane }
         switch Self.route(for: url, userChose: userChose, asText: asText) {
         case .renderedPage:
             pane.newBrowserTab(url: url, background: placed != nil, placementOwner: placed != nil, then: placed)
@@ -71,7 +72,7 @@ final class FilePageOpener: FileOpening {
         case .editor:
             services.viewers.editorPages.open(url, in: pane, focus: placed == nil, userChose: userChose, at: position, placed: placed, shownInPlace: shownInPlace)
         case .preview:
-            guard AgentPaneFileOpen.showsInTab(url) else { return FilePageStrings.notAFile }
+            guard AgentPaneFileOpen.showsInTab(url) else { return FilePageStrings().notAFile }
             pane.newBrowserTab(url: url, engine: Self.tabEngine(for: url), background: placed != nil, placementOwner: placed != nil, then: placed)
         }
         return nil
@@ -87,8 +88,8 @@ final class FilePageOpener: FileOpening {
         guard !machine.isLocal else {
             return open(file, in: pane, userChose: userChose, asText: asText, at: position, placed: placed, shownInPlace: shownInPlace)
         }
-        guard file.path.hasPrefix("/"), !file.path.contains("\u{0}") else { return FilePageStrings.notAFile }
-        guard let pane = pane ?? services.windows.active?.focusedPane else { return FilePageStrings.noPane }
+        guard file.path.hasPrefix("/"), !file.path.contains("\u{0}") else { return FilePageStrings().notAFile }
+        guard let pane = pane ?? services.windows.active?.focusedPane else { return FilePageStrings().noPane }
         let url = file.standardizedFileURL
         switch Self.route(for: url, userChose: userChose, asText: asText) {
         case .markdown:
@@ -102,4 +103,15 @@ final class FilePageOpener: FileOpening {
         }
         return nil
     }
+}
+
+extension InternalPageID {
+    /// The markdown page (diff-host S6), a pane tab.
+    nonisolated static let markdown = InternalPageID(rawValue: "markdown")
+    /// The code editor page (diff-host S7), a pane tab.
+    nonisolated static let editor = InternalPageID(rawValue: "editor")
+}
+
+extension FilePageKind {
+    nonisolated var page: InternalPageID { self == .markdown ? .markdown : .editor }
 }

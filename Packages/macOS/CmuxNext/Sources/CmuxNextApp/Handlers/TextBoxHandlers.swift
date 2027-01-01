@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import AppKit
 import CmuxNextActions
 import CmuxNextTerminal
@@ -46,11 +47,11 @@ enum TextBoxHandlers {
             guard let (tab, pane) = ctx.daemonTab(invocation) else { return .done }
             guard tab.kind == .pty else { return .refused(RefusalStrings.notATerminal) }
             let surface = tab.surface, daemon = ctx.services.daemon(for: pane), given = invocation["path"]?.stringValue.flatMap { $0.isEmpty ? nil : [$0] }
-            guard given != nil || daemon.isLocal else { return .refused(FindInDirectoryStrings.localOnly) }
+            guard given != nil || daemon.isLocal else { return .refused(FindInDirectoryStrings().localOnly) }
             let panel = given == nil ? ctx.services.openPanel.panel() : nil, window = ctx.activeWindow?.window
             // action-wait-allow: the person picks in the system's open panel (its own process); the shell echoes the paths
             return .waiting(.externalProcess) {
-                let paths = if let panel { await TerminalFilePicker.choose(panel, prompt: FindInDirectoryStrings.insertPath, in: window) } else { given ?? [] }
+                let paths = if let panel { await TerminalFilePicker.choose(panel, prompt: FindInDirectoryStrings().insertPath, in: window) } else { given ?? [] }
                 guard let text = TerminalFilePicker.insertText(for: paths) else { return nil }
                 return await daemon.failure("send") { try await $0.send(surface, text: text, paste: true) }
             }

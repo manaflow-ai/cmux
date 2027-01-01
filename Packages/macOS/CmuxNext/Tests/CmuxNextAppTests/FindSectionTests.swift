@@ -1,3 +1,4 @@
+@testable import CmuxNextFilePages
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
@@ -46,7 +47,7 @@ struct FindSectionTests {
         let model = FindSectionModel { _, _ in nil }
         model.setRoot(Self.root)
         await model.search("needle")
-        #expect(model.state == .failed(FindInDirectoryStrings.ripgrepMissing))
+        #expect(model.state == .failed(FindInDirectoryStrings().ripgrepMissing))
     }
 
     @Test func aResultOpensInCmuxElseInItsApp() {

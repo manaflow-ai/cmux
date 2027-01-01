@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import AppKit
 import CmuxNextDesign
 import CmuxNextActions
@@ -329,7 +330,7 @@ enum TabHandlers {
     }
 
     private static func switchView(_ invocation: ActionInvocation, _ ctx: AppActionContext, asText: Bool) -> ActionEffect {
-        guard let location = otherView(invocation, ctx, asText: asText) else { return .refused(FilePageStrings.notAFile) }
+        guard let location = otherView(invocation, ctx, asText: asText) else { return .refused(FilePageStrings().notAFile) }
         // The source pane is the tab's own, found on its machine (#28731), as the menu row resolved it.
         let source = ctx.targetTab(location.tab, invocation).flatMap { ctx.services.paneController(for: $0.1) }
             ?? ctx.services.paneController(showingTab: location.tab) // an app-only tab (a Cloud file page) has no store record

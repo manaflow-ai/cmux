@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import AppKit
 import CmuxNextPages
 
@@ -17,6 +18,6 @@ extension FilePageService {
     }
 
     static var resetColumnWidthsTitle: String {
-        String(localized: "filePages.markdown.resetColumnWidths", defaultValue: "Reset Column Widths", table: "FilePages", bundle: .module.inAppLanguage)
+        FilePageStrings().resetColumnWidths
     }
 }
