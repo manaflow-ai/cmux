@@ -39,9 +39,26 @@ public final class CustomizeExperimentsMarkView: NSView {
     private let label = ChromeLabel(labelWithString: "")
     let button = QuietTextButton()
     static let glyphSide: CGFloat = 10
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
     private static let flaskImage: NSImage? = NSImage(systemSymbolName: "flask", accessibilityDescription: nil)?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: glyphSide, weight: TypeScale.regular))
     private(set) var cachedLayoutKey: LayoutKey?
+    private var appliedColorKey: ColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override public init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -121,6 +138,11 @@ public final class CustomizeExperimentsMarkView: NSView {
         if label.frame != labelFrame { label.frame = labelFrame }
     }
 
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
@@ -129,8 +151,12 @@ public final class CustomizeExperimentsMarkView: NSView {
     private func applyColors() {
         performWithTheme {
             let color = Palette.textSecondary
+            let key = ColorKey(color)
+            if let key, appliedColorKey == key { return }
             if label.textColor != color { label.textColor = color }
             if glyph.contentTintColor != color { glyph.contentTintColor = color }
+            appliedColorKey = key
+            onApplyColors?()
         }
     }
 
@@ -171,8 +197,41 @@ final class QuietTextButton: NSView {
     private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
     private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     private var tracking: NSTrackingArea?
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct MeasureCache {
+        let title: String
+        let font: NSFont
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    private struct LayerColorKey: Equatable {
+        let background: ColorKey
+        let text: ColorKey
+    }
+
     private(set) var cachedFittingWidth: (key: FittingWidthKey, width: CGFloat)?
+    private var cachedMeasure: MeasureCache?
     private var cachedLayout: (width: CGFloat, height: CGFloat, title: String, font: NSFont, radius: CGFloat, space1: CGFloat, scale: CGFloat)?
+    private var appliedLayerKey: LayerColorKey?
+    var measureLabel: @MainActor (ChromeLabel) -> (width: CGFloat, height: CGFloat) = {
+        (ceil($0.naturalSize.width), ceil($0.intrinsicContentSize.height))
+    }
+    var onApplyLayer: (@MainActor () -> Void)?
 
     var title: String { label.stringValue }
 
@@ -202,18 +261,31 @@ final class QuietTextButton: NSView {
         guard title != label.stringValue else { return }
         label.stringValue = title
         cachedFittingWidth = nil
+        cachedMeasure = nil
         cachedLayout = nil
         setAccessibilityLabel(title)
         needsLayout = true
         needsDisplay = true
     }
 
+    private func measuredMetrics() -> (width: CGFloat, height: CGFloat) {
+        let font = Self.font
+        if label.font != font { label.font = font }
+        let title = label.stringValue
+        if let cached = cachedMeasure, cached.title == title, cached.font == font {
+            return (cached.width, cached.height)
+        }
+        let measured = measureLabel(label)
+        cachedMeasure = MeasureCache(title: title, font: font, width: measured.width, height: measured.height)
+        return measured
+    }
+
     var fittingWidth: CGFloat {
         let font = Self.font
-        let key = FittingWidthKey(title: label.stringValue, font: font, space1: Metrics.space1, scale: window?.backingScaleFactor ?? 2)
+        let space1 = Metrics.space1
+        let key = FittingWidthKey(title: label.stringValue, font: font, space1: space1, scale: window?.backingScaleFactor ?? 2)
         if let cached = cachedFittingWidth, cached.key == key { return cached.width }
-        if label.font != font { label.font = font }
-        let width = ceil(label.naturalSize.width) + 2 * Metrics.space1
+        let width = measuredMetrics().width + 2 * space1
         cachedFittingWidth = (key, width)
         return width
     }
@@ -233,18 +305,27 @@ final class QuietTextButton: NSView {
         }
         cachedLayout = (bounds.width, bounds.height, title, font, radius, space1, scale)
         if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
-        if label.font != font { label.font = font }
-        let height = ceil(label.intrinsicContentSize.height)
+        let height = measuredMetrics().height
         let frame = NSRect(x: space1, y: (bounds.height - height) / 2, width: max(0, bounds.width - 2 * space1), height: height)
         if label.frame != frame { label.frame = frame }
     }
 
     override func updateLayer() {
         performWithTheme {
-            let bg = (isPressed ? Palette.pressedFill : isHovered ? Palette.hoverFill : .clear).cgColor
+            let background = isPressed ? Palette.pressedFill : isHovered ? Palette.hoverFill : .clear
+            let ink = isHovered || isPressed ? Palette.textPrimary : Palette.textSecondary
+            let key: LayerColorKey?
+            if let bgKey = ColorKey(background), let inkKey = ColorKey(ink) {
+                key = LayerColorKey(background: bgKey, text: inkKey)
+            } else {
+                key = nil
+            }
+            if let key, appliedLayerKey == key { return }
+            let bg = background.cgColor
             if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
-            let fg = isHovered || isPressed ? Palette.textPrimary : Palette.textSecondary
-            if label.textColor != fg { label.textColor = fg }
+            if label.textColor != ink { label.textColor = ink }
+            appliedLayerKey = key
+            onApplyLayer?()
         }
     }
 

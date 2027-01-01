@@ -22,14 +22,6 @@ final class AllThemesPlaygroundRow: NSView {
     /// The space between chips, across and down.
     static let chipSpacing: CGFloat = 4
 
-    /// The theme the row shows.
-    var entry: AllThemesPlaygroundEntry? {
-        didSet {
-            guard entry != oldValue else { return }
-            placeChips()
-        }
-    }
-
     struct GroundPathKey: Equatable {
         let rect: NSRect
         let radius: CGFloat
@@ -40,10 +32,53 @@ final class AllThemesPlaygroundRow: NSView {
         let radius: CGFloat
     }
 
+    private struct RenderCacheKey: Equatable {
+        let entry: AllThemesPlaygroundEntry
+        let nameFont: NSFont
+        let captionFont: NSFont
+        let contrastFont: NSFont
+        let sampleFont: NSFont
+    }
+
+    private struct CachedLabelLine {
+        let attributed: NSAttributedString
+        let height: CGFloat
+    }
+
+    private struct CachedChip {
+        let surfaceColor: NSColor
+        let inkColor: NSColor
+        let contrast: NSAttributedString
+        let contrastSize: NSSize
+        let mark: NSAttributedString?
+        let markSize: NSSize
+        let isText: Bool
+        let passes: Bool
+    }
+
+    private struct RenderCache {
+        let key: RenderCacheKey
+        let backgroundColor: NSColor
+        let errorRingColor: NSColor
+        let labels: [CachedLabelLine]
+        let chips: [CachedChip]
+    }
+
+    /// The theme the row shows.
+    var entry: AllThemesPlaygroundEntry? {
+        didSet {
+            guard entry != oldValue else { return }
+            if entry == nil { renderCache = nil }
+            placeChips()
+        }
+    }
+
     /// The chip frames of the last layout, in the row's coordinates (top-left origin).
     private(set) var chipFrames: [NSRect] = []
     private(set) var cachedGroundPath: (key: GroundPathKey, path: NSBezierPath)?
     private(set) var cachedChipPaths: (key: ChipPathsKey, chips: [(fill: NSBezierPath, ring: NSBezierPath)])?
+    private var renderCache: RenderCache?
+    var onBuildRenderCache: (@MainActor () -> Void)?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -136,72 +171,126 @@ final class AllThemesPlaygroundRow: NSView {
         return chips
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let entry else { return }
-        let ground = NSRect(x: Self.margin, y: 0, width: max(0, bounds.width - 2 * Self.margin), height: bounds.height)
-        entry.background.withAlpha(1).nsColor.setFill()
-        groundPath(for: ground, radius: Metrics.surfaceCornerRadius).fill()
-        drawLabels(entry, in: ground)
-        let chipRadius = Metrics.controlCornerRadius
-        let paths = chipPaths(radius: chipRadius)
+    private func resolvedRenderCache(for entry: AllThemesPlaygroundEntry) -> RenderCache {
+        let nameFont = Self.nameFont
+        let captionFont = Self.captionFont
         let contrastFont = Self.contrastFont
         let sampleFont = Self.sampleFont
-        let aaSize = ("Aa" as NSString).size(withAttributes: [.font: sampleFont])
-        let errorColor = StatusDotHue.error.hue(isDark: false).nsColor
+        let key = RenderCacheKey(
+            entry: entry,
+            nameFont: nameFont,
+            captionFont: captionFont,
+            contrastFont: contrastFont,
+            sampleFont: sampleFont
+        )
+        if let renderCache, renderCache.key == key {
+            return renderCache
+        }
+        onBuildRenderCache?()
+        let ink = entry.foreground.withAlpha(1).nsColor
+        let nameHeight = Self.lineHeight(nameFont)
+        let captionHeight = Self.lineHeight(captionFont)
+        let failureCount = entry.failures.count
+        let labels: [CachedLabelLine] = [
+            CachedLabelLine(
+                attributed: NSAttributedString(string: entry.name, attributes: [.font: nameFont, .foregroundColor: ink]),
+                height: nameHeight
+            ),
+            CachedLabelLine(
+                attributed: NSAttributedString(
+                    string: entry.isDark ? AllThemesPlaygroundStrings.dark : AllThemesPlaygroundStrings.light,
+                    attributes: [.font: captionFont, .foregroundColor: ink]
+                ),
+                height: captionHeight
+            ),
+            CachedLabelLine(
+                attributed: NSAttributedString(
+                    string: AllThemesPlaygroundStrings.failing(failureCount),
+                    attributes: [.font: captionFont, .foregroundColor: ink.withAlphaComponent(failureCount == 0 ? 0.6 : 1)]
+                ),
+                height: captionHeight
+            ),
+        ]
+        let chips: [CachedChip] = entry.samples.map { sample in
+            let chipInk = sample.ink.nsColor
+            let contrast = NSAttributedString(
+                string: String(format: "%.1f", sample.contrast),
+                attributes: [.font: contrastFont, .foregroundColor: chipInk]
+            )
+            let isText = sample.minimum >= ThemeTokens.minimumTextContrast
+            let mark: NSAttributedString? = isText
+                ? NSAttributedString(string: "Aa", attributes: [.font: sampleFont, .foregroundColor: chipInk])
+                : nil
+            return CachedChip(
+                surfaceColor: sample.surface.nsColor,
+                inkColor: chipInk,
+                contrast: contrast,
+                contrastSize: contrast.size(),
+                mark: mark,
+                markSize: mark?.size() ?? .zero,
+                isText: isText,
+                passes: sample.passes
+            )
+        }
+        let cache = RenderCache(
+            key: key,
+            backgroundColor: entry.background.withAlpha(1).nsColor,
+            errorRingColor: StatusDotHue.error.hue(isDark: false).nsColor,
+            labels: labels,
+            chips: chips
+        )
+        renderCache = cache
+        return cache
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let entry else { return }
+        let cache = resolvedRenderCache(for: entry)
+        let ground = NSRect(x: Self.margin, y: 0, width: max(0, bounds.width - 2 * Self.margin), height: bounds.height)
+        cache.backgroundColor.setFill()
+        groundPath(for: ground, radius: Metrics.surfaceCornerRadius).fill()
+        drawLabels(cache.labels, in: ground)
+        let paths = chipPaths(radius: Metrics.controlCornerRadius)
         let ctx = NSGraphicsContext.current?.cgContext
-        for (index, sample) in entry.samples.enumerated() where index < chipFrames.count {
+        for index in 0 ..< min(chipFrames.count, cache.chips.count) {
             let frame = chipFrames[index]
             guard frame.intersects(dirtyRect) else { continue }
-            drawChip(sample, in: frame, paths: paths[index], contrastFont: contrastFont,
-                     sampleFont: sampleFont, aaSize: aaSize, errorColor: errorColor, context: ctx)
+            drawChip(cache.chips[index], errorRingColor: cache.errorRingColor, in: frame, paths: paths[index], context: ctx)
         }
     }
 
-    private func drawLabels(_ entry: AllThemesPlaygroundEntry, in ground: NSRect) {
-        let ink = entry.foreground.withAlpha(1).nsColor
+    private func drawLabels(_ lines: [CachedLabelLine], in ground: NSRect) {
         var y = Self.padding
         let x = ground.minX + Self.padding
-        let lines: [(String, NSFont, CGFloat)] = [
-            (entry.name, Self.nameFont, 1),
-            (entry.isDark ? AllThemesPlaygroundStrings.dark : AllThemesPlaygroundStrings.light, Self.captionFont, 1),
-            (AllThemesPlaygroundStrings.failing(entry.failures.count), Self.captionFont, entry.failures.isEmpty ? 0.6 : 1),
-        ]
-        for (text, font, alpha) in lines {
-            let height = Self.lineHeight(font)
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink.withAlphaComponent(alpha)]
-            NSAttributedString(string: text, attributes: attributes)
-                .draw(with: NSRect(x: x, y: y, width: Self.labelWidth, height: height),
-                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            y += height + 2
+        for line in lines {
+            line.attributed.draw(
+                with: NSRect(x: x, y: y, width: Self.labelWidth, height: line.height),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+            )
+            y += line.height + 2
         }
     }
 
-    private func drawChip(_ sample: ThemeElementSample, in frame: NSRect, paths: (fill: NSBezierPath, ring: NSBezierPath),
-                          contrastFont: NSFont, sampleFont: NSFont, aaSize: NSSize, errorColor: NSColor, context: CGContext?) {
-        sample.surface.nsColor.setFill()
+    private func drawChip(_ chip: CachedChip, errorRingColor: NSColor, in frame: NSRect,
+                          paths: (fill: NSBezierPath, ring: NSBezierPath), context: CGContext?) {
+        chip.surfaceColor.setFill()
         paths.fill.fill()
-        let ink = sample.ink.nsColor
-        let contrast = NSAttributedString(string: String(format: "%.1f", sample.contrast),
-                                          attributes: [.font: contrastFont, .foregroundColor: ink])
-        let contrastSize = contrast.size()
-        let isText = sample.minimum >= ThemeTokens.minimumTextContrast
-        let markHeight = isText ? aaSize.height : 14
+        let markHeight = chip.isText ? chip.markSize.height : 14
         // The mark over the contrast, one point apart, centered in the chip.
-        var y = frame.midY - (markHeight + 1 + contrastSize.height) / 2
-        if isText {
-            ("Aa" as NSString).draw(at: NSPoint(x: frame.midX - aaSize.width / 2, y: y),
-                                    withAttributes: [.font: sampleFont, .foregroundColor: ink])
+        var y = frame.midY - (markHeight + 1 + chip.contrastSize.height) / 2
+        if let mark = chip.mark {
+            mark.draw(at: NSPoint(x: frame.midX - chip.markSize.width / 2, y: y))
         } else if let context {
-            context.setFillColor(ink.cgColor)
+            context.setFillColor(chip.inkColor.cgColor)
             context.fillEllipse(in: CGRect(x: frame.midX - 4, y: y + 3, width: 8, height: 8))
         } else {
-            ink.setFill()
+            chip.inkColor.setFill()
             NSBezierPath(ovalIn: NSRect(x: frame.midX - 4, y: y + 3, width: 8, height: 8)).fill()
         }
         y += markHeight + 1
-        contrast.draw(at: NSPoint(x: frame.midX - contrastSize.width / 2, y: y))
-        guard !sample.passes else { return }
-        errorColor.setStroke()
+        chip.contrast.draw(at: NSPoint(x: frame.midX - chip.contrastSize.width / 2, y: y))
+        guard !chip.passes else { return }
+        errorRingColor.setStroke()
         paths.ring.stroke()
     }
 }

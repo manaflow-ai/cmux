@@ -6,8 +6,42 @@ import UniformTypeIdentifiers
 
 /// The Chief's avatar in the settings card: its picture (or text) in a disc;
 /// a click opens the menu that changes it. Shows a subtle camera overlay on hover when enabled.
+private struct ControlColorKey: Equatable {
+    let red: CGFloat
+    let green: CGFloat
+    let blue: CGFloat
+    let alpha: CGFloat
+
+    @MainActor
+    init?(_ color: NSColor, in appearance: NSAppearance) {
+        var resolved: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.extendedSRGB)
+        }
+        guard let resolved else { return nil }
+        red = resolved.redComponent
+        green = resolved.greenComponent
+        blue = resolved.blueComponent
+        alpha = resolved.alphaComponent
+    }
+}
+
 @MainActor
 final class HomeChiefAvatarButton: NSButton {
+    private struct MonogramKey: Equatable {
+        let text: String
+        let light: Bool
+    }
+
+    private struct ThemeKey: Equatable {
+        let scale: CGFloat
+        let bare: Bool
+        let showsFill: Bool
+        let fill: ControlColorKey?
+        let border: ControlColorKey?
+        let tint: ControlColorKey
+    }
+
     private let size: CGFloat
     /// An emoji face's size against the disc: picture-sized, as the first-run hero draws it
     /// (`HomeFirstRunHero`, 56 on 72). Leo's screenshot (2026-10-20) had a small 🫡 on a large
@@ -35,6 +69,12 @@ final class HomeChiefAvatarButton: NSButton {
     }
     private(set) var appliedShowKey: ShowKey?
     private(set) var appliedLayerState: LayerState?
+    private var cachedMonogram: (key: MonogramKey, image: NSImage)?
+    private var appliedThemeKey: ThemeKey?
+    var renderMonogram: @MainActor (String, CGFloat, Bool) -> NSImage? = {
+        HomeChiefAvatar.monogramImage($0, side: $1, light: $2)
+    }
+    var onApplyTheme: (@MainActor () -> Void)?
 
     init(size: CGFloat) {
         self.size = size
@@ -67,6 +107,13 @@ final class HomeChiefAvatarButton: NSButton {
             guard isEnabled != oldValue else { return }
             hover?.refresh()
             updateHoverScrim()
+        }
+    }
+
+    override var contentTintColor: NSColor? {
+        didSet {
+            appliedThemeKey = nil
+            appliedLayerState = nil
         }
     }
 
@@ -159,7 +206,15 @@ final class HomeChiefAvatarButton: NSButton {
 
     /// The monogram at the disc's size in this view's appearance; nil without one.
     private func monogramImage() -> NSImage? {
-        monogram.flatMap { HomeChiefAvatar.monogramImage($0, side: size, light: isLightAppearance) }
+        guard let monogram else { return nil }
+        let light = isLightAppearance
+        let key = MonogramKey(text: monogram, light: light)
+        if let cachedMonogram, cachedMonogram.key == key {
+            return cachedMonogram.image
+        }
+        guard let rendered = renderMonogram(monogram, size, light) else { return nil }
+        cachedMonogram = (key, rendered)
+        return rendered
     }
 
     /// Text that is not a monogram (an emoji, a flag, a symbol) and so draws picture-sized.
@@ -176,7 +231,8 @@ final class HomeChiefAvatarButton: NSButton {
         super.viewDidChangeEffectiveAppearance()
         let light = isLightAppearance
         if monogram != nil, appliedShowKey?.isLightAppearance != light {
-            image = monogramImage()
+            let nextImage = monogramImage()
+            if image !== nextImage { image = nextImage }
             if let prev = appliedShowKey {
                 appliedShowKey = ShowKey(pictureID: prev.pictureID, text: prev.text, isLightAppearance: light)
             }
@@ -187,18 +243,40 @@ final class HomeChiefAvatarButton: NSButton {
     private func applyTheme() {
         let scale = window?.backingScaleFactor ?? 2
         let bare = showsEmoji || monogram != nil  // the face draws its own disc
+        let showsFill = image == nil && !showsEmoji
         performWithTheme {
-            let bg = image == nil && !showsEmoji ? Palette.hoverFill.cgColor : nil
+            let fillColor = showsFill ? Palette.hoverFill : nil
+            let borderColor = bare ? nil : Palette.paneBorder
+            let tintColor = Palette.textPrimary
             let bw: CGFloat = bare ? 0 : Metrics.lineWidth(1 / scale)
-            let bc = bare ? nil : Palette.paneBorder.cgColor
-            let tint = Palette.textPrimary
-            let state = LayerState(backgroundColor: bg, borderWidth: bw, borderColor: bc, tintColor: tint.cgColor)
-            guard appliedLayerState != state else { return }
-            appliedLayerState = state
+            let bg = fillColor?.cgColor
+            let bc = borderColor?.cgColor
+            let state = LayerState(backgroundColor: bg, borderWidth: bw, borderColor: bc, tintColor: tintColor.cgColor)
+            let fillKey = fillColor.flatMap { ControlColorKey($0, in: effectiveAppearance) }
+            let borderKey = borderColor.flatMap { ControlColorKey($0, in: effectiveAppearance) }
+            let key: ThemeKey?
+            if let tintKey = ControlColorKey(tintColor, in: effectiveAppearance),
+               (!showsFill || fillKey != nil),
+               (bare || borderKey != nil) {
+                key = ThemeKey(
+                    scale: scale,
+                    bare: bare,
+                    showsFill: showsFill,
+                    fill: fillKey,
+                    border: borderKey,
+                    tint: tintKey
+                )
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key, appliedLayerState == state { return }
             if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
             if layer?.borderWidth != bw { layer?.borderWidth = bw }
             if layer?.borderColor != bc { layer?.borderColor = bc }
-            if contentTintColor != tint { contentTintColor = tint }
+            if contentTintColor != tintColor { contentTintColor = tintColor }
+            appliedThemeKey = key
+            appliedLayerState = state
+            onApplyTheme?()
         }
     }
 }
@@ -210,19 +288,32 @@ final class HomeChiefAvatarButton: NSButton {
 /// Show Traces and Show Memory read as dim grey (Leo's screenshot, 2026-10-20).
 @MainActor
 final class HomeChiefLinkButton: NSButton {
+    private struct TitleRenderKey: Equatable {
+        let text: String
+        let font: NSFont
+        let hovered: Bool
+        let color: ControlColorKey
+    }
+
     /// Nil draws the theme's accent, lifted to read at least as well as secondary text.
-    var ink: ThemeInk? { didSet { if ink != oldValue { applyTitle() } } }
-    var textFont: NSFont = Typography.caption { didSet { if textFont != oldValue { applyTitle() } } }
+    var ink: ThemeInk? { didSet { if ink != oldValue || renderedTitleKey == nil { applyTitle() } } }
+    var textFont: NSFont = Typography.caption { didSet { if textFont != oldValue || renderedTitleKey == nil { applyTitle() } } }
     private var text = ""
     override var title: String {
         get { text }
         set { linkTitle = newValue }
     }
+    override var attributedTitle: NSAttributedString {
+        didSet {
+            renderedTitleKey = nil
+            cachedTitleKey = nil
+        }
+    }
     /// The link's words; a change redraws it (Connect, Disconnect).
     var linkTitle: String {
         get { text }
         set {
-            guard newValue != text else { return }
+            guard newValue != text || renderedTitleKey == nil else { return }
             text = newValue
             setAccessibilityLabel(newValue)
             applyTitle()
@@ -230,7 +321,13 @@ final class HomeChiefLinkButton: NSButton {
     }
     private var isHovering = false { didSet { if isHovering != oldValue { applyTitle() } } }
     private var tracking: NSTrackingArea?
+    private var renderedTitleKey: TitleRenderKey?
     private(set) var cachedTitleKey: (text: String, font: NSFont, color: NSColor, underlined: Bool)?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor, Bool) -> NSAttributedString = { text, font, color, hovered in
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if hovered { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        return NSAttributedString(string: text, attributes: attributes)
+    }
 
     init(title: String, target: AnyObject? = nil, action: Selector) {
         super.init(frame: .zero)
@@ -280,17 +377,14 @@ final class HomeChiefLinkButton: NSButton {
             case nil: Palette.litGlyph
             }
         }
-        if cachedTitleKey?.text == text,
-           cachedTitleKey?.font == textFont,
-           cachedTitleKey?.color == color,
-           cachedTitleKey?.underlined == isHovering {
-            return
+        let key = ControlColorKey(color, in: effectiveAppearance).map {
+            TitleRenderKey(text: text, font: textFont, hovered: isHovering, color: $0)
         }
-        let sizeChanged = cachedTitleKey?.text != text || cachedTitleKey?.font != textFont
+        if let key, renderedTitleKey == key, attributedTitle.string == text { return }
+        let sizeChanged = renderedTitleKey?.text != text || renderedTitleKey?.font != textFont || attributedTitle.string != text
+        attributedTitle = makeAttributedTitle(text, textFont, color, isHovering)
+        renderedTitleKey = key
         cachedTitleKey = (text, textFont, color, isHovering)
-        var attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: color]
-        if isHovering { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        attributedTitle = NSAttributedString(string: text, attributes: attributes)
         if sizeChanged { invalidateIntrinsicContentSize() }
     }
 }
