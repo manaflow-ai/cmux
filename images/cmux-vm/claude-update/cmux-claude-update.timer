@@ -1,0 +1,13 @@
+# Keeps Claude Code current on long-lived cmux Cloud machines (Cloud Chief and persistent user VMs).
+# OnActiveSec (not OnBootSec) so clones resumed from snapshots booted days ago do not stampede.
+[Unit]
+Description=cmux Cloud Claude Code self-update check
+
+[Timer]
+OnActiveSec=15min
+OnUnitActiveSec=6h
+RandomizedDelaySec=15min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
