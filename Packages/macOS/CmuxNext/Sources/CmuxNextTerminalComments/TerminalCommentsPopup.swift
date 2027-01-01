@@ -13,7 +13,7 @@ import SwiftUI
 @MainActor
 final class TerminalCommentsPopup {
     private let popup = NativePopupHost(panel: NativePopupPanel(identifier: "cmux.terminal.comments"))
-    private let state = TerminalCommentsPopupState()
+    let state = TerminalCommentsPopupState()
     private var content: FirstMouseHostingView<TerminalCommentsPopupView>?
     private weak var anchor: NSView?
     /// Resizes the card while it shows and a thread changes (the reply came, one resolved).
@@ -39,7 +39,7 @@ final class TerminalCommentsPopup {
             // task-owner: one resolve (a delete on the session host); ends when it does.
             Task { [weak self] in
                 await model.resolve(id)
-                if model.threads(onTerminal: terminalID).isEmpty { self?.close() }
+                if self?.state.terminalID == terminalID, model.threads(onTerminal: terminalID).isEmpty { self?.close() }
             }
         }
         let content = content ?? makeContent()
@@ -82,7 +82,7 @@ final class TerminalCommentsPopup {
 
     private func resize() {
         guard popup.isShown, let content else { return }
-        guard let anchor, let window = anchor.window, !anchor.isHiddenOrHasHiddenAncestor else { return close() }
+        guard !state.threads.isEmpty, let anchor, let window = anchor.window, !anchor.isHiddenOrHasHiddenAncestor else { return close() }
         place(content, anchor: anchor, window: window, makeKey: popup.panel.isKeyWindow)
     }
 
