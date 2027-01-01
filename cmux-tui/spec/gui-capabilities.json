@@ -212,6 +212,10 @@
       "`expect_foreground` on `send`: the daemon writes only while that program is still the",
       "terminal's foreground (Run Last Command's typed command)."
     ]},
+    {"case": "processInfoParked", "wire": "process-info-parked-v1", "tier": "optional", "doc": [
+      "`start` false on `process-info`: a tab whose shell waits to start answers `parked` and",
+      "stays so (the idle check of `session.transfer.list`)."
+    ]},
     {"case": "closeReason", "wire": "close-reason-v1", "tier": "optional", "doc": [
       "`reason` on `close-tabs` (`session_end`: not recorded in closed history)."
     ]},

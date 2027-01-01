@@ -371,6 +371,44 @@ fn every_first_need_path_starts_a_parked_shell() {
     }
 }
 
+/// `process-info` with `start:false` (`process-info-parked-v1`) starts no shell: a parked tab says `parked` and has no
+/// process, however often it is asked. Once its shell runs, the same request answers that shell.
+#[test]
+fn a_read_that_starts_nothing_says_a_tab_is_parked() {
+    let _exclusive = exclusive_process_test();
+    let mut harness = lazy_harness("lazy-parked-read");
+    let session = rebooted_session(&mut harness);
+    let surface = wait_for_parked(&harness, "lazy")["surface"].as_u64().unwrap();
+    let read = |harness: &RecoveryHarness, surface: u64| {
+        request(
+            &harness.socket,
+            serde_json::json!({"cmd":"process-info","surface":surface,"start":false}),
+        )
+    };
+    let (lazy_id, lazy_incarnation, _) = &session.lazy;
+    for _ in 0..3 {
+        let info = read(&harness, surface);
+        assert!(info["parked"] == true && info["pid"].is_null(), "{info}");
+        assert!(info["foreground_executable"].is_null(), "{info}");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(respawn_count(&harness, lazy_id), 0, "the read started the shell");
+    assert!(!host_of(&harness, lazy_id), "the read started a host");
+    wait_for_parked(&harness, "lazy");
+
+    let started =
+        request(&harness.socket, serde_json::json!({"cmd":"process-info","surface":surface}));
+    assert!(started["pid"].is_number() && started["parked"].is_null(), "{started}");
+    wait_for_respawn(&harness, lazy_id, lazy_incarnation);
+    let info = read(&harness, surface);
+    assert!(info["pid"] == started["pid"] && info["parked"].is_null(), "{info}");
+    let unknown = request_response(
+        &harness.socket,
+        serde_json::json!({"cmd":"process-info","surface":999_999,"start":false}),
+    );
+    assert_eq!(unknown["ok"], false, "{unknown}");
+}
+
 /// Off (`CMUX_TUI_LAZY_START=0`; on by default since #62069), the hidden
 /// plain shell respawns at once, as before.
 #[test]

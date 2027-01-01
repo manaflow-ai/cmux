@@ -2168,6 +2168,7 @@ export type ProcessCensusResult = T.JsonValue;
 /** Protocol v6; authority: control. */
 export interface ProcessInfoRequest extends CmuxRequestBase {
   cmd: "process-info";
+  "start"?: boolean;
   "surface": T.Id;
 }
 

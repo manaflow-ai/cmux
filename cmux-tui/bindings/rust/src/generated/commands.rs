@@ -3139,6 +3139,8 @@ pub type ProcessCensusResult = T::JsonValue;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProcessInfoRequest {
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub start: Option<bool>,
     pub surface: T::Id,
 }
 
@@ -5964,6 +5966,9 @@ impl CmuxClient {
     }
 
     pub fn process_info(&mut self, request: ProcessInfoRequest) -> Result<T::ProcessInfoResult> {
+        if request.start.is_some() {
+            self.require_capability_field("process-info", "process-info-parked-v1")?;
+        }
         self.execute(&PROCESS_INFO_METADATA, &request)
     }
 

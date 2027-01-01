@@ -4615,6 +4615,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "foreground_executable", true, "\"value\"")
 	})
+	t.Run("ProcessInfoResult.Parked", func(t *testing.T) {
+		var missing ProcessInfoResult
+		if err := json.Unmarshal([]byte("{\"command\":null,\"cwd\":null,\"pid\":null}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Parked != nil {
+			t.Fatal("Parked did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "parked", false, "")
+		var nullValue ProcessInfoResult
+		if err := json.Unmarshal([]byte("{\"command\":null,\"cwd\":null,\"pid\":null,\"parked\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field parked accepted null")
+		}
+		var presentValue ProcessInfoResult
+		if err := json.Unmarshal([]byte("{\"command\":null,\"cwd\":null,\"pid\":null,\"parked\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Parked == nil {
+			t.Fatal("Parked lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "parked", true, "true")
+	})
 	t.Run("ProcessInfoResult.PID", func(t *testing.T) {
 		var missing ProcessInfoResult
 		if err := json.Unmarshal([]byte("{\"command\":null,\"cwd\":null}"), &missing); err == nil {
@@ -34978,6 +35000,50 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Size did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "size", true, "1")
+	})
+	t.Run("ProcessInfoRequest.Start", func(t *testing.T) {
+		var missing ProcessInfoRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Start != nil {
+			t.Fatal("Start did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "start", false, "")
+		var nullValue ProcessInfoRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"start\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field start accepted null")
+		}
+		var presentValue ProcessInfoRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"start\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Start == nil {
+			t.Fatal("Start lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "start", true, "true")
+	})
+	t.Run("ProcessInfoOptions.Start", func(t *testing.T) {
+		var missing ProcessInfoOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Start != nil {
+			t.Fatal("Start did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "start", false, "")
+		var nullValue ProcessInfoOptions
+		if err := json.Unmarshal([]byte("{\"start\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field start accepted null")
+		}
+		var presentValue ProcessInfoOptions
+		if err := json.Unmarshal([]byte("{\"start\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Start == nil {
+			t.Fatal("Start lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "start", true, "true")
 	})
 	t.Run("ProgramResumeRecordsRequest.TerminalID", func(t *testing.T) {
 		var missing ProgramResumeRecordsRequest
@@ -72521,10 +72587,10 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2054
+	generatedFieldShapeCount               = 2057
 	generatedOptionalNullableFieldCount    = 1422
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 451
+	generatedOptionalNonnullableFieldCount = 454
 	generatedRequiredFieldCount            = 1689
 	generatedRequiredNonnullableFieldCount = 1508
 	generatedConstrainedFieldCount         = 149

@@ -621,8 +621,8 @@ class GeneratedClientMixin:
     def process_census(self) -> JsonValue:
         return self._invoke_command('process-census', ProcessCensusRequest())
 
-    def process_info(self, surface: Id) -> ProcessInfoResult:
-        return self._invoke_command('process-info', ProcessInfoRequest(surface=surface))
+    def process_info(self, surface: Id, *, start: Union[bool, MissingType] = MISSING) -> ProcessInfoResult:
+        return self._invoke_command('process-info', ProcessInfoRequest(surface=surface, start=start))
 
     def program_resume_records(self, *, terminal_id: Union[str, None, MissingType] = MISSING) -> ProgramResumeRecordsResult:
         return self._invoke_command('program-resume-records', ProgramResumeRecordsRequest(terminal_id=terminal_id))

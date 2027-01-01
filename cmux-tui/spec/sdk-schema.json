@@ -5485,6 +5485,16 @@
      "nullable": true,
      "since": 12,
      "description": "Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null."
+    },
+    "parked": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "description": "The tab's shell waits to start and nothing runs in it. Only in an answer to start false; absent for a tab with a process."
     }
    },
    "additional_properties": false
@@ -18329,6 +18339,16 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "start": {
+      "type": {
+       "kind": "scalar",
+       "name": "boolean"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "default": true,
+      "capability": "process-info-parked-v1"
      }
     },
     "additional_properties": false
@@ -18339,7 +18359,8 @@
    },
    "stream": null,
    "constraints": [
-    "PTY surfaces only."
+    "PTY surfaces only.",
+    "start false starts no shell: a tab whose shell waits to start answers parked:true and null for every other field."
    ]
   },
   "terminal-ports": {

@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+inline constexpr std::string_view kProtocolIrSha256 = "7d4b0c5dd3a2344145003c8af77d5e6ea87cddf3e77c10f1cf88074c4a41b69b";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -4913,6 +4913,7 @@ struct ProcessCensusRequest {
 };
 
 struct ProcessInfoRequest {
+    std::optional<bool> start{};
     Id surface{};
     friend bool operator==(const ProcessInfoRequest&, const ProcessInfoRequest&) = default;
 };
@@ -4922,6 +4923,7 @@ struct ProcessInfoResult {
     std::optional<std::string> cwd{};
     Field<std::string> foreground_cwd{};
     Field<std::string> foreground_executable{};
+    std::optional<bool> parked{};
     std::optional<std::uint32_t> pid{};
     friend bool operator==(const ProcessInfoResult&, const ProcessInfoResult&) = default;
 };

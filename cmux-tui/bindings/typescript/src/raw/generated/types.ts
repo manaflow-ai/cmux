@@ -963,6 +963,8 @@ export type ProcessInfoResult = {
   "foreground_cwd"?: (string) | null;
   /** Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null. */
   "foreground_executable"?: (string) | null;
+  /** The tab's shell waits to start and nothing runs in it. Only in an answer to start false; absent for a tab with a process. */
+  "parked"?: boolean;
   "pid": (number) | null;
 };
 

@@ -2547,10 +2547,12 @@
           "name": "TerminalProcessInfoRequest",
           "doc": [
             "`process-info {surface}`: the PTY's child and its foreground process.",
-            "Used to ask before closing a workspace whose terminals run something."
+            "Used to ask before closing a workspace whose terminals run something.",
+            "`start` false (`process-info-parked-v1`): a tab whose shell waits to start stays so and answers `parked`."
           ],
           "order": [
-            "surface"
+            "surface",
+            "start"
           ],
           "fields": {
             "surface": {

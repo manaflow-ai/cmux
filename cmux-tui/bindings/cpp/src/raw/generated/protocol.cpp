@@ -7637,6 +7637,11 @@ Result<Json> Codec<ProcessInfoResult>::encode(const ProcessInfoResult& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("foreground_executable", std::move(encoded).value());
     }
+    if (value.parked) {
+        auto encoded = encode_value(*value.parked);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("parked", std::move(encoded).value());
+    }
     if (value.pid) {
         auto encoded = encode_value(*value.pid);
         if (!encoded) return std::move(encoded).error();
@@ -7696,6 +7701,12 @@ Result<ProcessInfoResult> Codec<ProcessInfoResult>::decode(const Json& value) {
             if (!decoded) return std::move(decoded).error();
             result.foreground_executable = Field<std::string>(std::move(decoded).value());
         }
+    }
+    const Json* field_parked = value.find("parked");
+    if (field_parked) {
+        auto decoded = decode_value<bool>(*field_parked);
+        if (!decoded) return std::move(decoded).error();
+        result.parked = std::move(decoded).value();
     }
     const Json* field_pid = value.find("pid");
     if (!field_pid) {
@@ -34104,6 +34115,11 @@ Result<ProcessCensusRequest> Codec<ProcessCensusRequest>::decode(const Json& val
 Result<Json> Codec<ProcessInfoRequest>::encode(const ProcessInfoRequest& value) {
     (void)value;
     Json::Object object;
+    if (value.start) {
+        auto encoded = encode_value(*value.start);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("start", std::move(encoded).value());
+    }
     auto encoded_surface = encode_value(value.surface);
     if (!encoded_surface) return std::move(encoded_surface).error();
     object.emplace("surface", std::move(encoded_surface).value());
@@ -34114,6 +34130,12 @@ Result<ProcessInfoRequest> Codec<ProcessInfoRequest>::decode(const Json& value) 
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     ProcessInfoRequest result{};
+    const Json* field_start = value.find("start");
+    if (field_start) {
+        auto decoded = decode_value<bool>(*field_start);
+        if (!decoded) return std::move(decoded).error();
+        result.start = std::move(decoded).value();
+    }
     const Json* field_surface = value.find("surface");
     if (!field_surface) {
         return make_error(ErrorCode::decode, "missing required field 'surface'");
@@ -51578,6 +51600,9 @@ constexpr std::array<CommandFieldRequirement, 1> kCommand193FieldRequirements{{
 constexpr std::array<CommandFieldRequirement, 1> kCommand199FieldRequirements{{
     {"filename", 0U, "terminal-file-paste-v1"},
 }};
+constexpr std::array<CommandFieldRequirement, 1> kCommand203FieldRequirements{{
+    {"start", 0U, "process-info-parked-v1"},
+}};
 constexpr std::array<CommandFieldRequirement, 1> kCommand213FieldRequirements{{
     {"hosting", 0U, "browser-provider-native-hosting-v1"},
 }};
@@ -51902,7 +51927,7 @@ constexpr std::array<CommandMetadata, 324> kCommands{{
     {"pin-workspace", "control", 12U, "profiles-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"ping", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"process-census", "local-admin", 12U, "process-census-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"process-info", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"process-info", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand203FieldRequirements)},
     {"program-resume-records", "control", 12U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"put-blob", "control", 12U, "icon-assets-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"put-frontend-projection", "control", 7U, "", false, "", "", std::span<const CommandFieldRequirement>{}},

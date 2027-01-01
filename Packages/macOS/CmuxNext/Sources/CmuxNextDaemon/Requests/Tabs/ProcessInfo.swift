@@ -11,16 +11,19 @@ extension TerminalProcessInfoRequest {
         /// The process that leads the terminal's foreground job (`foregroundExecutable`'s own): an agent that
         /// runs there, which Switch to Chat names to acpmux when the chat takes its conversation over.
         public var foregroundPid: Int?
+        /// The tab's shell waits to start, so nothing runs in it: only in an answer to `start` false.
+        public var parked: Bool?
 
-        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil, foregroundPid: Int? = nil) {
+        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil, foregroundPid: Int? = nil, parked: Bool? = nil) {
             self.pid = pid
             self.command = command
             self.foregroundExecutable = foregroundExecutable
             self.foregroundPid = foregroundPid
+            self.parked = parked
         }
 
         enum CodingKeys: String, CodingKey {
-            case pid, command
+            case pid, command, parked
             case foregroundExecutable = "foreground_executable"
             case foregroundPid = "foreground_pid"
         }

@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8"
+	SDKIRSHA256        = "7d4b0c5dd3a2344145003c8af77d5e6ea87cddf3e77c10f1cf88074c4a41b69b"
 )
 
 type Authority string
@@ -265,7 +265,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"pin-workspace":                      {Name: "pin-workspace", GoMethod: "PinWorkspace", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"ping":                               {Name: "ping", GoMethod: "Ping", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-census":                     {Name: "process-census", GoMethod: "ProcessCensus", Authority: AuthorityLocalAdmin, Since: 12, Capability: "process-census-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"process-info":                       {Name: "process-info", GoMethod: "ProcessInfo", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"process-info":                       {Name: "process-info", GoMethod: "ProcessInfo", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"start": "process-info-parked-v1"}},
 	"program-resume-records":             {Name: "program-resume-records", GoMethod: "ProgramResumeRecords", Authority: AuthorityControl, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-blob":                           {Name: "put-blob", GoMethod: "PutBlob", Authority: AuthorityControl, Since: 12, Capability: "icon-assets-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-frontend-projection":            {Name: "put-frontend-projection", GoMethod: "PutFrontendProjection", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},

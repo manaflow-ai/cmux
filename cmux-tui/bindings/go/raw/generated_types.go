@@ -9094,8 +9094,10 @@ type ProcessInfoResult struct {
 	// Working directory of the process group that owns the PTY, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
 	ForegroundCwd Presence[string] `json:"-"`
 	// Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
-	ForegroundExecutable Presence[string]         `json:"-"`
-	PID                  RequiredNullable[uint32] `json:"-"`
+	ForegroundExecutable Presence[string] `json:"-"`
+	// The tab's shell waits to start and nothing runs in it. Only in an answer to start false; absent for a tab with a process.
+	Parked *bool                    `json:"parked,omitempty"`
+	PID    RequiredNullable[uint32] `json:"-"`
 }
 
 func (value ProcessInfoResult) MarshalJSON() ([]byte, error) {
@@ -9179,11 +9181,12 @@ func (value *ProcessInfoResult) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ProcessInfoResult: expected object")
 	}
 	var fields struct {
-		Command              RequiredNullable[string] `json:"command"`
-		Cwd                  RequiredNullable[string] `json:"cwd"`
-		ForegroundCwd        Presence[string]         `json:"foreground_cwd"`
-		ForegroundExecutable Presence[string]         `json:"foreground_executable"`
-		PID                  RequiredNullable[uint32] `json:"pid"`
+		Command              RequiredNullable[string]  `json:"command"`
+		Cwd                  RequiredNullable[string]  `json:"cwd"`
+		ForegroundCwd        Presence[string]          `json:"foreground_cwd"`
+		ForegroundExecutable Presence[string]          `json:"foreground_executable"`
+		Parked               optionalNonNullJSON[bool] `json:"parked"`
+		PID                  RequiredNullable[uint32]  `json:"pid"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ProcessInfoResult: %w", err)
@@ -9200,6 +9203,12 @@ func (value *ProcessInfoResult) UnmarshalJSON(data []byte) error {
 	decoded.Cwd = fields.Cwd
 	decoded.ForegroundCwd = fields.ForegroundCwd
 	decoded.ForegroundExecutable = fields.ForegroundExecutable
+	if fields.Parked.null {
+		return fmt.Errorf("decode ProcessInfoResult: non-nullable field parked is null")
+	}
+	if fields.Parked.set {
+		decoded.Parked = &fields.Parked.value
+	}
 	if !fields.PID.IsSet() {
 		return fmt.Errorf("decode ProcessInfoResult: required field pid is missing")
 	}

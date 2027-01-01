@@ -88,6 +88,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.NewPaneRightRequest, "keep");
     try expectExplicitNullRejected(protocol.NewRowRequest, "keep");
     try expectExplicitNullRejected(protocol.NewTabRequest, "keep");
+    try expectExplicitNullRejected(protocol.ProcessInfoRequest, "start");
     try expectExplicitNullRejected(protocol.RenameWorkspaceRequest, "release");
     try expectExplicitNullRejected(protocol.RunRequest, "new_workspace");
     try expectExplicitNullRejected(protocol.SendRequest, "paste");
@@ -294,6 +295,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.PaneSurfaceResult, "screen_id");
     try expectExplicitNullRejected(protocol.PaneSurfaceResult, "terminal_resource_id");
     try expectExplicitNullRejected(protocol.PaneSurfaceResult, "workspace_id");
+    try expectExplicitNullRejected(protocol.ProcessInfoResult, "parked");
     try expectExplicitNullRejected(protocol.RenderGraphicPlacement, "anchor_col");
     try expectExplicitNullRejected(protocol.RenderGraphicPlacement, "anchor_row");
     try expectExplicitNullRejected(protocol.RenderGraphics, "images");
