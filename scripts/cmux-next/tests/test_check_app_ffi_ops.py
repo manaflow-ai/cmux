@@ -8,6 +8,7 @@ whose backing FFI crate changed after the pinned commit).
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -136,6 +137,69 @@ class AppFFIOpPinTests(unittest.TestCase):
         self.assertEqual(r1.returncode, 0, r1.stderr)
         r2 = self.run_checker("--check-modified")
         self.assertEqual(r2.returncode, 0, r2.stderr)
+
+    def pane_fixture(self):
+        policy_path = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
+        contract_path = "schemas/agent-pane/methods.json"
+        method = "_acpmux/route/default.set"
+        policy = {
+            "initialize": "initialize",
+            "requests": [],
+            "notifications": [],
+            "known_params": {},
+            "gesture_rules": {},
+        }
+        self.write(policy_path, json.dumps(policy))
+        self.write(contract_path, json.dumps({"methods": {}}))
+        self.pin(self.commit("pane policy before account switching"))
+        self.commit("pin old pane policy")
+        return policy_path, contract_path, method, policy
+
+    def test_pane_method_missing_from_pin_even_when_ffi_ops_are_unchanged(self) -> None:
+        policy_path, contract_path, method, policy = self.pane_fixture()
+        policy["requests"] = [method]
+        policy["known_params"][method] = {"params": ["scope", "routeId"], "acpmux": []}
+        self.write(policy_path, json.dumps(policy))
+        self.write(contract_path, json.dumps({"methods": {method: {"params": ["scope", "routeId"]}}}))
+        corrected = self.commit("admit family account switching in source")
+        for args in ((), ("--rev", corrected), ("--check-modified",)):
+            with self.subTest(args=args):
+                result = self.run_checker(*args)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"missing-in-pin pane method '{method}'", result.stderr)
+        self.pin(corrected)
+        repinned = self.commit("pin the corrected policy")
+        result = self.run_checker("--rev", repinned, "--check-modified")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pane_parameter_added_to_existing_method_is_checked(self) -> None:
+        policy_path, contract_path, method, policy = self.pane_fixture()
+        policy["requests"] = [method]
+        policy["known_params"][method] = {"params": ["scope"], "acpmux": []}
+        self.write(policy_path, json.dumps(policy))
+        self.pin(self.commit("pin method before its routeId parameter"))
+        self.commit("repin")
+        policy["known_params"][method]["params"].append("routeId")
+        self.write(policy_path, json.dumps(policy))
+        self.write(contract_path, json.dumps({"methods": {method: {"params": ["scope", "routeId"]}}}))
+        self.commit("new parameter")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"missing-in-pin pane parameter '{method} routeId'", result.stderr)
+
+    def test_release_checks_policy_behavior_but_ignores_notes(self) -> None:
+        policy_path, _, method, policy = self.pane_fixture()
+        policy["notes"] = {"why": "updated documentation"}
+        self.write(policy_path, json.dumps(policy))
+        self.commit("policy documentation only")
+        result = self.run_checker("--check-modified")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        policy["gesture_rules"][method] = "always"
+        self.write(policy_path, json.dumps(policy))
+        self.commit("change a behavioral rule without changing an FFI operation")
+        result = self.run_checker("--check-modified")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("stale-in-pin pane policy field 'gesture_rules'", result.stderr)
 
     def test_step_a_rust_only_op_without_swift_caller_passes(self) -> None:
         self.write(
