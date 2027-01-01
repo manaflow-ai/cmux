@@ -452,7 +452,9 @@ class CheckPathGate(unittest.TestCase):
 
         api = GitHub()
         self.assertEqual(api.dispatch("42", gate.BRANCH), 42687)
-        self.assertIn("-F", api.calls[0])
+        # -F (typed: a JSON boolean), not -f (a string GitHub rejects for this field), sends the flag.
+        args = api.calls[0]
+        self.assertEqual(args[args.index("return_run_details=true") - 1], "-F", args)
 
     # 2026-12-12: #81684, #81686, #81610, #81507 and #81652 refused with "gh api ... took over 60s" on four different
     # endpoints, one after 20 minutes of waiting, while the gh wrapper may wait up to 80 s before it sends a call.
