@@ -6,6 +6,7 @@ import AppKit
 final class EnvClickArea: NSView {
     private let onPress: @MainActor (EnvClickArea) -> Void
     private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
+    private(set) var cachedPressPath: (bounds: NSRect, radius: CGFloat, path: CGPath)?
 
     /// - Parameters:
     ///   - content: what the area draws; it fills the area.
@@ -36,8 +37,10 @@ final class EnvClickArea: NSView {
         guard pressed, bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let radius = max(0, min(5, min(bounds.width, bounds.height) / 2))  // radius-allow: a press highlight behind a playground row, not a button corner
         ctx.setFillColor(NSColor.quaternaryLabelColor.cgColor)
-        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.fillPath()
+        if cachedPressPath?.bounds != bounds || cachedPressPath?.radius != radius {
+            cachedPressPath = (bounds, radius, CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        }
+        if let path = cachedPressPath?.path { ctx.addPath(path); ctx.fillPath() }
     }
 
     /// Clicks go to the area, not to the labels inside it.

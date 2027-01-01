@@ -316,6 +316,7 @@ final class NativePopupRailTab: NSView {
 final class NativePopupMonogram: NSView {
     let label: ThemedLabel
     private var cachedLabelHeight: (font: NSFont?, height: CGFloat)?
+    private(set) var cachedBorderPath: (rect: NSRect, radius: CGFloat, path: CGPath)?
     var ink: ThemeInk = .secondary { didSet { guard ink != oldValue else { return }; label.ink = ink; needsDisplay = true } }
 
     init(text: String) {
@@ -340,7 +341,8 @@ final class NativePopupMonogram: NSView {
             height = ceil(label.naturalSize.height)
             cachedLabelHeight = (font, height)
         }
-        label.frame = NSRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+        let frame = NSRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+        if label.frame != frame { label.frame = frame }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -353,8 +355,10 @@ final class NativePopupMonogram: NSView {
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineWidth(width)
             if radius > 0 {
-                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-                ctx.strokePath()
+                if cachedBorderPath?.rect != rect || cachedBorderPath?.radius != radius {
+                    cachedBorderPath = (rect, radius, CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                }
+                if let path = cachedBorderPath?.path { ctx.addPath(path); ctx.strokePath() }
             } else {
                 ctx.stroke(rect)
             }

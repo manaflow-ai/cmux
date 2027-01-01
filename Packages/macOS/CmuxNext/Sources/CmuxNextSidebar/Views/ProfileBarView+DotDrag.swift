@@ -172,12 +172,11 @@ extension ProfileBarView {
     }
 
     /// `draw` rendered at `scale` into an image `size` big, in flipped coordinates like the bar's.
+    private nonisolated static let deviceRGBSpace = CGColorSpaceCreateDeviceRGB()
     static func render(_ size: NSSize, scale: CGFloat, _ draw: (NSRect) -> Void) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
-        guard width > 0, height > 0,
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
+        guard width > 0, height > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: deviceRGBSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
