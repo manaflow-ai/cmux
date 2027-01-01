@@ -32,6 +32,7 @@ mod mux_resume_order;
 pub mod observability;
 mod owner_lock;
 mod per_lane;
+mod person_acts;
 pub mod phase_timing;
 #[cfg(feature = "direct-ws-server")]
 mod port_holder;

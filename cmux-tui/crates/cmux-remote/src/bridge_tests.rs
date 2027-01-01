@@ -15,6 +15,8 @@ struct TestEndpoint {
     sequence: AtomicU64,
     generation: watch::Sender<u64>,
     sent: Mutex<Vec<ReceivedFrame>>,
+    /// How many frames were sent when a person's act was told of.
+    acts: std::sync::Mutex<Vec<u64>>,
 }
 
 impl TestEndpoint {}
@@ -53,6 +55,10 @@ impl SessionEndpoint for TestEndpoint {
         self.generation.subscribe()
     }
 
+    fn person_acts(&self) {
+        self.acts.lock().unwrap().push(self.sequence.load(Ordering::Relaxed));
+    }
+
     async fn close_session(&self) -> Result<(), ServiceError> {
         Ok(())
     }
@@ -70,6 +76,7 @@ fn endpoint_pair() -> (Arc<TestEndpoint>, Arc<TestEndpoint>) {
             sequence: AtomicU64::new(0),
             generation: left_generation,
             sent: Mutex::new(Vec::new()),
+            acts: Default::default(),
         }),
         Arc::new(TestEndpoint {
             outgoing: right_tx,
@@ -77,6 +84,7 @@ fn endpoint_pair() -> (Arc<TestEndpoint>, Arc<TestEndpoint>) {
             sequence: AtomicU64::new(0),
             generation: right_generation,
             sent: Mutex::new(Vec::new()),
+            acts: Default::default(),
         }),
     )
 }
@@ -116,6 +124,36 @@ async fn mux_bridge_shutdown_aborts_and_joins_blocked_socket_tasks() {
 
     let mut byte = [0_u8; 1];
     assert_eq!(socket.read(&mut byte).await.unwrap(), 0);
+}
+
+/// A line that is a person's act is told of before it is sent; every other line is only sent.
+#[tokio::test]
+async fn the_mux_bridge_tells_of_a_persons_acts_and_of_nothing_else() {
+    let (client_endpoint, _daemon_endpoint) = endpoint_pair();
+    let multiplexer = ServiceMultiplexer::new(client_endpoint.clone(), EndpointRole::Client);
+    let stream = multiplexer.open(Service::MuxControl, BTreeMap::new()).await.unwrap();
+    let opened = client_endpoint.sequence.load(Ordering::Relaxed);
+    let lines = concat!(
+        r#"{"id":1,"cmd":"resize-surface","surface":3,"cols":80,"rows":24}"#,
+        "\n",
+        r#"{"id":2,"cmd":"send","no_reply":true,"surface":3,"bytes":"G1tJ"}"#,
+        "\n",
+        r#"{"id":3,"cmd":"send","no_reply":true,"surface":3,"bytes":"bA=="}"#,
+        "\n",
+        r#"{"id":4,"cmd":"ping"}"#,
+        "\n",
+    );
+    let features = ServiceOpenFeatures { mux_input_v1: true, mux_line_zlib_v1: false };
+    pump_mux_client_buffered(
+        Arc::new(stream),
+        lines.as_bytes(),
+        tokio::io::sink(),
+        features,
+        VecDeque::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*client_endpoint.acts.lock().unwrap(), [opened + 2]);
 }
 
 #[tokio::test]
