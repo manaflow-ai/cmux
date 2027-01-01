@@ -458,7 +458,7 @@ export class Bridge {
    * models, efforts, modes and other settings. A harness no machine has started yet has no
    * lists; it is asked to start one (`probe`), and the answer is not kept so the next look finds them.
    */
-  private async harnesses(agent: AgentKind): Promise<HarnessInfo[]> {
+  private async harnesses(agent: AgentKind, workspace: boolean): Promise<HarnessInfo[]> {
     const c = this.harnessCache;
     if (c && Date.now() - c.at < 3000) return c.list;
     if (!c && !this.harnessesAsked) {
@@ -467,7 +467,7 @@ export class Bridge {
       const recent = recentHarnesses(this.harnessFile, this.harnessKey);
       if (recent?.find((h) => h.id === agent)?.options) {
         this.harnessCache = { at: Date.now(), list: recent };
-        const refresh = this.readHarnesses(agent, recent).catch(() => {});
+        const refresh = this.readHarnesses(agent, workspace, recent).catch(() => {});
         this.harnessRefresh = refresh;
         void refresh.finally(() => {
           if (this.harnessRefresh === refresh) this.harnessRefresh = null;
@@ -475,7 +475,7 @@ export class Bridge {
         return recent;
       }
     }
-    return this.readHarnesses(agent, c?.list);
+    return this.readHarnesses(agent, workspace, c?.list);
   }
 
   private harnessesAsked = false;
@@ -483,12 +483,12 @@ export class Bridge {
   private harnessRefresh: Promise<unknown> | null = null;
 
   /** `GET /v1/harnesses` now; `otherwise` (else what this computer last heard) when Cloud does not answer. */
-  private async readHarnesses(agent: AgentKind, otherwise: HarnessInfo[] | undefined): Promise<HarnessInfo[]> {
+  private async readHarnesses(agent: AgentKind, workspace: boolean, otherwise: HarnessInfo[] | undefined): Promise<HarnessInfo[]> {
     this.harnessesAsked = true;
     const kept = keptHarnesses(this.o.statePath, this.o.baseUrl);
     let live: HarnessInfo[];
     try {
-      live = await this.t.span("harnesses", () => this.client.harnesses(undefined, this.defaultSize()));
+      live = await this.t.span("harnesses", () => this.client.harnesses(undefined, this.defaultSize(), workspace ? "workspace" : undefined));
     } catch (e) {
       this.log(`harnesses: ${(e as Error).message}`);
       return otherwise ?? kept;
@@ -737,7 +737,11 @@ export class Bridge {
   private async sessionState(s: Session) {
     const started = Boolean(s.threadId);
     const live = started ? (s.thread?.options ?? undefined) : undefined;
-    const infos = live ? [] : await this.harnesses(s.agent);
+    // A fork or a draft with a machine picked already has somewhere to run. Ask for the same
+    // team-wide pickers without suggesting another machine. A local folder alone says nothing.
+    const machine = s.start?.machineId;
+    const workspace = !started && typeof machine === "string" && machine.trim().length > 0;
+    const infos = live ? [] : await this.harnesses(s.agent, workspace);
     const o: SessionOptions | undefined = live ?? infos.find((h) => h.id === s.agent)?.options ?? undefined;
     type Model = { id: string; name: string; description?: string };
     const of = (agent: string, name: string, list: SessionOptions["models"]): Model[] =>
