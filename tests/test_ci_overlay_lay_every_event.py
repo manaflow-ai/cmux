@@ -123,6 +123,19 @@ def in_tree(rel: str, _files: list = []) -> bool:
 
 
 class OverlayLaidOnEveryEvent(unittest.TestCase):
+    def test_cargo_groups_uses_the_guard_from_the_same_overlay(self) -> None:
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-tui-build-package.yml").read_text())
+        steps = workflow["jobs"]["build"]["steps"]
+        run = next(i for i, step in enumerate(steps) if "bash tests/test_cargo_groups.sh" in step.get("run", ""))
+        scripts = [s for s in steps[:run] if lay_destination(s) == "scripts/ci"]
+        tests = [s for s in steps[:run] if lay_destination(s) == "tests"]
+        self.assertTrue(scripts and tests, "lay both cargo-groups.sh and its test before running the guard")
+        self.assertLess(steps.index(scripts[-1]), steps.index(tests[-1]))
+        ref = f"steps.{scripts[-1]['id']}.outputs.ref"
+        self.assertEqual(tests[-1]["with"]["what"], "tests")
+        self.assertEqual(tests[-1]["with"]["pin"], "${{ " + ref + " }}")
+        self.assertIn(ref + " != ''", tests[-1].get("if", ""), "keep the checkout pair if the scripts lay failed")
+
     def test_overlay_only_scripts_run_where_the_overlay_is_laid(self) -> None:
         bad = []
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
