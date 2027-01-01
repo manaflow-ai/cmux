@@ -83,11 +83,11 @@ nonisolated struct GlassParityDiff: Equatable, Sendable {
                                max: worst, visible: Double(visible) / Double(total), pixels: total)
     }
 
-    /// The RGBA8 pixels of `image` inside `rect` (pixel box, top-left origin) in sRGB, with the row
-    /// length: what ``compare(_:_:width:height:bytesPerRow:excluded:)`` reads.
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+    /// The RGBA8 pixels of `image` inside `rect` (top-left pixel box) in sRGB for ``compare(_:_:width:height:bytesPerRow:excluded:)``.
     static func pixels(of image: CGImage, in rect: CGRect) -> (bytes: [UInt8], width: Int, height: Int)? {
         let box = rect.integral
-        guard let crop = image.cropping(to: box), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let crop = image.cropping(to: box), let space = srgbSpace else { return nil }
         let width = crop.width, height = crop.height
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
