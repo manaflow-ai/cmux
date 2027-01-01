@@ -6,8 +6,8 @@ import CmuxNextCompat
 /// click in the main frame, in both engines (cx-d0d.22). A non-gesture
 /// navigation (such as an OAuth return) reaches this path too and must still
 /// ask before opening its app, without inheriting a saved permission from the
-/// previously committed page. Chromium asks before the first launch for each
-/// site and scheme. WebKit opens well-known schemes immediately after a click.
+/// previously committed page. Both engines ask before the first launch for
+/// each site and scheme.
 /// The tab's prompt bar offers Open, Cancel, and "Always allow"
 /// for the site, remembered (user defaults; never for a page with no
 /// origin, which would share one choice). A scheme no app opens does
@@ -29,14 +29,6 @@ import CmuxNextCompat
 public final class BrowserExternalApps {
     public static let shared = BrowserExternalApps()
 
-    /// Schemes WebKit opens without asking after a click: mail, phone and
-    /// messages, and the apps people open from web pages every day (meetings,
-    /// chat, editors).
-    static let wellKnownSchemes: Set<String> = [
-        "mailto", "tel", "sms", "facetime", "facetime-audio", "maps",
-        "zoommtg", "zoomus", "msteams", "slack", "discord", "spotify",
-        "vscode", "vscode-insiders", "cursor", "figma", "linear", "notion",
-    ]
     private static let defaultsKey = "CmuxNextBrowser.externalSchemes"
     private let defaults: UserDefaults
 
@@ -108,6 +100,7 @@ public final class BrowserExternalApps {
 
     /// The app macOS opens a URL with (Launch Services), nil when none does.
     let appFor: @MainActor (URL) -> URL?
+    private let openExternalURL: @MainActor (URL) -> Void
     /// The last "no app opens it" notice per tab and scheme (``open``). Per tab, not app-wide: a
     /// sign-in popup that ends on the same scheme a second after its opener did is a different flow
     /// the person is watching, and was silenced by the opener's notice (ask-2d244f2b2e live run,
@@ -118,10 +111,12 @@ public final class BrowserExternalApps {
     var now: () -> Date = Date.init
 
     init(defaults: UserDefaults = .standard, ownSchemes: Set<String>? = nil,
-         appFor: @escaping @MainActor (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }) {
+         appFor: @escaping @MainActor (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) },
+         openExternalURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }) {
         self.defaults = defaults
         self.ownSchemes = ownSchemes ?? Self.schemes(in: Bundle.main.infoDictionary)
         self.appFor = appFor
+        self.openExternalURL = openExternalURL
     }
 
     /// The URL schemes an Info.plist registers, lowercased.
@@ -146,7 +141,7 @@ public final class BrowserExternalApps {
             return true
         }
         let site = userGesture ? page.flatMap(PageInfoSite.origin(of:)) ?? "" : ""
-        if canOpenWithoutPrompt(scheme, for: site, engine: .webkit, userGesture: userGesture) {
+        if canOpenWithoutPrompt(scheme, for: site, userGesture: userGesture) {
             route(url)
             return true
         }
@@ -166,12 +161,12 @@ public final class BrowserExternalApps {
     }
 
     /// Opens a main-frame link in its app, or asks first through the tab's
-    /// prompt bar. Non-gesture navigations always require the app-opening
-    /// prompt, including schemes that open immediately from a click.
+    /// prompt bar. A gesture can reuse an existing permission for this
+    /// origin and scheme. Other navigations always require a new decision.
     /// `firstPage`: the first page of the tab's history; `close` closes the
     /// tab (both for an own-scheme handoff, ``openOwn``).
     /// `tab`: the tab asking, so one tab's notice never silences another's.
-    func open(_ url: URL, from page: URL?, engine: BrowserEngineKind = .webkit, userGesture: Bool, firstPage: URL? = nil,
+    func open(_ url: URL, from page: URL?, userGesture: Bool, firstPage: URL? = nil,
               requestedPage: URL? = nil, tab: ObjectIdentifier? = nil, close: (() -> Void)? = nil,
               ask: (BrowserPromptKind, String, @escaping (BrowserPromptResponse) -> Void) -> Void) {
         if openOwn(url, from: page, firstPage: firstPage, requestedPage: requestedPage, userGesture: userGesture, ask: ask, close: close) { return }
@@ -194,7 +189,7 @@ public final class BrowserExternalApps {
         // remembered permission. The empty origin also hides "Always allow"
         // for this one-off handoff.
         let site = userGesture ? page.flatMap(PageInfoSite.origin(of:)) ?? "" : ""
-        if canOpenWithoutPrompt(scheme, for: site, engine: engine, userGesture: userGesture) {
+        if canOpenWithoutPrompt(scheme, for: site, userGesture: userGesture) {
             return launch(url)
         }
         let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
@@ -211,10 +206,8 @@ public final class BrowserExternalApps {
         }
     }
 
-    func canOpenWithoutPrompt(_ scheme: String, for site: String, engine: BrowserEngineKind, userGesture: Bool) -> Bool {
-        guard userGesture else { return false }
-        if engine == .webkit && Self.wellKnownSchemes.contains(scheme) { return true }
-        guard !site.isEmpty else { return false }
+    func canOpenWithoutPrompt(_ scheme: String, for site: String, userGesture: Bool) -> Bool {
+        guard userGesture, !site.isEmpty else { return false }
         return (defaults.dictionary(forKey: Self.defaultsKey)?[site] as? [String])?.contains(scheme) == true
     }
 
@@ -234,6 +227,6 @@ public final class BrowserExternalApps {
             return
         }
         #endif
-        NSWorkspace.shared.openInBackground(url)
+        openExternalURL(url)
     }
 }
