@@ -31,8 +31,23 @@ type UseDiffFindOptions = {
  * diff the viewer deferred. Loading it makes it searchable. Any other
  * collapsed file is searched and expanded when a match in it is shown.
  */
+const EMPTY_ITEMS: DiffItem[] = [];
+
 export function isSearchableItem(item: DiffItem): boolean {
   return !(item.collapsed && item.fileDiff?.cmuxDeferredReason != null);
+}
+
+function searchableItems(items: DiffItem[]): DiffItem[] {
+  let filtered: DiffItem[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (isSearchableItem(item)) {
+      if (filtered) filtered.push(item);
+    } else if (!filtered) {
+      filtered = items.slice(0, i);
+    }
+  }
+  return filtered ?? items;
 }
 
 export type DiffFindController = {
@@ -70,7 +85,7 @@ export function useDiffFind(options: UseDiffFindOptions): DiffFindController {
   // the previous matches (RFD 0199 section 11); the answer is `collectFindMatches`'s.
   const [finder] = useState(() => new IncrementalDiffFind());
   const matches = useMemo(
-    () => finder.update(normalizedQuery === "" ? [] : items.filter(isSearchableItem), normalizedQuery),
+    () => finder.update(normalizedQuery === "" ? EMPTY_ITEMS : searchableItems(items), normalizedQuery),
     [finder, items, normalizedQuery],
   );
 
@@ -105,10 +120,14 @@ export function useDiffFind(options: UseDiffFindOptions): DiffFindController {
   const pendingRevealRef = useRef<FindMatch | null>(null);
   const scrollToMatch = useCallback(
     (match: FindMatch) => {
-      if (itemsRef.current.some((item) => item.id === match.itemId && item.collapsed)) {
-        pendingRevealRef.current = match;
-        revealItem(match.itemId);
-        return;
+      const currentItems = itemsRef.current;
+      for (let i = 0; i < currentItems.length; i += 1) {
+        const item = currentItems[i]!;
+        if (item.id === match.itemId && item.collapsed) {
+          pendingRevealRef.current = match;
+          revealItem(match.itemId);
+          return;
+        }
       }
       pendingRevealRef.current = null;
       scrollToLine(match);
@@ -117,9 +136,14 @@ export function useDiffFind(options: UseDiffFindOptions): DiffFindController {
   );
   useLayoutEffect(() => {
     const pending = pendingRevealRef.current;
-    if (pending != null && items.some((item) => item.id === pending.itemId && !item.collapsed)) {
-      pendingRevealRef.current = null;
-      scrollToLine(pending);
+    if (pending == null) return;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.id === pending.itemId && !item.collapsed) {
+        pendingRevealRef.current = null;
+        scrollToLine(pending);
+        return;
+      }
     }
   }, [items, scrollToLine]);
 
@@ -134,7 +158,13 @@ export function useDiffFind(options: UseDiffFindOptions): DiffFindController {
         return null;
       }
       let bottom = Number.POSITIVE_INFINITY;
-      const index = items.findIndex((item) => item.id === match.itemId);
+      let index = -1;
+      for (let i = 0; i < items.length; i += 1) {
+        if (items[i]!.id === match.itemId) {
+          index = i;
+          break;
+        }
+      }
       for (let i = index + 1; i >= 0 && i < items.length; i += 1) {
         const nextTop = instance.getTopForItem(items[i].id);
         if (typeof nextTop === "number" && nextTop > top) {

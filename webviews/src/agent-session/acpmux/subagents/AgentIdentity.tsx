@@ -4,6 +4,17 @@ import { Icon } from "../icons/Icon";
 import { SenderIcon } from "./SenderIcon";
 import { useSenderIconLook } from "./senderIconLook";
 
+const GLYPH_STYLE: CSSProperties = { color: "var(--agent-tone-ink, var(--agent-muted))" };
+
+function harnessFamily(harness: string | undefined): string | undefined {
+  if (!harness) return undefined;
+  for (let i = 0; i < harness.length; i += 1) {
+    const code = harness.charCodeAt(i);
+    if (code === 45 || code === 95 || code === 47) return harness.slice(0, i);
+  }
+  return harness;
+}
+
 /// One identity mark shared by agent and session lists: the sender icon (SenderIcon.tsx), the
 /// family's mark with the session's badge in its stable tone. With the badge off (Sender Badge:
 /// None) it is the mark as before: the harness's, else its family's, else the fallback glyph in its
@@ -62,9 +73,9 @@ export function AgentIdentity({
       />
     );
   // Keep the full id subscribed: a profile icon may arrive after this row mounts.
-  const family = harness?.split(/[-_/]/)[0];
+  const family = harnessFamily(harness);
   const glyph = (
-    <span data-agent-tone={tone} style={{ color: "var(--agent-tone-ink, var(--agent-muted))" }}>
+    <span data-agent-tone={tone} style={GLYPH_STYLE}>
       {fallbackNode ?? <Icon name={fallback} size={size} row />}
     </span>
   );

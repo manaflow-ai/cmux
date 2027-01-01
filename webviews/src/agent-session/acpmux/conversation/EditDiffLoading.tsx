@@ -7,6 +7,14 @@ import { LOADING_TEXT_LINES } from "./editDiffLoadingModel";
 /// parsePatchFiles: the hunk's new-file start less the previous hunk's end, from the same ranges
 /// `editPatch` writes). Pierre draws no separator after the last hunk of a patch.
 type Part = { kind: "sep" } | { kind: "line"; text: string } | { kind: "rest"; lines: number };
+const SEP_PART: Part = { kind: "sep" };
+
+function lineDigits(maxLine: number): number {
+  if (maxLine < 10_000) return 4;
+  if (maxLine < 100_000) return 5;
+  if (maxLine < 1_000_000) return 6;
+  return String(maxLine).length;
+}
 
 function editParts(edit: DiffEdit, budget: number): { parts: Part[]; digits: number } {
   const parts: Part[] = [];
@@ -14,26 +22,48 @@ function editParts(edit: DiffEdit, budget: number): { parts: Part[]; digits: num
   let maxLine = 0;
   let drawn = 0;
   let rest = 0;
-  for (const hunk of edit.hunks) {
-    const oldLines = hunk.lines.filter((line) => line.type !== "add");
-    const newLines = hunk.lines.filter((line) => line.type !== "del");
-    const start = newLines[0]?.newLine ?? Math.max(0, (oldLines[0]?.oldLine ?? 1) - 1);
+  for (let h = 0; h < edit.hunks.length; h += 1) {
+    const lines = edit.hunks[h]!.lines;
+    let firstNewLine: number | undefined;
+    let firstOldLine: number | undefined;
+    let newCount = 0;
+    let sawNew = false;
+    let sawOld = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (line.type !== "del") {
+        if (!sawNew) {
+          sawNew = true;
+          firstNewLine = line.newLine;
+        }
+        newCount += 1;
+      }
+      if (line.type !== "add" && !sawOld) {
+        sawOld = true;
+        firstOldLine = line.oldLine;
+      }
+    }
+    const start = firstNewLine ?? Math.max(0, (firstOldLine ?? 1) - 1);
     if (start - 1 - lastEnd > 0) {
       if (rest) parts.push({ kind: "rest", lines: rest });
       rest = 0;
-      parts.push({ kind: "sep" });
+      parts.push(SEP_PART);
     }
-    lastEnd = start + newLines.length - 1;
-    for (const line of hunk.lines) {
-      maxLine = Math.max(maxLine, line.newLine ?? 0, line.oldLine ?? 0);
+    lastEnd = start + newCount - 1;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const nl = line.newLine ?? 0;
+      const ol = line.oldLine ?? 0;
+      if (nl > maxLine) maxLine = nl;
+      if (ol > maxLine) maxLine = ol;
       if (drawn < budget) {
         parts.push({ kind: "line", text: line.text });
-        drawn++;
-      } else rest++;
+        drawn += 1;
+      } else rest += 1;
     }
   }
   if (rest) parts.push({ kind: "rest", lines: rest });
-  return { parts, digits: Math.max(4, String(maxLine).length) };
+  return { parts, digits: lineDigits(maxLine) };
 }
 
 /** No syntax renderer in this dependency graph. While Pierre's chunk loads, each edit draws its

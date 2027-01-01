@@ -30,7 +30,9 @@ const BEAD = /\bcx-[a-z0-9]{3,}(?:\.\d+)*\b/i;
     release-notes.py writes it. */
 const CUT = /(?<![A-Z][\w-]*)(?:…|\.\.\.)$/u;
 const TRAILING_PUNCT_RE = /[.!…\s]+$/u;
-const CATEGORY_ORDER: readonly string[] = ["new", "improved", "fixed", "security"];
+const CATEGORY_RANK: Readonly<Record<string, number>> = { new: 0, improved: 1, fixed: 2, security: 3 };
+const categoryRank = (category: string): number =>
+  Object.hasOwn(CATEGORY_RANK, category) ? CATEGORY_RANK[category]! : -1;
 
 interface Row {
   title: string;
@@ -76,15 +78,18 @@ function rowDefects(where: NotesDefect["where"], rows: Row[], shown: boolean): N
 
 /** The lines the notes carry for people. */
 function noteRows(notes: ReleaseNotes, language: string): Row[][] {
-  const entries = notes.whatsNew?.entries ?? [];
-  const headline = notes.whatsNew?.entries.some((e) => !e.id.startsWith("summary-"))
-    ? localized(notes.whatsNew?.headline, language)
-    : "";
+  const entries = notes.whatsNew?.entries;
   const whatsNewRows: Row[] = [];
-  for (let i = 0; i < entries.length; i += 1) {
-    const e = entries[i]!;
-    whatsNewRows.push({ title: localized(e.title, language), machine: e.id.startsWith("summary-") });
+  let hasCurated = false;
+  if (entries) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const e = entries[i]!;
+      const machine = e.id.startsWith("summary-");
+      if (!machine) hasCurated = true;
+      whatsNewRows.push({ title: localized(e.title, language), machine });
+    }
   }
+  const headline = hasCurated ? localized(notes.whatsNew?.headline, language) : "";
   if (headline) whatsNewRows.push({ title: headline });
   const summaryRows: Row[] = [];
   if (notes.summary) {
@@ -140,26 +145,43 @@ function pageRangeDefects(where: NotesDefect["where"], notes: ReleaseNotes[], la
 /** UpdateHighlights.pick: the What's New entries (New, Improved, Fixed, Security), else the
     highlights, else the summary lines; the first three, as the card and popup read them. */
 export function cardItems(notes: ReleaseNotes, language: string): UpdateHighlightItem[] {
-  const entries = (notes.whatsNew?.entries ?? [])
-    .slice()
-    .sort((a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category));
-  const picked: UpdateHighlightItem[] = entries.length
-    ? entries.map((e) => ({
+  const rawEntries = notes.whatsNew?.entries;
+  const picked: UpdateHighlightItem[] = [];
+  if (rawEntries && rawEntries.length > 0) {
+    const entries =
+      rawEntries.length > 1
+        ? rawEntries.slice().sort((a, b) => categoryRank(a.category) - categoryRank(b.category))
+        : rawEntries;
+    const limit = entries.length < CARD_ITEMS ? entries.length : CARD_ITEMS;
+    for (let i = 0; i < limit; i += 1) {
+      const e = entries[i]!;
+      picked.push({
         id: e.id,
         title: localized(e.title, language),
         summary: firstLine(localized(e.summary, language)),
         category: e.category,
         pr: e.pr,
-      }))
-    : notes.highlights.length
-      ? notes.highlights.map((h) => ({ id: h.id, title: h.title, summary: firstLine(h.body), category: "new" }))
-      : (notes.summary ?? []).map((line, index) => ({
-          id: `summary-${index}`,
-          title: line.title,
-          summary: null,
-          category: line.group === "fixed" ? "fixed" : line.group === "new" ? "new" : "improved",
-        }));
-  return readableUpdateItems(picked.slice(0, CARD_ITEMS));
+      });
+    }
+  } else if (notes.highlights.length > 0) {
+    const limit = notes.highlights.length < CARD_ITEMS ? notes.highlights.length : CARD_ITEMS;
+    for (let i = 0; i < limit; i += 1) {
+      const h = notes.highlights[i]!;
+      picked.push({ id: h.id, title: h.title, summary: firstLine(h.body), category: "new" });
+    }
+  } else if (notes.summary && notes.summary.length > 0) {
+    const limit = notes.summary.length < CARD_ITEMS ? notes.summary.length : CARD_ITEMS;
+    for (let i = 0; i < limit; i += 1) {
+      const line = notes.summary[i]!;
+      picked.push({
+        id: `summary-${i}`,
+        title: line.title,
+        summary: null,
+        category: line.group === "fixed" ? "fixed" : line.group === "new" ? "new" : "improved",
+      });
+    }
+  }
+  return readableUpdateItems(picked);
 }
 
 /** Whether a defect withholds the notes. Internal work among the machine lines only warns: the
@@ -173,19 +195,38 @@ export function blocksPublish(defect: NotesDefect): boolean {
 /** Every defect of `notes` (one nightly) as people will see it; `previous` are the nightlies
     published before it, newest first (the first RANGE - 1 are read). */
 export function checkNightlyNotes(notes: ReleaseNotes, previous: ReleaseNotes[], language = "en"): NotesDefect[] {
-  const before = previous.filter((n) => n.build !== notes.build).slice(0, RANGE - 1);
+  const before: ReleaseNotes[] = [];
+  for (let i = 0; i < previous.length && before.length < RANGE - 1; i += 1) {
+    const candidate = previous[i]!;
+    if (candidate.build !== notes.build) before.push(candidate);
+  }
   const older = pageRangeDefects("page (10 nightlies)", before, language);
   const olderKeys = new Set<string>();
-  for (const defect of older) olderKeys.add(`${defect.kind}\0${defect.text}`);
+  for (let i = 0; i < older.length; i += 1) {
+    const defect = older[i]!;
+    olderKeys.add(`${defect.kind}\0${defect.text}`);
+  }
   const defects: NotesDefect[] = [];
-  for (const rows of noteRows(notes, language)) defects.push(...rowDefects("notes", rows, false));
-  defects.push(...pageRangeDefects("page (1 nightly)", [notes], language));
-  for (const defect of pageRangeDefects("page (10 nightlies)", [notes, ...before], language)) {
+  const allNoteRows = noteRows(notes, language);
+  for (let i = 0; i < allNoteRows.length; i += 1) {
+    const found = rowDefects("notes", allNoteRows[i]!, false);
+    for (let j = 0; j < found.length; j += 1) defects.push(found[j]!);
+  }
+  const oneNightly = pageRangeDefects("page (1 nightly)", [notes], language);
+  for (let i = 0; i < oneNightly.length; i += 1) defects.push(oneNightly[i]!);
+  const tenNightlies = pageRangeDefects("page (10 nightlies)", [notes, ...before], language);
+  for (let i = 0; i < tenNightlies.length; i += 1) {
+    const defect = tenNightlies[i]!;
     if (!olderKeys.has(`${defect.kind}\0${defect.text}`)) defects.push(defect);
   }
   const cardRows: Row[] = [];
-  for (const item of cardItems(notes, language)) cardRows.push({ title: item.title, summary: item.summary ?? "" });
-  defects.push(...rowDefects("card", cardRows, true));
+  const items = cardItems(notes, language);
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    cardRows.push({ title: item.title, summary: item.summary ?? "" });
+  }
+  const cardDefects = rowDefects("card", cardRows, true);
+  for (let i = 0; i < cardDefects.length; i += 1) defects.push(cardDefects[i]!);
   return dedupeDefects(defects);
 }
 
