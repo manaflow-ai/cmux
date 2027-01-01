@@ -134,7 +134,7 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertNotIn("--only", args)
         self.assertEqual(env["CI_RUN_SHARD"], "2/6")
         runs_on = job_of(BATCH)["runs-on"]
-        self.assertIn("matrix.shard == '7/7' && 'cmux-need-build-l' || 'cmux-linux'", runs_on)
+        self.assertIn("matrix.shard == '7/7' && 'cmux-need-build-l' || 'cmux-linux-8vcpu'", runs_on)
         self.assertIn(DAEMON, ci_steps.load().steps)
 
     def test_the_batch_is_seven_legs_a_probe_runs_one_of(self) -> None:
