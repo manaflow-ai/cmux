@@ -108,6 +108,196 @@ fn the_builder_holds_its_budget_however_long_the_log() {
     assert!(text.starts_with("user: 0 "));
 }
 
+/// Tool calls and updates build a deterministic, prefix-stable `<workspace_state>` block carrying
+/// relativized modified/read file paths and recent/failed commands, surviving compaction for
+/// modified files while excluding subagent calls and tool-results spill files.
+#[test]
+fn workspace_state_captures_files_and_commands_deterministically() {
+    let rec = |seq: u64, kind: &str, msg: Value| EventRecord {
+        seq,
+        at: seq,
+        dir: "agent".into(),
+        kind: kind.into(),
+        msg,
+        host_seq: None,
+    };
+    let records = vec![
+        EventRecord {
+            seq: 1,
+            at: 1,
+            dir: "mux".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": "Fix the cache bug"}),
+            host_seq: None,
+        },
+        // Read file A (Claude style)
+        rec(
+            2,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": "t1",
+                "kind": "read",
+                "_meta": {"claude": {"tool": "Read"}, "acpmux": {"canonicalPath": "/repo/src/a.rs"}},
+                "rawInput": {"file_path": "/repo/src/a.rs"}
+            }}}),
+        ),
+        // Read internal tool-results spill file (must be ignored)
+        rec(
+            3,
+            "tool_call_update",
+            json!({"params": {"update": {
+                "toolCallId": "t2",
+                "kind": "read",
+                "_meta": {"claude": {"tool": "Read"}, "acpmux": {"canonicalPath": "/home/.claude/projects/x/tool-results/abc.txt"}},
+                "rawInput": {"file_path": "/home/.claude/projects/x/tool-results/abc.txt"}
+            }}}),
+        ),
+        // Edit file A (promotes out of files_read into files_modified)
+        rec(
+            4,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": "t3",
+                "kind": "edit",
+                "_meta": {"claude": {"tool": "Edit"}, "acpmux": {"canonicalPath": "/repo/src/a.rs"}},
+                "rawInput": {"file_path": "/repo/src/a.rs"}
+            }}}),
+        ),
+        // Subagent edit (must be ignored)
+        rec(
+            5,
+            "tool_call",
+            json!({"params": {
+                "_meta": {"acpmux": {"subagent": "sub-1"}},
+                "update": {
+                    "toolCallId": "t4",
+                    "kind": "edit",
+                    "rawInput": {"file_path": "/repo/src/subagent_only.rs"}
+                }
+            }}),
+        ),
+        // Compaction clears pre-compaction reads/commands, keeps files_modified!
+        rec(
+            6,
+            "compaction_summary",
+            json!({"params": {"update": {"text": "Earlier work summary"}}}),
+        ),
+        // Post-compaction read (Antigravity/Codex style)
+        rec(
+            7,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": "t5",
+                "name": "read_file",
+                "args": {"Path": "/repo/src/b.rs"}
+            }}}),
+        ),
+        // Post-compaction shell command + failed update
+        rec(
+            8,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": "t6",
+                "kind": "execute",
+                "args": {"CommandLine": "cargo test -p acpmux --lib transcript"}
+            }}}),
+        ),
+        rec(
+            9,
+            "tool_call_update",
+            json!({"params": {"update": {
+                "toolCallId": "t6",
+                "status": "failed"
+            }}}),
+        ),
+    ];
+
+    let run = || {
+        let mut b = TranscriptBuilder::with_cwd(20_000, Some(std::path::PathBuf::from("/repo")));
+        for r in &records {
+            b.read(r);
+        }
+        b.finish().unwrap()
+    };
+    let first_out = run();
+    let second_out = run();
+    // 100% deterministic prefix stability across repeated builds.
+    assert_eq!(first_out, second_out);
+    assert!(first_out.starts_with("user: Fix the cache bug\n\n<workspace_state>\n"), "{first_out}");
+    assert!(first_out.contains("files_modified:\n- src/a.rs\n"), "{first_out}");
+    assert!(first_out.contains("files_read:\n- src/b.rs\n"), "{first_out}");
+    assert!(!first_out.contains("tool-results"), "{first_out}");
+    assert!(!first_out.contains("subagent_only.rs"), "{first_out}");
+    assert!(
+        first_out.contains("failed_commands:\n- cargo test -p acpmux --lib transcript\n"),
+        "{first_out}"
+    );
+    assert!(first_out.contains("</workspace_state>\n\n<compaction_summary>"), "{first_out}");
+}
+
+#[test]
+fn quota_spam_is_collapsed_without_touching_normal_replies() {
+    let spam = "Done editing src/lib.rs.\n\n\
+        ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 26m26s.\n\n\
+        ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 26m01s.\n\n\
+        ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 25m56s.";
+    let collapsed = collapse_quota_spam(spam);
+    assert!(collapsed.contains("Done editing src/lib.rs."), "{collapsed}");
+    assert!(collapsed.contains("Resets in 26m26s."), "{collapsed}");
+    assert!(collapsed.contains("[… 2 repeated quota notices collapsed …]"), "{collapsed}");
+    assert!(!collapsed.contains("Resets in 25m56s."), "{collapsed}");
+
+    let normal = "fn main() {\n    println!(\"hello\");\n}\n";
+    assert_eq!(collapse_quota_spam(normal), normal);
+}
+
+#[tokio::test]
+async fn hub_transcript_includes_workspace_state_within_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Local;
+    let store = crate::store::open(&cfg.store, dir.path()).unwrap();
+    let meta = json!({"schema": crate::store::META_SCHEMA, "id": "baton", "name": "baton",
+        "harness": "claude", "cwd": "/work/cmux", "status": "idle", "turnCount": 1,
+        "createdAt": 1, "updatedAt": 2});
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    let hub = Hub::new(cfg, store);
+    hub.begin_startup(false);
+    let session = hub.resolve("baton").unwrap();
+
+    hub.append(
+        &session,
+        "mux",
+        "user_message",
+        json!({"text": "Refactor baton", "promptId": "p1"}),
+    );
+    for i in 0..80 {
+        hub.append(
+            &session,
+            "agent",
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": format!("w{i}"),
+                "kind": "edit",
+                "_meta": {"acpmux": {"canonicalPath": format!("/work/cmux/src/file_{i}.rs")}}
+            }}}),
+        );
+    }
+    hub.append(
+        &session,
+        "agent",
+        "agent_message_chunk",
+        json!({"params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Finished refactoring."}}}}),
+    );
+    assert!(hub.store.wait_durable(std::time::Duration::from_secs(20)).unwrap());
+
+    let out = hub.transcript(&session, 4_000, "p_next").unwrap();
+    assert!(out.contains("<workspace_state>"), "{out}");
+    assert!(out.contains("- src/file_0.rs"), "{out}");
+    assert!(out.contains("assistant: Finished refactoring."), "{out}");
+    assert!(out.chars().count() <= 4_100, "len={}", out.chars().count());
+}
+
 /// [`Hub::missed_turns`] reads the copies of its kinds past the mark only; what it tells is
 /// what a scan of the whole log past the mark, keeping its kinds, told, for every mark, on
 /// a log on disk of many segments with tool updates and the mux's records between.
