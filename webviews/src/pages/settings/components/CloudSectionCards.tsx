@@ -34,8 +34,10 @@ import {
   useLocalGitHubAccountName,
 } from "./cloudGitHubSync";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
+import { MachineOpFailureRow } from "./MachineOpFailureRow";
 import { CloudModelsCard } from "./ModelsCard";
 import { RowStatus } from "./SettingRow";
+import { useMachineOps } from "./useMachineOps";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
@@ -713,7 +715,7 @@ function CloudBillingUsageCard({
   );
 }
 
-function CloudMachinesCard({
+export function CloudMachinesCard({
   machines,
   snapshots,
   archives,
@@ -733,7 +735,7 @@ function CloudMachinesCard({
   const [filter, setFilter] = useState<MachineFilter>("all");
   const [page, setPage] = useState(1);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const { busyId, failure, run } = useMachineOps(onMutated);
 
   const counts = useMemo(() => {
     let running = 0;
@@ -796,28 +798,16 @@ function CloudMachinesCard({
   const maxMachines = rawMax !== null && Number.isFinite(rawMax) && rawMax > 0 && rawMax < 100_000 ? rawMax : null;
   const hasAnyItems = machines.length > 0 || archives.length > 0;
 
-  const runMachineOp = (id: string, work: () => Promise<unknown>) => {
-    setBusyId(id);
-    return work()
-      .then(
-        () => onMutated(),
-        () => {
-          // Host confirmation declines or transient refusals leave the current state intact.
-        },
-      )
-      .finally(() => setBusyId((current) => (current === id ? null : current)));
-  };
-
   const togglePower = (machine: CloudMachine) => {
     const meta = machineStatusMeta(machine);
     const op = meta.active ? CloudOps.machinePause : CloudOps.machineStart;
-    void runMachineOp(machine.id, () =>
+    run(meta.active ? "pause" : "resume", machine.id, machineTitle(machine), () =>
       store.cloudCalls.call(op, { machine: machine.id, idempotency_key: newIdempotencyKey() }),
     );
   };
 
   const toggleKeepWarm = (machine: CloudMachine, on: boolean) => {
-    void runMachineOp(machine.id, () =>
+    run("other", machine.id, machineTitle(machine), () =>
       store.cloudCalls.call(CloudOps.machineKeep, {
         machine: machine.id,
         keep: on,
@@ -827,7 +817,7 @@ function CloudMachinesCard({
   };
 
   const setIdleHours = (machine: CloudMachine, hours: number) => {
-    void runMachineOp(machine.id, () =>
+    run("other", machine.id, machineTitle(machine), () =>
       store.cloudCalls.call(CloudOps.machineIdlePolicySet, {
         machine: machine.id,
         idle_seconds: hours * 3600,
@@ -837,7 +827,7 @@ function CloudMachinesCard({
   };
 
   const createSnapshot = (machine: CloudMachine) => {
-    void runMachineOp(machine.id, () =>
+    run("other", machine.id, machineTitle(machine), () =>
       store.cloudCalls.call(CloudOps.snapshotCreate, {
         machine: machine.id,
         idempotency_key: newIdempotencyKey(),
@@ -846,7 +836,7 @@ function CloudMachinesCard({
   };
 
   const openMachine = (machine: CloudMachine) => {
-    void runMachineOp(machine.id, () =>
+    run("other", machine.id, machineTitle(machine), () =>
       store.cloudCalls.call(ACTION_RUN, {
         action: CloudOps.machineConnect,
         args: { machine: machine.id, name: machineTitle(machine), idempotency_key: newIdempotencyKey() },
@@ -855,7 +845,7 @@ function CloudMachinesCard({
   };
 
   const deleteMachine = (machine: CloudMachine) => {
-    void runMachineOp(machine.id, () =>
+    run("delete", machine.id, machineTitle(machine), () =>
       store.cloudCalls.call(ACTION_RUN, {
         action: CloudOps.machineDelete,
         args: { machine: machine.id, name: machineTitle(machine), idempotency_key: newIdempotencyKey() },
@@ -864,7 +854,7 @@ function CloudMachinesCard({
   };
 
   const restoreSnapshot = (snap: CloudSnapshot) => {
-    void runMachineOp(snap.id, () =>
+    run("other", snap.id, snap.archive_of?.name ?? snap.name ?? snap.id, () =>
       store.cloudCalls.call(ACTION_RUN, {
         action: CloudOps.snapshotRestore,
         args: {
@@ -877,7 +867,7 @@ function CloudMachinesCard({
   };
 
   const deleteSnapshot = (snap: CloudSnapshot) => {
-    void runMachineOp(snap.id, () =>
+    run("delete", snap.id, snap.archive_of?.name ?? snap.name ?? snap.id, () =>
       store.cloudCalls.call(ACTION_RUN, {
         action: CloudOps.snapshotDelete,
         args: { snapshot: snap.id, name: snap.name ?? snap.id, idempotency_key: newIdempotencyKey() },
@@ -940,6 +930,7 @@ function CloudMachinesCard({
             </div>
           </div>
         )}
+        <MachineOpFailureRow failure={failure} />
         <div className="cloud-machines-body">
           {!hasAnyItems ? (
             <div className="row">
