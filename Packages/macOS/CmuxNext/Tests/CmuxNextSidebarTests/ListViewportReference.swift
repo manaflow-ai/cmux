@@ -1,4 +1,4 @@
-import CmuxNextDesign
+import CmuxNextSidebar
 import CoreGraphics
 
 /// The list scroll rule as `ListViewport` held it at feat c7d588bf3df1, word for word: the anchor and a row's own move

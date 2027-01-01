@@ -1,3 +1,4 @@
+public import CmuxNextDesign
 public import CoreGraphics
 
 /// A rect and opacity driven by springs.
