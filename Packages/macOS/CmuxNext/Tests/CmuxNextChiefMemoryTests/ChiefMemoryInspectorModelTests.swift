@@ -30,6 +30,10 @@ private actor FakeMemory: ChiefMemorySource {
         return Data(answer.utf8)
     }
 
+    func setStatus(_ status: String) {
+        answers["/api/status"] = status
+    }
+
     func setFailure(_ failure: ChiefMemoryError, for path: String) {
         failures[path] = failure
     }
@@ -61,6 +65,58 @@ private final class Person {
         #expect(model.changes[1].target == .message(5))
         #expect(model.changes[0].target == .line("0+8"))
         #expect(model.isStale("4+4"))
+    }
+
+    @Test func backupWarningSurvivesReopeningAndClearsOnReload() async {
+        let source = FakeMemory()
+        let model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        await model.reload()
+        #expect(model.status?.backupWarning == nil, "An older Chief has no backup status")
+
+        await source.setStatus(#"{"backup_blocked":true,"editable":false,"error":"private-marker"}"#)
+        await model.reload()
+        let warning = model.status?.backupWarning
+        #expect(warning?.isEmpty == false)
+        #expect(warning?.contains("private-marker") == false)
+        #expect(model.status?.editable == false)
+        #expect(model.shownError == nil)
+        let reopened = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        await reopened.reload()
+        #expect(reopened.status?.backupWarning == warning)
+
+        await source.setStatus(#"{"backup_blocked":false}"#)
+        await reopened.reload()
+        #expect(reopened.status?.backupWarning == nil)
+        #expect(reopened.lines.count == 2)
+    }
+
+    @Test func invalidBackupFlagClearsTheWarningWithoutBlockingRefresh() async {
+        let source = FakeMemory()
+        let model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        for flag in [#""true""#, #""blocked""#, "1", "0", "null", "[true]", #"{"error":"private-marker"}"#] {
+            await source.setStatus(#"{"backup_blocked":true}"#)
+            await model.reload()
+            #expect(model.status?.backupWarning != nil)
+
+            await source.setStatus(#"{"backup_blocked":\#(flag),"messages":41,"editable":true}"#)
+            await model.reload()
+            #expect(model.status?.backupWarning == nil)
+            #expect(model.status?.messages == 41)
+            #expect(model.status?.editable == true)
+            #expect(model.error == nil)
+            #expect(await source.calls.suffix(3).map(\.path) == ["/api/status", "/api/view", "/api/memory/changes"])
+        }
+    }
+
+    @Test func malformedExistingStatusFieldsStillFail() async {
+        let source = FakeMemory()
+        let model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
+        for field in ["messages", "nodes_built", "editable", "stale"] {
+            await source.setStatus(#"{"\#(field)":"invalid","backup_blocked":true}"#)
+            await model.reload()
+            #expect(model.status == nil)
+            #expect(model.error != nil)
+        }
     }
 
     @Test func openingALineZoomsAndBackReturns() async {

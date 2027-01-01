@@ -55,6 +55,75 @@ fn starts(h: &Harness) -> Vec<Value> {
 }
 
 #[test]
+fn backup_warning_follows_the_last_report_without_exposing_it() {
+    use optchat_chief::paths::Paths;
+    let home = tempfile::tempdir().unwrap();
+    let primary = Paths::new(home.path());
+    let named = Paths::new(&home.path().join("c/second"));
+    let open = |paths: &Paths| {
+        std::fs::create_dir_all(&paths.root).unwrap();
+        Inspector::new(
+            open_chat(&paths.chat),
+            paths.traces.clone(),
+            paths.settle_status.clone(),
+            String::new(),
+        )
+    };
+    let read = |inspector: &Inspector| {
+        let response = optchat_chief::inspect::tool_answer(
+            inspector,
+            &serde_json::json!({"path": "/api/status"}),
+            1 << 20,
+            false,
+        );
+        assert_eq!(response["status"], 200);
+        assert!(!response.to_string().contains("private-marker"));
+        response["body"]["backup_blocked"].as_bool().unwrap()
+    };
+
+    let report = primary.root.join("backup.json");
+    let first = open(&primary);
+    let second = open(&named);
+    assert!(!read(&first));
+    assert!(!report.exists());
+    let blocked = r#"{"state":"blocked","error":"private-marker","repo":"private-marker","text":"private-marker"}"#;
+    std::fs::write(&report, blocked).unwrap();
+    assert!(read(&first));
+    assert!(!read(&second));
+    drop(first);
+    let reopened = open(&primary);
+    assert!(read(&reopened));
+    assert_eq!(std::fs::read_to_string(&report).unwrap(), blocked);
+
+    std::fs::write(named.root.join("backup.json"), blocked).unwrap();
+    for state in [
+        "ok", "off", "retrying", "held", "unknown", "Blocked", "blocked ",
+    ] {
+        std::fs::write(&report, serde_json::json!({"state": state}).to_string()).unwrap();
+        assert!(!read(&reopened), "{state}");
+    }
+    assert!(read(&second));
+    for invalid in [
+        "{",
+        "{}",
+        "null",
+        "true",
+        "3",
+        r#""blocked""#,
+        r#"{"state":true}"#,
+        r#"{"state":null}"#,
+        r#"{"state":1}"#,
+        r#"{"state":["blocked"]}"#,
+        r#"{"state":{"state":"blocked"}}"#,
+        r#"{"state":"ok","state":"blocked"}"#,
+        r#"["blocked"]"#,
+    ] {
+        std::fs::write(&report, invalid).unwrap();
+        assert!(!read(&reopened), "{invalid}");
+    }
+}
+
+#[test]
 fn probes_and_review_requests_are_not_memory_nodes_on_the_timeline() {
     use serde_json::json;
     let h = harness(false, 0);

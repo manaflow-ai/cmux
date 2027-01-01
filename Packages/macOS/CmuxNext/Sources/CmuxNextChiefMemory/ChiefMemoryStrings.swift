@@ -8,6 +8,7 @@ nonisolated struct ChiefMemoryStrings {
 
     static var search: String { t("chiefMemory.search", "Search memory") }
     static var counts: String { t("chiefMemory.counts", "%1$lld messages, %2$lld summary lines") }
+    static var backupBlocked: String { t("chiefMemory.backupBlocked", "The last automatic remote backup of Chief’s memory was blocked.") }
     static var rebuilding: String { t("chiefMemory.rebuilding", "Rebuilding %lld lines") }
     static var view: String { t("chiefMemory.view", "What the Chief reads") }
     static var results: String { t("chiefMemory.results", "Search results") }
