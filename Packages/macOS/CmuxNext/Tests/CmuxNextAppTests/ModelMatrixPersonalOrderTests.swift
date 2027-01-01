@@ -132,7 +132,11 @@ struct ModelMatrixPersonalOrderTests {
     @Test(arguments: [false, true])
     func everySidebarOrderCaseHoldsOnThePlacement(mixedOrder: Bool) throws {
         let cases = try Self.cases()
-        #expect(cases.count >= 13, "MATRIX: only \(cases.count) sidebar-order cases found")
+        // 11 since the matrix dropped the pointer-menu entries the menus no longer offer (#56460): New at Top and
+        // New at Bottom from the context menu. Every placement this suite covers keeps at least one case.
+        #expect(cases.count >= 11, "MATRIX: only \(cases.count) sidebar-order cases found")
+        let covered = Set(cases.compactMap { ($0["action"] as? [String: Any])?["id"] as? String })
+        #expect(covered == Set(Self.slots.keys), "MATRIX: no sidebar-order case for \(Set(Self.slots.keys).subtracting(covered).sorted())")
         var failures: [String] = []
         for item in cases { failures += try Self.run(item, mixedOrder: mixedOrder) }
         #expect(failures.isEmpty, "\(failures.count) sidebar-order failures (mixed order \(mixedOrder)):\n\(failures.joined(separator: "\n"))")
