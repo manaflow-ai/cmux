@@ -273,6 +273,121 @@ describe("Cloud v3 Webview / Mobile Transport Adapter", () => {
     expect(stale?.canRetry).toBe(false)
   })
 
+  it("keeps a replacement webview's queue when a disposed reconnect flush answers late", async () => {
+    const network = new ControllableNetwork(false)
+    let saved: string | null = null
+    const outboxWebStorage = {
+      getItem: () => saved,
+      setItem: (_key: string, value: string) => { saved = value }
+    }
+    const first = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<Response>()
+    const requests: string[] = []
+    const server = new Map<string, string>()
+    const executions: string[] = []
+    let originalSignal: AbortSignal | null | undefined
+    const client = createCloudClient({
+      baseUrl: "https://home.invalid",
+      token: () => "fixture",
+      resilientTransportEnabled: true,
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith("/tail")) {
+          return jsonRes({
+            ok: true, vm_id: "home", frames: [{ seq: 7, ts_unix_ms: 1000, event: "assistant.delta", payload: {} }],
+            oldest_seq: 7, newest_seq: 7, next_after_seq: 7, next_before_seq: null,
+            has_more_before: false, has_more_after: false, truncated: false, buffer_bytes: 32
+          })
+        }
+        if (url.pathname.endsWith("/read-cursor")) {
+          return jsonRes({ ok: true, vm_id: "home", session_id: "default", last_read_seq: 7, cursors: [] })
+        }
+        if (!url.pathname.endsWith("/rpc")) throw new Error("unexpected endpoint")
+        const { client_msg_id: id, request_hash: hash } = JSON.parse(String(init?.body)).params
+        requests.push(id)
+        const replay = server.has(id)
+        if (replay && server.get(id) !== hash) return jsonRes({ error: "idempotency_payload_mismatch" }, 409)
+        if (!replay) executions.push(id)
+        server.set(id, hash)
+        if (requests.length === 1) {
+          originalSignal = init?.signal
+          first.resolve()
+          return reply.promise // server committed, but the old fetch ignores cancellation
+        }
+        return jsonRes({ ok: true, vm_id: "home", idempotent_replay: replay })
+      }) as typeof fetch
+    })
+    const mount = () => client.createHomeV3WebviewAdapter({
+      vmId: "home", tenantId: "team", fencingEpoch: () => 1, networkMonitor: network, outboxWebStorage,
+      createWebSocket: () => {
+        const ws = new StubWebSocket()
+        queueMicrotask(() => ws.emitOpen())
+        return ws
+      }
+    })
+
+    const old = mount()
+    expect(await old.start()).toBe("offline")
+    old.enqueuePrompt({ clientMsgId: "a", prompt: "first" })
+    old.enqueuePrompt({ clientMsgId: "b", prompt: "second" })
+    network.setOnline(true)
+    await first.promise
+    const flushing = old.flushOutbox()
+    old.dispose()
+    network.setOnline(false)
+    const replacement = mount()
+    replacement.enqueuePrompt({ clientMsgId: "c", prompt: "third" })
+    replacement.dispose()
+    const beforeLateAck = saved
+    reply.resolve(jsonRes({ ok: true, vm_id: "home" }))
+    await flushing
+    expect(saved).toBe(beforeLateAck)
+    expect(requests).toEqual(["a"])
+    expect(originalSignal?.aborted).toBe(true)
+
+    const current = mount()
+    try {
+      expect(current.getSnapshot().pendingOutboxCount).toBe(3)
+      network.setOnline(true)
+      await current.start()
+      await current.flushOutbox()
+      expect(requests).toEqual(["a", "a", "b", "c"])
+      expect(executions).toEqual(["a", "b", "c"])
+      expect(current.getSnapshot().pendingOutboxCount).toBe(0)
+      expect(current.historyHydrationState.lastDeliveredSeq).toBe(7)
+      expect(current.readCursorState.lastReadSeq).toBe(7)
+      expect(current.readCursorState.hasUnread).toBe(false)
+    } finally {
+      current.dispose()
+    }
+  })
+
+  it("stops a direct send in backoff on disposal even with a caller signal", async () => {
+    const sleeping = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    let calls = 0
+    const caller = new AbortController()
+    const client = createCloudClient({
+      baseUrl: "https://home.invalid",
+      token: () => "fixture",
+      resilientTransportEnabled: true,
+      fetch: (async () => ++calls === 1 ? jsonRes({}, 503) : jsonRes({ ok: true })) as unknown as typeof fetch
+    })
+    const adapter = client.createHomeV3WebviewAdapter({
+      vmId: "home", tenantId: "team", fencingEpoch: () => 1,
+      networkMonitor: new ControllableNetwork(true),
+      outbox: { sleep: async () => { sleeping.resolve(); await resume.promise } }
+    })
+    const send = adapter.sendPrompt({ clientMsgId: "retry", prompt: "continue" }, caller.signal)
+    await sleeping.promise
+    adapter.dispose()
+    resume.resolve()
+    await expect(send).rejects.toThrow("closed")
+    expect(calls).toBe(1)
+    expect(caller.signal.aborted).toBe(false)
+    expect(adapter.controller.transport.outbox.pending().map((entry) => entry.clientMsgId)).toEqual(["retry"])
+  })
+
   it("integrates createCloudClient().createHomeV3WebviewAdapter() end-to-end with captive-portal hooks, reactive view model, and read cursors", async () => {
     const portalEvents: Array<CaptivePortalInfo> = []
     let portalClearedCount = 0
