@@ -18,6 +18,7 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         didSet {
             guard isOn != oldValue else { return }
             setAccessibilityValue(isOn ? "1" : "0")
+            applyTint()
             needsDisplay = true
         }
     }
@@ -92,8 +93,10 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         density.update { [weak self] in
             self?.applyImage(star: OmnibarStyle.starIconSize)
             self?.applySpacing()
+            self?.applyTint()
             self?.needsDisplay = true
         }
+        applyTint()
         density.start()
     }
 
@@ -141,6 +144,7 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         super.viewDidMoveToWindow()
         applySpacing()
         hover?.refresh()
+        applyTint()
         if window != nil { needsDisplay = true }
     }
 
@@ -151,11 +155,14 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyTint()
         needsDisplay = true
     }
 
-    override func updateLayer() {
-        if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
+    /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
+    func repaintInk() { applyTint(); needsDisplay = true }
+
+    private func applyTint() {
         performWithTheme {
             // The pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen.
             let nextTint = isOn ? Self.pickColor : OmnibarStyle.inBarIconInk(for: self)
@@ -164,6 +171,10 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
             appliedTintColor = tintCG
             image.contentTintColor = nextTint
         }
+    }
+
+    override func updateLayer() {
+        if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
     }
 
     /// On: the star's hover plate stays. Off: the hover plate eases in and clears at once (`ChromeHover.fade`).

@@ -15,11 +15,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApps/Store/Native/AppStoreParts.swift	1	
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/Widgets/AppWidgetTileView.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/UI/BookmarkBarItemView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/UI/BookmarksBarView.swift	3	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AnnotatePageButton.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BookmarkStarButton.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/CloudEgressButton.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/FocusModeBadgeView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/MachineBadgeView.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/ProfileBadgeView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/ScreenShareUiScene.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/CardSurfaceView.swift	5	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
@@ -59,4 +55,3 @@ Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/WorkspaceRowView+NeedsYouG
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/WorkspaceRowView+Rendering.swift	5	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/WorkspaceRowView+SessionTree.swift	3	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/WorkspaceStatusView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
-Packages/macOS/CmuxNext/Sources/CmuxNextTabs/AgentPresenceTagView.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes

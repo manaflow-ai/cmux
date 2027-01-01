@@ -31,6 +31,7 @@ final class MachineBadgeView: NSView {
     private var appliedText = ""
     private var appliedHelp = ""
     private var appliedThemeKey: ThemeKey?
+    private var appliedTextColorKey: ColorKey?
     var onShowWrite: (@MainActor () -> Void)?
     var onUpdateLayer: (@MainActor () -> Void)?
 
@@ -55,6 +56,7 @@ final class MachineBadgeView: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
+        applyTextColor()
     }
 
     @available(*, unavailable)
@@ -85,16 +87,31 @@ final class MachineBadgeView: NSView {
         if label.stringValue != text { label.stringValue = text }
         setAccessibilityLabel(help) // it shows its words: no tooltip (a1315's cut 2)
         onShowWrite?()
+        applyTextColor()
         updateLayer()
     }
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
+    func repaintInk() { applyTextColor(); needsDisplay = true }
+
+    private func applyTextColor() {
+        performWithTheme {
+            let background = Palette.hoverFill
+            // The bar's ink on the plate (`OmnibarInk`; issue 50986).
+            let text = OmnibarStyle.ink.iconColor(on: [background], bare: false)
+            let key = ColorKey(text)
+            if let key, appliedTextColorKey == key, label.textColor != nil { return }
+            label.textColor = text
+            appliedTextColorKey = key
+        }
+    }
+
     override func updateLayer() {
         let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let background = Palette.hoverFill
-            // The bar's ink on the plate (`OmnibarInk`; issue 50986).
             let text = OmnibarStyle.ink.iconColor(on: [background], bare: false)
             let key: ThemeKey?
             if let bgKey = ColorKey(background), let textKey = ColorKey(text) {
@@ -104,15 +121,21 @@ final class MachineBadgeView: NSView {
             }
             if let key, appliedThemeKey == key { return }
             layer?.backgroundColor = background.cgColor
-            label.textColor = text
             appliedThemeKey = key
             onUpdateLayer?()
         }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTextColor()
+        needsDisplay = true
+    }
+
     /// A theme repaint skips a badge outside a window: entering one redraws it in the shown theme's ink.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applyTextColor()
         if window != nil { needsDisplay = true }
     }
 }

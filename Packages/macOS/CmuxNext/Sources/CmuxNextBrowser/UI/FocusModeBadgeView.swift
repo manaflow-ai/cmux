@@ -51,6 +51,7 @@ final class FocusModeBadgeView: NSView {
         setAccessibilityRole(.button)
         setAccessibilityIdentifier("cmux.browser.focusModeBadge")
         show(armed: false)
+        applyInk()
         updateLayer()
     }
 
@@ -85,16 +86,35 @@ final class FocusModeBadgeView: NSView {
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyInk()
+        if window != nil { needsDisplay = true }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyInk()
+        needsDisplay = true
+    }
+
+    private func applyInk() {
+        performWithTheme {
+            let ink = Palette.litGlyph
+            if appliedPaintState?.inkColor == ink.cgColor, label.textColor != nil, glyph.contentTintColor != nil { return }
+            label.textColor = ink
+            glyph.contentTintColor = ink
+        }
+    }
+
     override func updateLayer() {
         // A lit chip in the theme's accent, never orange (Leo 2026-10-21: "the accent is never orange").
         performWithTheme {
             let bgCG = Palette.accentFill.withAlphaComponent(0.16).cgColor
-            let ink = Palette.litGlyph
-            let nextState = PaintState(backgroundColor: bgCG, inkColor: ink.cgColor)
+            let inkCG = Palette.litGlyph.cgColor
+            let nextState = PaintState(backgroundColor: bgCG, inkColor: inkCG)
             if appliedPaintState == nextState, layer?.backgroundColor == bgCG { return }
             if layer?.backgroundColor != bgCG { layer?.backgroundColor = bgCG }
-            label.textColor = ink
-            glyph.contentTintColor = ink
             appliedPaintState = nextState
         }
     }
