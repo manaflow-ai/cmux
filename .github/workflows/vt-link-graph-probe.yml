@@ -1,0 +1,85 @@
+# Throwaway: why `zig build` of libghostty-vt dies with a general protection exception on one runner type.
+# Runs only on its own branch, publishes nothing, and goes away with the branch.
+name: vt link graph probe
+on:
+  push:
+    branches: [lane/vt-graph-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-8vcpu-ubuntu-2404]
+        n: [5]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          persist-credentials: false
+      - name: Check out the libghostty-vt source
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 ghostty
+          vt="$(python3 scripts/cmux-next/notices/check_ghostty_vt_notices.py --print-source | sed -n 's/^libghostty-vt source: //p')"
+          [[ "${vt%% *}" == ghostty ]] || git submodule update --init --depth 1 "${vt%% *}"
+      - name: Install Zig
+        env:
+          GHOSTTY_ZIG_SOURCE: ghostty-next
+        run: ./scripts/install-zig-ci.sh
+      - name: Install llvm and gdb
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq llvm gdb
+      - name: Generate, with memory and a core dump beside it
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/probe"; mkdir -p "$out" /tmp/cores
+          sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p kernel.core_uses_pid=0
+          { nproc; uname -r; lscpu; free -m; ulimit -a; } > "$out/machine.txt" 2>&1
+          lscpu | grep -E "Model name|^CPU\(s\)|Hypervisor"; free -m
+          ( while :; do awk -v t="$(date +%s)" '/^(MemTotal|MemAvailable|SwapFree)/{printf "%s=%d ",$1,$2/1024} END{print "t=" t}' /proc/meminfo
+              ps -eo rss=,args= --sort=-rss | head -4 | cut -c1-150 | sed 's/^/   /'; sleep 1; done ) > "$out/memory.txt" &
+          sampler=$!
+          lib="$(dirname "$(readlink -f "$(command -v zig)")")/lib"; echo "PROBE lib $lib"
+          python3 - "$lib/compiler/Maker/Fetch.zig" <<'Z'
+          import sys
+          p = sys.argv[1]; t = open(p).read()
+          old = "            if (!promoted_existing_to_eager) {\n                f.job_queue.all_fetches.appendAssumeCapacity(new_fetch);\n            }\n"
+          assert t.count(old) == 1
+          t = t.replace(old, "            f.job_queue.all_fetches.appendAssumeCapacity(new_fetch);\n")
+          open(p, "w").write(t)
+          print("PROBE patched", p)
+          Z
+          ulimit -c unlimited
+          start=$(date +%s); status=0
+          python3 scripts/cmux-next/notices/vt_link_graph.py generate --out "$out/graph.json" --keep || status=$?
+          # every package address of the tree and of the packages it did fetch, asked from this runner
+          for w in /tmp/vt-link-graph-*; do find "$w" -name build.zig.zon -path '*src-aarch64-macos*' -print0 | xargs -0 grep -HoE '"(git\+)?https?://[^"]+"' ; done 2>/dev/null | sed -E 's#^/tmp/vt-link-graph-[^/]+/src-aarch64-macos/##' | tr -d '"' | sort -u -t: -k2 > "$out/urls.txt"
+          echo "PROBE urls $(wc -l < "$out/urls.txt")"
+          while IFS= read -r line; do u="${line#*:}"; from="${line%%:*}"
+            case "$u" in git+*) r="${u#git+}"; r="${r%%#*}"; r="${r%%\?*}"; GIT_TERMINAL_PROMPT=0 timeout 25 git ls-remote -q "$r" HEAD >/dev/null 2>&1 && c=200 || c=git-failed ;; *) c=$(curl -sL -r 0-0 -o /dev/null -w '%{http_code}' --max-time 25 "$u") ;; esac
+            echo "$c $from $u" >> "$out/url-status.txt"; case "$c" in 200|206) ;; *) echo "PROBE url $c $from $u" ;; esac
+          done < "$out/urls.txt"
+          for w in /tmp/vt-link-graph-*; do ls "$w"/src-aarch64-macos/zig-pkg > "$out/zig-pkg.txt" 2>/dev/null; done; echo "PROBE packages $(wc -l < "$out/zig-pkg.txt")"
+          if [ "$status" != 0 ]; then echo "PROBE second try"; python3 scripts/cmux-next/notices/vt_link_graph.py generate --out "$out/graph2.json" > "$out/second.txt" 2>&1; echo "PROBE second exit=$?"; tail -c 3000 "$out/second.txt"; fi
+          kill "$sampler"
+          echo "PROBE exit=$status seconds=$(( $(date +%s) - start ))"
+          awk -F'[= ]+' '/MemAvailable/{for(i=1;i<NF;i++) if($i=="MemAvailable:") v=$(i+1); if(min==""||v<min) min=v} END{print "PROBE lowest MemAvailable MiB: " min}' "$out/memory.txt"
+          sudo dmesg 2>/dev/null | grep -iE "traps|general protection|out of memory|oom|segfault" | tail -20 | sed 's/^/PROBE dmesg /'
+          for g in "$out"/gdb-*.txt; do [ -e "$g" ] || continue; echo "PROBE gdb $g"; grep -nE "received signal|^#[0-9]+ |exited|=> |^(rip|rsp|rax|rdi|rsi|rcx|rdx) " "$g" | head -80; done
+          for core in /tmp/cores/*; do
+            [ -e "$core" ] || continue
+            sudo chmod a+r "$core"; ls -la "$core"
+            exe="$(file "$core" | sed -n "s/.*execfn: '\([^']*\)'.*/\1/p")"; echo "PROBE core $core of $exe"
+            gdb -q -batch -ex "info threads" -ex "thread apply all bt 25" -ex "info registers" -ex "x/6i \$pc" "$exe" "$core" > "$out/$(basename "$core").txt" 2>&1
+            grep -nE "signal|#[0-9]+ " "$out/$(basename "$core").txt" | head -70
+          done
+          exit 0
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: probe-${{ matrix.runner }}-${{ matrix.n }}
+          path: ${{ runner.temp }}/probe
+          retention-days: 3
