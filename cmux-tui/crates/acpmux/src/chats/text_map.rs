@@ -3,13 +3,22 @@
 //! the file's clean page cache, so the daemon's own footprint does not hold them, and the kernel
 //! drops and reads them back as it needs (goal ram-baseline: about 15 MB on the bench's empty app).
 //!
-//! The file: `MAGIC` (8 bytes), the metadata's length (`u64` little-endian), the metadata as JSON
-//! (every doc's key, stamp, messages and the range of its text), then every doc's text, one after
-//! the other. A text is the doc's whole flattened text (valid UTF-8, checked when read back).
+//! Two files (since 2026-12-07):
+//! - The texts (`text-v3.data`): `DATA_MAGIC` (8 bytes) and the file's id (`u64` little-endian),
+//!   then texts one after the other. A save appends the texts of the chats that changed; a text
+//!   no doc holds any more stays until the file is written anew (a chat gone, or more such text
+//!   than held). A text is a doc's whole flattened text (valid UTF-8, checked when read back).
+//! - The metadata (`text-v3.bin`): `META_MAGIC`, its length (`u64` little-endian), then JSON: the
+//!   texts file's id and length, and every doc's key, stamp, messages and the range of its text.
+//!   Written whole at each save, after the texts it names.
 //!
-//! The file is only ever replaced whole (a synced temporary copy renamed over it,
-//! `home_fs::write_index_file`), never written in place or shortened, so a mapping of an older copy
-//! keeps reading that copy's bytes until the last doc holding it is let go of.
+//! An older build's single file (`text-v2.bin`: `MAGIC`, the metadata, then every text) is read
+//! with [`open`], then written anew in this layout and removed.
+//!
+//! A texts file is only ever appended to past every range a doc holds, or replaced whole (a synced
+//! temporary copy renamed over it, `home_fs::write_index_file`): never written in place or
+//! shortened, so a mapping keeps reading the bytes it mapped until the last doc holding it is let
+//! go of.
 
 use std::fs::File;
 use std::io;
@@ -17,9 +26,15 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-/// The first bytes of a saved copy: its kind and layout version.
+/// The first bytes of an older build's saved copy (`text-v2.bin`): its kind and layout version.
 pub(super) const MAGIC: &[u8; 8] = b"cmxtxt\x00\x02";
+/// The first bytes of a texts file, before its id.
+pub(super) const DATA_MAGIC: &[u8; 8] = b"cmxtxd\x00\x03";
+/// The first bytes of a metadata file.
+pub(super) const META_MAGIC: &[u8; 8] = b"cmxtxm\x00\x03";
 const HEADER: usize = 16;
+/// Where a texts file's texts start: after its magic and id.
+pub(super) const DATA_HEADER: usize = 16;
 
 /// A doc's text: its own, or (`mapped`) a range of a mapped saved copy, `own` then empty.
 #[derive(Clone, Default)]
@@ -59,6 +74,14 @@ impl Text {
 
     pub(super) fn is_mapped(&self) -> bool {
         self.mapped.is_some()
+    }
+
+    /// Where this text is among the texts of the texts file `id`: its offset and length. None
+    /// when it is held on the heap, or served from another file.
+    pub(super) fn saved_in(&self, id: u64) -> Option<(u64, u32)> {
+        let range = self.mapped.as_ref().filter(|range| id != 0 && range.map.id == id)?;
+        let at = range.start.checked_sub(DATA_HEADER)?;
+        Some((u64::try_from(at).ok()?, u32::try_from(range.len).ok()?))
     }
 }
 
@@ -103,6 +126,8 @@ impl<'de> Deserialize<'de> for Text {
 
 /// A saved copy, mapped read-only (off Unix: read whole, the same lookups from the heap).
 pub(super) struct Map {
+    /// The texts file's id (0: an older build's single file).
+    id: u64,
     #[cfg(unix)]
     start: *mut libc::c_void,
     #[cfg(unix)]
@@ -125,7 +150,7 @@ impl Map {
         use std::os::fd::AsRawFd;
         let len = usize::try_from(len).map_err(|_| io::Error::other("chat text: too large"))?;
         if len == 0 {
-            return Ok(Map { start: std::ptr::null_mut(), len: 0 });
+            return Ok(Map { id: 0, start: std::ptr::null_mut(), len: 0 });
         }
         // SAFETY: a new read-only mapping at an address the kernel picks, of a descriptor `file`
         // owns for the whole call; no existing memory is touched.
@@ -142,7 +167,7 @@ impl Map {
         if start == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         }
-        Ok(Map { start, len })
+        Ok(Map { id: 0, start, len })
     }
 
     #[cfg(not(unix))]
@@ -150,7 +175,12 @@ impl Map {
         use std::io::Read as _;
         let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or_default());
         (&*file).read_to_end(&mut bytes)?;
-        Ok(Map { bytes })
+        Ok(Map { id: 0, bytes })
+    }
+
+    /// The texts file's id (0: an older build's single file).
+    pub(super) fn saved_id(&self) -> u64 {
+        self.id
     }
 
     pub(super) fn bytes(&self) -> &[u8] {
@@ -160,8 +190,8 @@ impl Map {
                 return &[];
             }
             // SAFETY: `start..start+len` is the mapping `of` made, unmapped only on drop. The
-            // file is only ever replaced by a rename, never written in place or shortened (the
-            // module's doc), so every page stays backed and its bytes do not change.
+            // file is only ever appended to or replaced by a rename, never written in place or
+            // shortened (the module's doc), so every page stays backed and its bytes do not change.
             unsafe { std::slice::from_raw_parts(self.start.cast::<u8>(), self.len) }
         }
         #[cfg(not(unix))]
@@ -193,15 +223,17 @@ impl Drop for Map {
     }
 }
 
-/// The bytes of a saved copy: `MAGIC`, the length of `meta`'s JSON, it, then `texts` in order.
+/// The bytes of a file of `magic`'s layout: `magic`, the length of `meta`'s JSON, it, then
+/// `texts` in order (a metadata file has none).
 pub(super) fn encode<'a>(
+    magic: &[u8; 8],
     meta: &impl Serialize,
     texts: impl Iterator<Item = &'a str>,
     text_bytes: usize,
 ) -> serde_json::Result<Vec<u8>> {
     let meta = serde_json::to_vec(meta)?;
     let mut bytes = Vec::with_capacity(HEADER + meta.len() + text_bytes);
-    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(magic);
     bytes.extend_from_slice(&(meta.len() as u64).to_le_bytes());
     bytes.extend_from_slice(&meta);
     for text in texts {
@@ -210,11 +242,36 @@ pub(super) fn encode<'a>(
     Ok(bytes)
 }
 
-/// Maps the saved copy `file` (at most `most` bytes), and reads its metadata: the map, the
-/// metadata, and where its texts start. None: too large, or not a copy of this layout.
+/// The start of a texts file: `DATA_MAGIC` and its id.
+pub(super) fn data_header(id: u64) -> [u8; DATA_HEADER] {
+    let mut header = [0; DATA_HEADER];
+    header[..DATA_MAGIC.len()].copy_from_slice(DATA_MAGIC);
+    header[DATA_MAGIC.len()..].copy_from_slice(&id.to_le_bytes());
+    header
+}
+
+/// Maps the texts file `file` (at most `most` bytes). None: too large, or not a texts file.
+pub(super) fn open_data(file: &File, most: u64) -> Option<Arc<Map>> {
+    let len = file.metadata().ok()?.len();
+    if len > most || len < DATA_HEADER as u64 {
+        return None;
+    }
+    let mut map = Map::of(file, len).ok()?;
+    let bytes = map.bytes();
+    if bytes.get(..DATA_MAGIC.len())? != DATA_MAGIC {
+        return None;
+    }
+    let id = u64::from_le_bytes(bytes.get(DATA_MAGIC.len()..DATA_HEADER)?.try_into().ok()?);
+    map.id = id;
+    Some(Arc::new(map))
+}
+
+/// Maps the file `file` of `magic`'s layout (at most `most` bytes), and reads its metadata: the
+/// map, the metadata, and where its texts start. None: too large, or not of this layout.
 pub(super) fn open<M: for<'de> Deserialize<'de>>(
     file: &File,
     most: u64,
+    magic: &[u8; 8],
 ) -> Option<(Arc<Map>, M, usize)> {
     let len = file.metadata().ok()?.len();
     if len > most || len < HEADER as u64 {
@@ -222,7 +279,7 @@ pub(super) fn open<M: for<'de> Deserialize<'de>>(
     }
     let map = Arc::new(Map::of(file, len).ok()?);
     let bytes = map.bytes();
-    if bytes.get(..MAGIC.len())? != MAGIC {
+    if bytes.get(..magic.len())? != magic {
         return None;
     }
     let meta_len = u64::from_le_bytes(bytes.get(MAGIC.len()..HEADER)?.try_into().ok()?);
