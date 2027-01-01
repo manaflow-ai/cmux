@@ -35,10 +35,16 @@ final class CmuxDialogCardSurface: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         let elevation = PopupStyle.standard.elevation
+        shadowLayer.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "shadowPath": NSNull(), "shadowOpacity": NSNull(), "shadowRadius": NSNull(),
+            "shadowOffset": NSNull(), "mask": NSNull(),
+        ]
         shadowLayer.shadowColor = NSColor.black.cgColor
         shadowLayer.shadowOpacity = Float(elevation.alpha)
         shadowLayer.shadowRadius = elevation.layerRadius
         shadowLayer.shadowOffset = elevation.layerOffset()
+        shadowCutout.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull()]
         shadowCutout.fillRule = .evenOdd
         shadowLayer.mask = shadowCutout
         layer?.addSublayer(shadowLayer)

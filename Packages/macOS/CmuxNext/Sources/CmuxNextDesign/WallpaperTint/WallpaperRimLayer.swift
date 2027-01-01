@@ -18,6 +18,16 @@ nonisolated public final class WallpaperRimLayer: CAGradientLayer {
     private weak var host: NSView?
     /// Nil only in a presentation copy of a layer that had none.
     private let light: WallpaperLight?
+    private static var rimActions: [String: any CAAction] {
+        ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "colors": NSNull(),
+         "startPoint": NSNull(), "endPoint": NSNull(), "hidden": NSNull(), "mask": NSNull()]
+    }
+
+    private static var strokeActions: [String: any CAAction] {
+        ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull(),
+         "lineWidth": NSNull(), "strokeColor": NSNull()]
+    }
+
     private let stroke = CAShapeLayer()
     private var shape: (rect: CGRect, radius: CGFloat, width: CGFloat)?
     @MainActor private(set) var cachedStrokePathKey: (size: CGSize, inset: CGFloat, radius: CGFloat)?
@@ -28,7 +38,9 @@ nonisolated public final class WallpaperRimLayer: CAGradientLayer {
         self.host = host
         self.light = light
         super.init()
+        actions = Self.rimActions
         type = .radial
+        stroke.actions = Self.strokeActions
         stroke.fillColor = nil
         stroke.strokeColor = NSColor.black.cgColor
         mask = stroke
