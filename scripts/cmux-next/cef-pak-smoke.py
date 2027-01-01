@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# guard-inputs: scripts/cmux-next/cef-pak-smoke.py
 """Deterministic local-127.0.0.1 real-CEF pak-drop smoke gate for cmux-next.
 
 Exercises a built cmux-next.app against local 127.0.0.1 fixtures and kept internal
@@ -24,6 +25,7 @@ asserts:
   - clean exit on shutdown
 
 Usage:
+  cef-pak-smoke.py --app-bundle /path/to/cmux.app [--pak-only] [--cef-header FILE] [--tag TAG] [--out DIR] [--json FILE] [--dwell-seconds 5.0]
   cef-pak-smoke.py --app /path/to/cmux.app [--tag TAG] [--out DIR] [--json FILE] [--dwell-seconds 5.0]
   cef-pak-smoke.py --check-log /path/to/cef.log [...]
   cef-pak-smoke.py --list-matrix
@@ -40,13 +42,16 @@ from __future__ import annotations
 import argparse
 import glob
 import http.server
+import importlib.util
 import json
+import mmap
 import os
 import plistlib
 import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -873,9 +878,332 @@ def run_live_smoke(
     return (EXIT_OK if report["ok"] else EXIT_FAIL), report
 
 
+
+_CEF_PAK_DROP_MOD: Any = None
+
+
+def _load_cef_pak_drop() -> Any:
+    """Load sibling cef-pak-drop.py as the single source of truth for KEEP_NATIVE_RESOURCES and pak parsing."""
+    global _CEF_PAK_DROP_MOD
+    if _CEF_PAK_DROP_MOD is not None:
+        return _CEF_PAK_DROP_MOD
+    script = Path(__file__).resolve().with_name("cef-pak-drop.py")
+    if not script.is_file():
+        raise FileNotFoundError(f"missing sibling {script}")
+    spec = importlib.util.spec_from_file_location("cef_pak_drop_for_smoke", script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {script}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _CEF_PAK_DROP_MOD = mod
+    return mod
+
+
+def resolve_cef_bundle_paths(app_path: Path | str) -> dict[str, Any]:
+    """Locate CEF framework, binary, resources.pak, sibling paks, and helper apps inside a .app bundle."""
+    app = Path(app_path).resolve()
+    frameworks = app / "Contents" / "Frameworks"
+    framework = frameworks / "Chromium Embedded Framework.framework"
+    version_root = framework / "Versions" / "A"
+    base_root = version_root if version_root.is_dir() else framework
+
+    resources_dir = base_root / "Resources"
+    resources_pak = resources_dir / "resources.pak"
+    if not resources_pak.is_file():
+        fallback_pak = framework / "Resources" / "resources.pak"
+        if fallback_pak.is_file():
+            resources_pak = fallback_pak
+            resources_dir = fallback_pak.parent
+
+    framework_binary = base_root / "Chromium Embedded Framework"
+    if not framework_binary.is_file():
+        fallback_bin = framework / "Chromium Embedded Framework"
+        if fallback_bin.is_file():
+            framework_binary = fallback_bin
+
+    sibling_paks: list[Path] = []
+    if resources_dir.is_dir():
+        sibling_paks = sorted(p for p in resources_dir.glob("*.pak") if p.is_file())
+
+    helpers: list[str] = []
+    if frameworks.is_dir():
+        for entry in sorted(frameworks.iterdir()):
+            if entry.is_dir() and entry.name.endswith(".app") and (
+                " Helper" in entry.name or entry.name.endswith(" Chromium Host.app")
+            ):
+                helpers.append(entry.name)
+
+    return {
+        "app": str(app),
+        "framework": str(framework),
+        "framework_exists": framework.is_dir(),
+        "framework_binary": str(framework_binary) if framework_binary.is_file() else None,
+        "resources_dir": str(resources_dir) if resources_dir.is_dir() else None,
+        "resources_pak": str(resources_pak) if resources_pak.is_file() else None,
+        "paks": [str(p) for p in sibling_paks],
+        "helpers": helpers,
+    }
+
+
+def scan_protected_native_resources_in_macho(
+    macho_bytes: bytes | bytearray | memoryview | mmap.mmap,
+    keep_patterns: Sequence[str] | None = None,
+) -> dict[int, str]:
+    """Fast scan of the CEF framework Mach-O GRIT name table for KEEP_NATIVE_RESOURCES IDs.
+
+    Finds protected IDs directly from the framework binary without filtering against an existing
+    resources.pak, so dropped protected IDs are still detected in post-trim .app bundles.
+    """
+    drop = _load_cef_pak_drop()
+    patterns = tuple(keep_patterns) if keep_patterns is not None else tuple(drop.KEEP_NATIVE_RESOURCES)
+    if not patterns:
+        return {}
+    macho = drop.macho_slice(macho_bytes)
+    secs = drop.sections(macho)
+
+    # First locate virtual addresses of NUL-terminated IDR_* strings matching keep_patterns in __cstring.
+    protected_vaddrs: dict[int, str] = {}
+    idr_re = re.compile(rb"(?:^|\x00)(IDR_[A-Z0-9_]+)\x00")
+    with memoryview(macho) as macho_view:
+        for _, name, addr, length, offset in secs:
+            if name != "__cstring" or length <= 0:
+                continue
+            with macho_view[offset : offset + length] as blob:
+                pos = 0
+                while True:
+                    m = idr_re.search(blob, pos)
+                    if m is None:
+                        break
+                    label = m.group(1).decode("ascii", "replace")
+                    if drop.is_protected_native_resource(label, patterns):
+                        protected_vaddrs[addr + m.start(1)] = label
+                    # Back up by 1 so the trailing NUL can start the next adjacent C-string.
+                    pos = m.end(1)
+        if not protected_vaddrs:
+            return {}
+
+        # Scan __DATA* __const / __data for 8-byte aligned {uint32_t id, uint32_t pad, uint64_t ptr}.
+        # Match the low 32 bits of candidate pointer addresses at C speed, then validate alignment and full 64-bit layout.
+        low32_patterns = sorted({struct.pack("<I", vaddr & 0xFFFFFFFF) for vaddr in protected_vaddrs})
+        ptr_re = re.compile(b"|".join(re.escape(b) for b in low32_patterns))
+        found: dict[int, str] = {}
+        for segment, name, _, length, offset in secs:
+            if not segment.startswith("__DATA") or name not in ("__const", "__data") or length < 16:
+                continue
+            with macho_view[offset : offset + length] as sec_view:
+                for m in ptr_re.finditer(sec_view):
+                    rel = m.start()
+                    # Pointer sits at rel (must be >= 8 and 8-byte aligned relative to section start, with 8 bytes available).
+                    if rel < 8 or (rel & 7) != 0 or rel + 8 > length:
+                        continue
+                    rid, pad, ptr = struct.unpack_from("<IIQ", sec_view, rel - 8)
+                    if pad != 0 or (ptr >> 63) or not (1 <= rid <= 65535):
+                        continue
+                    label = protected_vaddrs.get(ptr & 0xFFFFFFFFF)
+                    if label is not None:
+                        found[int(rid)] = label
+    return found
+
+
+def verify_app_bundle_paks(
+    app_path: Path | str,
+    cef_header: Path | str | None = None,
+    keep_patterns: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Fast static verification that a built .app bundle's CEF paks retain all KEEP_NATIVE_RESOURCES."""
+    started = time.monotonic()
+    drop = _load_cef_pak_drop()
+    patterns = tuple(keep_patterns) if keep_patterns is not None else tuple(drop.KEEP_NATIVE_RESOURCES)
+    paths = resolve_cef_bundle_paths(app_path)
+
+    report: dict[str, Any] = {
+        "ok": False,
+        "app": paths["app"],
+        "framework": paths["framework"],
+        "resources_pak": paths["resources_pak"],
+        "paks_checked": [],
+        "helpers": paths["helpers"],
+        "drop_config_violations": [],
+        "protected_expected_count": 0,
+        "protected_present_count": 0,
+        "missing_protected": [],
+        "empty_protected": [],
+        "error": None,
+        "elapsed_seconds": 0.0,
+    }
+
+    def _finish(ok: bool, error: str | None = None) -> dict[str, Any]:
+        report["ok"] = ok
+        report["error"] = error
+        report["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        return report
+
+    violations = drop.validate_drop_config(keep_patterns=patterns)
+    if violations:
+        report["drop_config_violations"] = [{"name": n, "pattern": pat} for n, pat in violations]
+        return _finish(False, f"NAMED_RESOURCE_DROPS overlaps KEEP_NATIVE_RESOURCES: {violations}")
+
+    if not paths["resources_pak"]:
+        return _finish(False, f"missing CEF resources.pak in {paths['framework']}")
+
+    # Parse resources.pak (required) and sibling *.pak files (e.g., chrome_100_percent.pak).
+    pak_entries_sizes: dict[int, int] = {}
+    paks_to_parse: list[Path] = [Path(paths["resources_pak"])]
+    for extra in paths["paks"]:
+        ep = Path(extra)
+        if ep != paks_to_parse[0]:
+            paks_to_parse.append(ep)
+
+    for pak_file in paks_to_parse:
+        try:
+            _, entries, aliases = drop.parse(pak_file.read_bytes())
+        except (OSError, ValueError, struct.error) as exc:
+            return _finish(False, f"failed to parse {pak_file.name}: {exc}")
+        report["paks_checked"].append(pak_file.name)
+        for rid, data in entries:
+            prev = pak_entries_sizes.get(rid, 0)
+            if len(data) >= prev:
+                pak_entries_sizes[rid] = len(data)
+        for alias_id, entry_idx in aliases:
+            target_len = len(entries[entry_idx][1])
+            prev = pak_entries_sizes.get(alias_id, 0)
+            if target_len >= prev:
+                pak_entries_sizes[alias_id] = target_len
+
+    expected: dict[int, str] = {}
+    if paths["framework_binary"]:
+        try:
+            with Path(paths["framework_binary"]).open("rb") as fw_fh:
+                with mmap.mmap(fw_fh.fileno(), 0, access=mmap.ACCESS_READ) as fw_mm:
+                    expected.update(scan_protected_native_resources_in_macho(fw_mm, keep_patterns=patterns))
+        except (OSError, ValueError, struct.error) as exc:
+            return _finish(False, f"failed to scan CEF framework binary: {exc}")
+
+    if cef_header is not None:
+        hdr_path = Path(cef_header)
+        if not hdr_path.is_file():
+            return _finish(False, f"missing cef header: {hdr_path}")
+        expected.update(
+            drop.protected_native_header_ids(
+                hdr_path.read_text(encoding="utf-8", errors="replace"),
+                keep_patterns=patterns,
+            )
+        )
+
+    if not expected:
+        return _finish(
+            False,
+            f"no KEEP_NATIVE_RESOURCES IDs discovered from framework binary ({paths['framework_binary']}) or --cef-header",
+        )
+
+    missing: list[dict[str, Any]] = []
+    empty: list[dict[str, Any]] = []
+    for rid, name in sorted(expected.items()):
+        if rid not in pak_entries_sizes:
+            missing.append({"id": rid, "name": name})
+        elif pak_entries_sizes[rid] == 0:
+            empty.append({"id": rid, "name": name})
+
+    report["protected_expected_count"] = len(expected)
+    report["protected_present_count"] = len(expected) - len(missing) - len(empty)
+    report["missing_protected"] = missing
+    report["empty_protected"] = empty
+
+    if missing or empty:
+        parts = []
+        if missing:
+            parts.append(f"{len(missing)} missing KEEP_NATIVE_RESOURCES")
+        if empty:
+            parts.append(f"{len(empty)} empty KEEP_NATIVE_RESOURCES")
+        return _finish(False, "; ".join(parts))
+
+    return _finish(True, None)
+
+
+def run_app_bundle_canary(
+    app_bundle: str,
+    *,
+    pak_only: bool = False,
+    cef_header: str | None = None,
+    tag: str = "cefpakcanary",
+    out_dir: str | None = None,
+    dwell_seconds: float = DEFAULT_DWELL_SECONDS,
+    launch_timeout: float = DEFAULT_LAUNCH_TIMEOUT_S,
+    shutdown_timeout: float = DEFAULT_SHUTDOWN_TIMEOUT_S,
+    diagnostic_reports_dir: str | None = None,
+    popen_fn: Callable[..., Any] = subprocess.Popen,
+    rpc_fn: Callable[[str, str, dict[str, Any] | None], dict[str, Any]] | None = None,
+    cli_fn: Callable[[list[str], dict[str, str], float], tuple[int, str]] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+    platform_name: str | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Pre-publish Nightly canary: fast static KEEP_NATIVE_RESOURCES pak verification + live smoke."""
+    pak_check = verify_app_bundle_paks(app_bundle, cef_header=cef_header)
+    if not pak_check["ok"]:
+        return EXIT_FAIL, {
+            "mode": "app-bundle-pak-only" if pak_only else "app-bundle",
+            "app": pak_check["app"],
+            "pak_check": pak_check,
+            "checks": {"keep_native_resources_present": False},
+            "ok": False,
+            "verdict": "fail",
+            "reason": pak_check["error"] or "KEEP_NATIVE_RESOURCES pak verification failed",
+        }
+
+    if pak_only:
+        return EXIT_OK, {
+            "mode": "app-bundle-pak-only",
+            "app": pak_check["app"],
+            "pak_check": pak_check,
+            "checks": {"keep_native_resources_present": True},
+            "ok": True,
+            "verdict": "pass",
+        }
+
+    code, report = run_live_smoke(
+        app_path=app_bundle,
+        tag=tag,
+        out_dir=out_dir,
+        dwell_seconds=dwell_seconds,
+        launch_timeout=launch_timeout,
+        shutdown_timeout=shutdown_timeout,
+        diagnostic_reports_dir=diagnostic_reports_dir,
+        popen_fn=popen_fn,
+        rpc_fn=rpc_fn,
+        cli_fn=cli_fn,
+        sleep_fn=sleep_fn,
+        monotonic_fn=monotonic_fn,
+        platform_name=platform_name,
+    )
+    report["mode"] = "app-bundle"
+    report["pak_check"] = pak_check
+    checks = dict(report.get("checks") or {})
+    checks["keep_native_resources_present"] = True
+    report["checks"] = checks
+    if code == EXIT_OK:
+        report["ok"] = all(checks.values())
+        report["verdict"] = "pass" if report["ok"] else "fail"
+        code = EXIT_OK if report["ok"] else EXIT_FAIL
+    return code, report
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Deterministic local-127.0.0.1 real-CEF pak-drop smoke gate.")
     parser.add_argument("--app", help="Path to built cmux-next .app bundle for live macOS smoke.")
+    parser.add_argument(
+        "--app-bundle",
+        help="Pre-publish Nightly canary mode: verify KEEP_NATIVE_RESOURCES in the signed .app bundle's resources.pak, then run the live smoke matrix.",
+    )
+    parser.add_argument(
+        "--pak-only",
+        action="store_true",
+        help="Fast static mode (with --app-bundle or --app): verify KEEP_NATIVE_RESOURCES in resources.pak and exit without launching the app.",
+    )
+    parser.add_argument(
+        "--cef-header",
+        help="Optional path to cef_pack_resources.h to supplement the CEF framework binary's GRIT resource table.",
+    )
     parser.add_argument("--tag", default="cefpaksmoke", help="Isolation tag for socket/log filenames.")
     parser.add_argument("--out", help="Output directory for report.json and captured logs.")
     parser.add_argument("--json", dest="json_path", help="Optional path to write JSON report.")
@@ -926,10 +1254,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             except KeyboardInterrupt:
                 return EXIT_OK
 
-    if not args.app:
-        parser.error("one of --app, --check-log, --list-matrix, or --serve-only is required")
+    bundle_path = args.app_bundle or args.app
+    if not bundle_path:
+        parser.error("one of --app-bundle, --app, --check-log, --list-matrix, or --serve-only is required")
 
-    if args.dwell_seconds < MIN_DWELL_SECONDS:
+    if not args.pak_only and args.dwell_seconds < MIN_DWELL_SECONDS:
         print(
             f"error: --dwell-seconds must be >= {MIN_DWELL_SECONDS} (got {args.dwell_seconds}) "
             "to wait past Chromium's 1-3s debounce timers",
@@ -937,12 +1266,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return EXIT_USAGE
 
-    code, report = run_live_smoke(
-        app_path=args.app,
-        tag=args.tag,
-        out_dir=args.out,
-        dwell_seconds=args.dwell_seconds,
-    )
+    if args.app_bundle or args.pak_only:
+        code, report = run_app_bundle_canary(
+            app_bundle=bundle_path,
+            pak_only=args.pak_only,
+            cef_header=args.cef_header,
+            tag=args.tag,
+            out_dir=args.out,
+            dwell_seconds=args.dwell_seconds,
+        )
+    else:
+        code, report = run_live_smoke(
+            app_path=args.app,
+            tag=args.tag,
+            out_dir=args.out,
+            dwell_seconds=args.dwell_seconds,
+        )
     if args.out:
         out_report = Path(args.out) / "report.json"
         out_report.parent.mkdir(parents=True, exist_ok=True)
