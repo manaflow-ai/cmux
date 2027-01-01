@@ -10,6 +10,45 @@ import CmuxNextIcons
 /// focus run `onClick`; Space is printable input routed to the Home message box. Tab reaches it
 /// and Up and Down move between the rows.
 final class HomeFirstRunRow: NSView {
+    struct LabelHeightKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let text: ColorKey
+        let quiet: ColorKey
+        let fill: ColorKey
+        let hover: ColorKey
+        let border: ColorKey
+    }
+
+    struct LayoutKey: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let scale: CGFloat
+        let title: String
+        let shortcut: String?
+        let showsGlyph: Bool
+        let backingScale: CGFloat
+    }
+
     let surface = NSView()
     let glyph = NSImageView()
     let label: ChromeLabel
@@ -28,6 +67,8 @@ final class HomeFirstRunRow: NSView {
             guard oldValue != shortcut else { return }
             shortcutLabel.stringValue = shortcut ?? ""
             shortcutLabel.isHidden = shortcut == nil
+            cachedShortcutHeight = nil
+            cachedLayoutKey = nil
             setAccessibilityHelp(shortcut)
             needsLayout = true
         }
@@ -41,18 +82,17 @@ final class HomeFirstRunRow: NSView {
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
     private(set) var cachedShortcutTextWidth: (text: String, font: NSFont, width: CGFloat)?
-    struct LabelHeightKey: Equatable {
-        let text: String
-        let font: NSFont?
-        let scale: CGFloat
-    }
-    struct LayoutKey: Equatable {
-        let width: CGFloat; let height: CGFloat; let scale: CGFloat
-        let title: String; let shortcut: String?; let showsGlyph: Bool; let backingScale: CGFloat
-    }
     private(set) var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
     private(set) var cachedShortcutHeight: (key: LabelHeightKey, height: CGFloat)?
+    private var renderedGlyphSide: CGFloat?
+    private var appliedColorKey: AppliedColorKey?
+    private var appliedBackgroundKey: ColorKey?
     private(set) var cachedLayoutKey: LayoutKey?
+    var resolveIcon: @MainActor (IconName, CGFloat) -> NSImage = { NSImage.icon($0, size: $1) }
+    var measureLabelHeight: @MainActor (ChromeLabel) -> CGFloat = { ceil($0.intrinsicContentSize.height) }
+    var onApplyScale: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
 
     init(title: String, icon: IconName) {
         label = ChromeLabel(labelWithString: title)
@@ -63,7 +103,9 @@ final class HomeFirstRunRow: NSView {
         surface.layer?.cornerCurve = .continuous
         surface.layer?.borderWidth = 1
         addSubview(surface)
-        glyph.image = NSImage.icon(icon, size: .iconRowSize(forLabelPointSize: 13))
+        let initialSide = CGFloat.iconRowSize(forLabelPointSize: 13)
+        glyph.image = resolveIcon(icon, initialSide)
+        renderedGlyphSide = initialSide
         glyph.imageScaling = .scaleProportionallyDown
         label.font = .systemFont(ofSize: TypeScale.Base.body)
         label.lineBreakMode = .byTruncatingTail
@@ -87,24 +129,45 @@ final class HomeFirstRunRow: NSView {
         guard self.scale != scale else { return }
         self.scale = scale
         surface.layer?.cornerRadius = Self.cornerRadius * scale
-        glyph.image = NSImage.icon(icon, size: .iconRowSize(forLabelPointSize: 13 * scale))
+        let side = CGFloat.iconRowSize(forLabelPointSize: 13 * scale)
+        if renderedGlyphSide != side || glyph.image == nil {
+            glyph.image = resolveIcon(icon, side)
+            renderedGlyphSide = side
+        }
         label.font = .systemFont(ofSize: TypeScale.Base.body * scale)
         shortcutLabel.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
+        cachedShortcutTextWidth = nil
+        cachedLabelHeight = nil
+        cachedShortcutHeight = nil
+        cachedLayoutKey = nil
+        onApplyScale?()
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
 
     /// Colours from the theme (caller runs inside `performWithTheme`).
     func applyColors(text: NSColor, quiet: NSColor, fill: NSColor, hover: NSColor, border: NSColor) { // theme-scoped
-        if label.textColor != text { label.textColor = text }
-        if glyph.contentTintColor != text { glyph.contentTintColor = text }
-        if shortcutLabel.textColor != quiet { shortcutLabel.textColor = quiet }
+        let key: AppliedColorKey?
+        if let textKey = ColorKey(text),
+           let quietKey = ColorKey(quiet),
+           let fillKey = ColorKey(fill),
+           let hoverKey = ColorKey(hover),
+           let borderKey = ColorKey(border) {
+            key = AppliedColorKey(text: textKey, quiet: quietKey, fill: fillKey, hover: hoverKey, border: borderKey)
+        } else {
+            key = nil
+        }
+        if let key, appliedColorKey == key { return }
+        label.textColor = text
+        glyph.contentTintColor = text
+        shortcutLabel.textColor = quiet
         self.fill = fill
         // The hover token is translucent: composite it over the raised fill.
         hoverFill = fill.blended(withFraction: hover.alphaComponent, of: hover.withAlphaComponent(1)) ?? fill
-        let borderCG = border.cgColor
-        if surface.layer?.borderColor != borderCG { surface.layer?.borderColor = borderCG }
+        surface.layer?.borderColor = border.cgColor
+        appliedColorKey = key
         paint()
+        onApplyColors?()
     }
 
     private func shortcutTextWidth() -> CGFloat {
@@ -118,19 +181,25 @@ final class HomeFirstRunRow: NSView {
     }
 
     private func paint() {
-        let nextBg = (isHovered ? hoverFill : fill).cgColor
-        if surface.layer?.backgroundColor != nextBg { surface.layer?.backgroundColor = nextBg }
+        let nextFill = isHovered ? hoverFill : fill
+        let key = ColorKey(nextFill)
+        if let key, appliedBackgroundKey == key { return }
+        surface.layer?.backgroundColor = nextFill.cgColor
+        appliedBackgroundKey = key
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedLabelHeight = nil
+        cachedShortcutHeight = nil
+        cachedLayoutKey = nil
         needsLayout = true
     }
 
     private func cachedHeight(for target: ChromeLabel, cache: inout (key: LabelHeightKey, height: CGFloat)?) -> CGFloat {
         let key = LabelHeightKey(text: target.stringValue, font: target.font, scale: window?.backingScaleFactor ?? 2)
         if let cached = cache, cached.key == key { return cached.height }
-        let height = ceil(target.intrinsicContentSize.height)
+        let height = measureLabelHeight(target)
         cache = (key, height)
         return height
     }
@@ -162,6 +231,7 @@ final class HomeFirstRunRow: NSView {
         let labelFrame = CGRect(x: textX, y: (bounds.height - textHeight) / 2,
                                 width: max(0, trailing - 8 * scale - textX), height: textHeight)
         if label.frame != labelFrame { label.frame = labelFrame }
+        onLayoutPass?()
     }
 
     override func updateTrackingAreas() {

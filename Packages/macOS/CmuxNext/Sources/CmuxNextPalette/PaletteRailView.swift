@@ -75,21 +75,34 @@ final class PaletteRailView: NSView {
 
 /// One rail entry: its title on the left, its count right-aligned, the chosen one on the selection fill.
 final class PaletteRailRowView: NSView {
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let side: CGFloat
+        let gap: CGFloat
+        let countWidth: CGFloat
+        let countHeight: CGFloat
+        let titleHeight: CGFloat
+        let scale: CGFloat
+    }
+
     var onClick: (() -> Void)?
     private let title = PaletteText.label(Typography.body)
     private let count = PaletteText.label(Typography.caption, tone: .secondary)
     private var isChosen = false
-    private var lastCount: Int?
-    private var lastCountText = ""
-    private struct MetricsKey: Equatable {
-        let countText: String
-        let countFont: NSFont?
-        let titleText: String
-        let titleFont: NSFont?
-        let scale: CGFloat
-    }
-    private var cachedMetrics: (key: MetricsKey, countWidth: CGFloat, countHeight: CGFloat, titleHeight: CGFloat)?
+    private var hasConfigured = false
+    private var appliedEntry: PaletteV2RailEntry?
+    private var formattedCount: (count: Int, text: String)?
+    private var cachedCountMetrics: (text: String, font: NSFont?, scale: CGFloat, width: CGFloat, height: CGFloat)?
+    private var cachedTitleHeight: (text: String, font: NSFont?, scale: CGFloat, height: CGFloat)?
+    private var appliedLayoutKey: LayoutKey?
     private var cachedChosenPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
+    var formatCount: @MainActor (Int) -> String = { $0.formatted() }
+    var measureCountMetrics: @MainActor (NSTextField) -> (width: CGFloat, height: CGFloat) = {
+        (PaletteText.fittingWidth($0), PaletteText.height($0))
+    }
+    var measureTitleHeight: @MainActor (NSTextField) -> CGFloat = { PaletteText.height($0) }
+    var onConfigure: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
 
     override var isFlipped: Bool { true }
 
@@ -105,31 +118,43 @@ final class PaletteRailRowView: NSView {
     required init?(coder: NSCoder) { nil }
 
     func configure(_ entry: PaletteV2RailEntry, isChosen: Bool) {
+        if hasConfigured, appliedEntry == entry, self.isChosen == isChosen { return }
+        let wasConfigured = hasConfigured
+        let previousEntry = appliedEntry
+        hasConfigured = true
+        appliedEntry = entry
         let text: String
-        if lastCount == entry.count {
-            text = lastCountText
+        if let cached = formattedCount, cached.count == entry.count {
+            text = cached.text
         } else {
-            text = entry.count.formatted()
-            lastCount = entry.count
-            lastCountText = text
+            let formatted = formatCount(entry.count)
+            formattedCount = (entry.count, formatted)
+            text = formatted
         }
-        var textChanged = false
+        var layoutDirty = false
         if title.stringValue != entry.title {
             title.stringValue = entry.title
-            setAccessibilityLabel(entry.title)
-            textChanged = true
+            cachedTitleHeight = nil
+            layoutDirty = true
         }
         if count.stringValue != text {
             count.stringValue = text
-            setAccessibilityValue(text)
-            textChanged = true
+            cachedCountMetrics = nil
+            layoutDirty = true
         }
-        if textChanged { needsLayout = true }
-        if self.isChosen != isChosen {
+        if layoutDirty {
+            appliedLayoutKey = nil
+            needsLayout = true
+        }
+        let chosenChanged = self.isChosen != isChosen
+        if chosenChanged {
             self.isChosen = isChosen
-            setAccessibilitySelected(isChosen)
             needsDisplay = true
         }
+        if previousEntry?.title != entry.title { setAccessibilityLabel(entry.title) }
+        if previousEntry?.count != entry.count { setAccessibilityValue(text) }
+        if !wasConfigured || chosenChanged { setAccessibilitySelected(isChosen) }
+        onConfigure?()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -158,33 +183,51 @@ final class PaletteRailRowView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedCountMetrics = nil
+        cachedTitleHeight = nil
+        appliedLayoutKey = nil
         needsLayout = true
+    }
+
+    private func resolvedCountMetrics(scale: CGFloat) -> (width: CGFloat, height: CGFloat) {
+        let text = count.stringValue
+        let font = count.font
+        if let cached = cachedCountMetrics, cached.text == text, cached.font == font, cached.scale == scale {
+            return (cached.width, cached.height)
+        }
+        let metrics = measureCountMetrics(count)
+        cachedCountMetrics = (text, font, scale, metrics.width, metrics.height)
+        return metrics
+    }
+
+    private func resolvedTitleHeight(scale: CGFloat) -> CGFloat {
+        let text = title.stringValue
+        let font = title.font
+        if let cached = cachedTitleHeight, cached.text == text, cached.font == font, cached.scale == scale {
+            return cached.height
+        }
+        let height = measureTitleHeight(title)
+        cachedTitleHeight = (text, font, scale, height)
+        return height
     }
 
     override func layout() {
         super.layout()
         let side = Metrics.space4
-        let key = MetricsKey(countText: count.stringValue, countFont: count.font,
-                             titleText: title.stringValue, titleFont: title.font,
-                             scale: window?.backingScaleFactor ?? 2)
-        let countWidth: CGFloat
-        let countHeight: CGFloat
-        let titleHeight: CGFloat
-        if let cached = cachedMetrics, cached.key == key {
-            countWidth = cached.countWidth
-            countHeight = cached.countHeight
-            titleHeight = cached.titleHeight
-        } else {
-            countWidth = PaletteText.fittingWidth(count)
-            countHeight = PaletteText.height(count)
-            titleHeight = PaletteText.height(title)
-            cachedMetrics = (key, countWidth, countHeight, titleHeight)
-        }
+        let gap = Metrics.space2
+        let scale = window?.backingScaleFactor ?? 2
+        let (countWidth, countHeight) = resolvedCountMetrics(scale: scale)
+        let titleHeight = resolvedTitleHeight(scale: scale)
+        let key = LayoutKey(size: bounds.size, side: side, gap: gap, countWidth: countWidth,
+                            countHeight: countHeight, titleHeight: titleHeight, scale: scale)
+        if appliedLayoutKey == key { return }
         let nextCountFrame = pixelAligned(NSRect(x: bounds.width - side - countWidth, y: (bounds.height - countHeight) / 2,
                                                  width: countWidth, height: countHeight))
         if count.frame != nextCountFrame { count.frame = nextCountFrame }
         let nextTitleFrame = pixelAligned(NSRect(x: side, y: (bounds.height - titleHeight) / 2,
-                                                 width: max(0, nextCountFrame.minX - side - Metrics.space2), height: titleHeight))
+                                                 width: max(0, nextCountFrame.minX - side - gap), height: titleHeight))
         if title.frame != nextTitleFrame { title.frame = nextTitleFrame }
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 }
