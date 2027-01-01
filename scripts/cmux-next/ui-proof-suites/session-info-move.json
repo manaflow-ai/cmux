@@ -1,0 +1,168 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "session-info-move",
+  "title": "Session Info move cancellation and retry",
+  "why": "A cancelled move frees the target even without progress. A late first reply cannot unlock a pending retry.",
+  "backend": "warm-web-daemon",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/agent-session/acpmux/machine/MachineRowMenu.tsx",
+      "webviews/src/agent-session/acpmux/machine/machineChipModel.ts",
+      "webviews/src/agent-session/acpmux/machine/sessionMachineMoves.ts",
+      "webviews/src/agent-session/acpmux/place/placeModel.ts",
+      "webviews/src/agent-session/acpmux/session-info/EnvironmentSection.tsx",
+      "webviews/src/agent-session/acpmux/session-info/native/NativeSessionInfo.tsx"
+    ]
+  },
+  "fixture": {
+    "id": "session-info-move",
+    "seed": 1701,
+    "gallery_entry": "agent-pane.session-info-continuity",
+    "description": "One local chat with an SSH target and a relative file. The fixture host holds its first reply.",
+    "host_world": {
+      "workspaces": 1,
+      "sessions": 1,
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "web-cancel",
+      "label": "Web panel · Target available after immediate cancellation",
+      "gallery": "agent-pane.session-info-continuity/web",
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      },
+      "actions": [
+        { "type": "click", "selector": "button[data-menu=\"Machine\"]" },
+        { "type": "click", "selector": "[data-value=\"machine-move-cloud:peer:studio\"]" },
+        { "type": "click", "selector": "[data-cancel]" },
+        { "type": "click", "selector": "button[data-menu=\"Machine\"]" },
+        { "type": "waitForSelector", "selector": "[data-value=\"machine-move-cloud:peer:studio\"]" }
+      ],
+      "hit_test_selectors": [
+        "body:has([data-moves=\"1\"]) .acpmux-machine-menu:has([data-value=\"machine-move-cloud:peer:studio\"]:not([aria-disabled=\"true\"]))"
+      ],
+      "telemetry": true,
+      "telemetry_frames": 8
+    },
+    {
+      "name": "web-retry",
+      "label": "Web panel · Retry pending after late completion",
+      "gallery": "agent-pane.session-info-continuity/web",
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      },
+      "actions": [
+        { "type": "click", "selector": "button[data-menu=\"Machine\"]" },
+        { "type": "click", "selector": "[data-value=\"machine-move-cloud:peer:studio\"]" },
+        { "type": "click", "selector": "[data-progress]" },
+        { "type": "click", "selector": "[data-cancel]" },
+        { "type": "click", "selector": "button[data-menu=\"Machine\"]" },
+        { "type": "click", "selector": "[data-value=\"machine-move-cloud:peer:studio\"]" },
+        { "type": "click", "selector": "[data-finish]" },
+        { "type": "click", "selector": "button[data-menu=\"Machine\"]" },
+        { "type": "waitForSelector", "selector": "[data-value=\"machine-move-cloud:peer:studio\"]" }
+      ],
+      "hit_test_selectors": [
+        "body:has([data-moves=\"2\"]) .acpmux-machine-menu:has([data-value=\"machine-move-cloud:peer:studio\"][aria-disabled=\"true\"])"
+      ],
+      "telemetry": true,
+      "telemetry_frames": 8
+    },
+    {
+      "name": "native-model-cancel",
+      "label": "Native model · Target available after immediate cancellation",
+      "gallery": "agent-pane.session-info-continuity/native-model",
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      },
+      "actions": [
+        { "type": "click", "selector": "[data-move]" },
+        { "type": "waitForSelector", "selector": "[data-move][data-working=\"true\"]" },
+        { "type": "click", "selector": "[data-cancel]" }
+      ],
+      "hit_test_selectors": [
+        "body:has([data-moves=\"1\"]) [data-move]:enabled[data-working=\"false\"]"
+      ],
+      "telemetry": true,
+      "telemetry_frames": 8
+    },
+    {
+      "name": "native-model-retry",
+      "label": "Native model · Retry pending after late completion",
+      "gallery": "agent-pane.session-info-continuity/native-model",
+      "theme": "dark",
+      "viewport": {
+        "width": 760,
+        "height": 520
+      },
+      "actions": [
+        { "type": "click", "selector": "[data-move]" },
+        { "type": "waitForSelector", "selector": "[data-move][data-working=\"true\"]" },
+        { "type": "click", "selector": "[data-progress]" },
+        { "type": "click", "selector": "[data-cancel]" },
+        { "type": "click", "selector": "[data-move]" },
+        { "type": "waitForSelector", "selector": "[data-move][data-working=\"true\"]" },
+        { "type": "click", "selector": "[data-finish]" }
+      ],
+      "hit_test_selectors": [
+        "body:has([data-moves=\"2\"]) [data-move]:disabled[data-working=\"true\"]"
+      ],
+      "telemetry": true,
+      "telemetry_frames": 8
+    }
+  ],
+  "steps": [
+    {
+      "name": "Web panel · Target available after immediate cancellation",
+      "shot": "web-cancel",
+      "keyframe": true
+    },
+    {
+      "name": "Web panel · Retry pending after late completion",
+      "shot": "web-retry",
+      "keyframe": true
+    },
+    {
+      "name": "Native model · Target available after immediate cancellation",
+      "shot": "native-model-cancel",
+      "keyframe": true
+    },
+    {
+      "name": "Native model · Retry pending after late completion",
+      "shot": "native-model-retry",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "zero_element_overlap",
+    "zero_clipped_text",
+    "zero_horizontal_overflow",
+    "wcag_contrast_pass"
+  ],
+  "cleanup": []
+}

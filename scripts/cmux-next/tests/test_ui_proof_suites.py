@@ -120,6 +120,8 @@ class TestRegistryValidation(unittest.TestCase):
             "model-picker-auth",
             "terminal-input-120hz",
             "composer-menus",
+            "session-info-move",
+            "session-info-source",
             "composer-tables-markdown",
             "thread-minimap-rail",
             "newtab-composer",
@@ -393,7 +395,7 @@ class TestHostWorldFlowExecution(unittest.TestCase):
     def test_suite_to_flow_compiles_and_validates_all_seven_suites(self) -> None:
         hv = self._load_hot_verify()
         suites = ups.load_suites()
-        self.assertEqual(len(suites), 16)
+        self.assertEqual(len(suites), 18)
         kit_valid_kinds = set(hv.STEP_KINDS) | {"click", "look", "scroll"}
         with tempfile.TemporaryDirectory() as tmp:
             for suite in suites:
@@ -572,7 +574,7 @@ class TestWarmWebValidationAndGalleryRefs(unittest.TestCase):
         import re as _re
 
         suites = ups.load_suites()
-        self.assertEqual(len(suites), 16)
+        self.assertEqual(len(suites), 18)
         gallery_root = REPO_ROOT / "webviews" / "src"
         gallery_texts = {
             p: p.read_text(encoding="utf-8", errors="ignore")
@@ -635,6 +637,16 @@ class TestWarmWebSelectionAndRecommendedBackend(unittest.TestCase):
 
     @_fork_case("TestWarmWebSelectionAndRecommendedBackend")
     def test_pure_webview_prs_select_new_suites_and_recommend_warm_web_daemon(self) -> None:
+        # Session Info has independent move and source interactions on each surface.
+        for feature, paths in (
+            ("move", ["machine/MachineRowMenu.tsx", "session-info/native/NativeSessionInfo.tsx"]),
+            ("source", ["session-info/SourcesSection.tsx", "session-info/native/useNativeSourceFiles.ts"]),
+        ):
+            for path in paths:
+                plan = ups.plan_suites(self.suites, ["webviews/src/agent-session/acpmux/" + path])
+                self.assertEqual([suite["name"] for suite in plan["selected"]], ["session-info-" + feature])
+                self.assertEqual(plan["recommended_backend"], "warm-web-daemon")
+
         # Pure-webview composer menus PR (e.g. SendMenu / followUpMode / ComposerQueue)
         menus = ups.plan_suites(
             self.suites,
