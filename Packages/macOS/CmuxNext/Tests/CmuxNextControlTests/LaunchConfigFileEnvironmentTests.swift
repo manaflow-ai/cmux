@@ -20,6 +20,16 @@ struct LaunchConfigFileEnvironmentTests {
                                processEnvironment: process, isDebugBuild: true, home: home)
     }
 
+    @Test func anotherBuildCannotSelectThisChiefOwnersDebugSettings() {
+        let key = "CMUX_NEXT_DEBUG_TUNABLES_FILE"
+        let file = "/other-build/debug-tunables.json"
+        let inherited = [key: file, "CMUX_BUNDLE_ID": "com.cmuxterm.app.debug.other"]
+        let direct = [key: file]
+        #expect(LaunchIdentity.inheritedKeys(processEnvironment: inherited, bundledEnvironment: [:]).contains(key))
+        #expect(!LaunchIdentity.inheritedKeys(processEnvironment: direct, bundledEnvironment: [:]).contains(key))
+        #expect(!LaunchIdentity.inheritedKeys(processEnvironment: inherited, bundledEnvironment: direct).contains(key))
+    }
+
     @Test func aLaunchOnItsOwnSettingsFileGivesItToTerminalsTheDaemonAndAgents() async {
         let process = [CmuxConfigFile.overrideKey: "~/.config/cmux/cmux-next-cu-fresh.json"]
         let launch = Self.launch(process)
