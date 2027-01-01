@@ -216,7 +216,8 @@ export class PromptOutbox {
 
   constructor(
     private readonly ctx: CloudV3AuthContext,
-    private readonly options: PromptOutboxOptions = {}
+    private readonly options: PromptOutboxOptions = {},
+    private readonly lifetime?: AbortSignal
   ) {
     assertValidV3Id(ctx.vmId, "vmId")
     assertValidV3Id(ctx.tenantId, "tenantId")
@@ -258,6 +259,7 @@ export class PromptOutbox {
    * `request_hash`.
    */
   enqueue(request: PromptRpcRequest): OutboxEntry {
+    this.lifetime?.throwIfAborted()
     const method = request.method ?? "acpmux.chat.send"
     const clientMsgId = request.clientMsgId ?? this.generateId()
     assertValidV3Id(clientMsgId, "clientMsgId")
@@ -315,7 +317,8 @@ export class PromptOutbox {
     if (existing) {
       return existing
     }
-    const run = this.dispatchWithRetryInternal(clientMsgId, signal).finally(() => {
+    const dispatchSignal = signal && this.lifetime ? AbortSignal.any([signal, this.lifetime]) : signal ?? this.lifetime
+    const run = this.dispatchWithRetryInternal(clientMsgId, dispatchSignal).finally(() => {
       if (this.inFlightByMsgId.get(clientMsgId) === run) {
         this.inFlightByMsgId.delete(clientMsgId)
       }
@@ -333,6 +336,9 @@ export class PromptOutbox {
       try {
         return await this.sendOnce(current, signal)
       } catch (error) {
+        // A replacement webview may already own the same storage. Even recording a
+        // failed attempt would overwrite its newer queue with our old snapshot.
+        this.lifetime?.throwIfAborted()
         if (error instanceof IdempotencyConflictError || error instanceof StaleFencingEpochError) {
           throw error
         }
@@ -373,6 +379,7 @@ export class PromptOutbox {
       const snapshot = Array.from(this.entries.values())
       const results: Array<OutboxFlushItem> = []
       for (const entry of snapshot) {
+        if (this.lifetime?.aborted) break
         if (!this.entries.has(entry.clientMsgId)) continue
         try {
           const response = await this.dispatchWithRetry(entry.clientMsgId, signal)
@@ -398,18 +405,22 @@ export class PromptOutbox {
   }
 
   remove(clientMsgId: string): boolean {
+    if (this.lifetime?.aborted) return false
     const removed = this.entries.delete(clientMsgId)
     if (removed) this.persist()
     return removed
   }
 
   clear(): void {
+    if (this.lifetime?.aborted) return
     this.entries.clear()
     this.persist()
   }
 
   private async sendOnce(entry: OutboxEntry, signal?: AbortSignal): Promise<PromptRpcResponse> {
+    signal?.throwIfAborted()
     const tenantToken = await this.ctx.token()
+    signal?.throwIfAborted()
     const epoch = this.ctx.fencingEpoch()
     const headers = await buildV3Headers(this.ctx, {
       bearerOverride: this.ctx.rpcBearerToken ?? (() => tenantToken),
@@ -421,6 +432,7 @@ export class PromptOutbox {
       }
     })
 
+    signal?.throwIfAborted()
     const params: Record<string, unknown> = {
       ...entry.extraParams,
       vm_id: this.ctx.vmId,
@@ -450,16 +462,19 @@ export class PromptOutbox {
       redirect: "manual",
       signal
     })
+    this.lifetime?.throwIfAborted()
     let body: unknown
     try {
       body = await readJsonResponseOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "rpc" })
     } catch (error) {
+      this.lifetime?.throwIfAborted()
       if (error instanceof CaptivePortalError) {
         this.options.onCaptivePortal?.(error.info)
       }
       throw error
     }
 
+    this.lifetime?.throwIfAborted()
     if (!res.ok) {
       if (res.status === 409) {
         if (isFencingEpochErrorBody(body)) {

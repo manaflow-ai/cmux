@@ -218,7 +218,7 @@ export class CloudV3HomeTransport {
         options.outbox?.onCaptivePortal?.(info)
         this.handleCaptivePortalDetected(info, true)
       }
-    })
+    }, this.closeController.signal)
     this.readCursor = new ReadCursorSync(options, {
       ...options.readCursor,
       setTimer: options.readCursor?.setTimer ?? this.setTimerFn,
