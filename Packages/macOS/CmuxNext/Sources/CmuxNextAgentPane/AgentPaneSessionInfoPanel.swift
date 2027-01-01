@@ -151,6 +151,7 @@ final class AgentPaneSessionInfoPanel: NSView {
         didSet { if holes != oldValue { applyHoles() } }
     }
 
+    private static let maskActions: [String: any CAAction] = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
     private func applyHoles() {
         let cut = holes.filter { $0.rect.intersects(bounds) }
         guard !cut.isEmpty else {
@@ -158,12 +159,11 @@ final class AgentPaneSessionInfoPanel: NSView {
             return
         }
         wantsLayer = true
-        let mask = (layer?.mask as? CAShapeLayer) ?? CAShapeLayer()
-        mask.frame = bounds
-        mask.fillRule = .evenOdd
+        let mask: CAShapeLayer
+        if let existing = layer?.mask as? CAShapeLayer { mask = existing } else { mask = CAShapeLayer(); mask.fillRule = .evenOdd; mask.actions = Self.maskActions }
+        if mask.frame != bounds { mask.frame = bounds }
         mask.path = Self.maskPath(bounds: bounds, holes: cut)
         // A mask follows the popup at once: no implicit fade between reports.
-        mask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
         if layer?.mask !== mask { layer?.mask = mask }
     }
 

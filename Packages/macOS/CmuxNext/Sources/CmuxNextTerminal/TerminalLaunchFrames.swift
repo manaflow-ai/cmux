@@ -625,12 +625,12 @@ public final class TerminalLaunchFrames {
 /// the surface draws it, and no clicks.
 private final class LaunchFrameView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
-
+    private static let frameActions: [String: any CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     init(_ image: CGImage, scale: Int, in bounds: NSRect) {
         super.init(frame: bounds)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        layer?.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.actions = Self.frameActions
         layer?.contentsGravity = .topLeft
         layer?.contentsScale = CGFloat(scale)
         layer?.contents = image
