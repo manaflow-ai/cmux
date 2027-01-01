@@ -6,6 +6,7 @@
 //
 // Env:
 //   FAKE_ACP_INIT_MS   delay `initialize`
+//   FAKE_ACP_HOLD_INIT hold `initialize` while this file exists
 //   FAKE_ACP_STATE     folder where sessions persist across processes (for session/load)
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload,
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
@@ -253,6 +254,7 @@ async function handle(m: any): Promise<unknown> {
   };
   switch (m.method) {
     case "initialize":
+      while (process.env.FAKE_ACP_HOLD_INIT && existsSync(process.env.FAKE_ACP_HOLD_INIT)) await Bun.sleep(5);
       if (initMs) await Bun.sleep(initMs);
       return {
         protocolVersion: 1,

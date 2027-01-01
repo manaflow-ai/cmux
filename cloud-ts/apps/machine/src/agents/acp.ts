@@ -292,10 +292,13 @@ export class AcpHost implements AgentHost {
     (this.refillTimer as { unref?: () => void }).unref?.();
   }
 
-  async spawnInitialized(cwd: string, env?: Record<string, string>, watch?: LoadWatch): Promise<AcpProcess> {
+  async spawnInitialized(cwd: string, env?: Record<string, string>, watch?: LoadWatch, signal?: AbortSignal): Promise<AcpProcess> {
+    signal?.throwIfAborted();
     const acp = new AcpProcess(harnessCommand(this.harness, this.env, env), { ...this.env, ...env }, cwd);
     watch?.step("program_started", acp);
     acp.onNotify = (method, params) => this.preNotify(method, params);
+    const stop = () => acp.kill();
+    signal?.addEventListener("abort", stop);
     try {
       acp.init = await acp.request("initialize", {
         protocolVersion: 1,
@@ -305,6 +308,8 @@ export class AcpHost implements AgentHost {
     } catch (e) {
       acp.kill();
       throw e;
+    } finally {
+      signal?.removeEventListener("abort", stop);
     }
     const info = acp.init.agentInfo as Json | undefined;
     if (typeof info?.version === "string") this.known.version = info.version;

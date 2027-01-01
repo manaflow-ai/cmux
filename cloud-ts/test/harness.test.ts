@@ -1,12 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { UpdateMapper, questionFields, toAcpPrompt } from "../apps/machine/src/agents/map.ts";
 import { applyWant, pick, stateFrom, toOptions } from "../apps/machine/src/agents/options.ts";
-import { ACP_KINDS, HARNESSES, harnessCommand } from "../apps/machine/src/agents/registry.ts";
+import { ACP_KINDS, type AcpKind, HARNESSES, harnessCommand } from "../apps/machine/src/agents/registry.ts";
 import type { StartOpts } from "../apps/machine/src/agents/types.ts";
 import { compact } from "../server/control/src/db.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -25,11 +25,11 @@ afterAll(() => {
 });
 const opened: { close(): void }[] = [];
 
-function makeHost(flags = "", extra: Record<string, string> = {}, dir = newDir()) {
-  const h = new AcpHost("claude", join(dir, "chats"), {
+function makeHost(flags = "", extra: Record<string, string> = {}, dir = newDir(), kind: AcpKind = "claude") {
+  const h = new AcpHost(kind, join(dir, "chats"), {
     ...process.env,
     BUN_OPTIONS: "",
-    CLOUD_TS_CLAUDE_ACP: `bun ${FAKE}`,
+    [HARNESSES[kind].envVar]: `bun ${FAKE}`,
     FAKE_ACP_FLAGS: flags,
     FAKE_ACP_STATE: join(dir, "state"),
     FAKE_ACP_LOG: join(dir, "log"),
@@ -549,6 +549,59 @@ test("after the agent process crashes, the next prompt loads the session again w
   // A new process starts from the harness's defaults: the thread's choice is applied again.
   expect(said(await turn(s, "!config"))).toBe("model=beta effort=medium mode=plan fast=off");
   expect(of(evs, "config").at(-1)!.options).toMatchObject({ model: "beta", mode: "plan" });
+});
+
+for (const kind of ["claude", "codex", "gemini"] as const) {
+  test(`${kind}: releasing a chat during adapter restart leaves only the destination to run the next prompt`, async () => {
+    const source = makeHost(kind === "codex" ? "resume" : "", {}, newDir(), kind);
+    const s = await open(source);
+    await turn(s, "first");
+    const id = s.session.agentSessionId!;
+    await turn(s, "!crash");
+
+    // Move only the fake transcript to a second host. Release the source exactly when
+    // its real replacement process has answered initialize, before the session gets it.
+    const dest = makeHost("", {}, newDir(), kind);
+    mkdirSync(join(dest.dir, "state"));
+    const transcript = (dir: string) => join(dir, "state", id + ".json");
+    copyFileSync(transcript(source.dir), transcript(dest.dir));
+    const stopped = Promise.withResolvers<void>();
+    const spawn = source.spawnInitialized.bind(source);
+    source.spawnInitialized = async (...args) => {
+      const replacement = await spawn(...args);
+      void replacement.proc.exited.then(() => stopped.resolve());
+      s.session.close();
+      return replacement;
+    };
+    const stale = await turn(s, "continue");
+    const moved = await open(dest, { load: { agentSessionId: id, skipUserTurns: 2 } });
+    expect(of(moved.evs, "user")).toEqual([]);
+    expect(said(await turn(moved, "continue"))).toBe("continue");
+    const prompts = (dir: string) => JSON.parse(readFileSync(transcript(dir), "utf8")).prompts;
+    expect(prompts(dest.dir)).toEqual(["first", "!crash", "continue"]);
+    expect(prompts(source.dir)).toEqual(["first", "!crash"]);
+    expect(of(stale, "resumed")).toEqual([]);
+    expect(of(stale, "turn_start")).toEqual([]);
+    expect(of(stale, "turn_end")).toMatchObject([{ stop: "error" }]);
+    await stopped.promise;
+    expect(readFileSync(join(source.dir, "log"), "utf8").split("initialize\n").slice(2)).toEqual([""]);
+  });
+}
+
+test("releasing a chat stops a replacement that is still waiting for initialize", async () => {
+  const gate = join(newDir(), "hold");
+  const h = makeHost("", { FAKE_ACP_HOLD_INIT: gate });
+  const s = await open(h);
+  await turn(s, "!crash");
+  writeFileSync(gate, "");
+  const pending = turn(s, "stale");
+  try {
+    await until(() => readFileSync(join(h.dir, "log"), "utf8").split("initialize\n").length === 3);
+    s.session.close();
+    expect(of(await pending, "turn_end")).toMatchObject([{ stop: "error" }]);
+  } finally {
+    unlinkSync(gate);
+  }
 });
 
 test("session/resume is used when the adapter has it; without load or resume the thread says its context is gone", async () => {
