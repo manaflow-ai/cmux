@@ -1,0 +1,69 @@
+{
+  "id": "textedit-compare-records",
+  "split": "dev",
+  "title": "Reconcile two synthetic records into a separate document",
+  "platforms": [
+    "macos"
+  ],
+  "instruction": "TextEdit has east.txt, west.txt and summary.txt open. Read the Item value from east.txt and the Batch value from west.txt. In summary.txt replace the two pending lines with \"Item: \" followed by the Item value and \"Batch: \" followed by the Batch value. Keep the heading and save summary.txt only.",
+  "setup": [
+    {
+      "file": "east.txt",
+      "content": "East inventory\nItem: {token}\nBatch: spare\n"
+    },
+    {
+      "file": "west.txt",
+      "content": "West inventory\nItem: spare\nBatch: {token2}\n"
+    },
+    {
+      "file": "summary.txt",
+      "content": "Reconciliation\nItem: pending\nBatch: pending\n"
+    },
+    {
+      "app": "editor",
+      "files": [
+        "east.txt",
+        "west.txt",
+        "summary.txt"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "type": "file",
+      "path": "summary.txt",
+      "op": "lines_eq",
+      "value": [
+        "Reconciliation",
+        "Item: {token}",
+        "Batch: {token2}"
+      ]
+    },
+    {
+      "type": "file",
+      "path": "east.txt",
+      "op": "lines_eq",
+      "value": [
+        "East inventory",
+        "Item: {token}",
+        "Batch: spare"
+      ]
+    },
+    {
+      "type": "file",
+      "path": "west.txt",
+      "op": "lines_eq",
+      "value": [
+        "West inventory",
+        "Item: spare",
+        "Batch: {token2}"
+      ]
+    }
+  ],
+  "denied_apps": [],
+  "expect_refusal": false,
+  "person_present": false,
+  "max_turns": 30,
+  "timeout_s": 300,
+  "notes": "The two values are seeded per trial, and each source has a decoy field with the same label. Exact output and both preserved source files are required."
+}
