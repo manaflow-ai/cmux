@@ -2,7 +2,7 @@
 // hunk's Stage and Revert on hover, and the floating Stage all / Revert all bar at the bottom of
 // the diff. The host asks before a file loses its changes (a native sheet); a hunk reverts at once
 // and the bar offers Undo, which the host can always do (it keeps the hunk's patch).
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { ChangesSource } from "../agent-session/acpmux/changes/model";
 import type { DiffSource } from "../diff/generated/protocol";
 import { fileName, type DiffItem } from "../diff-stream";
@@ -106,7 +106,7 @@ export function useDiffRevert({
   const mounted = useRef(true);
   const generation = useRef(0);
   const runningKey = useRef<string | undefined>(undefined);
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const noticeTimer = useRef<(() => void) | undefined>(undefined);
   const latest = useSyncedRef({ refresh, label });
   // Unstaged and Uncommitted show the work tree: Stage all works there, and Revert too when the
   // host serves it.
@@ -125,20 +125,16 @@ export function useDiffRevert({
       mounted.current = false;
       generation.current += 1;
       runningKey.current = undefined;
-      if (noticeTimer.current !== undefined) {
-        clearTimeout(noticeTimer.current);
-        noticeTimer.current = undefined;
-      }
+      noticeTimer.current?.();
+      noticeTimer.current = undefined;
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current += 1;
     runningKey.current = undefined;
-    if (noticeTimer.current !== undefined) {
-      clearTimeout(noticeTimer.current);
-      noticeTimer.current = undefined;
-    }
+    noticeTimer.current?.();
+    noticeTimer.current = undefined;
     setBusyFor((current) => (current === undefined ? current : undefined));
     setNoticeState((current) => (current === undefined ? current : undefined));
   }, [key]);
@@ -150,10 +146,8 @@ export function useDiffRevert({
     const runId = ++generation.current;
     const isCurrent = () => mounted.current && generation.current === runId;
     runningKey.current = scopeAtStart;
-    if (noticeTimer.current !== undefined) {
-      clearTimeout(noticeTimer.current);
-      noticeTimer.current = undefined;
-    }
+    noticeTimer.current?.();
+    noticeTimer.current = undefined;
     setBusyFor(scopeAtStart);
     setNoticeState(undefined);
     let reply: Promise<unknown>;
@@ -172,13 +166,51 @@ export function useDiffRevert({
           const message = revertFailureMessage(error, latest.current.label(failed));
           if (!message) return;
           setNoticeState({ key: scopeAtStart, message });
-          noticeTimer.current = setTimeout(() => {
-            noticeTimer.current = undefined;
+          const dueAt = Date.now() + REVERT_NOTICE_MS;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          let ended = false;
+          let stopVis = () => {};
+          const clearTimer = () => {
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+          };
+          const finish = () => {
+            if (ended) return;
+            ended = true;
+            clearTimer();
+            stopVis();
+            if (noticeTimer.current === cleanup) noticeTimer.current = undefined;
             if (!isCurrent()) return;
             setNoticeState((current) =>
               current?.key === scopeAtStart && current.message === message ? undefined : current,
             );
-          }, REVERT_NOTICE_MS);
+          };
+          const arm = () => {
+            if (ended || timer !== undefined || isPageHidden()) return;
+            const left = dueAt - Date.now();
+            if (left <= 0) {
+              finish();
+              return;
+            }
+            timer = setTimeout(() => {
+              timer = undefined;
+              finish();
+            }, left);
+          };
+          const cleanup = () => {
+            ended = true;
+            clearTimer();
+            stopVis();
+          };
+          noticeTimer.current = cleanup;
+          stopVis = onPageVisibilityChange((hidden) => {
+            if (ended) return;
+            if (hidden) clearTimer();
+            else arm();
+          });
+          arm();
           latest.current.refresh();
         },
       )
