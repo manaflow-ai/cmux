@@ -68,3 +68,25 @@ fn only_selector_first_doctor_is_ours() {
     assert_eq!(run_if_requested(&words(&["machine", "x", "show"])), None);
     assert_eq!(link_socket(Path::new("/t/main.sock")), PathBuf::from("/t/main.link.sock"));
 }
+
+/// A Chief's environment reaches the app's daemon through a symlink in its own state folder
+/// (`state/app-daemon.sock`). The host serves its link socket beside the app's real socket, so
+/// `cmux device doctor` and `cmux device traffic` run from a Chief chat must find it there,
+/// not beside the symlink.
+#[test]
+fn a_symlinked_daemon_socket_finds_the_link_socket_beside_its_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("tmp");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let daemon = app.join("cmux-app.sock");
+    std::fs::write(&daemon, b"").unwrap();
+    let pinned = state.join("app-daemon.sock");
+    std::os::unix::fs::symlink(&daemon, &pinned).unwrap();
+    assert_eq!(link_socket(&pinned), app.join("cmux-app.link.sock"));
+    // A relative target resolves against the symlink's folder.
+    let relative = app.join("relative.sock");
+    std::os::unix::fs::symlink("cmux-app.sock", &relative).unwrap();
+    assert_eq!(link_socket(&relative), app.join("cmux-app.link.sock"));
+}
