@@ -143,9 +143,9 @@ final class LinkOpener {
               onFail: ((@escaping @MainActor () -> Void) -> Void)? = nil, _ make: @escaping Make) -> Bool {
         guard let source = source ?? services?.windows.active?.focusedPane else { return false }
         var opened = true
-        let now = turns.serially(beside: source.layoutPaneID) { [weak self, weak source] done in
+        let now = turns.serially(beside: source.layoutPaneID) { [weak self, weak source, header = source.services.agentTabs.headerRequests.current] done in
             guard let self, let source else { return done() }
-            opened = self.place(from: source, background: background, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening, focusing: focus, split: split, onFail: onFail, make, done: done)
+            opened = source.services.agentTabs.headerRequests.withOpening(header) { self.place(from: source, background: background, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening, focusing: focus, split: split, onFail: onFail, make, done: done) }
         }
         return now ? opened : true
     }

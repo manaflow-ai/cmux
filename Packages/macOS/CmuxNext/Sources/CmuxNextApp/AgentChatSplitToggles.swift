@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextFloating
 
@@ -12,39 +13,28 @@ import CmuxNextFloating
 /// (Leo, 2026-10-31: "you only need the rightmost botom auto split when there's a terminal that gets
 /// opened when there's already a browser, and vice versa").
 ///
-/// One per chat tab. Opening records the tabs of the chat's workspace; the split's tab is the tab of
-/// the button's kind that appeared after that and that no later opening claims (Browser and Preview
-/// both open browser tabs), read from the store mirror when it is needed, so no
-/// reply plumbing from the split handlers is needed and a split the user closed or moved away from
-/// the workspace simply opens again. Durable tab ids, never pane handles (refreshed on every
-/// snapshot).
+/// One history per chat tab. Each opening keeps its own creation result (ChatSplitOpening).
 @MainActor
 final class AgentChatSplitToggles {
-    /// The header actions that own a panel, sorted.
-    static let panels = [changes, files, preview, "splitBrowserRight", splitDown, "splitRight"]
-    /// Split Down (cx-kk7lm): a terminal under the chat, the chat's own split, never beside another panel.
-    static let splitDown = "splitDown"
-    /// Changes: the diff viewer's page.
     static let changes = "openDiffViewer"
-    /// Files: a tree of the chat's folder (cx-p4rt), off by default until styled.
     static let files = "files"
-    /// Preview: a browser tab on the local page the chat's last turn started or mentioned.
     static let preview = AgentPaneModel.previewAction
 
-    /// Whether `tab` is the panel header action `id` opens: a terminal, a browser, or a diff page.
-    private static func owns(_ id: String, _ tab: TabModel) -> Bool {
-        switch id {
-        case "splitRight", splitDown, AgentChatTerminalAdds.added: tab.kind == .pty || tab.kind == .remoteTerminal
-        case "splitBrowserRight", preview: tab.kind == .browser
-        case changes: tab.page == "diff"
-        case files: tab.page == InternalPageID.files.rawValue
-        default: false
-        }
-    }
+    /// A creation must also be the right kind of panel for the button.
+    private static let panels: [String: @MainActor (TabModel) -> Bool] = [
+        changes: { $0.page == "diff" },
+        files: { $0.page == InternalPageID.files.rawValue },
+        preview: { $0.kind == .browser },
+        "splitBrowserRight": { $0.kind == .browser },
+        "splitDown": { $0.kind == .pty || $0.kind == .remoteTerminal },
+        "splitRight": { $0.kind == .pty || $0.kind == .remoteTerminal },
+    ]
+    private static let buttons = panels.keys.sorted()
 
-    /// Oldest first. Keep the workspace baseline only until the split has a durable tab ID.
-    private var opened: [(id: String, baseline: Set<String>, tab: String?)] = []
-    private static let remembered = 8
+    private let requests: ChatSplitRequests
+    init(requests: ChatSplitRequests = ChatSplitRequests()) { self.requests = requests }
+
+    private var opened: [ChatSplitOpening] = []
 
     /// Toggles header action `id` on chat tab `chat` (in `store`): closes the split it opened while it is in the chat's
     /// workspace, else opens one (an untracked kind just runs; Terminal always opens one with `terminalButtonAdds` on).
@@ -58,15 +48,12 @@ final class AgentChatSplitToggles {
     /// Open another split, or close this button's own split on a toggle click.
     func open(_ id: String, cwd: String?, url: String? = nil, extra: [String: ActionValue] = [:], chat: String, store: DaemonStore?,
               actions: AgentChatTabActions, toggling: Bool = false) {
-        guard Self.panels.contains(id), let store, let tabs = store.tabs(inWorkspaceHolding: chat) else {
+        guard let matches = Self.panels[id], let store, let tabs = store.tabs(inWorkspaceHolding: chat) else {
             return Self.run(id, cwd: cwd, url: url, extra: extra, chat: chat, store: store, actions: actions)
         }
-        if toggling {
-            let splits = splits(in: tabs, chat: chat)
-            if let index = opened.lastIndex(where: { $0.id == id }) {
-                opened.remove(at: index)
-                if let split = splits[index] { return actions.close(tab: split.id) }
-            }
+        if toggling, let index = opened.lastIndex(where: { $0.id == id }),
+           let split = opened.remove(at: index).tab(in: tabs, chat: chat, store: store) {
+            return actions.close(tab: split.id)
         }
         // Preview opens the chat's page; a click with none (its page closed elsewhere) opens nothing.
         if id == Self.preview, url == nil { return }
@@ -74,9 +61,10 @@ final class AgentChatSplitToggles {
         // RightColumnPlacement keeps one right-side pane and puts later opens in it or below it, even
         // when the user opened or moved the earlier pane.
         // Open mode adds one per click: keep the recent ones, enough to identify each button's tab.
-        opened = AgentChatTerminalAdds().room(in: opened, limit: Self.remembered) { $0.id }
-        opened.append((id: AgentChatTerminalAdds().logged(id), baseline: Set(tabs.map(\.id)), tab: nil))
-        Self.run(id, cwd: cwd, url: url, extra: extra, chat: chat, store: store, actions: actions)
+        opened = AgentChatTerminalAdds().room(in: opened, limit: 8) { $0.id }
+        let opening = ChatSplitOpening(id: AgentChatTerminalAdds().logged(id), chat: chat, store: store, tabs: tabs, matches: matches)
+        opened.append(opening)
+        opening.run(in: requests) { Self.run(id, cwd: cwd, url: url, extra: extra, chat: chat, store: store, actions: actions) }
     }
 
     /// Runs header action `id` on the chat. Changes and Preview run through the shared
@@ -100,23 +88,6 @@ final class AgentChatSplitToggles {
         }
     }
 
-    /// Match new splits newest first (Browser and Preview both open browsers). Once a split
-    /// appears, follow only its ID. Closing or moving it must never hand the toggle to another tab.
-    private func splits(in tabs: [TabModel], chat: String) -> [Int: TabModel] {
-        var claimed = Set<String>(), found: [Int: TabModel] = [:]
-        for index in opened.indices.reversed() {
-            let entry = opened[index]
-            guard let tab = tabs.first(where: {
-                $0.id != chat && !claimed.contains($0.id) && (entry.tab == nil || entry.tab == $0.id)
-                    && !entry.baseline.contains($0.id) && Self.owns(entry.id, $0)
-            }) else { continue }
-            if entry.tab == nil { opened[index] = (entry.id, [], tab.id) }
-            claimed.insert(tab.id)
-            found[index] = tab
-        }
-        return found
-    }
-
     /// The chat header's state (cx-00n1): the tab's pin, whether the panes beside the chat show,
     /// and the splits whose button is lit, the ones a toggle click would close (each button's last
     /// split, while it is in the chat's workspace). One read, so ``AgentChatHeaderWatch`` observes
@@ -125,9 +96,8 @@ final class AgentChatSplitToggles {
     func headerState(chat: String, store: DaemonStore?, pullRequest: AgentChatPullRequest? = nil) -> AgentPaneHeaderState {
         guard let store else { return AgentPaneHeaderState() }
         let tabs = store.tabs(inWorkspaceHolding: chat) ?? []
-        let splits = splits(in: tabs, chat: chat)
-        let lit = AgentChatTerminalAdds().lit(Self.panels.filter { id in
-            opened.lastIndex { $0.id == id }.flatMap { splits[$0] } != nil
+        let lit = AgentChatTerminalAdds().lit(Self.buttons.filter { id in
+            opened.last(where: { $0.id == id })?.tab(in: tabs, chat: chat, store: store) != nil
         })
         var state = AgentPaneHeaderState(pinned: store.tab(id: chat)?.pinned ?? false,
                                          sideTabs: Self.sideTabs(of: chat, in: store) == .shown, lit: lit,

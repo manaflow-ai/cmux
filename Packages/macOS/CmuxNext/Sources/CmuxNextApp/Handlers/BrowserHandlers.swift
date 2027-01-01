@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextFocus
@@ -169,9 +170,10 @@ enum BrowserHandlers {
         let intent = pane.workspace?.beginFocusIntent()
         let address = url?.absoluteString ?? context.services.newTabAddress(for: choice)
         // action-wait-allow: an older daemon (no frontend-browser-tab-split-v1) has no provisional browser split; the tab is made, then moved.
-        return .waiting(.daemonEcho) {
+        return .waiting(.daemonEcho) { [header = context.services.agentTabs.headerRequests.current] in
             do {
                 let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile)
+                header?.created(surface, in: daemon.store)
                 let target = try await daemon.store.daemonTarget(handle)
                 try await connection.split(target, direction: direction, movingTab: surface)
                 // The new pane takes focus (its address bar the keyboard
@@ -197,9 +199,10 @@ enum BrowserHandlers {
         let intent = content?.beginFocusIntent()
         let address = url?.absoluteString ?? context.services.newTabAddress(for: choice)
         let model = strip.pane
-        Task {
+        Task { [header = context.services.agentTabs.headerRequests.current] in
             do {
                 let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile)
+                header?.created(surface, in: strip.daemon.store)
                 content?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, generation: intent)
             } catch {
                 context.daemon.logger.error("split-browser tab failed: \(String(describing: error), privacy: .public)")

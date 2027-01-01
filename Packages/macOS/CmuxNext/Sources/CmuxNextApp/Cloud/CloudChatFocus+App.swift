@@ -91,6 +91,9 @@ extension CmuxNextCloud.CloudChatFocus {
         let places = services.agentTabs.cloudToolPlaces, kept = byPerson && place != .besideChat && source != nil, tab = services.agentTabs.tabKey(chat.key, machine: chat.machine)
         if kept, let source { places.expect(place, in: source, chat: tab.key, browser: kind == .browser, landed: onOpened) } else { places.forget(chat: tab.key, browser: kind == .browser) }
         if let v2 = services.agentTabs.views[tab]?.openCloudTool(browser: kind == .browser, url: url, typing: kind == .terminal && typing?.hasSuffix("\n") == true ? typing : nil, byPerson: byPerson) {
+            if v2, let store = source?.daemon.store ?? services.agentTabs.record(for: tab)?.store {
+                services.agentTabs.headerRequests.expect(chat: tab.key, store: store, browser: kind == .browser, address: url?.absoluteString)
+            }
             if v2, !kept { onOpened?() }
             return v2
         }
@@ -121,6 +124,7 @@ extension CmuxNextCloud.CloudChatFocus {
         guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password, everyHost: machine.everyHost) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
         }
+        let header = services.agentTabs.headerRequests.take(chat: chat.key, store: source.daemon.store, browser: true, address: url?.absoluteString)
         let held = services.agentTabs.cloudToolPlaces.take(chat: chat.key, browser: true)
         services.agentTabs.cloudTerminals.noteBrowser(machine: id, chat: (chat.machine, chat.key))
         let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
@@ -129,7 +133,7 @@ extension CmuxNextCloud.CloudChatFocus {
             var handed = false
             let opened = placeBrowser(in: held?.pane ?? source, besideChat: held == nil, split: held?.place.splitsDown.map { $0 ? SplitDirection.down : SplitDirection.right }, focusing: focus, services: services) { target, placed in
                 handed = true; localhost.expectPage(page, machine: id)
-                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0); held?.landed?() }
+                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { header?.created($0, in: target.daemon.store); placed?($0); held?.landed?() }
                 if !made { page.close() }; return made
             }
             if !opened, !handed { page.close() }

@@ -170,9 +170,11 @@ extension WorkspaceContentController {
         guard let connection = daemon.connection else { return }
         let intent = beginFocusIntent()
         // [services, state]: the task pins this controller's owners until it ends (cx-6so P1b).
-        Task { [services, state] in
+        Task { [services, state, header = services.agentTabs.headerRequests.current] in
             do {
-                expectFocus(on: try await body(connection).surface, generation: intent)
+                let surface = try await body(connection).surface
+                header?.created(surface, in: daemon.store)
+                expectFocus(on: surface, generation: intent)
                 then?()
             } catch {
                 daemon.logger.error("\(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
