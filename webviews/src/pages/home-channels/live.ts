@@ -37,6 +37,7 @@ const key = (conversation: string, author: string, run: string) => `${conversati
 const TALK_SEGMENT_RE = /^talk:(\d+)$/;
 const WHITESPACE_RUN_RE = /\s+/g;
 const NOOP = () => {};
+const EMPTY_STEPS: readonly LiveStep[] = [];
 
 /** `talk:3` -> 3 (the reply segment); other steps after every segment. */
 const segment = (step: string) => {
@@ -79,11 +80,15 @@ export class LiveBook {
   /** Keys of runs (`conversation\0author\0run`) and steps (`…\0step`) that ended. */
   private readonly ended = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private version = 0;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getVersion = (): number => this.version;
@@ -121,7 +126,7 @@ export class LiveBook {
         conversation: frame.conversation,
         author: frame.author,
         run: frame.run,
-        steps: [],
+        steps: EMPTY_STEPS,
       };
       if (frame.type === "run.activity") {
         if (held.activity && held.activity.at > frame.at) continue;
@@ -245,12 +250,21 @@ export class LiveBook {
 
   private bump(): void {
     this.version += 1;
-    if (this.listeners.size === 0) return;
-    if (this.listeners.size === 1) {
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
       this.listeners.values().next().value!();
       return;
     }
-    for (const listener of this.listeners) listener();
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = Array.from(this.listeners);
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }
 

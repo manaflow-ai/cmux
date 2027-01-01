@@ -2,6 +2,9 @@ import type { PageClient } from "../../pages/shared/pageClient";
 import { bundleAssetURL, type MountSurface, type SceneEvent } from "./panelsClient";
 import { SceneStore } from "./store";
 
+const SWALLOW = () => undefined;
+const EMPTY_CONTEXT: Record<string, unknown> = {};
+
 /** One app's scene for one place that is no listed section: the host resolves `app`'s
  * implementation for `surface` (`cmux.apps.panels.mount`), and refuses an app that is missing,
  * disabled, hidden or implements nothing there. A refused mount, a failed render and a lost
@@ -20,7 +23,7 @@ export class AppSceneMount {
     private readonly client: PageClient | null,
     private readonly surface: MountSurface,
     private readonly app: string,
-    private readonly context: Record<string, unknown> = {},
+    private readonly context: Record<string, unknown> = EMPTY_CONTEXT,
     /** Hears the daemon's id of each mount this makes (a widget tile follows its health and sends
      * its visibility by it), and `undefined` when it ends. */
     private readonly onMountId?: (mountId: string | undefined) => void,
@@ -60,7 +63,7 @@ export class AppSceneMount {
           ? { mount_id: this.mountId, node, event, payload }
           : { mount_id: this.mountId, node, event },
       )
-      .catch(() => undefined);
+      .catch(SWALLOW);
   };
 
   resolveAsset = (path: string): string | undefined =>
@@ -83,7 +86,7 @@ export class AppSceneMount {
       }
       const mountId = result.mount_id;
       if (!this.live(lifetime)) {
-        void client.call("cmux.apps.panels.unmount", { mount_id: mountId }).catch(() => undefined);
+        void client.call("cmux.apps.panels.unmount", { mount_id: mountId }).catch(SWALLOW);
         return;
       }
       this.mountId = mountId;
@@ -112,6 +115,6 @@ export class AppSceneMount {
     if (!mountId) return;
     this.mountId = undefined;
     this.onMountId?.(undefined);
-    void this.client?.call("cmux.apps.panels.unmount", { mount_id: mountId }).catch(() => undefined);
+    void this.client?.call("cmux.apps.panels.unmount", { mount_id: mountId }).catch(SWALLOW);
   }
 }

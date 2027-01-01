@@ -29,6 +29,7 @@ function storage(): Storage | undefined {
 }
 
 const REPO_FULL_NAME_RE = /^[^/\s]+\/[^/\s]+$/;
+const SWALLOW = () => undefined;
 const TRAILING_SLASHES_RE = /(.)\/+$/;
 
 function isAddedRepo(value: unknown): value is AddedRepo {
@@ -91,8 +92,12 @@ function write(next: AddedRepo[]): void {
     if (!store) return;
     const raw = JSON.stringify(next);
     if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
-    const sorted = next.map((repo) => ({ fullName: repo.fullName, private: repo.private === true, at: repo.at }));
-    sorted.sort((a, b) => b.at - a.at);
+    const sorted: AddedRepo[] = [];
+    for (let i = 0; i < next.length; i += 1) {
+      const repo = next[i]!;
+      sorted.push({ fullName: repo.fullName, private: repo.private === true, at: repo.at });
+    }
+    if (sorted.length > 1) sorted.sort((a, b) => b.at - a.at);
     cachedStored = { raw, list: sorted };
   } catch {
     // A full or blocked store: this page's copy still lists it.
@@ -104,7 +109,7 @@ function postToApp(repo: AddedRepo): void {
   const params = { addedRepo: { fullName: repo.fullName, private: repo.private, at: repo.at } };
   try {
     const direct = globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
-    void Promise.resolve(direct ? direct(params) : postNative("newTab.remember", params)).catch(() => undefined);
+    void Promise.resolve(direct ? direct(params) : postNative("newTab.remember", params)).catch(SWALLOW);
   } catch {
     // No bridge (a test page): this page still keeps it.
   }
@@ -148,7 +153,10 @@ export function seedAddedRepos(value: unknown): void {
     changed = true;
   }
   if (!changed || !byName) return;
-  write([...byName.values()].sort((a, b) => b.at - a.at).slice(0, MAX_REPOS));
+  const merged = Array.from(byName.values());
+  if (merged.length > 1) merged.sort((a, b) => b.at - a.at);
+  if (merged.length > MAX_REPOS) merged.length = MAX_REPOS;
+  write(merged);
 }
 
 /// Forgets every added repository (tests).

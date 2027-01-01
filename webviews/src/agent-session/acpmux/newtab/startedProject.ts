@@ -15,6 +15,8 @@ import { isTemporaryFolder } from "../sessionList";
 // a page whose context was made before the latest send still names it.
 
 const KEY = "cmux.acpmux.newTab.startedProject.v1";
+const SWALLOW = () => undefined;
+const EMPTY_PARAMS: Record<string, unknown> = {};
 /// When this run last wrote the default (`Date.now()`): a slow start checks it before it writes.
 const AT_KEY = "cmux.acpmux.newTab.startedProject.at.v1";
 
@@ -58,7 +60,7 @@ export function rememberStartedProject(
   // A start that settles after a newer pick or start (another page, while this one's chat was starting)
   // leaves that newer default as it is.
   if (sentAt !== undefined && rememberedAt() > sentAt) return;
-  const started = folder.replace(TRAILING_SLASH_RE, "");
+  const started = folder.endsWith("/") ? folder.replace(TRAILING_SLASH_RE, "") : folder;
   try {
     const store = storage();
     if (store) {
@@ -69,7 +71,7 @@ export function rememberStartedProject(
   } catch {
     // A full or blocked store: the app's copy still names it on the next page.
   }
-  void post("newTab.remember", { started }).catch(() => undefined);
+  void post("newTab.remember", { started }).catch(SWALLOW);
 }
 
 /// The folder this run's pages last started a chat in, if any.
@@ -92,10 +94,10 @@ export function startedProjectChoices(fromApp: string | undefined): string[] {
   const out: string[] = [];
   const first = rememberedStartedProject();
   if (isStartableProject(first) && !isTemporaryFolder(first)) {
-    out.push(first.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1"));
+    out.push(first.endsWith("/") ? first.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1") : first);
   }
   if (isStartableProject(fromApp) && !isTemporaryFolder(fromApp)) {
-    const second = fromApp.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1");
+    const second = fromApp.endsWith("/") ? fromApp.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1") : fromApp;
     if (out.length === 0 || out[0] !== second) out.push(second);
   }
   return out;
@@ -126,7 +128,7 @@ export function rememberCloudPick(
   post?: (method: string, params: Record<string, unknown>) => Promise<unknown>,
 ): void {
   if (!isCloudPick(folder)) return;
-  const picked = folder.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1");
+  const picked = folder.endsWith("/") ? folder.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1") : folder;
   try {
     const store = storage();
     if (store && store.getItem(CLOUD_KEY) !== picked) store.setItem(CLOUD_KEY, picked);
@@ -134,7 +136,7 @@ export function rememberCloudPick(
     // A full or blocked store: the app's copy still names it on the next page.
   }
   appCloudPick = picked;
-  void post?.("newTab.remember", { cloudStarted: picked }).catch(() => undefined);
+  void post?.("newTab.remember", { cloudStarted: picked }).catch(SWALLOW);
 }
 
 /// The Cloud picks a page may start on, newest first: this run's copy, then the app's (`cloudStartedProject` in
@@ -167,7 +169,7 @@ export function askAppCloudPick(
 ): void {
   if (appCloudPickAsked) return;
   appCloudPickAsked = true;
-  void post("newTab.cloudPick", {})
+  void post("newTab.cloudPick", EMPTY_PARAMS)
     .then((reply) => {
       // Cloud's own agent pick (cloudAgentPick.ts), kept apart from This Mac's.
       seedCloudLastPick((reply as { cloudAgent?: unknown } | undefined)?.cloudAgent);
@@ -180,7 +182,7 @@ export function askAppCloudPick(
       cloudPickChoices(picked);
       answered?.();
     })
-    .catch(() => undefined);
+    .catch(SWALLOW);
 }
 
 /// Forget the app's copy this module holds (tests: a new launch).

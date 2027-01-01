@@ -3,12 +3,18 @@
 // share a single MutationObserver per document with the narrow union of watched attribute names,
 // dispatching only to listeners subscribed to an attribute that actually mutated.
 
+type ListenerBucket = {
+  set: Set<() => void>;
+  snapshot: (() => void)[] | null;
+};
+
 type RootWatcher = {
   observer: MutationObserver;
   root: Element;
-  listeners: Map<string, Set<() => void>>;
+  listeners: Map<string, ListenerBucket>;
 };
 
+const NOOP = () => {};
 const watchers = new WeakMap<Document, RootWatcher>();
 
 function reconnect(state: RootWatcher): void {
@@ -35,10 +41,10 @@ export function observeRootAttributes(
   listener: () => void,
 ): () => void {
   const root = doc?.documentElement;
-  if (!doc || !root || attributes.length === 0) return () => {};
+  if (!doc || !root || attributes.length === 0) return NOOP;
   const Observer =
     doc.defaultView?.MutationObserver ?? (typeof MutationObserver === "function" ? MutationObserver : undefined);
-  if (!Observer) return () => {};
+  if (!Observer) return NOOP;
 
   const watched = attributes.length === 1 ? attributes : [...new Set(attributes)];
   let state = watchers.get(doc);
@@ -49,27 +55,34 @@ export function observeRootAttributes(
     state = undefined;
   }
   if (!state) {
-    const listeners = new Map<string, Set<() => void>>();
+    const listeners = new Map<string, ListenerBucket>();
     const observer = new Observer((records) => {
       if (records.length === 1) {
         const name = records[0]!.attributeName;
         if (!name) return;
-        const subscribers = listeners.get(name);
-        if (!subscribers || subscribers.size === 0) return;
-        if (subscribers.size === 1) {
-          subscribers.values().next().value!();
+        const bucket = listeners.get(name);
+        if (!bucket || bucket.set.size === 0) return;
+        if (bucket.set.size === 1) {
+          bucket.set.values().next().value!();
           return;
         }
-        const snapshot = Array.from(subscribers);
-        for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+        let snapshot = bucket.snapshot;
+        if (snapshot === null) {
+          snapshot = Array.from(bucket.set);
+          bucket.snapshot = snapshot;
+        }
+        for (let i = 0; i < snapshot.length; i += 1) {
+          const fn = snapshot[i]!;
+          if (bucket.set.has(fn)) fn();
+        }
         return;
       }
       const pending = new Set<() => void>();
       for (let i = 0; i < records.length; i += 1) {
         const name = records[i]!.attributeName;
         if (!name) continue;
-        const subscribers = listeners.get(name);
-        if (subscribers) for (const fn of subscribers) pending.add(fn);
+        const bucket = listeners.get(name);
+        if (bucket) for (const fn of bucket.set) pending.add(fn);
       }
       for (const fn of pending) fn();
     });
@@ -79,14 +92,16 @@ export function observeRootAttributes(
   }
 
   let filterChanged = false;
-  for (const attr of watched) {
-    let subscribers = state.listeners.get(attr);
-    if (!subscribers) {
-      subscribers = new Set();
-      state.listeners.set(attr, subscribers);
+  for (let i = 0; i < watched.length; i += 1) {
+    const attr = watched[i]!;
+    let bucket = state.listeners.get(attr);
+    if (!bucket) {
+      bucket = { set: new Set(), snapshot: null };
+      state.listeners.set(attr, bucket);
       filterChanged = true;
     }
-    subscribers.add(listener);
+    bucket.set.add(listener);
+    bucket.snapshot = null;
   }
   if (created || filterChanged) reconnect(state);
 
@@ -95,11 +110,12 @@ export function observeRootAttributes(
     if (!active) return;
     active = false;
     let narrowed = false;
-    for (const attr of watched) {
-      const subscribers = state.listeners.get(attr);
-      if (!subscribers) continue;
-      subscribers.delete(listener);
-      if (subscribers.size === 0) {
+    for (let i = 0; i < watched.length; i += 1) {
+      const attr = watched[i]!;
+      const bucket = state.listeners.get(attr);
+      if (!bucket) continue;
+      if (bucket.set.delete(listener)) bucket.snapshot = null;
+      if (bucket.set.size === 0) {
         state.listeners.delete(attr);
         narrowed = true;
       }

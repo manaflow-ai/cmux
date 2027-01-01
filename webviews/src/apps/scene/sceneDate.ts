@@ -93,11 +93,13 @@ function unit(value: number, name: string, display: "short" | "long", locale?: s
  * - `offset`: the signed difference in its largest unit, "+2 hours", "-3 minutes".
  * `options.locale` and `options.timeZone` default to the page's.
  */
+const EMPTY_FORMAT_OPTIONS: { locale?: string; timeZone?: unknown } = {};
+
 export function formatSceneDate(
   style: SceneDateStyle,
   date: number,
   now: number,
-  options: { locale?: string; timeZone?: unknown } = {},
+  options: { locale?: string; timeZone?: unknown } = EMPTY_FORMAT_OPTIONS,
 ): string {
   const { locale } = options;
   const timeZone = zone(options.timeZone);
@@ -152,6 +154,7 @@ export function formatSceneDate(
 // The shared clock: one timeout chain for every ticking Text on the page.
 type Listener = () => void;
 const listeners = new Set<Listener>();
+let listenersSnapshot: Listener[] | null = null;
 let now = Date.now();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let stopVisibility: (() => void) | undefined;
@@ -174,7 +177,15 @@ function tick() {
   if (size === 1) {
     listeners.values().next().value!();
   } else if (size > 1) {
-    for (const listener of Array.from(listeners)) listener();
+    let snapshot = listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = Array.from(listeners);
+      listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (listeners.has(listener)) listener();
+    }
   }
   schedule();
 }
@@ -187,6 +198,7 @@ function onVisibility() {
 
 function subscribe(listener: Listener): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   if (!stopVisibility && typeof document !== "undefined") {
     stopVisibility = onPageVisibilityChange(onVisibility);
   }
@@ -195,7 +207,7 @@ function subscribe(listener: Listener): () => void {
     schedule();
   }
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size) return;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
@@ -207,7 +219,8 @@ function subscribe(listener: Listener): () => void {
 }
 
 const snapshot = () => now;
-const idle = () => () => {};
+const NOOP = () => {};
+const idle = () => NOOP;
 
 /** The shared clock's last tick (Unix ms) while `active`; a Text without a date subscribes to nothing. */
 export function useSceneNow(active: boolean): number {
