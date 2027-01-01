@@ -601,6 +601,12 @@ impl Hub {
             }
             None => false,
         };
+        // A native Antigravity conversation that survived a transfer (even an aborted
+        // one) may have state absent from the visible transcript. Keep its ID for retry.
+        // A move that explicitly retired its ID still takes the transcript path below.
+        let keep_native = existing.is_some()
+            && session.ownership_epoch() > 0
+            && crate::config::store_family(&meta.harness, profile) == "antigravity";
         let loaded = match existing {
             Some(sid) if supports_load || supports_resume => {
                 let hold = ReplayHold::start(session, &child);
@@ -642,6 +648,15 @@ impl Hub {
                 };
                 session.loading.store(false, Ordering::SeqCst);
                 hold.end().await;
+                // ACP load normally omits the ID. A conflicting reply cannot confirm this chat.
+                let res = res.and_then(|v| {
+                    if keep_native
+                        && (!v.is_object() || v.get("sessionId").is_some_and(|id| id.as_str() != Some(sid.as_str())))
+                    {
+                        return Err(RpcError::new(-32000, "Invalid Antigravity session reply"));
+                    }
+                    Ok(v)
+                });
                 match res {
                     Ok(v) => {
                         self.absorb_session_response(session, &v);
@@ -699,6 +714,12 @@ impl Hub {
             None => false,
         };
         let loaded = forked_here || loaded;
+        if keep_native && !loaded {
+            return Err(RpcError::new(
+                -32000,
+                "Antigravity couldn't reopen the saved conversation after a move. Check the profile and folder, then try again.",
+            ));
+        }
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
             let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
