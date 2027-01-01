@@ -21,6 +21,18 @@ struct AgentPaneOpenTabMachineTests {
         return request
     }
 
+    @Test func onlyMachineToolsEchoAValidHeaderRequest() throws {
+        let id = UUID()
+        for kind in ["terminal", "browser"] {
+            var params: [String: Any] = ["kind": kind, "text": "", "cloudToolRequestID": id.uuidString]
+            #expect(try #require(Self.open(params)).cloudToolRequestID == nil)
+            params["machine"] = Self.machine()
+            #expect(try #require(Self.open(params)).cloudToolRequestID == id)
+            params["cloudToolRequestID"] = "invalid"
+            #expect(try #require(Self.open(params)).cloudToolRequestID == nil)
+        }
+    }
+
     @Test func aBrowserOpenCarriesTheMachineAndItsProxy() throws {
         let request = try #require(Self.open(["kind": "browser", "text": "", "beside": true, "machine": Self.machine()]))
         #expect(request.machine == AgentPaneOpenTabMachine(id: "m_9b6049a826fee2fce0e3", name: "Cloud", port: 41_000, username: "v2-ab", password: Self.secret, everyHost: true))

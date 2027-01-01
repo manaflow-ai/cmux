@@ -11,6 +11,16 @@ struct AgentCloudToolCommandTests {
         #expect(AgentCloudToolCommand(browser: false, session: "s-1", url: URL(string: "http://localhost:3000")).value == "cloudTool:terminal|s-1")
     }
 
+    @Test func nativeHeaderIDsStayOutOfTheTerminalCommandAndBrowserAddress() {
+        let id = UUID()
+        let shell = AgentCloudToolCommand(browser: false, session: "s", typing: "ls | head", requestID: id)
+        #expect(shell.value == "cloudTool:terminal:\(id.uuidString)|s|ls | head")
+        #expect(shell.value(for: ["cloudTerminal"]) == "cloudTool:terminal|s|ls | head")
+        #expect(shell.value(for: ["cloudTerminal", "cloudToolRequestID"]) == shell.value)
+        let browser = AgentCloudToolCommand(browser: true, session: "s", url: URL(string: "http://localhost:3000/a"), requestID: id)
+        #expect(browser.value == "cloudTool:browser:\(id.uuidString)|s|http://localhost:3000/a")
+    }
+
     @Test func aTerminalCarriesTheCommandTypedForIt() {
         // A New Tab page's Run in Terminal: the command is the rest of the text, `|` and all, on one line.
         #expect(AgentCloudToolCommand(browser: false, session: "s-1", typing: " ls -la | head ").value == "cloudTool:terminal|s-1|ls -la | head")

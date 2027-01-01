@@ -376,7 +376,7 @@ final class AgentTabStore {
     var openTool: (@MainActor (_ chat: String, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
     /// Opens a browser beside chat `chat` whose localhost is `machine`'s (CloudChatFocus.openProxyBrowser); `address`
     /// is the page to load, empty for a blank tab.
-    var openMachineBrowser: (@MainActor (_ chat: AgentTabKey, _ machine: AgentPaneOpenTabMachine, _ address: String) -> Void)?
+    var openMachineBrowser: (@MainActor (_ chat: AgentTabKey, _ machine: AgentPaneOpenTabMachine, _ address: String, _ requestID: UUID?) -> Void)?
     var openToolScoped: (@MainActor (_ chat: AgentTabKey, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
     var gitLink: (@MainActor (String) -> AgentPaneGitLink?)?
     var gitLinkScoped: (@MainActor (AgentTabKey) -> AgentPaneGitLink?)?
@@ -677,7 +677,7 @@ final class AgentTabStore {
             let key = resolve(provisional, machine: scoped.machine)
             // A Cloud v2 chat's Cloud browser (AgentPaneOpenTabMachine): beside the chat, its localhost the machine's.
             if let machine = request.machine {
-                openMachineBrowser?(AgentTabKey(machine: scoped.machine, key: key), machine, request.text)
+                openMachineBrowser?(AgentTabKey(machine: scoped.machine, key: key), machine, request.text, request.cloudToolRequestID)
                 return
             }
             (newTabPages[AgentTabKey(machine: scoped.machine, key: key)]?.handler ?? blankChatHandler?(AgentTabKey(machine: scoped.machine, key: key)))?.open(key, request)

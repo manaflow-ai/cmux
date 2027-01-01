@@ -19,21 +19,33 @@ public nonisolated struct AgentCloudToolCommand: Equatable, Sendable {
     /// The command a terminal runs first in the machine's shell (a New Tab page's Run in Terminal); nil for a
     /// plain shell, and for a browser.
     public var typing: String?
+    /// Optional header correlation travels in the tool name, never in the terminal command or URL.
+    public var requestID: UUID?
 
-    public init(browser: Bool, session: String, url: URL? = nil, typing: String? = nil) {
+    public init(browser: Bool, session: String, url: URL? = nil, typing: String? = nil, requestID: UUID? = nil) {
+        self.requestID = requestID
         (self.browser, self.session, self.url, self.typing) = (browser, session, url, typing)
     }
 
     /// The command's wire text. A session id never holds `|`; a URL or a typed command may, and is the rest of
     /// the text. A typed command is one line: a line break would end it early in the shell.
     public var value: String {
-        let head = "cloudTool:\(browser ? "browser" : "terminal")|\(session)"
+        let suffix = requestID.map { ":" + $0.uuidString } ?? ""
+        let head = "cloudTool:\(browser ? "browser" : "terminal")\(suffix)|\(session)"
         guard browser else {
             let line = typing?.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
             return line.isEmpty ? head : head + "|" + line
         }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return head }
         return head + "|" + url.absoluteString
+    }
+
+    /// Older pages still open the tool. Their untagged responses cannot own a toggle.
+    func value(for commands: Set<String>) -> String {
+        guard requestID != nil, !commands.contains("cloudToolRequestID") else { return value }
+        var legacy = self
+        legacy.requestID = nil
+        return legacy.value
     }
 
     /// The harness of a Cloud v2 chat (cloud-ts/apps/cmux-bridge `HARNESS_ID`).
@@ -61,10 +73,10 @@ extension AgentPaneView {
     /// and opens nothing. A chat whose machine has no route yet asks its journal first (direct.ts `cloudV2Recall`) and
     /// says it is not connected, never opening this Mac's shell.
     /// `typing`: the command a terminal runs first in the machine's shell.
-    public func openCloudTool(browser: Bool, url: URL? = nil, typing: String? = nil, byPerson: Bool = true, event: NSEvent? = NSApp.currentEvent) -> Bool? {
+    public func openCloudTool(browser: Bool, url: URL? = nil, typing: String? = nil, byPerson: Bool = true, requestID: UUID? = nil, event: NSEvent? = NSApp.currentEvent) -> Bool? {
         guard offersCloudTools, let session = model.sessionId else { return nil }
         AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, if: byPerson, event: event)
-        let value = AgentCloudToolCommand(browser: browser, session: session, url: url, typing: typing).value
+        let value = AgentCloudToolCommand(browser: browser, session: session, url: url, typing: typing, requestID: requestID).value(for: model.pageCommands)
         deliver([.command(value)], scripts: ["window.cmuxAcpmuxBridge?.command?.(\(JSONValue.string(value).compactText));"])
         return true
     }

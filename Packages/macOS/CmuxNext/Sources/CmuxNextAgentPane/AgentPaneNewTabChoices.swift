@@ -1,3 +1,5 @@
+public import Foundation
+
 /// Which new tab design the page shows (Debug Settings `newTab.layout`):
 /// `b` the Search | Ask screen, `a` the Terminal | Browser | Agent page,
 /// kept until B passes dogfood (plans/cmux-next/new-tab.md, decision Q6).
@@ -44,6 +46,8 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Terminal: the name of the Cloud machine whose shell `text` opens (a Cloud v2 chat's Terminal); the tab wears
     /// the cloud, as a Cloud machine's own terminal does. Nil for every other open.
     public var cloudTerminal: String?
+    /// Echoed only by a Cloud tool opened through a native header request.
+    public var cloudToolRequestID: UUID?
     /// Terminal: the program and arguments that open that machine's shell (`machine.argv`, the Cloud v2 bridge's
     /// `terminalArgv`). The tab starts on it instead of a shell of this Mac that `text` is typed into, so no launch
     /// line shows on the screen or as the tab's name, and the tab ends with the machine's shell. Nil when the page
@@ -62,6 +66,17 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
         self.search = search
         self.run = run
         self.keep = keep
+    }
+
+    /// The browser proxy has already been validated. Only a machine tool can answer a header command.
+    mutating func readCloudTool(params: [String: Any]?) {
+        if kind == .terminal {
+            cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params)
+            cloudProgram = AgentPaneOpenTabMachine.terminalProgram(params: params)
+        }
+        if machine != nil || cloudTerminal != nil {
+            cloudToolRequestID = (params?["cloudToolRequestID"] as? String).flatMap(UUID.init(uuidString:))
+        }
     }
 
     /// Whether this open navigates the page's own tab: a browser pick (a typed address, a web search, a

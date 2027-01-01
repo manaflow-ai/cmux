@@ -994,20 +994,24 @@ export const CLOUD_V2_TOOL_COMMANDS = {
 /// it may hold `|`, and is the rest of the text). Undefined for any other command and for a malformed one.
 export function cloudV2ToolCommand(
   name: string,
-): { tool: "terminal" | "browser"; sessionId: string; url?: string; run?: string } | undefined {
+): { tool: "terminal" | "browser"; sessionId: string; url?: string; run?: string; requestID?: string } | undefined {
   const prefix = "cloudTool:";
   if (!name.startsWith(prefix)) return undefined;
   const firstPipe = name.indexOf("|", prefix.length);
   if (firstPipe < 0) return undefined;
-  const tool = name.slice(prefix.length, firstPipe);
+  // Only native header requests tag the tool. The rest is still the unmodified command or URL.
+  const [tool, requestID, ...extra] = name.slice(prefix.length, firstPipe).split(":");
+  if (extra.length || (requestID !== undefined && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(requestID)))
+    return undefined;
   if (tool !== "terminal" && tool !== "browser") return undefined;
   const secondPipe = name.indexOf("|", firstPipe + 1);
   const sessionId = secondPipe < 0 ? name.slice(firstPipe + 1) : name.slice(firstPipe + 1, secondPipe);
   if (!sessionId) return undefined;
+  const request = requestID ? { requestID } : {};
   const url = secondPipe < 0 ? "" : name.slice(secondPipe + 1);
   if (tool === "terminal") {
     const run = url.trim();
-    return run ? { tool, sessionId, run } : { tool, sessionId };
+    return run ? { tool, sessionId, run, ...request } : { tool, sessionId, ...request };
   }
-  return HTTP_URL_RE.test(url) ? { tool, sessionId, url } : { tool, sessionId };
+  return HTTP_URL_RE.test(url) ? { tool, sessionId, url, ...request } : { tool, sessionId, ...request };
 }

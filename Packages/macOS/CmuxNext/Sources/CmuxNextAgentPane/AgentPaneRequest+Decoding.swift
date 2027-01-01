@@ -206,10 +206,7 @@ extension AgentPaneRequest {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
                     open.machine = machine
                 }
-                if kind == .terminal {
-                    open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params)
-                    open.cloudProgram = AgentPaneOpenTabMachine.terminalProgram(params: params)
-                }
+                open.readCloudTool(params: params)
                 self = .openTab(open)
             } else {
                 self = .unsupported(method)

@@ -90,10 +90,10 @@ extension CmuxNextCloud.CloudChatFocus {
         guard kind == .terminal || kind == .browser, offersCloudTools(chat, services: services) else { return false }
         let places = services.agentTabs.cloudToolPlaces, kept = byPerson && place != .besideChat && source != nil, tab = services.agentTabs.tabKey(chat.key, machine: chat.machine)
         if kept, let source { places.expect(place, in: source, chat: tab.key, browser: kind == .browser, landed: onOpened) } else { places.forget(chat: tab.key, browser: kind == .browser) }
-        if let v2 = services.agentTabs.views[tab]?.openCloudTool(browser: kind == .browser, url: url, typing: kind == .terminal && typing?.hasSuffix("\n") == true ? typing : nil, byPerson: byPerson) {
-            if v2, let store = source?.daemon.store ?? services.agentTabs.record(for: tab)?.store {
-                services.agentTabs.headerRequests.expect(chat: tab.key, store: store, browser: kind == .browser, address: url?.absoluteString)
-            }
+        let requestID = (source?.daemon.store ?? services.agentTabs.record(for: tab)?.store).flatMap {
+            services.agentTabs.headerRequests.expect(chat: tab.key, store: $0, browser: kind == .browser, address: url?.absoluteString)
+        }
+        if let v2 = services.agentTabs.views[tab]?.openCloudTool(browser: kind == .browser, url: url, typing: kind == .terminal && typing?.hasSuffix("\n") == true ? typing : nil, byPerson: byPerson, requestID: requestID) {
             if v2, !kept { onOpened?() }
             return v2
         }
@@ -116,7 +116,7 @@ extension CmuxNextCloud.CloudChatFocus {
 
     /// A cmux browser beside chat tab `chat` whose localhost is `machine`'s, reached through the proxy the Cloud v2
     /// bridge runs on this Mac (``RemoteLocalhostService/setProxyMachine(_:name:port:username:password:)``).
-    static func openProxyBrowser(_ machine: AgentPaneOpenTabMachine, beside chat: AgentTabKey, url: URL?, services: AppServices) {
+    static func openProxyBrowser(_ machine: AgentPaneOpenTabMachine, beside chat: AgentTabKey, url: URL?, requestID: UUID? = nil, services: AppServices) {
         guard let (_, pane) = chat.machine.isEmpty ? services.locateTab(chat.key) : services.locateTab(chat.key, onMachine: chat.machine),
               let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return }
@@ -124,7 +124,7 @@ extension CmuxNextCloud.CloudChatFocus {
         guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password, everyHost: machine.everyHost) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
         }
-        let header = services.agentTabs.headerRequests.take(chat: chat.key, store: source.daemon.store, browser: true, address: url?.absoluteString)
+        let header = services.agentTabs.headerRequests.take(requestID, chat: chat.key, store: source.daemon.store, browser: true, address: url?.absoluteString)
         let held = services.agentTabs.cloudToolPlaces.take(chat: chat.key, browser: true)
         services.agentTabs.cloudTerminals.noteBrowser(machine: id, chat: (chat.machine, chat.key))
         let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()

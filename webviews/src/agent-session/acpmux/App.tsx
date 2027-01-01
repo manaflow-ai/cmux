@@ -7468,7 +7468,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A refused open needs another press. Never retry a command on the person's behalf or show the host's
   // error (which can include the command or the machine's address) in the chat.
   const openCloudTool = useCallback(
-    (summary: AcpmuxSnapshot["summary"], tool: "terminal" | "browser", text?: string) => {
+    (summary: AcpmuxSnapshot["summary"], tool: "terminal" | "browser", text?: string, requestID?: string) => {
       const tab =
         tool === "terminal"
           ? cloudV2TerminalOpen(summary, cloudV2Label, text)
@@ -7480,7 +7480,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         return false;
       }
       const sessionId = summary?.sessionId;
-      void callNative("tab.open", tab).catch(() => {
+      void callNative("tab.open", requestID ? { ...tab, cloudToolRequestID: requestID } : tab).catch(() => {
         if (snapshotRef.current?.sessionId === sessionId)
           notices.failed(
             t(tab.kind === "terminal" ? "newTabPage.openFailed.terminal" : "newTabPage.openFailed.browser"),
@@ -10479,6 +10479,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     mode: QuickActionMode,
     recalled?: CloudV2Meta,
     url?: string,
+    requestID?: string,
   ) => {
     // A Cloud v2 chat's terminal is its machine's shell (cloudV2.ts): the bridge names the command that opens it,
     // and it runs in a terminal tab here. A split in this Mac's folder would be a shell on the wrong computer.
@@ -10504,7 +10505,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             paletteCommands.current.sessionId !== sessionId
           )
             return;
-          runSplitAction(id, cwd, mode, meta ?? {}, url);
+          runSplitAction(id, cwd, mode, meta ?? {}, url, requestID);
         });
       return;
     }
@@ -10518,7 +10519,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // For a terminal, `url` is the command it runs first (the App's `cloudTool:terminal|<session>|<command>`).
     if (isCloudV2Chat(v2Summary) && (id === HEADER_ACTIONS.terminal || id === HEADER_ACTIONS.browser)) {
       const tool = id === HEADER_ACTIONS.terminal ? "terminal" : "browser";
-      if (!openCloudTool(v2Summary, tool, url)) return;
+      if (!openCloudTool(v2Summary, tool, url, requestID)) return;
     } else {
       runHeaderAction(id, cwd, mode);
     }
@@ -10565,10 +10566,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // (cloudV2.ts CLOUD_V2_TOOL_COMMANDS), and they open as the header's buttons do.
   if (!quick && isCloudV2Chat(snapshot.summary)) {
     // `run`: the command a New Tab page's Run in Terminal typed, for the machine's shell.
-    commands[CLOUD_V2_TOOL_COMMANDS.terminal] = (run?: string) =>
-      runSplitAction(HEADER_ACTIONS.terminal, undefined, "open", undefined, run);
-    commands[CLOUD_V2_TOOL_COMMANDS.browser] = (url?: string) =>
-      runSplitAction(HEADER_ACTIONS.browser, undefined, "open", undefined, url);
+    commands[CLOUD_V2_TOOL_COMMANDS.terminal] = (run?: string, requestID?: string) =>
+      runSplitAction(HEADER_ACTIONS.terminal, undefined, "open", undefined, run, requestID);
+    commands[CLOUD_V2_TOOL_COMMANDS.browser] = (url?: string, requestID?: string) =>
+      runSplitAction(HEADER_ACTIONS.browser, undefined, "open", undefined, url, requestID);
   }
   // Session Info opened at a section lists the rows for the view on screen: a subagent's view lists
   // its own subagents, processes and transcript work (session-info/subagentScope.ts); the chat's view
@@ -10591,6 +10592,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // client follows its handshake (connectHost).
   useEffect(() => {
     const available = commandNames ? commandNames.split(" ") : [];
+    if (available.includes(CLOUD_V2_TOOL_COMMANDS.terminal)) available.push("cloudToolRequestID");
     void callNative("pane.commandAvailability", { commands: available }).catch(() => undefined);
   }, [commandNames, snapshot.sessionId, clientEpoch]);
   diffBeside.current = async (rowId, path, mode = "open") => {

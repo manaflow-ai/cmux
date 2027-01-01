@@ -551,6 +551,24 @@ test("the App's native opens name the tool, the chat and a browser's web address
   expect(cloudV2ToolCommand("cloudTool:terminal|")).toBeUndefined();
 });
 
+test("native header IDs are separate from the session, terminal command and browser URL", () => {
+  const requestID = "EC905D88-C3EF-47F5-A0D0-D9C651349F90";
+  expect(cloudV2ToolCommand(`cloudTool:terminal:${requestID}|s|ls | head`)).toEqual({
+    tool: "terminal",
+    sessionId: "s",
+    run: "ls | head",
+    requestID,
+  });
+  expect(cloudV2ToolCommand(`cloudTool:browser:${requestID}|s|http://localhost:3000/a|b`)).toEqual({
+    tool: "browser",
+    sessionId: "s",
+    url: "http://localhost:3000/a|b",
+    requestID,
+  });
+  expect(cloudV2ToolCommand("cloudTool:terminal:bad|s|ls")).toBeUndefined();
+  expect(cloudV2ToolCommand(`cloudTool:terminal:${requestID}:extra|s`)).toBeUndefined();
+});
+
 test("a native browser open with an address opens that page in the machine's browser", () => {
   const route = {
     host: "127.0.0.1" as const,

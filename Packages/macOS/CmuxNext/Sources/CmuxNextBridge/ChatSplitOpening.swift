@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+public import Foundation
 public import Observation
 
 /// One header click. Only a tab made during the synchronous action, or the surface returned
@@ -112,23 +113,27 @@ public final class ChatSplitRequests {
         }
     }
 
-    private var pending: [Pending] = []
+    private var pending: [UUID: Pending] = [:]
 
     public init() {}
 
+    /// Direct page clicks send the same tool and address as a header command.
+    /// Only the page echo of this particular command may claim its creation.
     public func expect(chat: String, store: DaemonStore, browser: Bool, address: String?,
-                       now: ContinuousClock.Instant = .now) {
-        _ = take(chat: chat, store: store, browser: browser, address: address, now: now)
-        guard let opening = current, opening.belongs(to: chat, in: store) else { return }
-        pending.append(Pending(opening: opening, browser: browser, address: address, at: now))
+                       now: ContinuousClock.Instant = .now) -> UUID? {
+        guard let opening = current, opening.belongs(to: chat, in: store) else { return nil }
+        pending = pending.filter { $0.value.opening != nil && now - $0.value.at <= .seconds(20) }
+        let id = UUID()
+        pending[id] = Pending(opening: opening, browser: browser, address: address, at: now)
+        return id
     }
 
-    public func take(chat: String, store: DaemonStore, browser: Bool, address: String?,
+    public func take(_ id: UUID?, chat: String, store: DaemonStore, browser: Bool, address: String?,
                      now: ContinuousClock.Instant = .now) -> ChatSplitOpening? {
-        pending.removeAll { $0.opening == nil || now - $0.at > .seconds(20) }
-        guard let index = pending.firstIndex(where: {
-            $0.browser == browser && $0.address == address && $0.opening?.belongs(to: chat, in: store) == true
-        }) else { return nil }
-        return pending.remove(at: index).opening
+        guard let id, let request = pending[id], now - request.at <= .seconds(20),
+              request.browser == browser, request.address == address,
+              let opening = request.opening, opening.belongs(to: chat, in: store) else { return nil }
+        pending.removeValue(forKey: id)
+        return opening
     }
 }

@@ -2,6 +2,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextBridge
 @testable import CmuxNextDaemon
+import Foundation
 import Testing
 
 /// Exercise the actual header dispatch with a store whose replies can lag behind its snapshots.
@@ -102,19 +103,66 @@ struct ChatSplitOpeningTests {
         let a = HeaderSplitOrderTests.Row(), b = HeaderSplitOrderTests.Row()
         let opening = ChatSplitOpening(id: "preview", chat: a.chat, store: a.store,
                                        tabs: try #require(a.store.tabs(inWorkspaceHolding: a.chat))) { $0.kind == .browser }
+        var request: UUID?
         func take(_ row: HeaderSplitOrderTests.Row, chat: String, delay: Duration = .zero) -> ChatSplitOpening? {
-            requests.take(chat: chat, store: row.store, browser: true, address: Self.page, now: now + delay)
+            requests.take(request, chat: chat, store: row.store, browser: true, address: Self.page, now: now + delay)
         }
         func ask() {
-            opening.run(in: requests) { requests.expect(chat: a.chat, store: a.store, browser: true, address: Self.page, now: now) }
+            opening.run(in: requests) { request = requests.expect(chat: a.chat, store: a.store, browser: true, address: Self.page, now: now) }
         }
         ask()
         #expect(take(b, chat: a.chat) == nil)
         #expect(take(a, chat: "unrelated") == nil)
-        #expect(requests.take(chat: a.chat, store: a.store, browser: true, address: nil, now: now) == nil)
+        #expect(requests.take(request, chat: a.chat, store: a.store, browser: true, address: nil, now: now) == nil)
         #expect(take(a, chat: a.chat) === opening)
         #expect(take(a, chat: a.chat) == nil)
         ask()
         #expect(take(a, chat: a.chat, delay: .seconds(21)) == nil)
+    }
+
+    @Test func refusedSplitDownNeverAdoptsThePagesOwnTerminal() {
+        for delay in [1, 19, 21] {
+            let row = HeaderSplitOrderTests.Row(), requests = ChatSplitRequests()
+            let toggles = AgentChatSplitToggles(requests: requests), now = ContinuousClock.now
+            let store = row.store, chat = row.chat
+            row.registry.register(Action(id: "splitDown", title: "Down", invoke: { _ in
+                _ = requests.expect(chat: chat, store: store, browser: false, address: nil, now: now)
+            }, handler: {}))
+            row.click("splitDown", toggles: toggles)
+            // No reply from the page. Its own Terminal button later sends an untagged tab.open.
+            let unrelated = requests.take(nil, chat: chat, store: store, browser: false, address: nil, now: now + .seconds(delay))
+            row.userOpens(.pty)
+            unrelated?.created(2, in: store)
+            #expect(toggles.headerState(chat: chat, store: store).lit.isEmpty)
+            row.click("splitDown", toggles: toggles)
+            #expect(row.tabs == [chat, "surface:2"])
+        }
+    }
+
+    @Test func sameChatOpensCanReturnAroundAnOrdinaryTerminalInEitherOrder() throws {
+        for reversed in [false, true] {
+            let row = HeaderSplitOrderTests.Row(), requests = ChatSplitRequests()
+            let toggles = AgentChatSplitToggles(requests: requests)
+            let store = row.store, chat = row.chat
+            var ids: [UUID] = []
+            row.registry.register(Action(id: "splitDown", title: "Down", invoke: { _ in
+                if let id = requests.expect(chat: chat, store: store, browser: false, address: nil) { ids.append(id) }
+            }, handler: {}))
+            row.click("splitDown", toggles: toggles)
+            row.click("splitDown", toggles: toggles)
+            try #require(ids.count == 2)
+            #expect(ids[0] != ids[1])
+            func land(_ id: UUID?, surface: SurfaceID) {
+                let header = requests.take(id, chat: chat, store: store, browser: false, address: nil)
+                row.userOpens(.remoteTerminal)
+                header?.created(surface, in: store)
+            }
+            land(nil, surface: 2)
+            land(ids[reversed ? 1 : 0], surface: 3)
+            land(ids[reversed ? 0 : 1], surface: 4)
+            #expect(requests.take(ids[1], chat: chat, store: store, browser: false, address: nil) == nil)
+            row.click("splitDown", toggles: toggles)
+            #expect(row.tabs == [chat, "surface:2", reversed ? "surface:4" : "surface:3"])
+        }
     }
 }
