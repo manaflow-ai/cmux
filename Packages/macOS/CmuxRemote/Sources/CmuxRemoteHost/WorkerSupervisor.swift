@@ -6,35 +6,6 @@ import os
 
 private let logger = Logger(subsystem: "com.cmuxterm.remote", category: "workers")
 
-/// How a worker is started; the host's own executable in another mode.
-struct WorkerLaunch: Sendable {
-    var executable: String
-    var environment: [String: String]
-    var logPath: String
-    /// The persistent per-app-build directory and scope (the Screen Sharing worker's device lives there).
-    var stateDirectory: String
-    var scope: String
-    let lifetime: RemoteChildLifetime
-
-    func arguments(_ kind: RemoteWorkerKind, layout: RemoteHostLayout) -> [String] {
-        ["worker", kind.rawValue, "--layout-dir", layout.directory, "--state-dir", stateDirectory, "--scope", scope]
-    }
-}
-
-/// The restart delay after a crash: 200 ms doubling to 30 s, back to 200 ms
-/// after a run of 30 s or more.
-struct RestartBackoff: Sendable {
-    private(set) var next: Double = 0.2
-    static let maximum = 30.0
-    static let healthyRun = 30.0
-
-    mutating func delay(afterRunOf seconds: Double) -> Double {
-        if seconds >= Self.healthyRun { next = 0.2 }
-        defer { next = min(next * 2, Self.maximum) }
-        return next
-    }
-}
-
 /// The Screen Sharing worker: one long-lived process while sharing is on.
 /// Its stdin and stdout are the host's control lines (requests, answers,
 /// `status` events); its own socket serves the app's channels. A crash
@@ -46,9 +17,9 @@ final class ScreenWorkerSupervisor: Sendable {
     let layout: RemoteHostLayout
     /// The latest status the worker reported (or nil while none runs).
     var status: [String: Any]? { state.withLockUnchecked { $0.status } }
-    var pid: pid_t? { state.withLock { $0.child?.pid } }
-    var startedAt: Date? { state.withLock { $0.startedAt } }
-    var restarts: Int { state.withLock { $0.restarts } }
+    var pid: pid_t? { state.withLock { $0.worker.child?.pid } }
+    var startedAt: Date? { state.withLock { $0.worker.startedAt } }
+    var restarts: Int { state.withLock { $0.worker.restarts } }
     var busy: Bool { (status?["session"] as? [String: Any]) != nil }
     /// Called (any thread) when the worker's status changes or it stops.
     let onChange: @Sendable () -> Void
@@ -57,21 +28,12 @@ final class ScreenWorkerSupervisor: Sendable {
     /// Signalled by the running worker's first `status` (its socket listens by then).
     private let readyCondition = NSCondition()
 
-    private struct State: @unchecked Sendable { // crash-allow: every field is read and written under the lock
-        var wanted = false
-        var child: ChildProcess?
-        var channel: LineChannel?
-        var startedAt: Date?
+    private struct State: WorkerSupervisorState, @unchecked Sendable { // crash-allow: every field is read and written under the lock
+        var worker = WorkerProcess()
+        var requestChannel: LineChannel? { worker.channel }
         var status: [String: Any]?
-        var pending: [Int: CheckedContinuation<WorkerReply, Never>] = [:]
-        var nextID = 1
-        var backoff = RestartBackoff()
-        var restarts = 0
         /// A restart that waits for the current session to end.
         var restartWhenIdle = false
-        /// The stopped worker is still ending: start the next one when it exits.
-        var startAfterExit = false
-        var generation = 0
     }
 
     init(launch: WorkerLaunch, layout: RemoteHostLayout, onChange: @escaping @Sendable () -> Void) {
@@ -92,9 +54,9 @@ final class ScreenWorkerSupervisor: Sendable {
     /// On: start the worker when none runs. Off: stop it.
     func setWanted(_ wanted: Bool) {
         let start = state.withLock { state -> Bool in
-            state.wanted = wanted
-            if !wanted { state.startAfterExit = false }
-            return wanted && state.child == nil
+            state.worker.wanted = wanted
+            if !wanted { state.worker.startAfterExit = false }
+            return wanted && state.worker.child == nil
         }
         if start { self.start() } else if !wanted { stop() }
     }
@@ -103,7 +65,7 @@ final class ScreenWorkerSupervisor: Sendable {
     /// session restarts after it unless `force`.
     func restart(force: Bool) {
         let now = state.withLock { state -> Bool in
-            guard state.child != nil else { return false }
+            guard state.worker.child != nil else { return false }
             if !force, (state.status?["session"] as? [String: Any]) != nil {
                 state.restartWhenIdle = true
                 return false
@@ -112,7 +74,7 @@ final class ScreenWorkerSupervisor: Sendable {
         }
         if now {
             // The next worker starts once this one has exited (one device socket at a time).
-            state.withLock { $0.startAfterExit = true }
+            state.withLock { $0.worker.startAfterExit = true }
             stop()
         }
     }
@@ -121,21 +83,8 @@ final class ScreenWorkerSupervisor: Sendable {
     func request(_ method: String, _ params: [String: Any] = [:]) async -> [String: Any] {
         await withCheckedContinuation { (continuation: CheckedContinuation<WorkerReply, Never>) in
             nonisolated(unsafe) let params = params
-            let channel = state.withLockUnchecked { state -> (LineChannel, Int)? in
-                guard let channel = state.channel else { return nil }
-                let id = state.nextID
-                state.nextID += 1
-                state.pending[id] = continuation
-                return (channel, id)
-            }
-            guard let (channel, id) = channel else {
-                continuation.resume(returning: WorkerReply(["ok": false, "error": ["code": "worker_unavailable",
-                                                                                   "message": "the Screen Sharing worker is not running"]]))
-                return
-            }
-            if !channel.write(RemoteWire.line(["id": id, "method": method, "params": params])) {
-                let waiting = state.withLockUnchecked { $0.pending.removeValue(forKey: id) }
-                waiting?.resume(returning: WorkerReply(["ok": false, "error": ["code": "worker_unavailable", "message": "the worker stopped"]]))
+            state.sendWorkerRequest(continuation, unavailable: "the Screen Sharing worker is not running") { id in
+                ["id": id, "method": method, "params": params]
             }
         }.value
     }
@@ -146,7 +95,7 @@ final class ScreenWorkerSupervisor: Sendable {
         readyCondition.lock()
         defer { readyCondition.unlock() }
         while state.withLockUnchecked({ $0.status == nil }) {
-            guard state.withLock({ $0.wanted }), readyCondition.wait(until: deadline) else {
+            guard state.withLock({ $0.worker.wanted }), readyCondition.wait(until: deadline) else {
                 return state.withLockUnchecked { $0.status != nil }
             }
         }
@@ -161,38 +110,23 @@ final class ScreenWorkerSupervisor: Sendable {
                                            environment: launch.environment, logPath: launch.logPath)
         } catch {
             logger.error("Screen Sharing worker did not start: \(String(describing: error), privacy: .public)")
-            scheduleRestart(ranFor: 0)
+            state.scheduleWorkerRestart(after: 0) { [self] in start() }
             return
         }
         let channel = LineChannel(read: child.stdout, write: child.stdin)
-        let generation = state.withLockUnchecked { state -> Int in
-            state.child = child
-            state.channel = channel
-            state.startedAt = Date()
-            state.generation += 1
-            return state.generation
-        }
+        let generation = state.withLock { $0.worker.didStart(child, channel: channel) }
         logger.notice("Screen Sharing worker started pid=\(child.pid, privacy: .public)")
-        let started = Date()
-        let reader = Thread { [self] in
-            while let object = channel.readObject() { handle(object) }
-            // The worker's stdout ended (it exited): this thread is its only reader.
-            close(child.stdout)
-        }
-        reader.name = "remote-screen-worker-read"
-        reader.start()
-        launch.lifetime.watch(child) { [self] status in
-            // Remove this generation before exited() can spawn its replacement (and reuse its PID).
-            if status >= 0 { launch.lifetime.reaped(child) }
-            exited(generation: generation, status: status, ranFor: Date().timeIntervalSince(started), channel: channel)
+        launch.readAndWatch(child, channel: channel, readerName: "remote-screen-worker-read") { [self] object in
+            handle(object)
+        } onExit: { [self] status, seconds in
+            exited(generation: generation, status: status, ranFor: seconds, channel: channel)
         }
         onChange()
     }
 
     private func handle(_ object: [String: Any]) {
         if let id = object["id"] as? Int {
-            let waiting = state.withLockUnchecked { $0.pending.removeValue(forKey: id) }
-            waiting?.resume(returning: WorkerReply(object))
+            state.finishWorkerRequest(id: id, reply: WorkerReply(object))
             return
         }
         guard object["type"] as? String == "event" else { return }
@@ -213,71 +147,37 @@ final class ScreenWorkerSupervisor: Sendable {
 
     private func stop() {
         let stopped = state.withLockUnchecked { state -> LineChannel? in
-            guard state.child != nil else { return nil }
+            guard state.worker.child != nil else { return nil }
             defer {
-                state.channel = nil
+                state.worker.channel = nil
                 state.status = nil
                 state.restartWhenIdle = false
             }
-            return state.channel
+            return state.worker.channel
         }
         guard let channel = stopped else { return }
         // EOF on its stdin is the worker's stop signal; it ends its session, then exits
         // (`exited` frees the rest and starts the next one when asked).
         channel.closeWrite()
-        failPending("the worker stopped")
+        state.failWorkerRequests("the worker stopped")
         onChange()
     }
 
     private func exited(generation: Int, status: Int32, ranFor seconds: Double, channel: LineChannel) {
         channel.closeWrite()
-        let outcome = state.withLockUnchecked { state -> (current: Bool, startNow: Bool) in
-            guard state.generation == generation, state.child != nil else { return (false, false) }
-            state.child = nil
-            state.channel = nil
+        let startNow = state.withLockUnchecked { state -> Bool? in
+            guard let startNow = state.worker.didExit(generation: generation) else { return nil }
             state.status = nil
-            state.startedAt = nil
-            defer { state.startAfterExit = false }
-            return (true, state.startAfterExit && state.wanted)
+            return startNow
         }
-        guard outcome.current else { return }
-        failPending("the worker exited")
+        guard let startNow else { return }
+        state.failWorkerRequests("the worker exited")
         onChange()
-        if outcome.startNow {
+        if startNow {
             logger.notice("Screen Sharing worker stopped for a restart; starting the next one")
             return start()
         }
         logger.error("Screen Sharing worker exited status=\(status, privacy: .public) after \(Int(seconds), privacy: .public) s")
-        scheduleRestart(ranFor: seconds)
+        state.scheduleWorkerRestart(after: seconds) { [self] in start() }
     }
-
-    private func scheduleRestart(ranFor seconds: Double) {
-        let delay = state.withLock { state -> Double? in
-            guard state.wanted else { return nil }
-            state.restarts += 1
-            return state.backoff.delay(afterRunOf: seconds)
-        }
-        guard let delay else { return }
-        // A bounded restart delay after a crash (RestartBackoff), not a synchronization.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [self] in
-            let start = state.withLock { $0.wanted && $0.child == nil }
-            if start { self.start() }
-        }
-    }
-
-    private func failPending(_ message: String) {
-        let waiting = state.withLockUnchecked { state -> [CheckedContinuation<WorkerReply, Never>] in
-            defer { state.pending.removeAll() }
-            return Array(state.pending.values)
-        }
-        for continuation in waiting {
-            continuation.resume(returning: WorkerReply(["ok": false, "error": ["code": "worker_unavailable", "message": message]]))
-        }
-    }
-}
-
-/// One decoded JSON answer, handed from the reader thread to its waiter once.
-struct WorkerReply: @unchecked Sendable { // crash-allow: the dictionary is built by one thread and only read by the one waiter after
-    let value: [String: Any]
-    init(_ value: [String: Any]) { self.value = value }
 }
