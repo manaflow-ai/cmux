@@ -231,7 +231,12 @@ impl Hub {
             match inline {
                 Some((family, env)) => Box::pin(self.btw_cleanup(session, &family, &env)).await,
                 None => {
+                    // A start that continued the chat on a copy of its transcript
+                    // (`transcript_rollover.rs`) leaves no unused copy behind: what it made is
+                    // read from the chat's log before the purge takes the log.
+                    let rollovers = self.rollovers(session);
                     let _ = self.kill(session, true).await;
+                    self.remove_unused_continuations(session, &rollovers);
                 }
             }
         }

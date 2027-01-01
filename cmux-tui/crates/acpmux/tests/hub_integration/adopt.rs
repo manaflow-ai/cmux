@@ -1057,3 +1057,7 @@ async fn adopt_opens_a_finished_claude_chat_directly() {
 // The Antigravity adopt tests (split out to keep this file under the godfile budget).
 #[path = "adopt_antigravity.rs"]
 mod antigravity;
+
+// A Claude Code chat whose transcript is past the size bound (its own file, as above).
+#[path = "adopt_rollover.rs"]
+mod rollover;

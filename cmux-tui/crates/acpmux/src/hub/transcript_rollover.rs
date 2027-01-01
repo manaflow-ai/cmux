@@ -393,6 +393,66 @@ pub(crate) fn continuation_at_start(
     (len >= bound).then(|| continuation_claude(file, id, TAIL_MAX_BYTES))
 }
 
+/// A rollover a chat's log records (a [`KIND`] record that was applied): the conversation it
+/// left, the continuation it runs on since, and their files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    /// The conversation before the rollover.
+    pub from: String,
+    /// The continuation the chat runs on since.
+    pub to: String,
+    /// Made as the agent started (`rollover_at_start`), before the process resumed anything.
+    pub at_start: bool,
+    pub original: PathBuf,
+    pub continuation: PathBuf,
+    /// The continuation's size as written.
+    pub bytes: u64,
+}
+
+/// The rollover a [`KIND`] record's payload records: `None` for one that was not applied, or
+/// that does not name both conversations and files.
+pub(crate) fn recorded(msg: &Value) -> Option<Recorded> {
+    let text = |key: &str| msg.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
+    if msg.get("applied") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    Some(Recorded {
+        from: text("previousAgentSessionId")?.to_owned(),
+        to: text("agentSessionId")?.to_owned(),
+        at_start: text("at") == Some("start"),
+        original: PathBuf::from(text("original")?),
+        continuation: PathBuf::from(text("continuation")?),
+        bytes: msg.get("bytesAfter").and_then(Value::as_u64)?,
+    })
+}
+
+/// Whether `now` is the continuation a chat recorded for conversation `asked`: one of its own
+/// rollovers (`rollovers`) left `asked` for `now`. An id the chat did not record that way is
+/// another conversation, however the chat came to run on it.
+pub(crate) fn continues(rollovers: &[Recorded], asked: &str, now: &str) -> bool {
+    rollovers.iter().any(|r| r.from == asked && r.to == now)
+}
+
+/// The copy a start that failed may remove, `None` to keep it: one made as the agent started,
+/// still exactly as written (nothing was added to it, so the original holds all of it), a
+/// file named for its id beside the original, and never the original.
+pub(crate) fn unused_copy(r: &Recorded) -> Option<&Path> {
+    let named = r.continuation.file_name().and_then(|n| n.to_str())
+        == Some(format!("{}.jsonl", r.to).as_str());
+    let beside =
+        r.continuation.parent().is_some() && r.continuation.parent() == r.original.parent();
+    let as_written =
+        std::fs::symlink_metadata(&r.continuation).is_ok_and(|m| m.is_file() && m.len() == r.bytes);
+    (r.at_start
+        && crate::adopt::is_bare_id(&r.to)
+        && r.from != r.to
+        && named
+        && beside
+        && r.continuation != r.original
+        && as_written)
+        .then_some(r.continuation.as_path())
+}
+
 impl Hub {
     /// After a turn: the id Claude Code reported becomes the chat's when it is another
     /// (module docs). Answers the adopted id.
@@ -469,6 +529,52 @@ impl Hub {
         );
         tracing::info!(session = %session.id, before = c.from_bytes, after = c.bytes, "transcript rollover at start: continued on a fresh transcript");
         Some(c.id)
+    }
+
+    /// The rollovers `session`'s own log records, oldest first.
+    pub(in crate::hub) fn rollovers(&self, session: &Session) -> Vec<Recorded> {
+        let mut found = Vec::new();
+        let _ = self.scan_events(&session.id, 0, &mut |e| {
+            if e.dir == "mux" && e.kind == KIND {
+                found.extend(recorded(&e.msg));
+            }
+            true
+        });
+        found
+    }
+
+    /// A start that failed leaves no copy behind: removes the continuations `rollovers` (the
+    /// chat's own, read before it was removed, as its log goes with it) made as its agent
+    /// started and nothing used since ([`unused_copy`]). Only once the chat is gone for good,
+    /// and never a conversation a chat runs on. The original is never touched.
+    pub(in crate::hub) fn remove_unused_continuations(
+        &self,
+        session: &Session,
+        rollovers: &[Recorded],
+    ) {
+        if !session.purged.load(Ordering::SeqCst) {
+            return;
+        }
+        for r in rollovers {
+            let Some(file) = unused_copy(r) else { continue };
+            let runs = self
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .any(|s| s.read_meta(|m| m.agent_session_id.as_deref() == Some(r.to.as_str())));
+            if runs {
+                continue;
+            }
+            match std::fs::remove_file(file) {
+                Ok(()) => {
+                    tracing::info!(session = %session.id, bytes = r.bytes, "transcript rollover at start: the start failed, its unused continuation is removed");
+                }
+                Err(e) => {
+                    tracing::warn!(session = %session.id, error = %e, "transcript rollover at start: the start failed and its unused continuation stays");
+                }
+            }
+        }
     }
 }
 

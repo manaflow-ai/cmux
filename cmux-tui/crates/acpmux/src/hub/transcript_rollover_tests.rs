@@ -296,3 +296,60 @@ fn a_rollover_lookup_cannot_be_reused_for_another_transcript_source() {
     now.credential_connection = Some("other-account".into());
     assert!(!same_rollover_source(&before, &now));
 }
+
+/// A rollover record as `rollover_at_start` writes it.
+fn at_start(from: &str, to: &str, dir: &Path, bytes: u64) -> Value {
+    json!({"applied": true, "at": "start", "agentSessionId": to, "previousAgentSessionId": from,
+        "original": dir.join(format!("{from}.jsonl")), "bytesBefore": 9, "records": 1, "bound": 1,
+        "continuation": dir.join(format!("{to}.jsonl")), "bytesAfter": bytes})
+}
+
+#[test]
+fn a_chat_continues_only_the_conversation_its_own_record_names() {
+    let rollovers: Vec<Recorded> =
+        recorded(&at_start(SID, NEW, Path::new("/c/projects/p"), 5)).into_iter().collect();
+    assert!(continues(&rollovers, SID, NEW));
+    // Not the other way round, and no id the record does not name.
+    assert!(!continues(&rollovers, NEW, SID));
+    assert!(!continues(&rollovers, SID, "another"));
+    assert!(!continues(&rollovers, "another", NEW));
+    assert!(!continues(&[], SID, NEW));
+    // A rollover that was not applied, or a record that does not name both files, records none.
+    assert_eq!(recorded(&json!({"applied": false, "reason": "under the bound"})), None);
+    let mut partial = at_start(SID, NEW, Path::new("/c/projects/p"), 5);
+    partial.as_object_mut().unwrap().remove("continuation");
+    assert_eq!(recorded(&partial), None);
+    // One made after a turn is recorded too, and is not a start's.
+    let mut after_turn = at_start(SID, NEW, Path::new("/c/projects/p"), 5);
+    after_turn.as_object_mut().unwrap().remove("at");
+    assert!(recorded(&after_turn).is_some_and(|r| !r.at_start && r.from == SID && r.to == NEW));
+}
+
+#[test]
+fn only_a_starts_own_untouched_copy_beside_the_original_is_unused() {
+    let d = dir("unused");
+    let original = write(&d, &[prompt("p", "hello")]);
+    let copy = d.join(format!("{NEW}.jsonl"));
+    std::fs::write(&copy, "copy\n").unwrap();
+    let made = recorded(&at_start(SID, NEW, &d, 5)).unwrap();
+    assert_eq!(made.original, original);
+    assert_eq!(unused_copy(&made), Some(copy.as_path()));
+    // Made after a turn: the chat ran on it.
+    assert_eq!(unused_copy(&Recorded { at_start: false, ..made.clone() }), None);
+    // Not the size it was written at: something was added.
+    assert_eq!(unused_copy(&Recorded { bytes: 4, ..made.clone() }), None);
+    // Never the original, a file not named for the continuation's id, or one elsewhere.
+    let whole = std::fs::metadata(&original).unwrap().len();
+    let named_original = Recorded { continuation: original.clone(), bytes: whole, ..made.clone() };
+    assert_eq!(unused_copy(&named_original), None);
+    let same = Recorded { to: SID.into(), ..named_original };
+    assert_eq!(unused_copy(&same), None);
+    let elsewhere = dir("unused-elsewhere").join(format!("{NEW}.jsonl"));
+    std::fs::write(&elsewhere, "copy\n").unwrap();
+    assert_eq!(unused_copy(&Recorded { continuation: elsewhere.clone(), ..made.clone() }), None);
+    // Gone already.
+    std::fs::remove_file(&copy).unwrap();
+    assert_eq!(unused_copy(&made), None);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(elsewhere.parent().unwrap());
+}

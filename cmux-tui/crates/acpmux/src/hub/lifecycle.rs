@@ -4,7 +4,7 @@ use super::full_access_bound::FullAccessEnd;
 use super::policy_mode::refusal_record;
 use super::*;
 
-use super::adoption::{Adoption, adopted_in, start_folder};
+use super::adoption::{Adoption, adopted_or_continued_in, start_folder};
 use super::new_request::{
     claude_resume_refusal, suffixed_name_with_evicted, unique_name_with_evicted,
 };
@@ -470,7 +470,7 @@ impl Hub {
             // one id get one session.
             if let Some(a) = adopt.as_ref().filter(|_| fork_from.is_none())
                 && let Some(existing) =
-                    adopted_in(&sessions, &stores, &store_family, &a.agent_session_id)
+                    adopted_or_continued_in(&sessions, &stores, &store_family, &a.agent_session_id)
             {
                 return Ok(existing);
             }
