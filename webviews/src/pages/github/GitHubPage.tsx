@@ -27,6 +27,7 @@ import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
 import { GITHUB_ICONS } from "./githubIcons";
 // Imported, not `new URL(...)`: the page's CSP allows `img-src data:` only, and bundle.mjs inlines it.
 import { IllustratedEmpty } from "../../ui/EmptyState/IllustratedEmpty";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { ChecksDashboard } from "./ChecksDashboard";
 import { withRollup } from "./checksModel";
@@ -188,11 +189,48 @@ export function GitHubPage({
   // Once the frame that draws this pull request (or its loading state) is on screen, the host hears of it.
   useEffect(() => {
     if (!target) return;
+    const doc = typeof document === "undefined" ? undefined : document;
+    let first = 0;
     let second = 0;
-    const first = requestAnimationFrame(() => (second = requestAnimationFrame(() => store.shown())));
+    let done = false;
+    let stopVisible: (() => void) | undefined;
+    const cancel = () => {
+      if (first) {
+        cancelAnimationFrame(first);
+        first = 0;
+      }
+      if (second) {
+        cancelAnimationFrame(second);
+        second = 0;
+      }
+    };
+    const schedule = () => {
+      if (done || first || second || isPageHidden(doc)) return;
+      first = requestAnimationFrame(() => {
+        first = 0;
+        if (done || isPageHidden(doc)) return;
+        second = requestAnimationFrame(() => {
+          second = 0;
+          if (done || isPageHidden(doc)) return;
+          done = true;
+          stopVisible?.();
+          stopVisible = undefined;
+          store.shown();
+        });
+      });
+    };
+    stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        cancel();
+      } else {
+        schedule();
+      }
+    }, doc);
+    schedule();
     return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
+      done = true;
+      stopVisible?.();
+      cancel();
     };
   }, [store, target, hasContent]);
   if (!target) {

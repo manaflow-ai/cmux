@@ -12,7 +12,7 @@
 // held: Approve (primary) and Decline (quiet) in the line's action area, then "Waiting for you".
 // Return approves it while the card has the focus. Approved, it waits as any queued message does;
 // declined, it is one quiet line "Declined: <first line>" that opens on a click.
-import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxRow, QueuedPromptImage } from "../model";
@@ -185,6 +185,12 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
   // says so quietly in the row's label (`note`), never a toast.
   const [answering, setAnswering] = useState(false);
   const [note, setNote] = useState<"stale" | "gone">();
+  const [prevPromptIdState, setPrevPromptIdState] = useState(promptId);
+  if (prevPromptIdState !== promptId) {
+    setPrevPromptIdState(promptId);
+    setAnswering(false);
+    setNote(undefined);
+  }
   const answeringRef = useRef(false);
   const answerSeqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -197,13 +203,11 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
     };
   }, []);
   const prevPromptId = useRef(promptId);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevPromptId.current === promptId) return;
     prevPromptId.current = promptId;
     answerSeqRef.current += 1;
     answeringRef.current = false;
-    setAnswering(false);
-    setNote(undefined);
   }, [promptId]);
   const answer = (approve: boolean) => {
     // Text and revision from different records: nothing is approved until the new text shows.

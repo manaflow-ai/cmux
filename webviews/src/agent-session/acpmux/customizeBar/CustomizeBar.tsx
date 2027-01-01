@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { ChevronDown } from "../conversation/icons";
 import { useT, type StringKey } from "../i18n";
 import { Button } from "../../../ui/Button";
@@ -51,12 +51,14 @@ export function CustomizeBar({
   const busy = outcome.kind === "busy";
   const previewing = state.kind === "preview";
   const shown = customizeBarShows(state, outcome);
-  useEffect(() => {
+  const [prevShown, setPrevShown] = useState(shown);
+  if (prevShown !== shown) {
+    setPrevShown(shown);
     if (!shown) {
       setNaming(false);
       setTyped("");
     }
-  }, [shown]);
+  }
   if (!shown) return null;
 
   const name = profileName(typed);
