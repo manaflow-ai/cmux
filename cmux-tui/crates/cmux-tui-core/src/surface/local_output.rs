@@ -93,6 +93,11 @@ impl LocalOutput {
         let is_replay = self.parsed_sink.as_ref().is_some_and(|sink| sink.in_flight_replay());
         #[cfg(not(unix))]
         let is_replay = false;
+        #[cfg(unix)]
+        let partial_prologue = is_replay
+            && self.parsed_sink.as_ref().is_some_and(|sink| sink.in_flight_splits_prologue());
+        #[cfg(not(unix))]
+        let partial_prologue = false;
         let output = self.kitty_media.rewrite_borrowed(read, &mut self.kitty_scratch);
         if output.is_empty() {
             return Ok(n);
@@ -181,7 +186,11 @@ impl LocalOutput {
                     title_update = Some(title);
                 }
             }
-            pty.record_terminal_directory(&term);
+            // Commit the prologue's path and its trailing host together. A
+            // clear in the next read would preserve an already saved cwd.
+            if !partial_prologue {
+                pty.record_terminal_directory(&term);
+            }
             if before != after {
                 broadcast_render_scroll_locked(pty, after);
             }

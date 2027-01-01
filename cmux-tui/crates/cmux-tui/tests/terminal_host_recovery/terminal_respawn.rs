@@ -948,3 +948,6 @@ fn a_respawned_terminal_offers_the_resume_command_a_person_set() {
 
 #[path = "terminal_respawn_agy.rs"]
 mod agy;
+
+#[path = "terminal_respawn_cwd.rs"]
+mod cwd;

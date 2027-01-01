@@ -87,7 +87,6 @@ impl HostedReader {
         }
         self.title_changed.store(false, Ordering::Relaxed);
         let title = crate::terminal_title::read(&replacement);
-        let pwd = replacement.pwd();
         let mut scroll_changed = None;
         // A resize replays the same title: announce it only when what a tab
         // shows of it moved.
@@ -119,7 +118,7 @@ impl HostedReader {
             title_moved =
                 crate::terminal_title::store(&mut pty.title.lock().unwrap(), title.clone())
                     .is_some();
-            pty.record_directory(pwd);
+            pty.record_terminal_directory(term);
             *pty.kitty_graphics_limits.lock().unwrap() = kitty_state.limits;
             self.applied_color_overrides = colors;
             self.applied_color_revision = term.color_revision();

@@ -36,9 +36,9 @@ enum TabLifecycle {
         if invocation.origin == .user, opensWorkspace, case let windows = ctx.services.windows,
            let windowID = ctx.activeWindow?.state.id {
             let daemon = ctx.services.daemon(for: focused)
-            let selected = ctx.services.paneController(for: focused)?.selectedTab
+            let selected = CloudChatFocus.shownTab(of: focused, services: ctx.services)
             let start = cwd ?? NewTerminalStart.uninherited(.window, services: ctx.services, daemon: daemon, besides: selected)
-                ?? NewTerminalStart.inherited(besides: selected, in: focused, services: ctx.services) ?? selected?.cwd ?? focused.tabs.first?.cwd
+                ?? NewTerminalStart.inherited(besides: selected, in: focused, services: ctx.services) ?? selected?.cwd
             ctx.registry.track(Task {
                 _ = try? await windows.createWorkspace(WorkspaceSpawn(cwd: start, keep: keep == true), on: daemon, into: windowID)
                 return nil
@@ -75,7 +75,7 @@ enum TabLifecycle {
             return
         }
         let daemon = ctx.services.daemon(for: pane), store = daemon.store
-        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon), size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? CloudChatFocus.shownTab(of: pane, services: ctx.services)?.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon), size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
         let closed = store.pinnedDock(holding: pane.handle)?.takesTabs == false

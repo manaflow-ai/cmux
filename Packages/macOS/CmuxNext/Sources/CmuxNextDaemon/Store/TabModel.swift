@@ -41,9 +41,8 @@ public final class TabModel: Identifiable {
     public internal(set) var pinned: Bool
     /// The page a pinned browser tab was pinned on (Back to Pinned Page).
     public internal(set) var pinnedURL: String?
-    /// The daemon's cwd, else the folder the shell last reported to this
-    /// app's surface (`noteTerminalDirectory`): the pinned daemon clears its
-    /// own on a `kitty-shell-cwd://` report.
+    /// The daemon validates the shell's host. A cleared directory must stay
+    /// cleared for history and inheritance, even if the view has a raw URL.
     public internal(set) var cwd: String?
     public internal(set) var gitBranch: String?
     public internal(set) var gitDetached: Bool
@@ -188,7 +187,6 @@ public final class TabModel: Identifiable {
     /// ``StoreIndex`` and is intentionally ignored by Observation: routing a tab must not
     /// hash its ``SurfaceID`` or subscribe a title observer to every store's revision.
     @ObservationIgnored public internal(set) var storeOwnerID: ObjectIdentifier?
-    @ObservationIgnored private var observedCwd: String?
     public var displayTitle: String {
         if let name, !name.isEmpty { return name }
         return titleText
@@ -386,7 +384,7 @@ public final class TabModel: Identifiable {
         if url != s.url { url = s.url }
         if pinned != s.pinned { pinned = s.pinned }
         if pinnedURL != s.pinnedURL { pinnedURL = s.pinnedURL }
-        refreshCwd()
+        if cwd != s.cwd { cwd = s.cwd }
         if gitBranch != s.gitBranch { gitBranch = s.gitBranch }
         if gitDetached != s.gitDetached { gitDetached = s.gitDetached }
         if browserEngine != s.browserEngine { browserEngine = s.browserEngine }
@@ -493,33 +491,5 @@ public final class TabModel: Identifiable {
     func setName(_ value: String?) {
         if name != value { name = value }
         snapshot.name = value
-    }
-
-    /// The folder the shell reported, already a path (`path(reported:)`).
-    func setObservedCwd(_ value: String?) {
-        guard observedCwd != value else { return }
-        observedCwd = value
-        refreshCwd()
-    }
-
-    /// The path of a folder the shell reported (OSC 7): a path, a `file://`
-    /// URL, or a `kitty-shell-cwd://host/path` URL, whose path is raw (not
-    /// percent-encoded).
-    static func path(reported value: String) -> String? {
-        var path: String? = value
-        if value.hasPrefix("file://") {
-            path = URL(string: value)?.path
-        } else if value.hasPrefix("kitty-shell-cwd://") {
-            let rest = value.dropFirst("kitty-shell-cwd://".count)
-            let fromSlash = rest.drop { $0 != "/" }
-            path = fromSlash.isEmpty ? nil : String(fromSlash)
-        }
-        // Only an absolute local path; a relative or `~` report says nothing usable.
-        return path?.hasPrefix("/") == true ? path : nil
-    }
-
-    private func refreshCwd() {
-        let value = snapshot.cwd ?? observedCwd
-        if cwd != value { cwd = value }
     }
 }

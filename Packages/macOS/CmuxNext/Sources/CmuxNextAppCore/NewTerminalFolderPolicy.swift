@@ -30,10 +30,17 @@ public struct NewTerminalFolderPolicy {
     /// agent-home pick stops inheritance (returns `nil`), otherwise the tab's own folder wins
     /// before consulting the trail.
     @MainActor public static func inheritedFolder(
+        besides tab: TabModel?,
+        defaultFolder: () -> String?,
         pickedAgentHome: Bool,
         tabFolder: () -> String?,
         trailFolder: () -> String?
     ) -> String? {
+        // A nil request asks the daemon to inherit from its own selection,
+        // which can differ from this window's. Resolve a cleared cwd here.
+        if let tab, tab.kind == .pty || tab.isHomeDockPage {
+            return tab.cwd ?? defaultFolder()
+        }
         guard !pickedAgentHome else { return nil }
         return tabFolder() ?? trailFolder()
     }

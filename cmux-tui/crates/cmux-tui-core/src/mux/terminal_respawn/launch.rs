@@ -120,19 +120,10 @@ impl Mux {
                 .filter(|previous| previous.cols > 0 && previous.rows > 0)
                 .map(|previous| (previous.cols, previous.rows))
         });
-        // A restarted keep-layout tab: the directory its shell was in at the
-        // handoff, a fact newer than the launch record's.
-        let kept_cwd = plan.kept.first().and_then(|kept| kept.cwd.clone());
-        let cwd = kept_cwd
-            .filter(|cwd| Path::new(cwd).is_dir())
-            .or_else(|| {
-                record.and_then(|record| record.cwd.clone()).filter(|cwd| Path::new(cwd).is_dir())
-            })
-            .or_else(|| {
-                crate::platform::home_dir()
-                    .filter(|home| home.is_dir())
-                    .map(|home| home.to_string_lossy().into_owned())
-            });
+        let cwd = respawn_cwd(
+            plan.kept.first().and_then(|kept| kept.cwd.as_deref()),
+            record.and_then(|record| record.cwd.as_deref()),
+        );
         let env = record.map(|record| usable_env(&record.env)).unwrap_or_default();
         let (mut options, creation_cell_pixels) =
             self.terminal_spawn_options(cwd, None, size, &env);
@@ -178,6 +169,24 @@ impl Mux {
             seed,
         }
     }
+}
+
+/// The directory a respawn starts in: a restarted keep-layout tab's kept
+/// directory (the one its shell was in at the handoff, newer than the launch
+/// record's), else the recorded one, each while it is a directory here, else
+/// `$HOME`. Neither can name another host's folder: the record takes only a
+/// directory the shell reported for this host (`terminal_directory.rs`; a
+/// remote report leaves the last local one), and a kept directory is the
+/// shell process's own. A folder deleted since never fails the respawn
+/// (#87354: `enter /home/...: No such file or directory`).
+pub(in crate::mux) fn respawn_cwd(kept: Option<&str>, recorded: Option<&str>) -> Option<String> {
+    kept.into_iter().chain(recorded).find(|cwd| Path::new(cwd).is_dir()).map(str::to_owned).or_else(
+        || {
+            crate::platform::home_dir()
+                .filter(|home| home.is_dir())
+                .map(|home| home.to_string_lossy().into_owned())
+        },
+    )
 }
 
 /// The shell a respawn starts: the recorded shell of a shell terminal while

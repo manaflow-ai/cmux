@@ -226,7 +226,7 @@ impl HostedReader {
             }
             self.title_changed.store(false, Ordering::Relaxed);
             let title = crate::terminal_title::read(&replacement_term);
-            let pwd = replacement_term.pwd();
+            replacement_metadata.restore_directory_host(&replacement_snapshot.replay);
             let generation = {
                 let mut term = pty.term.lock().unwrap();
                 **term = replacement_term;
@@ -254,7 +254,7 @@ impl HostedReader {
                 pty.mouse_encoders.lock().unwrap().sync_from_terminal(&term);
                 *geometry = next_geometry;
                 *pty.title.lock().unwrap() = title.clone();
-                pty.record_directory(pwd);
+                pty.record_terminal_directory(&term);
                 *pty.kitty_graphics_limits.lock().unwrap() =
                     replacement_snapshot.kitty_state.limits;
                 self.applied_color_overrides = replacement_snapshot.colors;

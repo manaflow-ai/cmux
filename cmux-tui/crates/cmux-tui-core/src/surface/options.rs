@@ -54,6 +54,24 @@ pub struct SurfaceOptions {
     pub template_workspace_name: Option<String>,
 }
 
+impl SurfaceOptions {
+    /// An inherited directory can disappear between the shell's report and
+    /// launch (including a relaunch). Never redirect an explicit program to
+    /// another folder: it must fail if its requested directory is gone.
+    pub(crate) fn launch_cwd(&self) -> Option<String> {
+        use crate::workspace_registry::relaunch_store::is_interactive_shell;
+
+        self.cwd
+            .as_ref()
+            .filter(|cwd| {
+                self.command.as_deref().is_some_and(|argv| !is_interactive_shell(argv))
+                    || std::path::Path::new(cwd).is_dir()
+            })
+            .cloned()
+            .or_else(platform::default_terminal_cwd)
+    }
+}
+
 /// Default TERM for child shells.
 ///
 /// `xterm-ghostty` when the OUTER terminal advertised it (this process's

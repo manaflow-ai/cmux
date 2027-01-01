@@ -102,6 +102,7 @@ mod registry_reads;
 mod resource_effects;
 mod resource_restore;
 mod resource_selectors;
+mod respawn_cwd;
 mod respawn_gate_jump;
 mod restart;
 mod restart_session_lock;

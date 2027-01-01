@@ -190,6 +190,7 @@ impl Surface {
         let mut term = pty.term.lock().unwrap();
         term.vt_write(bytes);
         let _ = pty.observe_terminal_output(bytes);
+        pty.record_terminal_directory(&term);
         pty.mouse_encoders.lock().unwrap().sync_from_terminal(&term);
         pty.stream_progress.notify();
         Some(())

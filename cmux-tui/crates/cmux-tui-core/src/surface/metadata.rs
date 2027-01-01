@@ -44,6 +44,28 @@ impl Surface {
     }
 
     pub fn local_cwd(&self) -> Option<String> {
+        self.reported_local_cwd().or_else(|| self.launch_directory())
+    }
+
+    /// A shell with no reports yet can pass on its launch directory. Once
+    /// it reports a remote or unknown location, start at the default.
+    pub(crate) fn inherited_cwd(&self) -> Option<String> {
+        let cwd = if self.directory_was_reported() {
+            self.reported_local_cwd()
+        } else {
+            self.launch_directory()
+        };
+        cwd.filter(|path| std::path::Path::new(path).is_dir())
+    }
+
+    fn launch_directory(&self) -> Option<String> {
+        self.spawn_cwd()
+            .as_deref()
+            .and_then(platform::spawn_cwd_to_local_path)
+            .map(|path| path.to_string_lossy().into_owned())
+    }
+
+    fn reported_local_cwd(&self) -> Option<String> {
         let hosted = match self {
             Surface::Pty(pty) => {
                 #[cfg(any(unix, windows))]
@@ -62,24 +84,16 @@ impl Surface {
         };
         // A hosted terminal's OSC 7 report counts only when it names this host
         // (the same rule its published directory follows); a local PTY may also
-        // report a hostless URL or a plain path. Anything else falls back to the
-        // authenticated launch directory below.
+        // report a hostless URL or a plain path.
         let terminal_pwd_to_local_path = if hosted {
             platform::terminal_pwd_to_local_path
         } else {
             platform::local_terminal_pwd_to_local_path
         };
-        let terminal_cwd = self
-            .pwd()
+        self.pwd()
             .as_deref()
             .and_then(terminal_pwd_to_local_path)
-            .map(|path| path.to_string_lossy().into_owned());
-        terminal_cwd.or_else(|| {
-            self.spawn_cwd()
-                .as_deref()
-                .and_then(platform::spawn_cwd_to_local_path)
-                .map(|path| path.to_string_lossy().into_owned())
-        })
+            .map(|path| path.to_string_lossy().into_owned())
     }
 
     /// Sets the title the terminal shows, as its reader does when the program sets one. A surface with no terminal
