@@ -520,3 +520,130 @@ describe("Cloud v3 Webview / Mobile Transport Adapter", () => {
     adapter.dispose()
   })
 })
+
+describe("Cloud v3 webview resume", () => {
+  for (const event of ["pageshow", "visibilitychange"]) {
+    it(`recovers a missed online event on ${event} through the enabled webview`, async () => {
+      const page = new EventTarget()
+      const doc = Object.assign(new EventTarget(), { visibilityState: "hidden" })
+      let online = false
+      let reads = 0
+      const globals = {
+        navigator: { get onLine() { reads++; return online } },
+        document: doc,
+        addEventListener: page.addEventListener.bind(page),
+        removeEventListener: page.removeEventListener.bind(page)
+      }
+      const original = Object.getOwnPropertyDescriptors(globalThis)
+      const resume = () => (event === "pageshow" ? page : doc).dispatchEvent(new Event(event))
+      const requests: string[] = []
+      let sockets = 0
+      const client = createCloudClient({
+        baseUrl: "https://home.invalid",
+        token: () => "fixture",
+        env: { CLOUD_V3_RESILIENT_TRANSPORT: "1" },
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input)).pathname
+          requests.push(path)
+          if (path.endsWith("/tail")) return jsonRes({
+            ok: true, vm_id: "home", frames: [{ seq: 3, ts_unix_ms: 1000, event: "assistant.delta", payload: {} }],
+            oldest_seq: 3, newest_seq: 3, next_after_seq: 3, next_before_seq: null,
+            has_more_before: false, has_more_after: false, truncated: false, buffer_bytes: 32
+          })
+          if (path.endsWith("/read-cursor")) {
+            return jsonRes({ ok: true, vm_id: "home", session_id: "default", last_read_seq: 3, cursors: [] })
+          }
+          if (path.endsWith("/rpc")) {
+            const id = JSON.parse(String(init?.body)).params.client_msg_id
+            requests.push(id)
+            if (id === "stale") return jsonRes({ error: "stale_fencing_epoch" }, 409)
+            return jsonRes({ ok: true, vm_id: "home" })
+          }
+          throw new Error("unexpected endpoint")
+        }) as typeof fetch
+      })
+      const options = {
+        vmId: "home", tenantId: "team", fencingEpoch: () => 1,
+        createWebSocket: () => {
+          sockets++
+          const socket = new StubWebSocket()
+          queueMicrotask(() => socket.emitOpen())
+          return socket
+        }
+      }
+      const restored = Promise.withResolvers<void>()
+      const views: string[] = []
+      for (const [name, value] of Object.entries(globals)) {
+        Object.defineProperty(globalThis, name, { configurable: true, value })
+      }
+      let view: ReturnType<typeof client.createHomeV3WebviewAdapter> | undefined
+      try {
+        expect(() => client.createHomeV3WebviewAdapter({ ...options, resilientTransportEnabled: false }))
+          .toThrow(CloudV3FeatureDisabledError)
+        const custom = client.createHomeV3WebviewAdapter({ ...options, networkMonitor: new ControllableNetwork(false) })
+        try {
+          expect(await custom.start()).toBe("offline")
+          doc.visibilityState = "visible"
+          online = true
+          resume()
+          expect(custom.getSnapshot().isOnline).toBe(false)
+          expect(reads).toBe(0)
+        } finally {
+          custom.dispose()
+          online = false
+          doc.visibilityState = "hidden"
+        }
+        view = client.createHomeV3WebviewAdapter({
+          ...options,
+          onViewModelChange(model) {
+            views.push(model.statusBanner?.kind ?? model.transportMode)
+            if (model.isConnected && !model.pendingOutboxCount && model.readCursorSync.lastReadSeq === 3) {
+              restored.resolve()
+            }
+          }
+        })
+        expect(await view.start()).toBe("offline")
+        await expect(view.sendPrompt({ clientMsgId: "queued", prompt: "continue" })).rejects.toThrow("Offline")
+        expect(view.getStatusBanner()?.pendingOutboxCount).toBe(1)
+        online = true // the browser suspended delivery of "online"
+        resume()
+        expect(view.getSnapshot().isOnline).toBe(false)
+        expect(requests).toEqual([])
+        doc.visibilityState = "visible"
+        resume()
+        expect(view.getSnapshot().isOnline).toBe(true)
+        resume()
+        page.dispatchEvent(new Event("online"))
+        await restored.promise
+        expect(views).toContain("offline")
+        expect(view.getStatusBanner()).toBeNull()
+        expect(view.historyHydrationState.lastDeliveredSeq).toBe(3)
+        expect(requests.toSorted()).toEqual(["/v1/homes/home/read-cursor", "/v1/homes/home/rpc", "/v1/homes/home/tail", "queued"])
+        expect(sockets).toBe(1)
+        online = false
+        resume()
+        expect(view.getStatusBanner()?.kind).toBe("offline")
+        online = true
+        resume()
+        await expect(view.sendPrompt({ clientMsgId: "stale", prompt: "superseded" })).rejects.toThrow()
+        expect(view.getStatusBanner()?.kind).toBe("session_superseded")
+        page.dispatchEvent(new Event("offline"))
+        resume()
+        expect(view.getSnapshot().isOnline).toBe(false)
+        expect(requests.filter(id => id === "stale")).toHaveLength(1)
+        view.dispose()
+        const before = reads
+        resume()
+        expect(reads).toBe(before)
+        expect(view.getSnapshot().isOnline).toBe(false)
+      } finally {
+        view?.dispose()
+        for (const name of Object.keys(globals)) {
+          const descriptor = original[name as keyof typeof original]
+          if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+          else Reflect.deleteProperty(globalThis, name)
+        }
+      }
+    })
+  }
+})

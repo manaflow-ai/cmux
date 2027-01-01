@@ -469,6 +469,12 @@ export class CloudV3ConnectionController {
     }
   }
 
+  /** Reconcile network events missed while the webview was suspended. */
+  refreshNetworkStatus(): void {
+    if (this.disposed || this.fencingEpochStale || !this.transport.resilientEnabled) return
+    this.handleNetworkOnlineChange(this.networkMonitor.isOnline())
+  }
+
   private handleNetworkOnlineChange(online: boolean): void {
     if (this.disposed || this.isOnline === online) return
     this.isOnline = online
