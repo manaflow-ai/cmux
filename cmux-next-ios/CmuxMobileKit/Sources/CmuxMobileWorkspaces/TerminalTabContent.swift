@@ -79,6 +79,10 @@ public protocol TerminalTabContent: AnyObject {
     /// zoom moves the page there as it shrinks. 0 for a tab with no host or no frame. Read
     /// during view updates: must not create a tab's host.
     func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat
+    /// Page points at a terminal page's bottom that hold no rows: the bottom bar's inset
+    /// (`insets.bottom`) and the key row and composer at rest, where a card's still ends
+    /// (`TerminalCardCrop.bottomTrim`). Read during view updates: must not create a tab's host.
+    func cardBottomChrome(insets: EdgeInsets) -> CGFloat
     /// The grid became visible (true) or was covered by a page (false).
     /// While visible, cards follow their terminals (full verify D6,
     /// T-TABS-01); `tabs` reads the workspace's terminal tabs as they are now.
@@ -149,6 +153,7 @@ extension TerminalTabContent {
     public func overviewWillAppear(inactive tabs: [WorkspaceTab]) {}
     public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
     public func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat { 0 }
+    public func cardBottomChrome(insets: EdgeInsets) -> CGFloat { insets.bottom }
     public func refreshCardStill(for tab: WorkspaceTab) {}
     public func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab]) {}
     public func overviewLeavingChanged(_ leaving: Bool) {}

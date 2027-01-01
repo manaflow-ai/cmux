@@ -20,6 +20,8 @@ struct ScaledContent<Content: View>: View {
     /// `shownWidth`): the whole page unless a card shows its band.
     var shownMinX: CGFloat = 0
     var shownWidth: CGFloat? = nil
+    /// The page's points left out above what this view shows (`OverviewLayout.shownMinY`).
+    var shownMinY: CGFloat = 0
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -29,7 +31,7 @@ struct ScaledContent<Content: View>: View {
             content
                 .frame(width: pageSize.width, height: pageSize.height, alignment: .top)
                 .scaleEffect(scale, anchor: .topLeading)
-                .offset(x: -shownMinX * scale)
+                .offset(x: -shownMinX * scale, y: -shownMinY * scale)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .clipped()
         }
@@ -117,6 +119,8 @@ struct TabCard<Content: View>: View {
     /// The part of the page's width the card shows (`OverviewLayout.shownMinX`, `shownWidth`).
     var shownMinX: CGFloat = 0
     var shownWidth: CGFloat? = nil
+    /// The page's points the card leaves out above what it shows (`OverviewLayout.shownMinY`).
+    var shownMinY: CGFloat = 0
     var width: CGFloat
     var height: CGFloat
     var radius: CGFloat
@@ -147,7 +151,7 @@ struct TabCard<Content: View>: View {
             // re-rendering every streamed token under the page.
             ZStack {
                 if !contentHidden {
-                    ScaledContent(pageSize: pageSize, shownMinX: shownMinX, shownWidth: shownWidth) {
+                    ScaledContent(pageSize: pageSize, shownMinX: shownMinX, shownWidth: shownWidth, shownMinY: shownMinY) {
                         content.environment(\.tabsKitCardPageSize, pageSize)
                     }
                 }
@@ -292,7 +296,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     if let pending {
                         let r = layout.card(tabs.count)
                         TabCard(title: pending.title, systemImage: pending.systemImage, pageSize: layout.size,
-                                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
+                                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, shownMinY: layout.shownMinY, width: r.width, height: r.height,
                                 radius: layout.cardRadius, showsClose: false, closeOpacity: chrome.closeOpacity,
                                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset, onClose: {}) {
                             theme.colors.pageBackground
@@ -492,7 +496,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         let r = card.departed?.rect ?? layout.card(index)
         let copy = { DepartingCard(id: tab.id, tab: tab, rect: r) }
         TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size,
-                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
+                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, shownMinY: layout.shownMinY, width: r.width, height: r.height,
                 radius: layout.cardRadius, closeInset: closeInset, showsClose: !selecting,
                 selected: selecting ? selection.contains(tab.id) : nil, closeOpacity: chrome.closeOpacity,
                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
@@ -500,7 +504,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 onOpen: { if selecting { selection.toggle(tab.id) } else { onSelect(tab.id) } },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
             source.card(for: tab)
-                .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
+                .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageBottom))
         }
         // Under its lifted long-press preview, and while it is dragged to
         // another slot (the dragged card is the card), the card is hidden.
@@ -526,10 +530,10 @@ struct TabOverview<Source: TabsDataSource>: View {
                 menu: { selecting ? [] : menuSections(tab) },
                 preview: { scale in
                     AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius,
-                                            page: layout.wholePageCards ? layout.size : nil,
-                                            shownMinX: layout.shownMinX, shownWidth: layout.shownWidth) {
+                                            page: layout.pageSizedCards ? layout.size : nil,
+                                            shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, shownMinY: layout.shownMinY) {
                         source.card(for: tab)
-                            .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
+                            .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageBottom))
                     }
                         .environment(\.tabsKitTheme, theme))
                 },
@@ -853,11 +857,13 @@ struct CardMenuPreview<Content: View>: View {
     var page: CGSize? = nil
     var shownMinX: CGFloat = 0
     var shownWidth: CGFloat? = nil
+    var shownMinY: CGFloat = 0
     @ViewBuilder var content: Content
 
     var body: some View {
         ScaledContent(pageSize: page ?? CGSize(width: card.width * scale, height: card.height * scale),
-                      shownMinX: page == nil ? 0 : shownMinX, shownWidth: page == nil ? nil : shownWidth) { content }
+                      shownMinX: page == nil ? 0 : shownMinX, shownWidth: page == nil ? nil : shownWidth,
+                      shownMinY: page == nil ? 0 : shownMinY) { content }
             .frame(width: card.width * scale, height: card.height * scale, alignment: .top)
             .clipShape(.rect(cornerRadius: radius * scale, style: .continuous))
     }

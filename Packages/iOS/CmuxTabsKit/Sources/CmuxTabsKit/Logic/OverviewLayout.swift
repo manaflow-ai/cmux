@@ -42,6 +42,12 @@ struct OverviewLayout: Equatable, Sendable {
     var barBottom: CGFloat = 0
     /// On iPad the available detail width changes with the sidebar and the window.
     var adaptiveColumns = false
+    /// What of its page a card shows (`TabsKitCardShape`).
+    var shape: TabsKitCardShape = .safari
+    /// The page's points above and below its content (`TabsKitCardShape.viewport`): the top bar's
+    /// inset, and the bottom bar's with what rests on it (`TabsDataSource.cardBottomChrome`).
+    var chromeTop: CGFloat = 0
+    var chromeBottom: CGFloat = 0
     /// The top row below `safeTop`: the grid's own top controls, or a host's bar.
     static let topRow: CGFloat = 54
     /// How far a host's bar runs past the top row (0 when it fits).
@@ -56,9 +62,24 @@ struct OverviewLayout: Equatable, Sendable {
     static let safariCardAspect: CGFloat = 249.3 / 177.0
     /// The card's height over its width: the page band's with `wholePageCards`, else Safari's.
     var cardAspect: CGFloat {
-        guard wholePageCards, shownWidth > 0, size.height > 0 else { return Self.safariCardAspect }
-        return size.height / shownWidth
+        guard shownWidth > 0, size.height > 0 else { return Self.safariCardAspect }
+        switch shape {
+        case .safari: return wholePageCards ? size.height / shownWidth : Self.safariCardAspect
+        case .viewport: return shownHeight / shownWidth
+        case .page, .pageThree: return size.height / shownWidth
+        }
     }
+    /// The page's points a card leaves out above what it shows: the top bar's band with
+    /// `viewport`, else none. The zoom brings the page there with its scale (`cardAnchorFraction`).
+    var shownMinY: CGFloat { shape == .viewport ? min(max(0, chromeTop), size.height / 3) : 0 }
+    /// The page's points between its bars (`viewport`): never under a third of the page, so a
+    /// page whose bars are measured wrong still has a card.
+    private var shownHeight: CGFloat {
+        max(size.height / 3, size.height - shownMinY - min(max(0, chromeBottom), size.height / 3))
+    }
+    /// A card shows a part of its page laid out at the page's size (every shape but Safari's
+    /// iPhone card, which lays its content out at the card's own size where it is lifted).
+    var pageSizedCards: Bool { wholePageCards || shape != .safari }
     /// The page's points a card shows across: the band with `wholePageCards` (the page's leading
     /// inset, under the floating Workspaces list or a side strip, is left out), else the whole width.
     var shownMinX: CGFloat { wholePageCards ? bandMinX : 0 }
@@ -66,8 +87,8 @@ struct OverviewLayout: Equatable, Sendable {
     /// The page's height a card shows over the page's whole width (`tabsKitCardAspect`, which a
     /// card's content reads at the page's own size).
     var cardPageAspect: CGFloat {
-        guard wholePageCards, size.width > 0 else { return Self.safariCardAspect }
-        return cardPageHeight / size.width
+        guard pageSizedCards, size.width > 0 else { return Self.safariCardAspect }
+        return cardPageBottom / size.width
     }
     /// What is seen of the page: past `coveredLeading`, to its trailing edge (the zoom's page end).
     var seenMinX: CGFloat { coveredLeading }
@@ -118,7 +139,7 @@ struct OverviewLayout: Equatable, Sendable {
     /// Keep cards at least 224 pt wide before adding a third or later column. The phone
     /// and Duo keep two columns and their original edge rounding at every size.
     var columns: Int {
-        adaptiveColumns ? max(2, Int((bandWidth - Self.gridInset) / (224 + Self.gridInset))) : 2
+        adaptiveColumns ? max(2, Int((bandWidth - Self.gridInset) / (224 + Self.gridInset))) : shape.compactColumns
     }
     var columnWidth: CGFloat {
         ((bandWidth - CGFloat(columns + 1) * Self.gridInset) / CGFloat(columns)).rounded(.down)
@@ -134,8 +155,11 @@ struct OverviewLayout: Equatable, Sendable {
     /// column width.
     var cardWidth: CGFloat { isLone ? (bandWidth * 2 / 3).rounded() : columnWidth }
     var cardHeight: CGFloat { cardWidth * cardAspect }
-    /// Page points (from the page's top) a card shows.
+    /// Page points a card shows, from `shownMinY` down.
     var cardPageHeight: CGFloat { shownWidth * cardAspect }
+    /// Where a card ends, in page points from the page's top: what a card's content takes as the
+    /// height it shows (`TabsDataSource.cardContentOffset(for:visibleHeight:)`, `tabsKitCardAspect`).
+    var cardPageBottom: CGFloat { shownMinY + cardPageHeight }
 
     /// How far a rect `width` wide is from full screen (0: what is seen of the page, `seenWidth`)
     /// to a grid card (1): a card's content anchor moves with the zoom, so it never jumps.

@@ -89,6 +89,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The transcript: a collection view of reused rows (`ChatTranscriptList`).
     private let list: ChatTranscriptList
+    /// Its rows list no elements while the chat is out of sight (`ChatTranscriptList.outOfSight`).
+    var outOfSight: Bool {
+        get { list.outOfSight }
+        set { list.outOfSight = newValue }
+    }
     /// The list's paging spinners and its top edge's line (tests).
     var edgeSpinners: ChatEdgeSpinners { list.edgeSpinners }
     /// Turns the list holds back above its first row until their heights are known (tests: the
@@ -2983,6 +2988,10 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         // Read here so SwiftUI calls update when the Mac's chat look changes.
         controller.applyChatLook(CmuxMobileChatLook.current)
+        // Out of the accessibility tree while not seen (`chatOutOfSight`).
+        let outOfSight = context.environment.chatOutOfSight
+        if controller.view.accessibilityElementsHidden != outOfSight { controller.view.accessibilityElementsHidden = outOfSight }
+        controller.outOfSight = outOfSight
     }
 
     /// The side insets as UIKit's left and right.

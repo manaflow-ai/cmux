@@ -107,6 +107,13 @@ final class TGChatHistory {
     var context: ChatRowContext { lookup.context }
     private var builder: ChatTranscriptBuilder
     private var items: [String: RowItem] = [:]
+    /// The chat is out of sight (`chatOutOfSight`): its rows list no elements (`ChatNativeRowCell.outOfSight`).
+    var outOfSight = false {
+        didSet {
+            guard oldValue != outOfSight else { return }
+            for item in items.values { (item.live?.cell.view as? UICollectionViewCell)?.setChatOutOfSight(outOfSight) }
+        }
+    }
     /// Row ids, oldest first.
     private var order: [String] = []
     /// The list's rows, newest first.
@@ -281,6 +288,7 @@ final class TGChatHistory {
         }
         content.removeFromSuperview()
         item.live = content
+        (content.cell.view as? UICollectionViewCell)?.setChatOutOfSight(outOfSight)
         draw(content, item: item, size: size)
         if fadeIn.remove(item.id) != nil, !UIAccessibility.isReduceMotionEnabled {
             content.alpha = 0
