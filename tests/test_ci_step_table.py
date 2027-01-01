@@ -200,6 +200,33 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
+    def test_spec_inventory_on_affected_landings(self) -> None:
+        # #91536 added fs-changed in fs_watch.rs without discoverable stream metadata.
+        table = ci_steps.load()
+        gate = "cmux-tui-spec-inventory"
+        producer = "cmux-tui/crates/cmux-tui-core/src/server/fs_watch.rs"
+        metadata = "cmux-tui/spec/sdk-schema.json"
+        outside = "cmux-tui/crates/unrelated/src/lib.rs"
+        # feat-parity-check.sh uses git diff --no-renames: deletes keep their old path, moves report both.
+        for paths in ([producer], [metadata], [producer, outside], [outside, metadata],
+                      ["cmux-tui/crates/cmux-tui-hosts/src/machine_state_push.rs"],
+                      ["cmux-tui/crates/cmux-tui-core/src/server.rs"], ["cmux-tui/spec/events.md"],
+                      ["cmux-tui/bindings/styles/python.md"], ["cmux-tui/scripts/check-spec-inventory.py"],
+                      ["cmux-tui/scripts/test_check_spec_inventory.py"]):
+            with self.subTest(paths=paths):
+                self.assertIn(gate, ci_steps.controller_land_gates(table, paths))
+                self.assertIn(gate, ci_steps.route(table, paths, tier="pr", pr_scope=True)["linux"])
+        for paths in ([], [outside], ["docs/x.md"]):
+            self.assertNotIn(gate, ci_steps.controller_land_gates(table, paths))
+
+    def test_spec_inventory_requires_a_green_tree(self) -> None:
+        # The checker stops on the first error. Equal diagnostics on the base cannot excuse another broken event.
+        step = ci_steps.load().steps["cmux-tui-spec-inventory"]
+        self.assertEqual(step.run.strip().splitlines(), [
+            "python3 cmux-tui/scripts/check-spec-inventory.py",
+            "python3 cmux-tui/scripts/test_check_spec_inventory.py",
+        ])
+
     def test_webviews_change_runs_the_webviews_checks_before_land(self) -> None:
         # Dec 8-10: #76215 (a :hover reveal in envQuickSection.css), #77774 (one in chief-editor.css) and #76935 (an
         # unbounded `files.map` in QueuedImages.tsx) merged with no ready-to-land label. webviews-checks was push tier,
