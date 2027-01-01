@@ -97,6 +97,21 @@ op read "op://Shared/lqvg75d4awzbveq7ny5gyfeyd4/credential" | tr -d '\n' \
 `--env prod` takes the same two TURN secrets (set 2026-10-13). Check `op whoami` first: a failed `op` call pipes an empty value and wrangler
 stores it.
 
+### Turning on ringing (`VOIP_PUSH_ENABLED`)
+
+Agents can ring a phone with a VoIP push (PROTOCOL.md "Ringing the phone"). It is off in every
+environment. With the variable unset the Worker never reads the new table, so it can deploy before the
+migration. To turn it on in one environment, in this order:
+
+1. Apply `backend/db/drizzle-mysql/0008_mobile_voip_push_tokens.sql` to that environment's cmux-next-vitess
+   branch. With the variable set and the table missing, every store request answers `503 store.schema_outdated`.
+2. Check that the APNs key may send to `<bundle id>.voip` for each app that rings; a topic-specific key may need
+   it added. A refusal shows as `voip.failed` in the `notify` answer and as `voip failed` in the Worker's log.
+3. Add `"VOIP_PUSH_ENABLED": "1"` to that environment's `vars` in `wrangler.jsonc` and deploy. `/v1/health` then
+   lists `voip-push-v1`.
+
+To turn it off, remove the variable and deploy. Registrations stay, and are still removed with their device or account.
+
 ### When APNs returns `TopicDisallowed`
 
 `APNS_TOPICS` controls which bundle IDs the Worker accepts at registration. Apple checks

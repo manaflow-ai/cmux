@@ -138,6 +138,13 @@ public struct LiveCallScreen: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .animation(theme.motion.smooth.animation.unlessReduceMotion, value: statusLine)
+            if session.onHold, call.isHeldBySystem {
+                Button(LiveCallText.resume) { call.resume() }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("chief.call.resume")
+            }
         }
     }
 
@@ -286,7 +293,7 @@ public struct LiveCallScreen: View {
                 LiveCallControl(symbol: session.isMuted ? "mic.slash.fill" : "mic.fill", title: LiveCallText.mute,
                                 on: session.isMuted, identifier: "chief.call.mute") {
                     theme.haptics.selection()
-                    session.setMuted(!session.isMuted)
+                    call.setMuted(!session.isMuted)
                 }
                 LiveCallControl(symbol: "speaker.wave.2.fill", title: LiveCallText.speaker,
                                 on: session.usesSpeaker, identifier: "chief.call.speaker") {
@@ -300,7 +307,7 @@ public struct LiveCallScreen: View {
                 .disabled(!session.isLive)
                 LiveCallControl(symbol: "phone.down.fill", title: LiveCallText.end, on: false, tint: .red,
                                 identifier: "chief.call.end") {
-                    session.hangUp()
+                    call.hangUp()
                 }
             }
         }

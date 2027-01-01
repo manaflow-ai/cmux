@@ -57,6 +57,13 @@
       "when": 1797434641678,
       "tag": "0007_fcm_push_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797977343012,
+      "tag": "0008_voip_push_tokens",
+      "breakpoints": true
     }
   ]
 }

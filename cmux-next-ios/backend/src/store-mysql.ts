@@ -1,4 +1,4 @@
-import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type FcmRegistration, type PushKind, type PushRegistration, type Store } from "./store-types.ts"
+import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type FcmRegistration, type PushKind, type PushRegistration, type Store, type VoipRegistration } from "./store-types.ts"
 
 /**
  * The part of a mysql2/promise connection the store uses. The caller opens it with `dateStrings: true`
@@ -74,6 +74,9 @@ const push = (r: PushRowDb): PushRegistration => ({
 type FcmRowDb = { device_id: string; space: string; owner_user_id: string; token: string; project_id: string; package_name: string; kinds: string; muted_macs: string | null; previews: number | null; updated_at: string }
 const fcm = (r: FcmRowDb): FcmRegistration => ({ deviceId: r.device_id, space: r.space, ownerUserId: r.owner_user_id, token: r.token, projectId: r.project_id, packageName: r.package_name, kinds: r.kinds.split(",").filter((k): k is PushKind => (PUSH_KINDS as ReadonlyArray<string>).includes(k)), mutedMacs: (r.muted_macs ?? "").split(",").filter(Boolean), previews: r.previews === null ? true : Number(r.previews) !== 0, updatedAt: iso(r.updated_at) })
 
+type VoipRowDb = { device_id: string; space: string; owner_user_id: string; token: string; environment: "sandbox" | "production"; topic: string; muted_macs: string | null; updated_at: string }
+const voip = (r: VoipRowDb): VoipRegistration => ({ deviceId: r.device_id, space: r.space, ownerUserId: r.owner_user_id, token: r.token, environment: r.environment, topic: r.topic, mutedMacs: (r.muted_macs ?? "").split(",").filter(Boolean), updatedAt: iso(r.updated_at) })
+
 /**
  * The database lacks a column this Worker names in every statement: a migration was not applied before the deploy
  * (backend/README.md "Migrations"). src/index.ts answers it with 503 `store.schema_outdated`.
@@ -82,6 +85,8 @@ export class StoreSchemaError extends Error {
   constructor(readonly migration: string) {
     super(migration === "0007_mobile_fcm_push_tokens"
       ? `the database is missing the FCM registration table: apply backend/db/drizzle-mysql/${migration}.sql (cmux-next-vitess) before enabling FCM`
+      : migration === VOIP_MIGRATION
+      ? `the database is missing the VoIP registration table: apply backend/db/drizzle-mysql/${migration}.sql (cmux-next-vitess) before setting VOIP_PUSH_ENABLED`
       : `the database is missing the build space columns: apply backend/db/drizzle-mysql/${migration}.sql (cmux-next-vitess) before this Worker`)
     this.name = "StoreSchemaError"
   }
@@ -90,8 +95,10 @@ export class StoreSchemaError extends Error {
 /** The migration that adds the `space` column of each table below. */
 const SPACE_MIGRATION = "0004_mobile_build_space"
 const FCM_MIGRATION = "0007_mobile_fcm_push_tokens"
+const VOIP_MIGRATION = "0008_mobile_voip_push_tokens"
 const BASE_SPACE_TABLES = ["mobile_devices", "mobile_push_tokens", "mobile_team_prefs"] as const
 const FCM_SPACE_TABLE = "mobile_fcm_push_tokens" as const
+const VOIP_SPACE_TABLE = "mobile_voip_push_tokens" as const
 /** MySQL ER_BAD_FIELD_ERROR ("Unknown column"). */
 const UNKNOWN_COLUMN = 1054
 /** MySQL ER_NO_SUCH_TABLE ("Table ... doesn't exist"). */
@@ -100,13 +107,28 @@ const NO_SUCH_TABLE = 1146
  * Per isolate: whether the probe passed (it is then skipped) and whether an outdated schema was logged. A failed
  * probe is not remembered, so the first request after the migration is served without a redeploy.
  */
-const probe = { baseOk: false, fcmOk: false, baseLogged: false, fcmLogged: false }
+const probe = { baseOk: false, fcmOk: false, voipOk: false, baseLogged: false, fcmLogged: false, voipLogged: false }
 /** Tests only: probe again on the next store. */
 export const resetSchemaProbe = () => {
   probe.baseOk = false
   probe.fcmOk = false
+  probe.voipOk = false
   probe.baseLogged = false
   probe.fcmLogged = false
+  probe.voipLogged = false
+}
+
+/** The same check for an optional provider's table, run only while the provider is on. FIRST says whether to log. */
+const probeOptional = async (conn: MysqlConn, table: string, migration: string, first: () => boolean) => {
+  try {
+    await conn.query(`SELECT space FROM ${table} LIMIT 0`)
+  } catch (e) {
+    const errno = (e as { errno?: unknown }).errno
+    if (errno !== UNKNOWN_COLUMN && errno !== NO_SUCH_TABLE) throw e
+    const err = new StoreSchemaError(errno === NO_SUCH_TABLE ? migration : SPACE_MIGRATION)
+    if (first()) console.log(JSON.stringify({ msg: "store.schema_outdated", migration: err.migration, error: String(e) }))
+    throw err
+  }
 }
 
 /**
@@ -114,7 +136,7 @@ export const resetSchemaProbe = () => {
  * statement of every request would fail with its own SQL error; this fails the request before any of them with one
  * StoreSchemaError, logged once.
  */
-const probeSchema = async (conn: MysqlConn, fcmEnabled: boolean) => {
+const probeSchema = async (conn: MysqlConn, fcmEnabled: boolean, voipEnabled: boolean) => {
   if (!probe.baseOk) {
     try {
       for (const table of BASE_SPACE_TABLES) await conn.query(`SELECT space FROM ${table} LIMIT 0`)
@@ -127,18 +149,14 @@ const probeSchema = async (conn: MysqlConn, fcmEnabled: boolean) => {
     }
     probe.baseOk = true
   }
-  if (!fcmEnabled || probe.fcmOk) return
-  try {
-    await conn.query(`SELECT space FROM ${FCM_SPACE_TABLE} LIMIT 0`)
-  } catch (e) {
-    const errno = (e as { errno?: unknown }).errno
-    if (errno !== UNKNOWN_COLUMN && errno !== NO_SUCH_TABLE) throw e
-    const err = new StoreSchemaError(errno === NO_SUCH_TABLE ? FCM_MIGRATION : SPACE_MIGRATION)
-    if (!probe.fcmLogged) console.log(JSON.stringify({ msg: "store.schema_outdated", migration: err.migration, error: String(e) }))
-    probe.fcmLogged = true
-    throw err
+  if (fcmEnabled && !probe.fcmOk) {
+    await probeOptional(conn, FCM_SPACE_TABLE, FCM_MIGRATION, () => !probe.fcmLogged && (probe.fcmLogged = true))
+    probe.fcmOk = true
   }
-  probe.fcmOk = true
+  if (voipEnabled && !probe.voipOk) {
+    await probeOptional(conn, VOIP_SPACE_TABLE, VOIP_MIGRATION, () => !probe.voipLogged && (probe.voipLogged = true))
+    probe.voipOk = true
+  }
 }
 
 const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ")
@@ -147,27 +165,30 @@ const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ")
  * cmux-mobile-api's store on PlanetScale MySQL cmux-next-vitess (tables `mobile_*`, drizzle-mysql 0002_mobile, and
  * 0004_mobile_build_space for the `space` columns). Every statement names the caller's build space.
  */
-export type MysqlStoreOptions = { fcmEnabled?: boolean }
+export type MysqlStoreOptions = { fcmEnabled?: boolean; voipEnabled?: boolean }
 
 export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {}): Promise<Store> => {
   const fcmEnabled = options.fcmEnabled === true
+  const voipEnabled = options.voipEnabled === true
   await conn.query("SET time_zone = '+00:00'")
   try {
-    await probeSchema(conn, fcmEnabled)
+    await probeSchema(conn, fcmEnabled, voipEnabled)
   } catch (e) {
     await conn.end().catch(() => {})
     throw e
   }
   // Revocation and device transfers must include rows left by a previous
-  // deployment even after FCM is turned off. Only tolerate a missing table
+  // deployment even after FCM or ringing is turned off. Only tolerate a missing table
   // when the provider is disabled and its expansion has not landed yet.
-  const maintainFcm = async (sql: string, values: Array<unknown>) => {
+  const maintain = (enabled: boolean) => async (sql: string, values: Array<unknown>) => {
     try {
       await conn.query(sql, values)
     } catch (e) {
-      if (fcmEnabled || (e as { errno?: unknown }).errno !== NO_SUCH_TABLE) throw e
+      if (enabled || (e as { errno?: unknown }).errno !== NO_SUCH_TABLE) throw e
     }
   }
+  const maintainFcm = maintain(fcmEnabled)
+  const maintainVoip = maintain(voipEnabled)
   const rows = async <T>(sql: string, values: Array<unknown> = []): Promise<Array<T>> => (await conn.query(sql, values))[0] as Array<T>
   /** The row of an id in any space: only upsertDevice reads it, to move or refuse an id another space holds. */
   const anyDevice = async (deviceId: string) => (await rows<DeviceRow>("SELECT * FROM mobile_devices WHERE device_id = ? LIMIT 1", [uuid(deviceId)])).map(device)[0]
@@ -192,6 +213,7 @@ export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {
       if (movedFrom !== null) {
         await conn.query("UPDATE mobile_push_tokens SET space = ? WHERE device_id = ? AND space = ?", [d.space, id, movedFrom])
         await maintainFcm("UPDATE mobile_fcm_push_tokens SET space = ? WHERE device_id = ? AND space = ?", [d.space, id, movedFrom])
+        await maintainVoip("UPDATE mobile_voip_push_tokens SET space = ? WHERE device_id = ? AND space = ?", [d.space, id, movedFrom])
         await conn.query("UPDATE mobile_devices SET space = ? WHERE device_id = ? AND owner_user_id = ? AND space = ?", [d.space, id, d.ownerUserId, movedFrom])
       }
       // INSERT IGNORE then an owner- and space-guarded UPDATE: a racing registration by another owner or space keeps its row.
@@ -247,6 +269,7 @@ export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {
       if (prev.ownerUserId !== ownerUserId) return "not_owner"
       await conn.query("DELETE FROM mobile_push_tokens WHERE device_id = ? AND space = ?", [prev.deviceId, space])
       await maintainFcm("DELETE FROM mobile_fcm_push_tokens WHERE device_id = ? AND space = ?", [prev.deviceId, space])
+      await maintainVoip("DELETE FROM mobile_voip_push_tokens WHERE device_id = ? AND space = ?", [prev.deviceId, space])
       const [res] = await conn.query("DELETE FROM mobile_devices WHERE device_id = ? AND owner_user_id = ? AND space = ?", [prev.deviceId, ownerUserId, space])
       return (res as { affectedRows: number }).affectedRows > 0 ? prev : undefined
     },
@@ -255,6 +278,7 @@ export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {
         const gone = (await rows<DeviceRow>("SELECT * FROM mobile_devices WHERE owner_user_id = ?", [ownerUserId])).map(device)
         await conn.query("DELETE FROM mobile_push_tokens WHERE owner_user_id = ?", [ownerUserId])
         await maintainFcm("DELETE FROM mobile_fcm_push_tokens WHERE owner_user_id = ?", [ownerUserId])
+        await maintainVoip("DELETE FROM mobile_voip_push_tokens WHERE owner_user_id = ?", [ownerUserId])
         // Dev spaces' prefs rows carry the space in front of the owner key (prefsUserKey).
         await conn.query("DELETE FROM mobile_team_prefs WHERE user_id = ? OR (space <> '' AND user_id = CONCAT(space, '|', ?))", [ownerUserId, ownerUserId])
         await conn.query("DELETE FROM mobile_devices WHERE owner_user_id = ?", [ownerUserId])
@@ -264,6 +288,7 @@ export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {
       const gone = (await rows<DeviceRow>("SELECT * FROM mobile_devices WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])).map(device)
       await conn.query("DELETE FROM mobile_push_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
       await maintainFcm("DELETE FROM mobile_fcm_push_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
+      await maintainVoip("DELETE FROM mobile_voip_push_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
       await conn.query("DELETE FROM mobile_team_prefs WHERE user_id = ? AND space = ?", [prefsUserKey(space, ownerUserId), space])
       await conn.query("DELETE FROM mobile_devices WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
       return gone
@@ -295,11 +320,23 @@ export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {
       if (!r) throw new Error("FCM token row belongs to another build space")
       return fcm(r)
     },
+    async setVoip(p) {
+      if (!voipEnabled) throw new Error("VoIP registration is disabled")
+      const id = uuid(p.deviceId), mutedMacs = p.mutedMacs.length ? p.mutedMacs.join(",") : null
+      await conn.query("INSERT IGNORE INTO mobile_voip_push_tokens (device_id, space, owner_user_id, token, environment, topic, muted_macs) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, p.space, p.ownerUserId, p.token, p.environment, p.topic, mutedMacs])
+      await conn.query("UPDATE mobile_voip_push_tokens SET owner_user_id = ?, token = ?, environment = ?, topic = ?, muted_macs = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE device_id = ? AND space = ?", [p.ownerUserId, p.token, p.environment, p.topic, mutedMacs, id, p.space])
+      const [r] = await rows<VoipRowDb>("SELECT * FROM mobile_voip_push_tokens WHERE device_id = ? AND space = ?", [id, p.space])
+      if (!r) throw new Error("VoIP token row belongs to another build space")
+      return voip(r)
+    },
     async deletePush(space, deviceId) {
       await conn.query("DELETE FROM mobile_push_tokens WHERE device_id = ? AND space = ?", [uuid(deviceId), space])
     },
     async deleteFcm(space, deviceId) {
       await maintainFcm("DELETE FROM mobile_fcm_push_tokens WHERE device_id = ? AND space = ?", [uuid(deviceId), space])
+    },
+    async deleteVoip(space, deviceId) {
+      await maintainVoip("DELETE FROM mobile_voip_push_tokens WHERE device_id = ? AND space = ?", [uuid(deviceId), space])
     },
     async listOwnerPush(space, ownerUserId) {
       return (await rows<PushRowDb>("SELECT * FROM mobile_push_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])).map(push)
@@ -308,12 +345,20 @@ export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {
       if (!fcmEnabled) return []
       return (await rows<FcmRowDb>("SELECT * FROM mobile_fcm_push_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])).map(fcm)
     },
+    async listOwnerVoip(space, ownerUserId) {
+      if (!voipEnabled) return []
+      return (await rows<VoipRowDb>("SELECT * FROM mobile_voip_push_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])).map(voip)
+    },
     async dropPushTokens(space, tokens) {
       if (tokens.length) await conn.query(`DELETE FROM mobile_push_tokens WHERE space = ? AND token IN (${marks(tokens.length)})`, [space, ...tokens])
     },
     async dropFcmTokens(space, tokens) {
       if (!fcmEnabled) return
       if (tokens.length) await conn.query(`DELETE FROM mobile_fcm_push_tokens WHERE space = ? AND token IN (${marks(tokens.length)})`, [space, ...tokens])
+    },
+    async dropVoipTokens(space, tokens) {
+      if (!voipEnabled) return
+      if (tokens.length) await conn.query(`DELETE FROM mobile_voip_push_tokens WHERE space = ? AND token IN (${marks(tokens.length)})`, [space, ...tokens])
     },
     getPrefs: prefs,
     async putPrefs(space, userId, teamId, patch) {

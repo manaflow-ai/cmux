@@ -16,8 +16,14 @@ import {
   parseNotify,
   pushTargets,
   sendApns,
+  sendVoip,
+  tokensByEnvironment,
   TURN_PUSH_WINDOW_MS,
   turnPushKey,
+  VOIP_KINDS,
+  VOIP_RING_WINDOW_MS,
+  voipEnabled,
+  voipRingKey,
   wantedKinds,
   notifyTargets,
   MAILBOX_MAX_HOLD_MS,
@@ -156,6 +162,14 @@ const offlineOf = (p: { offlineReason?: string; offlineAt?: string } | undefined
 const MAX_SIBLINGS = 16
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/
 const APNS_TOKEN = /^[0-9a-f]{64,200}$/
+
+/** A registration's `mutedMacs`: Mac device ids this phone wants nothing from. */
+const parseMutedMacs = (v: unknown): Array<string> => {
+  if (v === undefined || v === null) return []
+  if (!Array.isArray(v) || v.length > 64 || v.some((m) => typeof m !== "string" || !UUID.test(m.toLowerCase())))
+    throw new HttpError(400, "bad_request", "mutedMacs must be at most 64 Mac device ids")
+  return [...new Set((v as Array<string>).map((m) => m.toLowerCase()))]
+}
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
 const fail = (status: number, code: string, message: string) => {
@@ -472,7 +486,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1", ...(voipEnabled(env) ? ["voip-push-v1"] : [])], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
   // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
@@ -765,7 +779,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     return json({ deleted: { devices: gone.length } })
   }
 
-  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|fcm|notify|mailbox|standby|wake)(?:\/([^/]+))?)?$/)
+  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|fcm|voip|notify|mailbox|standby|wake)(?:\/([^/]+))?)?$/)
   if (dev) {
     const deviceId = pathSegment(dev[1]!).toLowerCase()
     if (!UUID.test(deviceId)) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
@@ -891,12 +905,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
           throw new HttpError(400, "bad_request", `kinds must be a list of ${PUSH_KINDS.join(", ")}`)
         kinds = [...new Set(b.kinds as Array<PushKind>)]
       }
-      let mutedMacs: Array<string> = []
-      if (b.mutedMacs !== undefined && b.mutedMacs !== null) {
-        if (!Array.isArray(b.mutedMacs) || b.mutedMacs.length > 64 || b.mutedMacs.some((m) => typeof m !== "string" || !UUID.test(m.toLowerCase())))
-          throw new HttpError(400, "bad_request", "mutedMacs must be at most 64 Mac device ids")
-        mutedMacs = [...new Set((b.mutedMacs as Array<string>).map((m) => m.toLowerCase()))]
-      }
+      const mutedMacs = parseMutedMacs(b.mutedMacs)
       if (b.previews !== undefined && b.previews !== null && typeof b.previews !== "boolean") throw new HttpError(400, "bad_request", "previews must be true or false")
       const previews = b.previews !== false
       const r = await withStore(env, ctx, (s) =>
@@ -927,12 +936,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
           throw new HttpError(400, "bad_request", `kinds must be a list of ${PUSH_KINDS.join(", ")}`)
         kinds = [...new Set(b.kinds as Array<PushKind>)]
       }
-      let mutedMacs: Array<string> = []
-      if (b.mutedMacs !== undefined && b.mutedMacs !== null) {
-        if (!Array.isArray(b.mutedMacs) || b.mutedMacs.length > 64 || b.mutedMacs.some((m) => typeof m !== "string" || !UUID.test(m.toLowerCase())))
-          throw new HttpError(400, "bad_request", "mutedMacs must be at most 64 Mac device ids")
-        mutedMacs = [...new Set((b.mutedMacs as Array<string>).map((m) => m.toLowerCase()))]
-      }
+      const mutedMacs = parseMutedMacs(b.mutedMacs)
       if (b.previews !== undefined && b.previews !== null && typeof b.previews !== "boolean")
         throw new HttpError(400, "bad_request", "previews must be true or false")
       const previews = b.previews !== false
@@ -940,6 +944,27 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         deviceId, space, ownerUserId: me, token, projectId, packageName, kinds, mutedMacs, previews
       }))
       return json({ fcm: { projectId: r.projectId, packageName: r.packageName, kinds: r.kinds, mutedMacs: r.mutedMacs, previews: r.previews, updatedAt: r.updatedAt } })
+    }
+    if (sub === "voip" && (method === "PUT" || method === "DELETE")) {
+      // PROTOCOL.md "Ringing the phone": the phone's PushKit token, apart from its alert token.
+      const device = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))
+      if (!device) throw new HttpError(404, "not_found", "no such device")
+      if (device.ownerUserId !== me) throw new HttpError(403, "not_owner", "this device belongs to another user")
+      if (device.kind !== "phone") throw new HttpError(400, "bad_request", "only a phone rings")
+      if (method === "DELETE") {
+        await withStore(env, ctx, (s) => s.deleteVoip(space, deviceId))
+        return json({ deleted: true })
+      }
+      if (!voipEnabled(env)) throw new HttpError(503, "voip_disabled", "ringing the phone is not turned on")
+      const b = await readJson(req)
+      const token = typeof b.token === "string" ? b.token.toLowerCase() : ""
+      if (!APNS_TOKEN.test(token)) throw new HttpError(400, "bad_request", "token must be the PushKit device token in hex")
+      const { environment, topic } = b
+      if (environment !== "sandbox" && environment !== "production") throw new HttpError(400, "bad_request", "environment must be sandbox or production")
+      if (typeof topic !== "string" || !apnsTopics(env).has(topic)) throw new HttpError(400, "bad_request", "topic is not an app this service pushes to")
+      const mutedMacs = parseMutedMacs(b.mutedMacs)
+      const r = await withStore(env, ctx, (s) => s.setVoip({ deviceId, space, ownerUserId: me, token, environment, topic, mutedMacs }))
+      return json({ voip: { environment: r.environment, topic: r.topic, mutedMacs: r.mutedMacs, updatedAt: r.updatedAt } })
     }
     if (sub === "notify" && method === "POST") {
       const parsed = parseNotify(await readJson(req))
@@ -950,7 +975,38 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       await limit(env.NOTIFY_LIMIT, notifyLimitKey(deviceId, parsed.kind, parsed.batch), "notifications")
       const config = apnsConfig(env)
       const kind = parsed.kind
-      const regs = await withStore(env, ctx, (s) => s.listOwnerPush(space, me))
+      // Nothing about ringing may fail or hold up the alert: a failed read rings nobody.
+      const [regs, voipRegs] = await withStore(env, ctx, async (s) => [
+        await s.listOwnerPush(space, me),
+        config && voipEnabled(env)
+          ? await s.listOwnerVoip(space, me).catch((e: unknown) => {
+              console.log(JSON.stringify({ msg: "voip registrations unavailable", error: String(e) }))
+              return []
+            })
+          : []
+      ])
+      const ringable = voipRegs.filter((r) => !r.mutedMacs.includes(deviceId))
+      // The lead rings every phone, those its batches reach too: a batch never rings.
+      const ringing = VOIP_KINDS.has(kind) && !parsed.batch ? ringable : []
+      const ring = async () => {
+        if (!config || ringing.length === 0) return undefined
+        try {
+          const hub = userHub(env, caller)
+          const allowed = await Promise.all(ringing.map((r) => hub.turnPushAllowed(who, voipRingKey(r.deviceId), VOIP_RING_WINDOW_MS)))
+          const targets = ringing.filter((_, i) => allowed[i])
+          const coalesced = ringing.length - targets.length
+          const results = await sendVoip(config, targets, { ...parsed, macId: deviceId }, Date.now())
+          const drop = results.filter((r) => r.outcome === "drop_target").map((r) => r.token)
+          if (drop.length)
+            await withStore(env, ctx, (s) => s.dropVoipTokens(space, drop)).catch((e: unknown) => console.log(JSON.stringify({ msg: "voip token not dropped", error: String(e) })))
+          const failed = results.filter((r) => r.outcome === "failed" || r.outcome === "skipped")
+          if (failed.length) console.log(JSON.stringify({ msg: "voip failed", results: failed.map((r) => ({ environment: r.environment, status: r.status, reason: r.reason })) }))
+          return { sent: results.filter((r) => r.outcome === "sent").length, failed: failed.length, dropped: drop.length, ...(coalesced ? { coalesced } : {}) }
+        } catch (e) {
+          console.log(JSON.stringify({ msg: "voip failed", error: String(e) }))
+          return { sent: 0, failed: ringing.length, dropped: 0 }
+        }
+      }
       const fcm = fcmConfig(env)
       const allowedPackages = fcmPackages(env)
       const fcmRegs = fcm ? (await withStore(env, ctx, (s) => s.listOwnerFcm(space, me)))
@@ -975,9 +1031,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         }
       }
       // Include both providers in the Mac's event-interest cache and turn deduplication.
-      const wants = wantedKinds([...regs, ...fcmRegs], deviceId)
+      // A phone that rings wants the ringing kinds even with no alert registration, or the Mac would stop sending them.
+      const wants = wantedKinds([...regs, ...fcmRegs, ...ringable.map((r) => ({ kinds: [...VOIP_KINDS], mutedMacs: r.mutedMacs }))], deviceId)
       const wanting = config ? pushTargets(regs, deviceId, kind) : []
-      if (wanting.length === 0 && pushTargets(fcmRegs, deviceId, kind).length === 0)
+      if (wanting.length === 0 && pushTargets(fcmRegs, deviceId, kind).length === 0 && ringing.length === 0)
         return json({ configured: !!config || !!fcm, sent: 0, failed: 0, dropped: 0, wants })
       // A burst of turn ends from one session is one notification (a Mac on an older host sends every one).
       // Checked only once some phone wants this kind, so an unwanted kind never uses up the window; a batch
@@ -988,6 +1045,9 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       const targets = notifyTargets(wanting, parsed)
       // `batches`: this Worker sends each phone one push across a lead and its batches (API 0.16.0), so the Mac
       // may send the batches; an older Worker ignores `batch` and would push them to everyone again.
+      // Signed once for both kinds of send, which start together (Apple limits how often a provider token is renewed).
+      if (config && targets.length && ringing.length) await tokensByEnvironment(config, targets, Date.now())
+      const rung = ring()
       const [fcmResult, results] = await Promise.all([
         sendFcmResult(),
         config && targets.length ? sendApns(config, targets, { ...parsed, macId: deviceId, macName: clean(device.name, 40) }, Date.now()) : []
@@ -1000,12 +1060,14 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       const failures = notifyFailures(results)
       // Not sent: APNs refused the key or topic for another send to the same environment and topic.
       const skipped = results.filter((r) => r.outcome === "skipped").length
+      const voip = await rung
       return json({
         configured: true,
         sent: results.filter((r) => r.outcome === "sent").length + (fcmResult?.sent ?? 0),
         failed: failed.length + (fcmResult?.failed ?? 0),
         dropped: drop.length + (fcmResult?.dropped ?? 0),
         ...(fcmResult ? { fcm: fcmResult } : {}),
+        ...(voip ? { voip } : {}),
         ...(skipped ? { skipped } : {}),
         wants,
         batches: true,

@@ -1,6 +1,6 @@
 import { importPKCS8, SignJWT } from "jose"
 import type { Env } from "./env.ts"
-import { PUSH_KINDS, type PushKind, type PushRegistration } from "./store.ts"
+import { PUSH_KINDS, type PushKind, type PushRegistration, type VoipRegistration } from "./store-types.ts"
 
 /**
  * APNs for Feed-worthy agent events (PROTOCOL.md `POST /v1/devices/:deviceId/notify`). A deployed Worker's
@@ -30,7 +30,11 @@ export const apnsConfig = (env: Env): ApnsConfig | null =>
 export const signingConfig = (config: ApnsConfig, environment: PushRegistration["environment"]): ApnsConfig =>
   environment !== "production" && config.sandbox ? { keyP8: config.sandbox.keyP8, keyId: config.sandbox.keyId, teamId: config.teamId } : config
 
-const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<PushRegistration>, now: number) => {
+/** What a send needs of a registration, whether it takes alerts or rings. */
+type ApnsTarget = Pick<PushRegistration, "token" | "environment" | "topic">
+
+/** The provider token of each environment TARGETS name (from the cache, else signed now). */
+export const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<ApnsTarget>, now: number) => {
   const tokens = new Map<PushRegistration["environment"], string>()
   for (const t of targets) if (!tokens.has(t.environment)) tokens.set(t.environment, await providerToken(signingConfig(config, t.environment), now))
   return tokens
@@ -709,13 +713,13 @@ export const APNS_IN_FLIGHT = 6
  * that environment and topic not yet started are not sent: SKIPPED stands in for each, and the skips are logged
  * once. Results keep the targets' order.
  */
-export const sendEachApns = async <R extends { readonly status: number; readonly reason?: string }>(
-  targets: ReadonlyArray<PushRegistration>,
-  send: (target: PushRegistration) => Promise<R>,
-  skipped: (target: PushRegistration, by: R) => R,
+export const sendEachApns = async <T extends ApnsTarget, R extends { readonly status: number; readonly reason?: string }>(
+  targets: ReadonlyArray<T>,
+  send: (target: T) => Promise<R>,
+  skipped: (target: T, by: R) => R,
   what: string
 ): Promise<Array<R>> => {
-  const group = (t: PushRegistration) => `${t.environment} ${t.topic}`
+  const group = (t: ApnsTarget) => `${t.environment} ${t.topic}`
   const groups = new Map<string, Array<number>>()
   targets.forEach((t, i) => {
     const g = groups.get(group(t))
@@ -787,13 +791,14 @@ export const notifyFailures = (results: ReadonlyArray<ApnsSendResult>): Array<No
       reason: r.status === 0 ? "network" : typeof r.reason === "string" && APNS_REASON.test(r.reason) ? r.reason : "unknown"
     }))
 
-/** Sends one event to every target, but for the ones sendEachApns skips; never throws. */
-export const sendApns = async (
+/** Posts one request per target and classifies the answers, but for the targets sendEachApns skips. */
+const postApns = async <T extends ApnsTarget>(
   config: ApnsConfig,
-  targets: ReadonlyArray<PushRegistration>,
-  e: NotifyEvent,
+  targets: ReadonlyArray<T>,
+  request: (target: T, token: string) => Request,
   now: number,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch,
+  what: string
 ): Promise<Array<ApnsSendResult>> => {
   if (targets.length === 0) return []
   const tokens = await tokensByEnvironment(config, targets, now)
@@ -801,7 +806,7 @@ export const sendApns = async (
     targets,
     async (t): Promise<ApnsSendResult> => {
       try {
-        const res = await fetcher(apnsRequest(t, e, tokens.get(t.environment)!, now))
+        const res = await fetcher(request(t, tokens.get(t.environment)!))
         const body = res.status === 200 ? undefined : ((await res.json().catch(() => ({}))) as { reason?: unknown } | null)?.reason
         // A malformed body (`{"reason": true}`, `null`) has no reason.
         const reason = typeof body === "string" ? body : undefined
@@ -812,6 +817,72 @@ export const sendApns = async (
       }
     },
     (t, by) => ({ token: t.token, environment: t.environment, outcome: "skipped", status: by.status, ...(by.reason ? { reason: by.reason } : {}) }),
-    "notify"
+    what
   )
+}
+
+/** Sends one event to every target, but for the ones sendEachApns skips; never throws. */
+export const sendApns = async (
+  config: ApnsConfig,
+  targets: ReadonlyArray<PushRegistration>,
+  e: NotifyEvent,
+  now: number,
+  fetcher: typeof fetch = fetch
+): Promise<Array<ApnsSendResult>> => postApns(config, targets, (t, token) => apnsRequest(t, e, token, now), now, fetcher, "notify")
+
+/** Whether agents may ring phones (PROTOCOL.md "Ringing the phone"). */
+export const voipEnabled = (env: Pick<Env, "VOIP_PUSH_ENABLED">): boolean => env.VOIP_PUSH_ENABLED === "1"
+
+/** The kinds that ring: an agent that cannot go on without the person. */
+export const VOIP_KINDS: ReadonlySet<PushKind> = new Set<PushKind>(["question", "permission"])
+/** One phone rings at most once in this long, whichever Mac or session asks. */
+export const VOIP_RING_WINDOW_MS = 5 * 60_000
+/** The key a phone's rings are counted under in the owner's hub (`turnPushAllowed`). */
+export const voipRingKey = (deviceId: string): string => `voip:${deviceId}`
+/** How long APNs may try to deliver a ring: a late ring is worse than none (the alert is the missed call). */
+export const VOIP_LIFETIME_SECONDS = 30
+/** How long all of one event's rings may take: `notify` answers with the alert's result no later than this. */
+export const VOIP_SEND_TIMEOUT_MS = 3_000
+
+/** What an event tells a ringing phone: routing ids only. Never a title, a name or agent text. */
+export type VoipEvent = Pick<NotifyEvent, "kind" | "eventId" | "macId" | "sessionId" | "workspaceId">
+
+export const voipRequest = (target: ApnsTarget, e: VoipEvent, token: string, now: number, signal?: AbortSignal): Request => {
+  const host = target.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com"
+  return new Request(`https://${host}/3/device/${target.token}`, {
+    method: "POST",
+    headers: {
+      authorization: `bearer ${token}`,
+      "apns-topic": `${target.topic}.voip`,
+      "apns-push-type": "voip",
+      "apns-priority": "10",
+      "apns-expiration": String(Math.floor(now / 1000) + VOIP_LIFETIME_SECONDS),
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({
+      aps: {},
+      cmuxCall: {
+        v: 1,
+        kind: e.kind,
+        eventId: e.eventId,
+        mac: e.macId,
+        ...(e.sessionId ? { sessionId: e.sessionId } : {}),
+        ...(e.workspaceId ? { workspaceId: e.workspaceId } : {})
+      }
+    }),
+    ...(signal ? { signal } : {})
+  })
+}
+
+/** Rings every target, as sendApns sends alerts; whatever has no answer after VOIP_SEND_TIMEOUT_MS failed. */
+export const sendVoip = async (
+  config: ApnsConfig,
+  targets: ReadonlyArray<VoipRegistration>,
+  e: VoipEvent,
+  now: number,
+  fetcher: typeof fetch = fetch,
+  timeoutMs = VOIP_SEND_TIMEOUT_MS
+): Promise<Array<ApnsSendResult>> => {
+  const signal = AbortSignal.timeout(timeoutMs)
+  return postApns(config, targets, (t, token) => voipRequest(t, e, token, now, signal), now, fetcher, "voip")
 }

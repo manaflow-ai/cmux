@@ -181,6 +181,9 @@ struct DemoDriver {
         case "chief-parity": await chiefParity()
         case "chief-settings": await chiefSettings()
         case "call-scope": await callScope()
+        case "call-incoming": await callIncoming()
+        case "call-held": await callHeld()
+        case "call-settings": shell.openChiefCallSettings()
         case "call-scope-home":
             ChiefSources.shared.showDemoCloudChief(named: "Atlas")
             shell.tab = .chief
@@ -1198,7 +1201,7 @@ struct DemoDriver {
     /// A call is to the Chief called (Aziz 2026-11-05): a Cloud Chief "Atlas" is the default
     /// Chief, and the Mac Chief's info page is open; its Call must reach the Mac Chief, not Atlas.
     /// The UI test taps Call (CMUX_MOBILE_CALL_DEMO=1: the scripted call link).
-    private func callScope() async {
+    func callScope() async {
         ChiefSources.shared.showDemoCloudChief(named: "Atlas")
         shell.tab = .chief
         await pause(1.5)

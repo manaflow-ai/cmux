@@ -66,6 +66,23 @@ export const fcmPushTokens = pgTable(
   (t) => [index("fcm_push_tokens_owner_idx").on(t.ownerUserId)]
 )
 
+/** A phone's PushKit (VoIP) token (PROTOCOL.md `PUT /v1/devices/:deviceId/voip`). Apart from its alert token: Apple issues both. */
+export const voipPushTokens = pgTable(
+  "voip_push_tokens",
+  {
+    deviceId: uuid("device_id").primaryKey(),
+    space: text("space").notNull().default(""),
+    ownerUserId: text("owner_user_id").notNull(),
+    token: text("token").notNull(),
+    environment: text("environment", { enum: ["sandbox", "production"] }).notNull(),
+    /** The app's bundle id, without the `.voip` suffix APNs wants. */
+    topic: text("topic").notNull(),
+    mutedMacs: text("muted_macs"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [index("voip_push_tokens_owner_idx").on(t.ownerUserId)]
+)
+
 /**
  * The APNs token of a phone (PROTOCOL.md `PUT /v1/devices/:deviceId/push`). One per phone; deleted with the
  * device. `owner_user_id` is the device's owner key, so a notify reads the owner's targets in one query.

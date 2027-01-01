@@ -38,6 +38,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let scrollRequest: String?
     /// Starts a live Chief call (Settings → Chief Calls' Call Chief); nil where calls can't start.
     let callChief: (() -> Void)?
+    /// Calls from Chief (nil: this build carries none).
+    let incomingCalls: ChiefIncomingCallSettings?
     /// Screen Sharing with the account's Macs (nil in mock mode: no row).
     let screenSharing: ScreenSharingService?
     /// The account's Cloud pages (Cloud Machines, Automations) and Connect GitHub (nil: no Cloud rows).
@@ -61,9 +63,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
     @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
 
-    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
+    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, incomingCalls: ChiefIncomingCallSettings? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
         self.callChief = callChief
+        self.incomingCalls = incomingCalls
         self.screenSharing = screenSharing
         self.cloudPages = cloudPages
         self.directory = directory
@@ -427,7 +430,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
         case .help: HelpPage()
-        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil)
+        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil,
+                                                incoming: showsCalls ? incomingCalls : nil)
         case .screenSharing:
             if let screenSharing { ScreenSharingPage(service: screenSharing) }
         case .cloudMachines:

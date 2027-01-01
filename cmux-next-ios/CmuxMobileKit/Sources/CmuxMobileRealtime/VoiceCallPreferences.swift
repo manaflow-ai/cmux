@@ -51,6 +51,11 @@ public final class VoiceCallPreferences {
         didSet { defaults.set(voiceID, forKey: Keys.voice) }
     }
 
+    /// Chief calls this phone when an agent waits on the user (``ChiefRingRules``). Off until chosen.
+    public var callsWhenNeeded: Bool {
+        didSet { defaults.set(callsWhenNeeded, forKey: Keys.callsWhenNeeded) }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -60,6 +65,7 @@ public final class VoiceCallPreferences {
             : VoiceCallModelChoice.standard.id
         let voice = defaults.string(forKey: Keys.voice)
         voiceID = VoiceCallVoice.all.contains { $0.id == voice } ? voice ?? "marin" : "marin"
+        callsWhenNeeded = defaults.bool(forKey: Keys.callsWhenNeeded)
     }
 
     public var model: VoiceCallModelChoice {
@@ -69,5 +75,6 @@ public final class VoiceCallPreferences {
     private struct Keys {
         static let model = "chiefCall.model"
         static let voice = "chiefCall.voice"
+        static let callsWhenNeeded = "chiefCall.callsWhenNeeded"
     }
 }

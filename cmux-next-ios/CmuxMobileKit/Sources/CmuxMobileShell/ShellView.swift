@@ -214,6 +214,7 @@ struct ShellView: View {
         .modifier(WorkspaceDataObserver(shell: shell))
         .onChange(of: pushKinds, initial: true) { _, preferences in
             PushRegistration.shared.setPreferences(preferences)
+            PushRegistration.voip.setPreferences(preferences)
         }
         .onAppear {
             LaunchMarks.shared.markNextFrame("shell_frame")
@@ -420,6 +421,9 @@ private struct LiveCallHost: ViewModifier {
     /// voice button in either composer and nothing starts the voice bar. A flip installs or removes it.
     @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
 
+    /// Chief calls on or off (a developer switch): incoming calls start and stop with it.
+    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var callsSwitch = ""
+
     private var voiceAccountID: String? {
         guard UnfinishedFeature.voice.isEnabled(stored: voiceSwitch), shell.auth.isSignedIn else { return nil }
         return shell.auth.user?.id
@@ -449,10 +453,17 @@ private struct LiveCallHost: ViewModifier {
                     LiveCallScreen(call: call, session: session) { shell.openChiefCallSettings() }
                 }
             }
-            .task(id: shell.auth.isSignedIn ? shell.auth.user?.id : nil) {
+            .task(id: [shell.auth.isSignedIn ? shell.auth.user?.id : nil, callsSwitch]) {
                 let user = shell.auth.isSignedIn ? shell.auth.user : nil
                 call.configure(store: shell.store, accountID: user?.id,
                                userName: user?.name.split(separator: " ").first.map(String.init))
+                call.navigator = shell.callNavigator
+                #if DEBUG
+                ChiefIncomingCalls.shared.onVoIPToken = { token in
+                    if let token { PushRegistration.voip.didRegister(deviceToken: token) } else { PushRegistration.voip.withdrawToken() }
+                }
+                ChiefIncomingCalls.shared.watch(user != nil && UnfinishedFeature.chiefCalls.isEnabled() ? shell.store : nil)
+                #endif
                 ChiefCallLauncher.shared.handler = { [shell] chief in shell.callChief(chief) }
                 voice.install(accountID: voiceAccountID)
                 voice.openKeySettings = { [shell] in shell.openChiefCallSettings() }
