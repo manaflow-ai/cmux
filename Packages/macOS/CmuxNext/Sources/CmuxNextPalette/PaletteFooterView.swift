@@ -95,6 +95,13 @@ final class PaletteFooterView: NSView {
         actionsLabel.stringValue = PaletteStrings.actions
         glassPill.translatesAutoresizingMaskIntoConstraints = true
         fillPill.wantsLayer = true
+        let rimActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "cornerRadius": NSNull(), "cornerCurve": NSNull(),
+            "borderColor": NSNull(), "borderWidth": NSNull(), "hidden": NSNull(),
+        ]
+        rim.actions = rimActions
+        outerRim.actions = rimActions
         fillPill.layer?.addSublayer(rim)
         fillPill.layer?.addSublayer(outerRim)
         addSubview(glassPill)
@@ -259,12 +266,13 @@ final class PaletteFooterView: NSView {
             let pillRadius = frame.height / 2
             // A capsule (radius-allow: Yab's foot pill, concentric with its capsule buttons).
             if glassPill.cornerRadius != pillRadius { glassPill.cornerRadius = pillRadius } // concentric-allow: capsule pill concentric with capsule buttons
-            if fillPill.layer?.cornerRadius != pillRadius { fillPill.layer?.cornerRadius = pillRadius }
-            if fillPill.layer?.cornerCurve != .continuous { fillPill.layer?.cornerCurve = .continuous }
             let pillBounds = fillPill.bounds
-            if rim.frame != pillBounds || rim.cornerRadius != pillRadius || outerRim.frame != pillBounds || outerRim.cornerRadius != pillRadius {
+            let fillRadiusChanged = fillPill.layer?.cornerRadius != pillRadius || fillPill.layer?.cornerCurve != .continuous
+            if fillRadiusChanged || rim.frame != pillBounds || rim.cornerRadius != pillRadius || outerRim.frame != pillBounds || outerRim.cornerRadius != pillRadius {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
+                if fillPill.layer?.cornerRadius != pillRadius { fillPill.layer?.cornerRadius = pillRadius }
+                if fillPill.layer?.cornerCurve != .continuous { fillPill.layer?.cornerCurve = .continuous }
                 for layer in [rim, outerRim] {
                     if layer.frame != pillBounds { layer.frame = pillBounds }
                     if layer.cornerRadius != pillRadius { layer.cornerRadius = pillRadius }

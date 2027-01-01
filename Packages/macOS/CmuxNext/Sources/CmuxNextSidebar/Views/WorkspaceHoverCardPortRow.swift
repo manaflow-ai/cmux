@@ -53,6 +53,10 @@ final class WorkspaceHoverCardPortRow: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
+        fillLayer.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "cornerRadius": NSNull(), "cornerCurve": NSNull(), "backgroundColor": NSNull(),
+        ]
         fillLayer.cornerRadius = SidebarDensityTokens.rowCornerRadius
         fillLayer.cornerCurve = Metrics.tabCornerCurve // one curve with the rows and tabs (`TabCornerCurve`)
         layer?.masksToBounds = false

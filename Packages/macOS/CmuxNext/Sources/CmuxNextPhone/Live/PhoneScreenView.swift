@@ -15,6 +15,11 @@ public final class PhoneScreenView: NSView {
         let hasVideo: Bool
     }
 
+    private static let screenLayerActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+        "contents": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull(),
+        "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(),
+    ]
     private let content = CALayer()
     private static let contentsChanged = privateSelector("setContentsChanged")
     /// Hardware-decoded H.264 frames (Android live screens), shown over `content` while streaming.
@@ -35,6 +40,7 @@ public final class PhoneScreenView: NSView {
     override public init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        content.actions = Self.screenLayerActions
         layer?.addSublayer(content)
         content.contentsGravity = .resizeAspect
         content.cornerRadius = 18
@@ -71,10 +77,14 @@ public final class PhoneScreenView: NSView {
     func show(sample: CMSampleBuffer) {
         let layer = video ?? {
             let made = AVSampleBufferDisplayLayer()
+            made.actions = Self.screenLayerActions
             made.videoGravity = .resizeAspect
             made.cornerRadius = 18
             made.masksToBounds = true
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             self.layer?.addSublayer(made)
+            CATransaction.commit()
             video = made
             appliedLayoutKey = nil
             needsLayout = true
@@ -95,8 +105,11 @@ public final class PhoneScreenView: NSView {
     /// Ends the video layer (the stream stopped); the still frame shows again.
     func endVideo() {
         guard let video else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         video.flushAndRemoveImage()
         video.removeFromSuperlayer()
+        CATransaction.commit()
         self.video = nil
         appliedLayoutKey = nil
     }
