@@ -86,13 +86,13 @@ final class HostPressureIndicatorView: NSView {
 
     override func layout() {
         super.layout()
-        let side = TitlebarBandButton.side
-        button.frame = CGRect(x: 0, y: 0, width: side, height: bounds.height)
+        let side = TitlebarBandButton.side, nextButton = CGRect(x: 0, y: 0, width: side, height: bounds.height)
+        if button.frame != nextButton { button.frame = nextButton }
+        guard !loadLabel.isHidden else { return }
         let label = loadLabel.intrinsicContentSize
-        // The text starts `space1` after the glyph; the frame adds the label's padding around it
-        // (a frame the size of the text alone clipped the last digit).
-        loadLabel.frame = loadLabel.frame(forAlignmentRect: CGRect(x: side + Metrics.space1, y: ((bounds.height - label.height) / 2).rounded(),
-                                                                   width: ceil(label.width), height: label.height))
+        let nextLabel = loadLabel.frame(forAlignmentRect: CGRect(x: side + Metrics.space1, y: ((bounds.height - label.height) / 2).rounded(),
+                                                                 width: ceil(label.width), height: label.height))
+        if loadLabel.frame != nextLabel { loadLabel.frame = nextLabel }
     }
 
     override func viewDidMoveToWindow() {

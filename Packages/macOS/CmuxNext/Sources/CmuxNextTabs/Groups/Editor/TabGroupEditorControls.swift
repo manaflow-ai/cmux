@@ -17,6 +17,7 @@ final class TabGroupSwatchView: NSView {
         let border: CGColor
     }
 
+    private static let noActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
     private let fill = CALayer()
     private let ring = CALayer()
     private var isHovered = false { didSet { if oldValue != isHovered { updateColors() } } }
@@ -31,7 +32,7 @@ final class TabGroupSwatchView: NSView {
         layerContentsRedrawPolicy = .never
         ring.borderWidth = Metrics.space1 * 0.75
         for sublayer in [ring, fill] {
-            sublayer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
+            sublayer.actions = Self.noActions
             layer?.addSublayer(sublayer)
         }
         setAccessibilityElement(true)

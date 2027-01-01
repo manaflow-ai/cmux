@@ -31,6 +31,7 @@ final class AppWidgetBadgeView: NSView {
     /// The badge's side.
     static let side: CGFloat = 18
     var onPress: (() -> Void)?
+    private static let noActions: [String: any CAAction] = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     private let disc = CALayer()
     private let bar = CALayer()
     private var lastLaidOutBounds: CGRect?
@@ -45,7 +46,7 @@ final class AppWidgetBadgeView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         for sublayer in [disc, bar] {
-            sublayer.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+            sublayer.actions = Self.noActions
             layer?.addSublayer(sublayer)
         }
         setAccessibilityElement(true)

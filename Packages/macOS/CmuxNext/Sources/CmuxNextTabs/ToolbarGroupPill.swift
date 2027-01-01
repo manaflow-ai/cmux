@@ -35,6 +35,10 @@ final class ToolbarGroupPill: NSView {
     var style: ToolbarButtonStyle = .standard {
         didSet { if style != oldValue { needsDisplay = true } }
     }
+    private static let noActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "borderColor": NSNull(),
+        "borderWidth": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(),
+    ]
     private var appliedLayerKey: LayerKey?
     var onApplyLayer: (@MainActor () -> Void)?
 
@@ -42,8 +46,7 @@ final class ToolbarGroupPill: NSView {
         super.init(frame: frame)
         wantsLayer = true
         // Frame and color changes snap: the pill follows the buttons, which move without animation.
-        layer?.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "borderColor": NSNull(),
-                          "borderWidth": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
+        layer?.actions = Self.noActions
         isHidden = true
         setAccessibilityElement(false)
     }
