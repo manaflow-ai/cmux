@@ -35,6 +35,8 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
         let densityTokens: DensityTokens
         let chromeStyle: ChromeStyle
         let sidebarSurface: SidebarSurface
+        /// Put back, not judged: every suite that starts the app's services sets it to the app's default.
+        let sidebarBorder: SidebarBorder
         let toolbarButtonStyle: ToolbarButtonStyle
         let titleAreaContrast: CGFloat
         let previousGlass: Bool
@@ -44,6 +46,7 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
         @MainActor public static func take() -> Snapshot {
             let d = DesignSettings.shared
             return Snapshot(densityTokens: d.densityTokens, chromeStyle: d.chromeStyle, sidebarSurface: d.sidebarSurface,
+                            sidebarBorder: d.sidebarBorder,
                             toolbarButtonStyle: d.toolbarButtonStyle, titleAreaContrast: d.titleAreaContrast,
                             previousGlass: d.previousGlass, liquidGlass: d.liquidGlass, themeSlots: d.themeSlots)
         }
@@ -53,6 +56,7 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
             d.densityTokens = densityTokens
             d.chromeStyle = chromeStyle
             d.sidebarSurface = sidebarSurface
+            d.sidebarBorder = sidebarBorder
             d.toolbarButtonStyle = toolbarButtonStyle
             d.titleAreaContrast = titleAreaContrast
             d.previousGlass = previousGlass

@@ -13,6 +13,9 @@ import Testing
         _ = NSApplication.shared
         let design = DesignSettings.shared
         design.chromeStyle = style
+        // As a cmux.json with this style loads it. An earlier suite that starts the app's services leaves the flat default's
+        // edge line on, and that line runs the window's whole height in every style.
+        design.sidebarBorder = SidebarBorder(shows: style.sidebarBorder ?? false)
         let model = SidebarModel()
         let root = WindowRootView(sidebar: SidebarContainerView(model: model))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
