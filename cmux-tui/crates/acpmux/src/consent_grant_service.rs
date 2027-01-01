@@ -171,7 +171,7 @@ pub async fn account_set(hub: &Arc<Hub>, grant: &Value) -> Value {
     };
     let request = json!({"op": "set", "grant": grant});
     let mut asks = tokio::task::JoinSet::new();
-    for (daemon, host) in hub.mesh_book_machines() {
+    for (daemon, host) in hub.mesh_book_listed() {
         let hub = Arc::clone(hub);
         let request = request.clone();
         asks.spawn(async move {
@@ -290,7 +290,7 @@ async fn collect(hub: &Arc<Hub>, done: &mut std::collections::BTreeSet<String>) 
         }
     }
     let mut peers = Vec::new();
-    for (daemon, host) in hub.mesh_book_machines() {
+    for (daemon, host) in hub.mesh_book_listed() {
         if done.contains(&daemon) {
             continue;
         }

@@ -262,7 +262,12 @@ pub(crate) fn mesh_host_of(
 /// Whether `host` names this machine: its [`mesh_host`] or its [`machine_name`] (never the
 /// "host" stand-in for an unusable one).
 pub fn is_this_machine(host: &str) -> bool {
-    [machine_name(), mesh_host()].iter().any(|own| own != "host" && host.eq_ignore_ascii_case(own))
+    own_names().iter().any(|own| host.eq_ignore_ascii_case(own))
+}
+
+/// The names [`is_this_machine`] takes for this machine, as they are now.
+pub(crate) fn own_names() -> Vec<String> {
+    [machine_name(), mesh_host()].into_iter().filter(|own| own != "host").collect()
 }
 
 /// 32 random bytes as 64 lowercase hex digits.

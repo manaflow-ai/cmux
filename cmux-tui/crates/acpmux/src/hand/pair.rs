@@ -24,7 +24,15 @@ pub fn check_api(api: &str) -> Result<String> {
     }
 }
 
+/// The host name a test gives this machine on its own thread, as a network does to a Mac.
+#[cfg(test)]
+thread_local!(pub(crate) static TEST_HOSTNAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
+
 pub fn hostname() -> String {
+    #[cfg(test)]
+    if let Some(name) = TEST_HOSTNAME.with_borrow(Clone::clone) {
+        return name;
+    }
     let mut buf = [0u8; 256];
     #[cfg(unix)]
     unsafe {
