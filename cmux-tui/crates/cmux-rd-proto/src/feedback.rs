@@ -47,24 +47,46 @@ impl Feedback {
         let arrivals = self.arrivals.get(..MAX_ARRIVALS).unwrap_or(&self.arrivals);
         let nacks = self.nacks.get(..MAX_NACK_FRAMES).unwrap_or(&self.nacks);
         let tokens = self.acked_ltr_tokens.get(..MAX_LTR_TOKENS).unwrap_or(&self.acked_ltr_tokens);
-        let nacks_bytes: usize =
-            nacks.iter().map(|n| 5 + n.indexes.len().min(MAX_NACK_INDEXES) * 2).sum();
-        let token_bytes = if tokens.is_empty() { 0 } else { 1 + tokens.len() * 8 };
-        let cap = 12 + arrivals.len() * 6 + nacks_bytes + token_bytes;
+        let nacks_bytes: usize = nacks
+            .iter()
+            .map(|n| 5usize.saturating_add(n.indexes.len().min(MAX_NACK_INDEXES).saturating_mul(2)))
+            .sum();
+        let token_bytes = if tokens.is_empty() {
+            0
+        } else {
+            1usize.saturating_add(tokens.len().saturating_mul(8))
+        };
+        let cap = 12usize
+            .saturating_add(arrivals.len().saturating_mul(6))
+            .saturating_add(nacks_bytes)
+            .saturating_add(token_bytes);
         let mut out = Vec::with_capacity(cap);
-        out.extend_from_slice(&self.acked_frame.to_le_bytes());
-        out.extend_from_slice(&self.decode_us.to_le_bytes());
-        out.push(u8::from(self.need_recovery));
-        out.extend_from_slice(&(arrivals.len() as u16).to_le_bytes());
+        let [af0, af1, af2, af3] = self.acked_frame.to_le_bytes();
+        let [du0, du1, du2, du3] = self.decode_us.to_le_bytes();
+        let [na0, na1] = u16::try_from(arrivals.len()).unwrap_or(u16::MAX).to_le_bytes();
+        out.extend_from_slice(&[
+            af0,
+            af1,
+            af2,
+            af3,
+            du0,
+            du1,
+            du2,
+            du3,
+            u8::from(self.need_recovery),
+            na0,
+            na1,
+        ]);
         for a in arrivals {
-            out.extend_from_slice(&a.transport_seq.to_le_bytes());
-            out.extend_from_slice(&a.arrival_us.to_le_bytes());
+            let [s0, s1] = a.transport_seq.to_le_bytes();
+            let [t0, t1, t2, t3] = a.arrival_us.to_le_bytes();
+            out.extend_from_slice(&[s0, s1, t0, t1, t2, t3]);
         }
-        out.push(nacks.len() as u8);
+        out.push(u8::try_from(nacks.len()).unwrap_or(u8::MAX));
         for nack in nacks {
-            out.extend_from_slice(&nack.frame.to_le_bytes());
+            let [f0, f1, f2, f3] = nack.frame.to_le_bytes();
             let idx = nack.indexes.get(..MAX_NACK_INDEXES).unwrap_or(&nack.indexes);
-            out.push(idx.len() as u8);
+            out.extend_from_slice(&[f0, f1, f2, f3, u8::try_from(idx.len()).unwrap_or(u8::MAX)]);
             for i in idx {
                 out.extend_from_slice(&i.to_le_bytes());
             }
@@ -73,7 +95,7 @@ impl Feedback {
         // byte-for-byte the version-1 layout. A viewer only acknowledges tokens a host sent,
         // and only an LTR-aware host sends them, so an older host never sees the tail.
         if !tokens.is_empty() {
-            out.push(tokens.len() as u8);
+            out.push(u8::try_from(tokens.len()).unwrap_or(u8::MAX));
             for token in tokens {
                 out.extend_from_slice(&token.to_le_bytes());
             }
@@ -84,38 +106,49 @@ impl Feedback {
     /// Parses a payload.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut r = Reader::new(bytes);
-        let acked_frame = r.u32()?;
-        let decode_us = r.u32()?;
-        let need_recovery = match r.u8()? {
+        let [af0, af1, af2, af3, du0, du1, du2, du3, rec, na0, na1] = r.array::<11>()?;
+        let acked_frame = u32::from_le_bytes([af0, af1, af2, af3]);
+        let decode_us = u32::from_le_bytes([du0, du1, du2, du3]);
+        let need_recovery = match rec {
             0 => false,
             1 => true,
             _ => return Err(DecodeError::Invalid("bool")),
         };
-        let n_arrivals = r.u16()? as usize;
-        let mut arrivals = Vec::with_capacity(n_arrivals.min(1024));
-        for _ in 0..n_arrivals {
-            arrivals.push(Arrival { transport_seq: r.u16()?, arrival_us: r.u32()? });
+        let n_arrivals = usize::from(u16::from_le_bytes([na0, na1]));
+        let arr_bytes = r.take(n_arrivals.saturating_mul(6))?;
+        let mut arrivals = Vec::with_capacity(n_arrivals);
+        for chunk in arr_bytes.chunks_exact(6) {
+            let [s0, s1, t0, t1, t2, t3] = *chunk else { continue };
+            arrivals.push(Arrival {
+                transport_seq: u16::from_le_bytes([s0, s1]),
+                arrival_us: u32::from_le_bytes([t0, t1, t2, t3]),
+            });
         }
-        let n_nacks = r.u8()? as usize;
+        let n_nacks = usize::from(r.u8()?);
         let mut nacks = Vec::with_capacity(n_nacks);
         for _ in 0..n_nacks {
-            let frame = r.u32()?;
-            let n = r.u8()? as usize;
+            let [f0, f1, f2, f3, n_byte] = r.array::<5>()?;
+            let frame = u32::from_le_bytes([f0, f1, f2, f3]);
+            let n = usize::from(n_byte);
+            let idx_bytes = r.take(n.saturating_mul(2))?;
             let mut indexes = Vec::with_capacity(n);
-            for _ in 0..n {
-                indexes.push(r.u16()?);
+            for chunk in idx_bytes.chunks_exact(2) {
+                let [i0, i1] = *chunk else { continue };
+                indexes.push(u16::from_le_bytes([i0, i1]));
             }
             nacks.push(Nack { frame, indexes });
         }
         let mut acked_ltr_tokens = Vec::new();
         if !r.is_empty() {
-            let n_tokens = r.u8()? as usize;
+            let n_tokens = usize::from(r.u8()?);
             if n_tokens == 0 || n_tokens > MAX_LTR_TOKENS {
                 return Err(DecodeError::Invalid("ltr token count"));
             }
+            let tok_bytes = r.take(n_tokens.saturating_mul(8))?;
             acked_ltr_tokens.reserve(n_tokens);
-            for _ in 0..n_tokens {
-                acked_ltr_tokens.push(r.u64()?);
+            for chunk in tok_bytes.chunks_exact(8) {
+                let [t0, t1, t2, t3, t4, t5, t6, t7] = *chunk else { continue };
+                acked_ltr_tokens.push(u64::from_le_bytes([t0, t1, t2, t3, t4, t5, t6, t7]));
             }
         }
         if !r.is_empty() {

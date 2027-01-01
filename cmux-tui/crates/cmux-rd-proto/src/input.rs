@@ -101,6 +101,7 @@ const TAG_SERVICE: u8 = 0x80;
 
 impl InputEvent {
     /// Bytes this event takes in an [`InputPacket`] payload.
+    #[inline]
     pub fn encoded_len(&self) -> usize {
         match self {
             Self::Key { .. } => 6,
@@ -108,71 +109,116 @@ impl InputEvent {
             Self::Button { .. } => 3,
             Self::Scroll { .. } => 10,
             Self::ScrollPhased { .. } => 12,
-            Self::Text(text) => 3 + truncate_utf8(text, MAX_TEXT_BYTES).len(),
-            Self::Service { bytes, .. } => 4 + bytes.len().min(MAX_SERVICE_BYTES),
+            Self::Text(text) => 3usize.saturating_add(truncate_utf8(text, MAX_TEXT_BYTES).len()),
+            Self::Service { bytes, .. } => {
+                4usize.saturating_add(bytes.len().min(MAX_SERVICE_BYTES))
+            }
         }
     }
 
+    #[inline]
     fn encode_into(&self, out: &mut Vec<u8>) {
         match self {
             Self::Key { usage, down } => {
-                out.push(TAG_KEY);
-                out.extend_from_slice(&usage.to_le_bytes());
-                out.push(u8::from(*down));
+                let [u0, u1, u2, u3] = usage.to_le_bytes();
+                out.extend_from_slice(&[TAG_KEY, u0, u1, u2, u3, u8::from(*down)]);
             }
             Self::Pointer { x, y } => {
-                out.push(TAG_POINTER);
-                out.extend_from_slice(&x.to_le_bytes());
-                out.extend_from_slice(&y.to_le_bytes());
+                let [x0, x1, x2, x3] = x.to_le_bytes();
+                let [y0, y1, y2, y3] = y.to_le_bytes();
+                out.extend_from_slice(&[TAG_POINTER, x0, x1, x2, x3, y0, y1, y2, y3]);
             }
             Self::Button { button, down } => {
-                out.push(TAG_BUTTON);
-                out.push(*button);
-                out.push(u8::from(*down));
+                out.extend_from_slice(&[TAG_BUTTON, *button, u8::from(*down)]);
             }
             Self::Scroll { dx, dy, precise } => {
-                out.push(TAG_SCROLL);
-                out.extend_from_slice(&dx.to_le_bytes());
-                out.extend_from_slice(&dy.to_le_bytes());
-                out.push(u8::from(*precise));
+                let [x0, x1, x2, x3] = dx.to_le_bytes();
+                let [y0, y1, y2, y3] = dy.to_le_bytes();
+                out.extend_from_slice(&[
+                    TAG_SCROLL,
+                    x0,
+                    x1,
+                    x2,
+                    x3,
+                    y0,
+                    y1,
+                    y2,
+                    y3,
+                    u8::from(*precise),
+                ]);
             }
             Self::ScrollPhased { dx, dy, precise, phase, momentum } => {
-                out.push(TAG_SCROLL_PHASED);
-                out.extend_from_slice(&dx.to_le_bytes());
-                out.extend_from_slice(&dy.to_le_bytes());
-                out.push(u8::from(*precise));
-                out.push(*phase);
-                out.push(*momentum);
+                let [x0, x1, x2, x3] = dx.to_le_bytes();
+                let [y0, y1, y2, y3] = dy.to_le_bytes();
+                out.extend_from_slice(&[
+                    TAG_SCROLL_PHASED,
+                    x0,
+                    x1,
+                    x2,
+                    x3,
+                    y0,
+                    y1,
+                    y2,
+                    y3,
+                    u8::from(*precise),
+                    *phase,
+                    *momentum,
+                ]);
             }
             Self::Text(text) => {
-                out.push(TAG_TEXT);
                 let bytes = truncate_utf8(text, MAX_TEXT_BYTES);
-                out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+                let [l0, l1] = u16::try_from(bytes.len()).unwrap_or(u16::MAX).to_le_bytes();
+                out.extend_from_slice(&[TAG_TEXT, l0, l1]);
                 out.extend_from_slice(bytes);
             }
             Self::Service { must_deliver, bytes } => {
-                out.push(TAG_SERVICE);
-                out.push(if *must_deliver { service_flags::MUST_DELIVER } else { 0 });
+                let flags = if *must_deliver { service_flags::MUST_DELIVER } else { 0 };
                 let bytes = bytes.get(..MAX_SERVICE_BYTES).unwrap_or(bytes);
-                out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+                let [l0, l1] = u16::try_from(bytes.len()).unwrap_or(u16::MAX).to_le_bytes();
+                out.extend_from_slice(&[TAG_SERVICE, flags, l0, l1]);
                 out.extend_from_slice(bytes);
             }
         }
     }
 
+    #[inline]
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         Ok(match r.u8()? {
-            TAG_KEY => Self::Key { usage: r.u32()?, down: bool_byte(r.u8()?)? },
-            TAG_POINTER => Self::Pointer { x: r.i32()?, y: r.i32()? },
-            TAG_BUTTON => Self::Button { button: r.u8()?, down: bool_byte(r.u8()?)? },
-            TAG_SCROLL => Self::Scroll { dx: r.i32()?, dy: r.i32()?, precise: bool_byte(r.u8()?)? },
+            TAG_KEY => {
+                let [u0, u1, u2, u3, down] = r.array::<5>()?;
+                Self::Key { usage: u32::from_le_bytes([u0, u1, u2, u3]), down: bool_byte(down)? }
+            }
+            TAG_POINTER => {
+                let [x0, x1, x2, x3, y0, y1, y2, y3] = r.array::<8>()?;
+                Self::Pointer {
+                    x: i32::from_le_bytes([x0, x1, x2, x3]),
+                    y: i32::from_le_bytes([y0, y1, y2, y3]),
+                }
+            }
+            TAG_BUTTON => {
+                let [button, down] = r.array::<2>()?;
+                Self::Button { button, down: bool_byte(down)? }
+            }
+            TAG_SCROLL => {
+                let [x0, x1, x2, x3, y0, y1, y2, y3, precise] = r.array::<9>()?;
+                Self::Scroll {
+                    dx: i32::from_le_bytes([x0, x1, x2, x3]),
+                    dy: i32::from_le_bytes([y0, y1, y2, y3]),
+                    precise: bool_byte(precise)?,
+                }
+            }
             TAG_SCROLL_PHASED => {
-                let (dx, dy, precise) = (r.i32()?, r.i32()?, bool_byte(r.u8()?)?);
-                let (phase, momentum) = (phase_byte(r.u8()?)?, phase_byte(r.u8()?)?);
-                Self::ScrollPhased { dx, dy, precise, phase, momentum }
+                let [x0, x1, x2, x3, y0, y1, y2, y3, precise, phase, momentum] = r.array::<11>()?;
+                Self::ScrollPhased {
+                    dx: i32::from_le_bytes([x0, x1, x2, x3]),
+                    dy: i32::from_le_bytes([y0, y1, y2, y3]),
+                    precise: bool_byte(precise)?,
+                    phase: phase_byte(phase)?,
+                    momentum: phase_byte(momentum)?,
+                }
             }
             TAG_TEXT => {
-                let len = r.u16()? as usize;
+                let len = usize::from(r.u16()?);
                 if len > MAX_TEXT_BYTES {
                     return Err(DecodeError::Invalid("text length"));
                 }
@@ -181,11 +227,11 @@ impl InputEvent {
                 Self::Text(text.to_owned())
             }
             TAG_SERVICE => {
-                let flags = r.u8()?;
+                let [flags, l0, l1] = r.array::<3>()?;
                 if flags & !service_flags::MUST_DELIVER != 0 {
                     return Err(DecodeError::Invalid("service event flags"));
                 }
-                let len = r.u16()? as usize;
+                let len = usize::from(u16::from_le_bytes([l0, l1]));
                 if len > MAX_SERVICE_BYTES {
                     return Err(DecodeError::Invalid("service event length"));
                 }
@@ -199,6 +245,7 @@ impl InputEvent {
     }
 }
 
+#[inline]
 fn bool_byte(b: u8) -> Result<bool, DecodeError> {
     match b {
         0 => Ok(false),
@@ -208,6 +255,7 @@ fn bool_byte(b: u8) -> Result<bool, DecodeError> {
 }
 
 /// A phase byte of [`InputEvent::ScrollPhased`]: only [`scroll_phase::ALL`] bits.
+#[inline]
 fn phase_byte(b: u8) -> Result<u8, DecodeError> {
     if b & !scroll_phase::ALL != 0 {
         return Err(DecodeError::Invalid("scroll phase"));
@@ -216,6 +264,7 @@ fn phase_byte(b: u8) -> Result<u8, DecodeError> {
 }
 
 /// The longest prefix of `text` that fits `max` bytes and ends on a character boundary.
+#[inline]
 fn truncate_utf8(text: &str, max: usize) -> &[u8] {
     if text.len() <= max {
         return text.as_bytes();
@@ -231,11 +280,11 @@ impl InputPacket {
     /// Serializes the packet payload: `u32 first_seq`, `u8 n`, then `n` events.
     pub fn encode(&self) -> Vec<u8> {
         let events = self.events.get(..usize::from(u8::MAX)).unwrap_or(&self.events);
-        let cap =
-            INPUT_PACKET_PREFIX_LEN + events.iter().map(InputEvent::encoded_len).sum::<usize>();
+        let cap = INPUT_PACKET_PREFIX_LEN
+            .saturating_add(events.iter().map(InputEvent::encoded_len).sum::<usize>());
         let mut out = Vec::with_capacity(cap);
-        out.extend_from_slice(&self.first_seq.to_le_bytes());
-        out.push(u8::try_from(events.len()).unwrap_or(u8::MAX));
+        let [s0, s1, s2, s3] = self.first_seq.to_le_bytes();
+        out.extend_from_slice(&[s0, s1, s2, s3, u8::try_from(events.len()).unwrap_or(u8::MAX)]);
         for event in events {
             event.encode_into(&mut out);
         }
@@ -245,8 +294,9 @@ impl InputPacket {
     /// Parses a packet payload.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut r = Reader::new(bytes);
-        let first_seq = r.u32()?;
-        let n = r.u8()? as usize;
+        let [s0, s1, s2, s3, n_byte] = r.array::<INPUT_PACKET_PREFIX_LEN>()?;
+        let first_seq = u32::from_le_bytes([s0, s1, s2, s3]);
+        let n = usize::from(n_byte);
         let mut events = Vec::with_capacity(n);
         for _ in 0..n {
             events.push(InputEvent::decode(&mut r)?);

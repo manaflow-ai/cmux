@@ -185,39 +185,61 @@ pub struct LineSplitter {
     pending: Vec<u8>,
 }
 
+#[inline]
+fn find_newline(bytes: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const LF: u64 = 0x0a0a_0a0a_0a0a_0a0a;
+
+    let mut pos = 0usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let [b0, b1, b2, b3, b4, b5, b6, b7] = *chunk else { continue };
+        let word = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+        let x = word ^ LF;
+        let hit = x.wrapping_sub(LO) & !x & HI;
+        if hit != 0 {
+            return Some(
+                pos.saturating_add(usize::try_from(hit.trailing_zeros() >> 3).unwrap_or(0)),
+            );
+        }
+        pos = pos.saturating_add(8);
+    }
+    for (i, &b) in chunks.remainder().iter().enumerate() {
+        if b == b'\n' {
+            return Some(pos.saturating_add(i));
+        }
+    }
+    None
+}
+
 impl LineSplitter {
     /// Adds `bytes` and returns every line they complete, in order.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut lines = Vec::new();
-        if self.pending.is_empty() {
-            let mut start = 0;
-            while let Some(offset) =
-                bytes.get(start..).and_then(|rest| rest.iter().position(|b| *b == b'\n'))
-            {
-                let end = start + offset;
-                lines.push(bytes.get(start..end).map(<[u8]>::to_vec).unwrap_or_default());
-                start = end + 1;
+        let mut start = 0usize;
+        if !self.pending.is_empty() {
+            let Some(offset) = find_newline(bytes) else {
+                // `self.pending` is guaranteed to contain no newline; append in O(|bytes|)
+                // without re-scanning buffered bytes.
+                self.pending.extend_from_slice(bytes);
+                return lines;
+            };
+            if let Some(prefix) = bytes.get(..offset) {
+                self.pending.extend_from_slice(prefix);
             }
-            if let Some(tail) = bytes.get(start..)
-                && !tail.is_empty()
-            {
-                self.pending.extend_from_slice(tail);
-            }
-            return lines;
+            lines.push(std::mem::take(&mut self.pending));
+            start = offset.saturating_add(1);
         }
-        self.pending.extend_from_slice(bytes);
-        let mut start = 0;
-        while let Some(offset) =
-            self.pending.get(start..).and_then(|rest| rest.iter().position(|b| *b == b'\n'))
-        {
-            let end = start + offset;
-            lines.push(self.pending.get(start..end).map(<[u8]>::to_vec).unwrap_or_default());
-            start = end + 1;
-        }
-        if start == self.pending.len() {
-            self.pending.clear();
-        } else if start > 0 {
-            self.pending.drain(..start);
+        while let Some(rest) = bytes.get(start..) {
+            let Some(offset) = find_newline(rest) else {
+                if !rest.is_empty() {
+                    self.pending.extend_from_slice(rest);
+                }
+                break;
+            };
+            lines.push(rest.get(..offset).map(<[u8]>::to_vec).unwrap_or_default());
+            start = start.saturating_add(offset).saturating_add(1);
         }
         lines
     }

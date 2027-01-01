@@ -55,35 +55,43 @@ pub struct DocWindow {
     pub title: String,
 }
 
+#[inline]
 fn hex_nibble(b: u8) -> Option<u8> {
     match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
+        b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
+        b'A'..=b'F' => Some(b.wrapping_sub(b'A').wrapping_add(10)),
         _ => None,
     }
 }
 
 fn push_doc_window(out: &mut String, win: &DocWindow) {
     let _ = write!(out, "{} {}x{} ", win.id, win.width, win.height);
-    if !win.title.as_bytes().iter().any(|&b| matches!(b, b'%' | b'\r' | b'\n')) {
-        out.push_str(&win.title);
-        return;
-    }
-    for c in win.title.chars() {
-        match c {
-            '%' => out.push_str("%25"),
-            '\r' => out.push_str("%0D"),
-            '\n' => out.push_str("%0A"),
-            c => out.push(c),
+    let title = win.title.as_str();
+    let bytes = title.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        let esc = match b {
+            b'%' => "%25",
+            b'\r' => "%0D",
+            b'\n' => "%0A",
+            _ => continue,
+        };
+        if let Some(seg) = title.get(start..i) {
+            out.push_str(seg);
         }
+        out.push_str(esc);
+        start = i.saturating_add(1);
+    }
+    if let Some(tail) = title.get(start..) {
+        out.push_str(tail);
     }
 }
 
 impl DocWindow {
     /// `ID WxH TITLE`, the title percent-encoded (a line holds no CR, LF or `%` unescaped).
     pub fn text(&self) -> String {
-        let mut out = String::with_capacity(self.title.len() + 24);
+        let mut out = String::with_capacity(self.title.len().saturating_add(24));
         push_doc_window(&mut out, self);
         out
     }
@@ -93,21 +101,33 @@ impl DocWindow {
         let id = parts.next()?.parse().ok()?;
         let (w, h) = parts.next()?.split_once('x')?;
         let raw = parts.next().unwrap_or("");
-        let title = if !raw.as_bytes().contains(&b'%') {
-            raw.to_owned()
-        } else {
-            let mut bytes = Vec::with_capacity(raw.len());
-            let mut it = raw.bytes();
-            while let Some(b) = it.next() {
+        let title = if let Some(first_pct) = raw.as_bytes().iter().position(|&b| b == b'%') {
+            let raw_bytes = raw.as_bytes();
+            let mut bytes = Vec::with_capacity(raw_bytes.len());
+            if let Some(prefix) = raw_bytes.get(..first_pct) {
+                bytes.extend_from_slice(prefix);
+            }
+            let mut i = first_pct;
+            while let Some(&b) = raw_bytes.get(i) {
                 if b == b'%' {
-                    let hi = hex_nibble(it.next()?)?;
-                    let lo = hex_nibble(it.next()?)?;
+                    let hi = hex_nibble(*raw_bytes.get(i.saturating_add(1))?)?;
+                    let lo = hex_nibble(*raw_bytes.get(i.saturating_add(2))?)?;
                     bytes.push((hi << 4) | lo);
+                    i = i.saturating_add(3);
                 } else {
-                    bytes.push(b);
+                    let next = raw_bytes
+                        .get(i..)
+                        .and_then(|s| s.iter().position(|&c| c == b'%'))
+                        .map_or(raw_bytes.len(), |off| i.saturating_add(off));
+                    if let Some(seg) = raw_bytes.get(i..next) {
+                        bytes.extend_from_slice(seg);
+                    }
+                    i = next;
                 }
             }
             String::from_utf8(bytes).ok()?
+        } else {
+            raw.to_owned()
         };
         Some(Self { id, width: w.parse().ok()?, height: h.parse().ok()?, title })
     }
@@ -115,8 +135,10 @@ impl DocWindow {
 
 impl RdDocument {
     pub fn text(&self) -> String {
-        let mut out =
-            String::with_capacity(128 + self.candidates.len() * 64 + self.windows.len() * 64);
+        let cap = 128usize
+            .saturating_add(self.candidates.len().saturating_mul(64))
+            .saturating_add(self.windows.len().saturating_mul(64));
+        let mut out = String::with_capacity(cap);
         let _ = write!(out, "{HEADER}\r\na=fingerprint:{KEY_PREFIX}{}\r\n", self.key);
         for c in &self.candidates {
             out.push_str("a=cmux-rd-candidate:");
@@ -244,7 +266,7 @@ pub fn fingerprint_of(sdp: &str) -> Option<String> {
                 out.push(',');
             }
             out.push_str(val.trim());
-            count += 1;
+            count = count.saturating_add(1);
         }
     }
     (count > 0).then_some(out)
@@ -252,7 +274,12 @@ pub fn fingerprint_of(sdp: &str) -> Option<String> {
 
 /// The bytes an `fpSig` signs: `"<sid>|<role>|<fingerprint>"`, `role` the signer's.
 pub fn fingerprint_message(session: &str, role: &str, fingerprint: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(session.len() + role.len() + fingerprint.len() + 2);
+    let cap = session
+        .len()
+        .saturating_add(role.len())
+        .saturating_add(fingerprint.len())
+        .saturating_add(2);
+    let mut out = Vec::with_capacity(cap);
     out.extend_from_slice(session.as_bytes());
     out.push(b'|');
     out.extend_from_slice(role.as_bytes());

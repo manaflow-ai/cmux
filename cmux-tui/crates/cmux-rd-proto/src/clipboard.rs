@@ -131,12 +131,15 @@ impl ClipboardItem {
             Self::Text(_) => None,
             Self::Png(p) => Some(p.clone()),
             Self::Files(files) => {
-                let mut out = Vec::with_capacity(self.size() + files.len() * 64);
+                let header_est = files.len().saturating_mul(64);
+                let mut out = Vec::with_capacity(self.size().saturating_add(header_est));
                 for f in files {
                     let name = f.name.as_bytes();
-                    out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+                    let name_len = u16::try_from(name.len()).unwrap_or(u16::MAX);
+                    out.extend_from_slice(&name_len.to_be_bytes());
                     out.extend_from_slice(name);
-                    out.extend_from_slice(&(f.data.len() as u64).to_be_bytes());
+                    let data_len = u64::try_from(f.data.len()).unwrap_or(u64::MAX);
+                    out.extend_from_slice(&data_len.to_be_bytes());
                     out.extend_from_slice(&f.data);
                 }
                 Some(out)
@@ -212,12 +215,53 @@ fn unique_name(files: &[ClipboardFile], name: String) -> String {
 /// The name a received file may be written as, or `None` when it cannot be one: a single
 /// path component (no `/`, `\`, NUL or other control character), not `.` or `..`, not empty,
 /// at most [`MAX_FILE_NAME`] bytes. A sender sends only the last component of a path.
+#[inline]
+fn has_zero_byte(x: u64) -> bool {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    (x.wrapping_sub(LO) & !x & HI) != 0
+}
+
+#[inline]
+fn is_safe_ascii_filename_bytes(bytes: &[u8]) -> Option<bool> {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const CTRL_SUB: u64 = 0x2020_2020_2020_2020;
+    const SLASH: u64 = 0x2f2f_2f2f_2f2f_2f2f;
+    const BACKSLASH: u64 = 0x5c5c_5c5c_5c5c_5c5c;
+    const DEL: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let [b0, b1, b2, b3, b4, b5, b6, b7] = *chunk else { continue };
+        let w = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+        if (w & HI) != 0 {
+            return None;
+        }
+        if ((w.wrapping_sub(CTRL_SUB) & HI) != 0)
+            || has_zero_byte(w ^ DEL)
+            || has_zero_byte(w ^ SLASH)
+            || has_zero_byte(w ^ BACKSLASH)
+        {
+            return Some(false);
+        }
+    }
+    for &b in chunks.remainder() {
+        if b >= 0x80 {
+            return None;
+        }
+        if b < 0x20 || b == 0x7f || b == b'/' || b == b'\\' {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 fn is_safe_file_name(name: &str) -> bool {
     if name.is_empty() || name.len() > MAX_FILE_NAME || name == "." || name == ".." {
         return false;
     }
-    if name.is_ascii() {
-        return !name.bytes().any(|b| b < 0x20 || b == 0x7f || b == b'/' || b == b'\\');
+    if let Some(ok) = is_safe_ascii_filename_bytes(name.as_bytes()) {
+        return ok;
     }
     !name.chars().any(|c| c == '/' || c == '\\' || c.is_control())
 }
@@ -313,6 +357,8 @@ struct Outgoing {
     sent: usize,
 }
 
+type JoinedPart = (u64, Option<String>, String);
+
 struct Joining {
     seq: u64,
     kind: Option<String>,
@@ -371,24 +417,87 @@ fn escaped_len(c: char) -> usize {
     }
 }
 
+/// Index of the first byte in `bytes` that is not a 1-byte JSON-safe ASCII character
+/// (`0x20..0x80` excluding `"` and `\`), or `bytes.len()` if all bytes are safe.
+#[inline]
+fn json_safe_ascii_prefix(bytes: &[u8]) -> usize {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const CTRL_SUB: u64 = 0x2020_2020_2020_2020;
+    const QUOTE: u64 = 0x2222_2222_2222_2222;
+    const BACKSLASH: u64 = 0x5c5c_5c5c_5c5c_5c5c;
+
+    let mut pos = 0usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let [b0, b1, b2, b3, b4, b5, b6, b7] = *chunk else { continue };
+        let w = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+        let non_ascii = w & HI;
+        let ctrl = (w & !HI).wrapping_sub(CTRL_SUB) & HI;
+        let xq = w ^ QUOTE;
+        let quote = xq.wrapping_sub(LO) & !xq & HI;
+        let xb = w ^ BACKSLASH;
+        let backslash = xb.wrapping_sub(LO) & !xb & HI;
+        let bad = non_ascii | ctrl | quote | backslash;
+        if bad != 0 {
+            return pos.saturating_add(usize::try_from(bad.trailing_zeros() >> 3).unwrap_or(0));
+        }
+        pos = pos.saturating_add(8);
+    }
+    for &b in chunks.remainder() {
+        if !(0x20..0x80).contains(&b) || b == b'"' || b == b'\\' {
+            return pos;
+        }
+        pos = pos.saturating_add(1);
+    }
+    pos
+}
+
 /// The byte length of the longest prefix of `text` whose escaped length fits `budget`
 /// (at least one character, so a part always makes progress).
 fn part_len(text: &str, budget: usize) -> usize {
-    // Fast path: safe ASCII bytes each take exactly 1 byte inside a JSON string.
     let bytes = text.as_bytes();
-    let check_len = bytes.len().min(budget);
-    if bytes.get(..check_len).is_some_and(|prefix| {
-        prefix.iter().all(|&b| (0x20..0x80).contains(&b) && b != b'"' && b != b'\\')
-    }) {
-        return check_len;
-    }
-    let mut used = 0;
-    for (i, c) in text.char_indices() {
-        let n = escaped_len(c);
-        if used + n > budget && i > 0 {
-            return i;
+    let mut pos = 0usize;
+    let mut used = 0usize;
+    while pos < bytes.len() {
+        let rem_budget = budget.saturating_sub(used);
+        if rem_budget == 0 && pos > 0 {
+            return pos;
         }
-        used += n;
+        let max_scan = bytes.len().saturating_sub(pos).min(rem_budget);
+        if max_scan > 0 {
+            let slice = bytes.get(pos..pos.saturating_add(max_scan)).unwrap_or_default();
+            let safe = json_safe_ascii_prefix(slice);
+            pos = pos.saturating_add(safe);
+            used = used.saturating_add(safe);
+            if safe == max_scan {
+                if pos == bytes.len() || used >= budget {
+                    return pos;
+                }
+                continue;
+            }
+        }
+        let Some(&b) = bytes.get(pos) else {
+            return pos;
+        };
+        let (char_len, esc_len) = if b < 0x80 {
+            let esc = match b {
+                b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 2,
+                0..=0x1f => 6,
+                _ => 1,
+            };
+            (1usize, esc)
+        } else {
+            let Some(c) = text.get(pos..).and_then(|t| t.chars().next()) else {
+                return pos;
+            };
+            (c.len_utf8(), escaped_len(c))
+        };
+        if used.saturating_add(esc_len) > budget && pos > 0 {
+            return pos;
+        }
+        pos = pos.saturating_add(char_len);
+        used = used.saturating_add(esc_len);
     }
     text.len()
 }
@@ -412,7 +521,7 @@ impl ClipboardSync {
     /// The local clipboard now holds `text`: [`Self::offer_item`] of a text.
     pub fn offer(&mut self, text: &str) -> Offer {
         if text.len() > MAX_CLIPBOARD_TEXT {
-            self.dropped.local_too_large += 1;
+            self.dropped.local_too_large = self.dropped.local_too_large.saturating_add(1);
             return Offer::TooLarge;
         }
         let print = fingerprint_text(text);
@@ -420,7 +529,7 @@ impl ClipboardSync {
             return Offer::Unchanged;
         }
         self.shared = Some(print);
-        self.next_seq += 1;
+        self.next_seq = self.next_seq.saturating_add(1);
         self.outgoing =
             Some(Outgoing { seq: self.next_seq, kind: None, payload: text.to_owned(), sent: 0 });
         Offer::Queued(self.next_seq)
@@ -432,7 +541,7 @@ impl ClipboardSync {
         match item.check() {
             Ok(()) => {}
             Err(ItemError::TooLarge) => {
-                self.dropped.local_too_large += 1;
+                self.dropped.local_too_large = self.dropped.local_too_large.saturating_add(1);
                 return Offer::TooLarge;
             }
             Err(ItemError::Invalid) => return Offer::Unsupported,
@@ -445,7 +554,7 @@ impl ClipboardSync {
             return Offer::Unchanged;
         }
         self.shared = Some(print);
-        self.next_seq += 1;
+        self.next_seq = self.next_seq.saturating_add(1);
         let kind = item.kind();
         let payload = match item {
             ClipboardItem::Text(text) => text,
@@ -477,7 +586,7 @@ impl ClipboardSync {
             total: (!whole).then_some(out.payload.len() as u64),
             kind: out.kind.map(str::to_owned),
         };
-        out.sent += len;
+        out.sent = out.sent.saturating_add(len);
         if out.sent >= out.payload.len() {
             self.outgoing = None;
         }
@@ -521,8 +630,12 @@ impl ClipboardSync {
             }
         });
         match &result {
-            Err(PartError::TooLarge) => self.dropped.remote_too_large += 1,
-            Err(_) => self.dropped.remote_invalid += 1,
+            Err(PartError::TooLarge) => {
+                self.dropped.remote_too_large = self.dropped.remote_too_large.saturating_add(1);
+            }
+            Err(_) => {
+                self.dropped.remote_invalid = self.dropped.remote_invalid.saturating_add(1);
+            }
             Ok(Some((_, item))) => {
                 self.shared = Some(fingerprint(item));
                 self.outgoing = None;
@@ -541,11 +654,7 @@ impl ClipboardSync {
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn join(
-        &mut self,
-        part: ClipboardPart,
-    ) -> Result<Option<(u64, Option<String>, String)>, PartError> {
+    fn join(&mut self, part: ClipboardPart) -> Result<Option<JoinedPart>, PartError> {
         let ClipboardPart { seq, text, offset, total, kind } = part;
         match (offset, total) {
             (None, None) | (Some(0), Some(_)) => {
@@ -587,20 +696,19 @@ impl ClipboardSync {
         }
     }
 
-    #[allow(clippy::type_complexity)]
     fn append(
         &mut self,
         seq: u64,
         offset: u64,
         kind: Option<String>,
         text: String,
-    ) -> Result<Option<(u64, Option<String>, String)>, PartError> {
+    ) -> Result<Option<JoinedPart>, PartError> {
         let Some(joining) = self.joining.as_mut() else { return Err(PartError::OutOfOrder) };
         if joining.seq != seq || joining.payload.len() as u64 != offset || joining.kind != kind {
             self.joining = None;
             return Err(PartError::OutOfOrder);
         }
-        if joining.payload.len() + text.len() > joining.total {
+        if joining.payload.len().saturating_add(text.len()) > joining.total {
             self.joining = None;
             return Err(PartError::Invalid);
         }
@@ -614,12 +722,12 @@ impl ClipboardSync {
 
     /// Counts a local item the caller refused for size before offering it.
     pub fn note_local_too_large(&mut self) {
-        self.dropped.local_too_large += 1;
+        self.dropped.local_too_large = self.dropped.local_too_large.saturating_add(1);
     }
 
     /// Counts a received `clipboard` message the caller could not parse.
     pub fn note_remote_invalid(&mut self) {
-        self.dropped.remote_invalid += 1;
+        self.dropped.remote_invalid = self.dropped.remote_invalid.saturating_add(1);
     }
 
     /// Refused items and parts so far.
