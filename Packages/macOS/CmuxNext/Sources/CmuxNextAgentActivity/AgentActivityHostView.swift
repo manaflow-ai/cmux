@@ -93,7 +93,7 @@ public final class AgentActivityHostView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    public override func layout() { super.layout(); webView.frame = bounds }
+    public override func layout() { super.layout(); if webView.frame != bounds { webView.frame = bounds } }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

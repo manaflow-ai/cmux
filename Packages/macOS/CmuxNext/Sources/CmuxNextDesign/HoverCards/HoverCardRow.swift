@@ -346,7 +346,8 @@ public final class HoverCardGalleryHost: NSView, ThemeResponsive {
     public override func layout() {
         super.layout()
         let band = PopupStyle.standard.shadowMargin
-        host.frame = bounds.insetBy(dx: -band, dy: -band)
+        let nextFrame = bounds.insetBy(dx: -band, dy: -band)
+        if host.frame != nextFrame { host.frame = nextFrame }
     }
 
     @available(*, unavailable)
