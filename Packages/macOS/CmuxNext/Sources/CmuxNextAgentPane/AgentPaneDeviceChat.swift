@@ -20,6 +20,11 @@ public nonisolated struct AgentPaneDeviceChat: Hashable, Sendable {
     /// The most chats one push carries (the page shows a few cards).
     public static let maximumPushed = 24
 
+    /// The newest of `chats`, as the page cards take them.
+    public static func newest(_ chats: [AcpmuxChat]) -> [AgentPaneDeviceChat] {
+        chats.prefix(maximumPushed).map { AgentPaneDeviceChat(key: $0.id, harness: $0.harness, title: $0.title, updatedAt: $0.updatedAt) }
+    }
+
     /// Writes `next` over `cards` when they differ; false when they are the same, so the caller hands nothing to its
     /// pages: a chat index change past the cards then costs one compare, never one per open page (hq#8697).
     public static func replace(_ cards: inout [AgentPaneDeviceChat], with next: [AgentPaneDeviceChat]) -> Bool {

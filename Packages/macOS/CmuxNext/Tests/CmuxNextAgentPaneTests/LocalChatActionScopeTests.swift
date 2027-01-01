@@ -13,7 +13,7 @@ struct LocalChatActionScopeTests {
 
     private static func rowActions(_ model: AgentPaneModel, accepted: Bool) async {
         var opened: [String] = []
-        model.onOpenChat = { opened.append("open:" + $0) }
+        model.onOpenChat = { #expect(!$1); opened.append("open:" + $0) }
         model.onOpenChatInTerminal = { opened.append("terminal:" + $0) }
         model.onWatchChat = { opened.append("watch:" + $0) }
         let requests: [AgentPaneRequest] = [
@@ -61,7 +61,7 @@ struct LocalChatActionScopeTests {
         let model = AgentPaneModel(host: NoHost())
         model.transport.acpmuxSocket = "/fixture/acpmux.sock"
         var opened: [String] = []
-        model.onOpenChat = { opened.append($0) }
+        model.onOpenChat = { key, _ in opened.append(key) }
         let status = await model.resumeChat("shared-id") { path, ref in
             #expect(path == "/fixture/acpmux.sock" && ref == "shared-id")
             return .success(Self.key)
@@ -70,12 +70,22 @@ struct LocalChatActionScopeTests {
         #expect(opened == [Self.key])
     }
 
+    /// `/resume <id>` takes the tab it was typed in; it opened a new workspace, as a row of All chats does.
+    @Test func resumeTakesThisChatsTabNotTheOpenChatPath() async {
+        let model = AgentPaneModel(host: NoHost())
+        model.transport.acpmuxSocket = "/fixture/acpmux.sock"
+        var here: [Bool] = []
+        model.onOpenChat = { here.append($1); #expect($0 == Self.key) }
+        #expect(await model.resumeChat("shared-id") { _, _ in .success(Self.key) } == .opened)
+        #expect(here == [true])
+    }
+
     @Test(arguments: ["remote", "closed", "socket changed"])
     func aResumeReplyCannotOutliveItsLocalContext(change: String) async {
         let model = AgentPaneModel(host: NoHost())
         model.transport.acpmuxSocket = "/fixture/acpmux.sock"
         var opened: [String] = []
-        model.onOpenChat = { opened.append($0) }
+        model.onOpenChat = { key, _ in opened.append(key) }
         let status = await model.resumeChat("shared-id") { _, _ in
             switch change {
             case "remote": model.remoteChat = true

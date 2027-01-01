@@ -39,7 +39,7 @@ final class ChatsOpenCoordinator {
     /// Open in Terminal (the row's right-click menu): the harness's own resume command.
     func openInTerminal(_ key: String) { open(key, inTerminal: true) }
 
-    /// `page`: the New Tab page the row was clicked on; the chat replaces it in its tab. `watch`: View
+    /// `page`: the New Tab page the row was clicked on, or the chat `/resume` was typed in; the chat takes its tab. `watch`: View
     /// Only (an All chats row's menu, `agentChat.view`, `cmux agent view`): a tab that shows the chat
     /// and follows the app that runs it, without running it, until Take Over. `reveal`: where it opens scrolled to.
     /// While this Mac's sessions are not ready (the session owner still restoring), the click waits and
@@ -80,13 +80,7 @@ final class ChatsOpenCoordinator {
     private func dispatch(_ plan: AcpmuxChatOpenPlan, key: String, environment: AcpmuxEnvironment, inTerminal: Bool = false,
                           watch: Bool = false, replacing page: String? = nil, reveal: String? = nil) async {
         guard let services else { return }
-        // acpmux answers the chat with its plan (`_acpmux/chat_open`); an older daemon's plan has
-        // none, and the key still names its harness and session id (`harness:sessionId`).
-        let chat = plan.chat
-        let title = chat?.title
-        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
-        let subject = ChatOpenSubject(title: title, harness: chat?.harness ?? parts.first,
-                                      sessionID: chat?.sessionID ?? (parts.count == 2 ? parts[1] : nil), cwd: chat?.cwd, key: key)
+        let subject = ChatOpenSubject(plan.chat, key: key)
         switch ChatOpenRoute.route(plan, chat: subject, inTerminal: inTerminal, watch: watch, reveal: reveal,
                                    openTab: { services.agentTabs.tab(resuming: $0) }) {
         case .needsFolder(let reason):
@@ -94,7 +88,7 @@ final class ChatsOpenCoordinator {
             // Folder there (cx-nn3e.1), never a bare Open panel.
             let seed = AgentPaneSeed(folderNeeded: AgentPaneFolderNeeded(chat: key, reason: reason), pastChat: key, revealTurn: reveal)
             if let page, replace(page, with: seed) { return }
-            createWorkspace(WorkspaceSpawn(name: title), seed: seed)
+            createWorkspace(WorkspaceSpawn(name: subject.title), seed: seed)
         case .reveal(let tab):
             if services.revealTab(tab), let reveal { services.agentTabs.revealTurn(reveal, in: tab) }
         case .newWorkspace(let name, let cwd, let seed, let command, let env):
@@ -107,18 +101,22 @@ final class ChatsOpenCoordinator {
     }
 
     /// The New Tab page `page` opens `seed`'s chat beside it (NewTabPage.opensBeside), else in its place;
-    /// the page closes once the chat's tab exists. False when the page is gone.
+    /// the page closes once the chat's tab exists. A chat gives its tab up the same way (`/resume`): its
+    /// session keeps running in acpmux and stays in All chats. False when the page is gone, or is a chat that
+    /// keeps its tab (Chief's, another machine's, a pinned one, one in Home's dock).
     private func replace(_ page: String, with seed: AgentPaneSeed) -> Bool {
         guard let services else { return false }
         // The page's store id (it may have been provisional at the click). The New Tab page is an
         // agent tab, not an internal page tab: its pane is found by its tab model.
         let page = services.agentTabs.resolve(page)
-        guard services.agentTabs.isNewTabPage(page), let (slot, model) = services.locateTab(page, onMachine: services.machines.local.machineID),
+        let isPage = services.agentTabs.isNewTabPage(page)
+        guard isPage || givesPlace(page, services.agentTabs), let (slot, model) = services.locateTab(page, onMachine: services.machines.local.machineID),
               let pane = services.paneController(for: model) else { return false }
         // A page of another machine never becomes a chat of this Mac (cx-k21v): the chat opens in a
         // new workspace of this Mac instead, as before open-here.
         guard pane.daemon.isLocal else { return false }
-        if NewTabPage.opensBeside(page, in: pane, mainPane: false) {
+        if !isPage, slot.pinned || pane.daemon.store.pinnedDock(holding: model.handle) != nil { return false }
+        if isPage, NewTabPage.opensBeside(page, in: pane, mainPane: false) {
             let closePage = NewTabPage.closingPage(page, in: pane)
             return services.linkOpener.open(from: pane, mainPane: false, opening: .tool) { [services] target, placed in
                 services.agentTabs.openTab(in: target, seed: AgentPaneSeedSource(seed), select: placed == nil) { key in
@@ -132,6 +130,12 @@ final class ChatsOpenCoordinator {
         }
         NewTabSuccession.begin(replacing: page, in: model, services: services) // the chat takes the page's tab in place
         return services.agentTabs.openTab(in: pane, seed: AgentPaneSeedSource(seed), then: placed)
+    }
+
+    /// Whether chat tab `key` may give its place to a resumed chat: a chat of this Mac's own acpmux. Never
+    /// Chief's or a Chief subagent's, nor a chat that runs on another machine.
+    private func givesPlace(_ key: String, _ tabs: AgentTabStore) -> Bool {
+        tabs.record(for: tabs.tabKey(key)).map { tabs.hostKind($0.record, listedHere: true) } == .local && tabs.peerName(of: key) == nil
     }
 
     /// A new workspace in the active window whose first tab is `seed`'s chat (or `spawn`'s

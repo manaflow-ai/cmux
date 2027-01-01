@@ -18,6 +18,14 @@ public nonisolated struct ChatOpenSubject: Equatable, Sendable {
         self.key = key
     }
 
+    /// The chat of a daemon plan for `key`. acpmux answers the chat with its plan (`_acpmux/chat_open`); an
+    /// older daemon's plan has none, and the key still names its harness and session id (`harness:sessionId`).
+    public init(_ chat: AcpmuxChat?, key: String) {
+        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+        self.init(title: chat?.title, harness: chat?.harness ?? parts.first,
+                  sessionID: chat?.sessionID ?? (parts.count == 2 ? parts[1] : nil), cwd: chat?.cwd, key: key)
+    }
+
     /// The acpmux harness family a fresh agent chat for this chat starts on, nil for the default.
     public var acpHarness: String? {
         switch harness {

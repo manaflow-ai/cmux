@@ -168,7 +168,7 @@ public final class AgentPaneModel {
     @ObservationIgnored var mediaOrigin = AgentPaneSource.bundledOrigin
     /// Logs each missing-chat view the page reports (`chat.missing`).
     @ObservationIgnored let missingChatLog = AgentPaneMissingChatLog()
-    @ObservationIgnored public var onOpenChat: ((String) -> Void)? // `chats.open`: the app's shared Open Chat path
+    @ObservationIgnored public var onOpenChat: ((_ key: String, _ here: Bool) -> Void)? // `chats.open`: the app's shared Open Chat path; `here` (`chats.resume`): in this page's tab
     @ObservationIgnored public var onOpenChatInTerminal: ((String) -> Void)? // `chats.openInTerminal`: a row's right-click menu
     @ObservationIgnored public var onWatchChat: ((String) -> Void)? // `chats.watch`: View Only from a row's right-click menu
     @ObservationIgnored public var onChatsPage: ((AgentPaneChatsQuery) async -> AgentPaneChatsPage?)? // `chats.page` (cx-n0i9)
@@ -793,7 +793,7 @@ public final class AgentPaneModel {
             // Each folder's repository, so the pickers fold worktrees under their repository.
             let projects = await onListProjects(query)
             return AgentPaneReply.success(["projects": projects, "repos": await AgentPaneProjectRepoReader.replies(for: projects)])
-        case .openChat(let key): if allowsLocalChatIndexActions, let onOpenChat { onOpenChat(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.open") }
+        case .openChat(let key): if allowsLocalChatIndexActions, let onOpenChat { onOpenChat(key, false); return AgentPaneReply.success() } else { return Self.unsupported("chats.open") }
         case .resumeChat(let ref): return AgentPaneReply.success(["status": await resumeChat(ref).rawValue])
         case .openChatInTerminal(let key): if allowsLocalChatIndexActions, let onOpenChatInTerminal { onOpenChatInTerminal(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.openInTerminal") }
         case .watchChat(let key): if allowsLocalChatIndexActions, let onWatchChat { onWatchChat(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.watch") }

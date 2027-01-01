@@ -73,11 +73,11 @@ final class AgentPageChats {
         self.open = open
         let window = feed.windows.window(AcpmuxChatWindows.Spec.newTabCards.window)
         window.follow(self) { [weak self] rows in
-            guard let self, AgentPaneDeviceChat.replace(&chats, with: Self.deviceChats(rows)) else { return }
+            guard let self, AgentPaneDeviceChat.replace(&chats, with: AgentPaneDeviceChat.newest(rows)) else { return }
             for view in views() { view.deviceChats = chats }
         }
         feed.windows.open(.newTabCards)
-        chats = Self.deviceChats(window.rows)
+        chats = AgentPaneDeviceChat.newest(window.rows)
     }
 
     /// A new page starts with the current chats and closed items.
@@ -129,13 +129,6 @@ final class AgentPageChats {
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
             return await services.cloudPlatformAccess.run(request)
-        }
-    }
-
-    /// The newest chats, as the page cards take them.
-    static func deviceChats(_ chats: [AcpmuxChat]) -> [AgentPaneDeviceChat] {
-        chats.prefix(AgentPaneDeviceChat.maximumPushed).map {
-            AgentPaneDeviceChat(key: $0.id, harness: $0.harness, title: $0.title, updatedAt: $0.updatedAt)
         }
     }
 }
