@@ -763,12 +763,14 @@ struct RelayCircuitLink {
 }
 
 enum RelayCircuitSender {
-    Direct(Mutex<RelayCircuitSink>),
+    /// `None` once closed: with the receiver's half gone too, the TCP connection ends.
+    Direct(Mutex<Option<RelayCircuitSink>>),
     Batched(mpsc::Sender<RelayCircuitCommand>),
 }
 
 struct RelayCircuitReceiver {
-    stream: RelayCircuitStream,
+    /// `None` once the circuit ended, however long its owner keeps the link.
+    stream: Option<RelayCircuitStream>,
     pending: VecDeque<Bytes>,
     /// An early Connect's lane and generation (`RelayProvider::with_early_connect`): the socket's
     /// first answer is still to come, and only its `Ready` makes this the circuit.
@@ -810,7 +812,7 @@ impl RelayCircuitLink {
         let (sender, receiver) = socket.split();
         let (terminal, _) = watch::channel(None);
         let sender = match framing {
-            RelayCircuitFraming::Single => RelayCircuitSender::Direct(Mutex::new(sender)),
+            RelayCircuitFraming::Single => RelayCircuitSender::Direct(Mutex::new(Some(sender))),
             RelayCircuitFraming::Batch => {
                 let (commands, receiver) = mpsc::channel(RELAY_BATCH_QUEUE_FRAMES);
                 tokio::spawn(run_batched_relay_sender(sender, receiver, terminal.clone()));
@@ -823,7 +825,7 @@ impl RelayCircuitLink {
             framing,
             sender,
             receiver: Mutex::new(RelayCircuitReceiver {
-                stream: receiver,
+                stream: Some(receiver),
                 pending: VecDeque::new(),
                 awaiting: None,
             }),
@@ -855,10 +857,16 @@ impl RelayCircuitLink {
         }
         let result = match (&self.sender, command) {
             (RelayCircuitSender::Direct(sender), RelayCircuitCommand::Frame(frame)) => {
-                sender.lock().await.send(Message::Binary(frame)).await.map_err(relay_link_error)
+                match sender.lock().await.as_mut() {
+                    Some(sink) => sink.send(Message::Binary(frame)).await.map_err(relay_link_error),
+                    None => Err(LinkError::Closed),
+                }
             }
             (RelayCircuitSender::Direct(sender), RelayCircuitCommand::Message(message)) => {
-                sender.lock().await.send(message).await.map_err(relay_link_error)
+                match sender.lock().await.as_mut() {
+                    Some(sink) => sink.send(message).await.map_err(relay_link_error),
+                    None => Err(LinkError::Closed),
+                }
             }
             (RelayCircuitSender::Direct(_), RelayCircuitCommand::Close(_)) => {
                 unreachable!("direct relay close bypasses the command queue")
@@ -877,6 +885,29 @@ impl RelayCircuitLink {
     fn publish_terminal(&self, error: LinkError) {
         if self.terminal.borrow().is_none() {
             self.terminal.send_replace(Some(error));
+        }
+    }
+
+    /// The circuit ended: its half of the socket goes now. An owner may keep the closed link (a
+    /// kept slot over a VM pause), and the connection stayed in CLOSE-WAIT as long.
+    fn ended(&self, receiver: &mut RelayCircuitReceiver, error: LinkError) {
+        receiver.stream = None;
+        self.publish_terminal(error);
+    }
+
+    async fn close_sender(&self) -> Result<(), LinkError> {
+        match &self.sender {
+            RelayCircuitSender::Direct(sender) => match sender.lock().await.take() {
+                Some(mut sink) => sink.close().await.map_err(relay_link_error),
+                None => Ok(()),
+            },
+            RelayCircuitSender::Batched(sender) => {
+                let closed = || self.terminal.borrow().clone().unwrap_or(LinkError::Closed);
+                let (completion, finished) = oneshot::channel();
+                let command = RelayCircuitCommand::Close(completion);
+                sender.send(command).await.map_err(|_| closed())?;
+                finished.await.map_err(|_| closed())?
+            }
         }
     }
 
@@ -970,6 +1001,7 @@ async fn run_batched_relay_sender<S>(
             }
             RelayCircuitCommand::Close(completion) => {
                 let result = socket.close().await.map_err(relay_link_error);
+                drop(socket);
                 let _ = completion.send(result.clone());
                 if let Err(error) = result {
                     terminal.send_replace(Some(error));
@@ -1025,17 +1057,20 @@ impl FrameLink for RelayCircuitLink {
         let mut terminal = self.terminal.subscribe();
         loop {
             if terminal.borrow().is_some() {
+                receiver.stream = None;
                 return self.terminal_receive_result();
             }
+            let Some(stream) = receiver.stream.as_mut() else { return Ok(None) };
             let next = tokio::select! {
                 biased;
                 changed = terminal.changed() => {
+                    receiver.stream = None;
                     if changed.is_ok() {
                         return self.terminal_receive_result();
                     }
                     return Err(LinkError::Closed);
                 }
-                next = receiver.stream.next() => next,
+                next = stream.next() => next,
             };
             match next {
                 Some(Ok(Message::Binary(frame))) => match self.framing {
@@ -1069,7 +1104,7 @@ impl FrameLink for RelayCircuitLink {
                         // dials again with early Connect off, which handles each of these.
                         Ok(RelayControl::Allocated { .. }) if receiver.awaiting.is_some() => {
                             let error = LinkError::Transport(EARLY_CONNECT_NOT_INLINE.into());
-                            self.publish_terminal(error.clone());
+                            self.ended(&mut receiver, error.clone());
                             return Err(error);
                         }
                         Ok(RelayControl::Error { code, .. }) if receiver.awaiting.is_some() => {
@@ -1077,7 +1112,7 @@ impl FrameLink for RelayCircuitLink {
                                 "{EARLY_CONNECT_NOT_INLINE}: {}",
                                 sanitize_relay_code(&code)
                             ));
-                            self.publish_terminal(error.clone());
+                            self.ended(&mut receiver, error.clone());
                             return Err(error);
                         }
                         Ok(RelayControl::Error { code, retryable: true, .. }) => {
@@ -1116,11 +1151,11 @@ impl FrameLink for RelayCircuitLink {
                 Some(Ok(Message::Close(frame))) => {
                     *self.closed_by.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(relay_close_words(frame.as_ref()));
-                    self.publish_terminal(LinkError::Closed);
+                    self.ended(&mut receiver, LinkError::Closed);
                     return Ok(None);
                 }
                 None => {
-                    self.publish_terminal(LinkError::Closed);
+                    self.ended(&mut receiver, LinkError::Closed);
                     return Ok(None);
                 }
                 Some(Ok(_)) => {
@@ -1130,7 +1165,7 @@ impl FrameLink for RelayCircuitLink {
                 }
                 Some(Err(error)) => {
                     let error = relay_link_error(error);
-                    self.publish_terminal(error.clone());
+                    self.ended(&mut receiver, error.clone());
                     return Err(error);
                 }
             }
@@ -1141,24 +1176,14 @@ impl FrameLink for RelayCircuitLink {
         if self.closed.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
-        let result = match &self.sender {
-            RelayCircuitSender::Direct(sender) => {
-                sender.lock().await.close().await.map_err(relay_link_error)
-            }
-            RelayCircuitSender::Batched(sender) => {
-                let (completion, finished) = oneshot::channel();
-                sender
-                    .send(RelayCircuitCommand::Close(completion))
-                    .await
-                    .map_err(|_| self.terminal.borrow().clone().unwrap_or(LinkError::Closed))?;
-                finished
-                    .await
-                    .map_err(|_| self.terminal.borrow().clone().unwrap_or(LinkError::Closed))?
-            }
-        };
+        let result = self.close_sender().await;
         match &result {
             Ok(()) => self.publish_terminal(LinkError::Closed),
             Err(error) => self.publish_terminal(error.clone()),
+        }
+        // A `receive` under way holds the lock, and drops the half itself as it sees the end.
+        if let Ok(mut receiver) = self.receiver.try_lock() {
+            receiver.stream = None;
         }
         result
     }
@@ -2391,6 +2416,9 @@ fn random_capability() -> Result<String, ProviderError> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
+#[cfg(test)]
+#[path = "relay_close_tests.rs"]
+mod close_tests;
 #[cfg(test)]
 #[path = "relay_registration_state_tests.rs"]
 mod registration_state_tests;
