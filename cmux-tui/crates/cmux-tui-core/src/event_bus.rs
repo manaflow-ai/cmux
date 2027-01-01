@@ -419,11 +419,15 @@ impl MuxEventMailbox {
                 }
             }
             MuxEvent::Empty => {
+                // What a client that stays connected (the Mac's view of an SSH machine) needs
+                // to learn the tree emptied stays ahead of the `empty`: an exit detach announces
+                // its workspace close as `TreeChanged`, not a `WorkspaceClosed` delta, and
+                // dropping it left the Mac with a dead workspace the daemon no longer had.
                 let mut terminal_events = state
                     .events
                     .iter()
                     .filter(|(_, event)| {
-                        matches!(event, MuxEvent::SurfaceExited(..))
+                        matches!(event, MuxEvent::SurfaceExited(..) | MuxEvent::TreeChanged)
                             || matches!(
                                 event,
                                 MuxEvent::TreeDelta(delta)
