@@ -33,8 +33,19 @@ public struct ChromiumRuntimeStore: Sendable, Equatable {
     /// Every complete installation, newest record first.
     public func installations() -> [ChromiumRuntimeInstallation] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        return names.filter { !$0.hasPrefix(".") }.sorted().compactMap(installation(key:))
-            .sorted { modified($0) > modified($1) }
+        var visible: [String] = []
+        visible.reserveCapacity(names.count)
+        for name in names where name.utf8.first != 0x2E { visible.append(name) }
+        visible.sort()
+        var dated: [(installation: ChromiumRuntimeInstallation, modified: Date)] = []
+        dated.reserveCapacity(visible.count)
+        for key in visible {
+            if let item = installation(key: key) {
+                dated.append((item, modified(item)))
+            }
+        }
+        dated.sort { $0.modified > $1.modified }
+        return dated.map(\.installation)
     }
 
     /// The complete installation of `key`, nil when there is none (or its
@@ -108,9 +119,20 @@ public struct ChromiumRuntimeStore: Sendable, Equatable {
         }
         let downloads = root.appending(path: ".downloads", directoryHint: .isDirectory)
         for name in (try? fileManager.contentsOfDirectory(atPath: downloads.path)) ?? [] {
-            let key = name.replacingOccurrences(of: ".tar.xz.partial", with: "")
+            let key = Self.stripPartialSuffix(name)
             if !keep.contains(key) { try? fileManager.removeItem(at: downloads.appending(path: name)) }
         }
+    }
+
+    static func stripPartialSuffix(_ name: String) -> String {
+        let suffix = ".tar.xz.partial"
+        if name.hasSuffix(suffix) {
+            let prefix = name.dropLast(suffix.count)
+            if !prefix.contains(suffix) { return String(prefix) }
+        } else if !name.contains(suffix) {
+            return name
+        }
+        return name.replacingOccurrences(of: suffix, with: "")
     }
 
     private func modified(_ installation: ChromiumRuntimeInstallation) -> Date {

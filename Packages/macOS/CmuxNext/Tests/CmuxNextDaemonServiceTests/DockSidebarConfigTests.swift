@@ -238,4 +238,37 @@ struct DockSidebarConfigTests {
         #expect(text == "ran two words\n-l\n")
         #expect(process.terminationStatus == 0)
     }
+
+    @Test func dockDirectoryRatiosAndDecodeMatchReferenceParity() throws {
+        let homes = ["/Users/me", "/Users/me/", "/", ""]
+        let cwds: [String?] = [nil, "", ".", "/abs/path", "~", "~/src/app", "~//src", "src/app", "src/app/", "a//b", "café/dir"]
+        for home in homes {
+            for cwd in cwds {
+                let ref: String = {
+                    guard let cwd, !cwd.isEmpty, cwd != "." else { return home }
+                    if cwd.hasPrefix("/") { return cwd }
+                    if cwd == "~" { return home }
+                    if cwd.hasPrefix("~/") { return (home as NSString).appendingPathComponent(String(cwd.dropFirst(2))) }
+                    return (home as NSString).appendingPathComponent(cwd)
+                }()
+                #expect(DockConfig.directory(cwd, home: home) == ref, "home=\(home) cwd=\(String(describing: cwd))")
+            }
+        }
+        for weights: [Double] in [[], [1], [1, 1], [300, 100], [1, 1, 1, 1], [0, 0, 0], [10, 20, 30, 40, 50, 60]] {
+            let ref: [Double] = weights.count > 1
+                ? weights.indices.dropLast().map { i in
+                    let rest = weights[i...].reduce(0, +)
+                    return rest > 0 ? weights[i] / rest : 1 / Double(weights.count - i)
+                } : []
+            #expect(DockConfig.ratios(weights) == ref)
+        }
+        let cfg = try DockConfig.decode(Data(#"{"controls":[{"id":" a ","type":" TERMINAL ","command":" echo 1 ","env":{"CMUX_DOCK_CONTROL_ID":"custom","CMUX_DOCK_COMMAND":"ignored","FOO":"bar"}},{"id":"b","type":"Browser","url":"https://cmux.com","height":200},{"id":"c","type":"CHIEF"}]}"#.utf8))
+        #expect(cfg.controls.count == 2)
+        let panes = cfg.panes(home: "/Users/me")
+        #expect(panes[0].weight == 200)
+        #expect(panes[0].env[DockConfig.controlIDKey] == "custom")
+        #expect(panes[0].env[DockConfig.controlTitleKey] == "a")
+        #expect(panes[0].env[DockConfig.commandKey] == "echo 1")
+        #expect(panes[0].env["FOO"] == "bar")
+    }
 }
