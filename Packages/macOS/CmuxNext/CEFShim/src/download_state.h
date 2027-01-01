@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -223,14 +224,17 @@ class PendingPopups {
   }
 
   // The link open (kLinkOpen) a tab with no opener belongs to: the oldest live
-  // one of any page whose URL is exactly `url`; `opener` gets its page. False
+  // one whose URL is exactly `url` and whose opener passes the caller's context filter;
+  // `opener` gets its page. False
   // for an unknown (empty) URL, as for Take. Popups are never taken here: a
   // popup goes only with a tab its own page opened.
-  bool TakeLinkOpen(const std::string& url, int64_t now_ms, int* opener, PendingPopup* out) {
+  bool TakeLinkOpen(const std::string& url, int64_t now_ms, int* opener, PendingPopup* out,
+                    const std::function<bool(int)>& accepts = {}) {
     Expire(now_ms);
     if (url.empty()) return false;
     for (size_t i = 0; i < entries_.size(); ++i) {
-      if (entries_[i].popup.popup_id != kLinkOpen || entries_[i].popup.url != url) continue;
+      if (entries_[i].popup.popup_id != kLinkOpen || entries_[i].popup.url != url ||
+          (accepts && !accepts(entries_[i].opener))) continue;
       *opener = entries_[i].opener;
       *out = std::move(entries_[i].popup);
       entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -241,11 +245,13 @@ class PendingPopups {
 
   // Non-destructively finds the opener of a live link open matching `url`, so OnBeforeBrowse on
   // a Command-clicked tab can inherit the opener's navigation guard before ForkObserver inserts it.
-  int PeekLinkOpenOpener(const std::string& url, int64_t now_ms) {
+  int PeekLinkOpenOpener(const std::string& url, int64_t now_ms,
+                         const std::function<bool(int)>& accepts = {}) {
     Expire(now_ms);
     if (url.empty()) return 0;
     for (const Entry& entry : entries_) {
-      if (entry.popup.popup_id == kLinkOpen && entry.popup.url == url) return entry.opener;
+      if (entry.popup.popup_id == kLinkOpen && entry.popup.url == url &&
+          (!accepts || accepts(entry.opener))) return entry.opener;
     }
     return 0;
   }
@@ -313,7 +319,7 @@ class PendingPopups {
 // of its note (a tab noted, placed, then moved much later takes nothing).
 inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::map<int, int64_t>& unmatched, int browser, int opener,
                                      const std::string& visible, int64_t now_ms, std::string* features,
-                                     std::string* url) {
+                                     std::string* url, const std::function<bool(int)>& accepts = {}) {
   const auto noted = unmatched.find(browser);
   if (noted == unmatched.end()) return 0;
   const int64_t age = now_ms - noted->second;
@@ -321,7 +327,7 @@ inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::map<int, int64_
   if (age > PendingPopups::kLifetimeMs || age < 0) return 0;
   PendingPopup popup;
   bool found = opener > 0 ? popups.Take(opener, visible, now_ms, &popup)
-                           : popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
+                           : popups.TakeLinkOpen(visible, now_ms, &opener, &popup, accepts);
   // No URL yet (a window.open): the page's only popup, without its gesture,
   // since nothing but the page ties the two.
   if (!found && opener > 0 && visible.empty() && popups.TakeOnly(opener, now_ms, &popup)) {
@@ -344,10 +350,11 @@ inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::map<int, int64_
 // that page, the click's disposition and gesture. Any other tab with no
 // opener gets 0.
 inline int64_t TakeCreatedBy(PendingPopups& popups, int opener, const std::string& visible, int64_t now_ms,
-                             std::string* features, std::string* url) {
+                             std::string* features, std::string* url,
+                             const std::function<bool(int)>& accepts = {}) {
   PendingPopup popup;
   bool found = false;
-  if (opener <= 0) found = popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
+  if (opener <= 0) found = popups.TakeLinkOpen(visible, now_ms, &opener, &popup, accepts);
   if (opener <= 0) return 0;
   int disposition = 0;
   if (found || popups.Take(opener, visible, now_ms, &popup)) {
