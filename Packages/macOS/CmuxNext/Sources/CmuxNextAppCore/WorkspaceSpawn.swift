@@ -156,14 +156,6 @@ public struct WorkspaceSpawn: Sendable {
         return answer.cwd
     }
 
-    /// The folder a plain create on this Mac that inherits `inherited` starts in (``startFolder(roomFolder:local:daemonDefault:)``):
-    /// what the workspace made ahead of Cmd-N is given, so it is the folder the press gives.
-    public static func plainStartFolder(inherited: String?, roomFolder: String?, daemonDefault: String?) -> String? {
-        var spawn = WorkspaceSpawn()
-        spawn.inheritedCwd = inherited
-        return spawn.startFolder(roomFolder: roomFolder, local: true, daemonDefault: daemonDefault)
-    }
-
     /// The first terminal's environment: `app` (this Mac's launch identity; empty on a Cloud machine), then the room's
     /// `room`, then the caller's ``env``, then the placement keys hooks read (`CMUX_WORKSPACE_ID`, `CMUX_SURFACE_ID`);
     /// a later one wins (`workspace_creation_terminal_env`). No answer: the caller's keys.
