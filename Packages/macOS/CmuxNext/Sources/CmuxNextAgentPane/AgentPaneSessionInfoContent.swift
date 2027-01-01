@@ -675,25 +675,24 @@ private final class SessionInfoHairline: NSView {}
 
 /// A running row's three-dot wave. The page supplies the index and cadence; Motion only gates
 /// whether the supplied loop may run, and Core Animation owns the repeating work.
-private final class SessionInfoWaveView: NSView {
+final class SessionInfoWaveView: NSView {
+    private static let dotSize: CGFloat = 3
+    private static let dotPath = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: dotSize, height: dotSize), transform: nil)
     private let dots = CAReplicatorLayer()
-    private let dot = CAShapeLayer()
+    let dot = CAShapeLayer()
     private var wave: AgentPaneSessionInfoModel.Wave
-    private let color: CGColor
+    private var appliedWave: AgentPaneSessionInfoModel.Wave?
     private var motionSubscription: MotionSubscription?
-    /// Says when the wave may have come into sight or left it (moved to a window, shown, its
-    /// window's occlusion changed). It owns the window observation, so this view has no `deinit`.
     private let visibility = AgentPaneVisibilityProbe(frame: .zero)
 
     init(wave: AgentPaneSessionInfoModel.Wave, color: NSColor) {
         self.wave = wave
-        self.color = color.cgColor
         super.init(frame: .zero)
         wantsLayer = true
-        dots.actions = [:]
-        dot.actions = [:]
-        dots.addSublayer(dot)
-        layer?.addSublayer(dots)
+        dots.actions = [:]; dot.actions = [:]
+        dots.instanceCount = 3; dots.instanceTransform = CATransform3DMakeTranslation(Self.dotSize + 2.5, 0, 0)
+        dot.path = Self.dotPath; dot.fillColor = color.cgColor
+        dots.addSublayer(dot); layer?.addSublayer(dots)
         visibility.onChange = { [weak self] in self?.updateAnimation() }
         addSubview(visibility)
         motionSubscription = Motion.changes.subscribe { [weak self] _ in self?.updateAnimation() }
@@ -704,38 +703,36 @@ private final class SessionInfoWaveView: NSView {
 
     override func layout() {
         super.layout()
-        dots.frame = bounds
-        dots.instanceCount = 3
-        let dotSize: CGFloat = 3
-        let gap: CGFloat = 2.5
-        dot.frame = CGRect(x: 0, y: (bounds.height - dotSize) / 2, width: dotSize, height: dotSize)
-        dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
-        dot.fillColor = color
-        dots.instanceTransform = CATransform3DMakeTranslation(dotSize + gap, 0, 0)
+        if dots.frame != bounds { dots.frame = bounds }
+        let dotFrame = CGRect(x: 0, y: (bounds.height - Self.dotSize) / 2, width: Self.dotSize, height: Self.dotSize)
+        if dot.frame != dotFrame { dot.frame = dotFrame }
         updateAnimation()
     }
 
     func update(wave: AgentPaneSessionInfoModel.Wave, color: NSColor) {
+        let nextColor = color.cgColor
+        if dot.fillColor != nextColor { dot.fillColor = nextColor }
+        guard self.wave != wave || appliedWave == nil else { return }
         self.wave = wave
-        dot.fillColor = color.cgColor
         updateAnimation()
     }
 
     private func updateAnimation() {
-        guard let dot = dots.sublayers?.first as? CAShapeLayer else { return }
-        dot.removeAllAnimations()
         guard window != nil, !isHiddenOrHasHiddenAncestor, window?.occlusionState.contains(.visible) != false,
               Motion.indicators.animatesLoops else {
-            dot.opacity = 1
+            if appliedWave != nil || dot.animation(forKey: "session-info.wave") != nil { dot.removeAllAnimations(); appliedWave = nil }
+            if dot.opacity != 1 { dot.opacity = 1 }
             return
         }
-        let period = max(0.001, Double(wave.periodMs) / 1000)
-        let step = max(0, Double(wave.stepMs) / 1000)
+        if appliedWave == wave, dot.animation(forKey: "session-info.wave") != nil { return }
+        dot.removeAllAnimations()
+        let period = max(0.001, Double(wave.periodMs) / 1000), step = max(0, Double(wave.stepMs) / 1000)
         let animation = Motion.sampledKeyframes("opacity", values: [0.55, 0.775, 1, 0.775, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55], duration: period)
         animation.repeatCount = .infinity
         animation.beginTime = dot.convertTime(SpinnerClock().beginTime(cycle: period) - Double(wave.index) * step, from: nil)
         dots.instanceDelay = step
         dot.add(animation, forKey: "session-info.wave")
+        appliedWave = wave
     }
 }
 

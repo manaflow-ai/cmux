@@ -191,8 +191,12 @@ extension AppSceneNodeNSView {
     func layoutGlowPath() {
         guard let layer, glowLayer === layer else { return }
         let filled = node.props["background"] != nil || gradientLayer != nil
-        layer.shadowPath = node.glow != nil && filled
-            ? CGPath(roundedRect: bounds, cornerWidth: min(layer.cornerRadius, bounds.width / 2), cornerHeight: min(layer.cornerRadius, bounds.height / 2), transform: nil) : nil
+        guard node.glow != nil, filled, bounds.width > 0, bounds.height > 0 else {
+            if layer.shadowPath != nil { layer.shadowPath = nil }; cachedGlowShadow = nil; return
+        }
+        let cw = min(layer.cornerRadius, bounds.width / 2), ch = min(layer.cornerRadius, bounds.height / 2)
+        guard cachedGlowShadow?.bounds != bounds || cachedGlowShadow?.cornerWidth != cw || cachedGlowShadow?.cornerHeight != ch || layer.shadowPath == nil else { return }
+        cachedGlowShadow = (bounds, cw, ch); layer.shadowPath = CGPath(roundedRect: bounds, cornerWidth: cw, cornerHeight: ch, transform: nil)
     }
 
     /// `gradient` behind the content of a node that is not a shape.
