@@ -182,6 +182,7 @@ pub(crate) use cmux_tui_hosts::terminal_loss_cause;
 #[cfg(any(unix, windows))]
 mod terminal_loss_log;
 mod terminal_metadata;
+mod terminal_replies;
 mod terminal_tail;
 mod tree_reply_flight;
 pub(crate) use cmux_tui_hosts::tree_reply_text;

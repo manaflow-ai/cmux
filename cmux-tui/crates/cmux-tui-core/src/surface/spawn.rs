@@ -175,10 +175,7 @@ impl Surface {
         let terminal_metadata = crate::terminal_metadata::TerminalMetadata::default();
 
         let callbacks = Callbacks {
-            on_pty_write: Some(Box::new({
-                let pending = pending_responses.clone();
-                move |bytes| pending.lock().unwrap().extend_from_slice(bytes)
-            })),
+            on_pty_write: Some(Box::new(crate::terminal_replies::queue(pending_responses.clone()))),
             on_title_changed: Some(Box::new({
                 let flag = title_changed.clone();
                 move || flag.store(true, Ordering::Relaxed)
