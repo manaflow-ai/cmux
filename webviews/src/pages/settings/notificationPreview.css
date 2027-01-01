@@ -1,0 +1,320 @@
+/* Live miniature macOS notification banner, Dock unread badge, and authentic cmux workspace attention preview. */
+:root[data-settings-look="refined"] .settings .notif-preview-wrap {
+  margin-bottom: var(--ds-space-4);
+}
+
+:root[data-settings-look="refined"] .settings .notif-preview-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 3%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 6%, var(--polish-base));
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 11%, transparent);
+  box-shadow: var(--look-shadow-28);
+  transition: opacity var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner[data-off] {
+  opacity: 0.42;
+}
+
+:root[data-settings-look="refined"] .settings .notif-app-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 10%, var(--polish-base));
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 14%, transparent);
+  color: var(--polish-ink);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-title {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-emphasis);
+  color: var(--polish-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-time {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-sub {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-text {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-ink);
+  opacity: 0.86;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .notif-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .notif-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 4.5%, transparent);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+  white-space: nowrap;
+}
+
+/* Right column: authentic miniature cmux sidebar workspace row (matching WorkspaceRowView + AttentionHighlightLook). */
+:root[data-settings-look="refined"] .settings .notif-aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 2.5%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .notif-rail-head {
+  padding-inline: var(--ds-space-1);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 6%, transparent);
+  border: 1.5px solid transparent;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    box-shadow var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+/* Exact Needs You Glow alphas from WorkspaceRowView+NeedsYouGlow.swift (16% fill, 45% border). */
+:root[data-settings-look="refined"] .settings .notif-ws-row[data-mark="glow"] {
+  background: color-mix(in srgb, var(--notif-unread-color) 16%, color-mix(in srgb, var(--polish-ink) 4%, transparent));
+  border-color: color-mix(in srgb, var(--notif-unread-color) 45%, transparent);
+}
+
+/* Attention ring: follows notifications.attention.color when set, else Palette.accentFill (Theme Accent). */
+:root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="steady"],
+:root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="pulse"],
+:root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="blink"] {
+  border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 64%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 18%, transparent);
+}
+
+@keyframes notif-ring-pulse {
+  0%,
+  100% {
+    border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 72%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 22%, transparent);
+  }
+  50% {
+    border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 30%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 8%, transparent);
+  }
+}
+
+@keyframes notif-ring-blink {
+  0%,
+  49% {
+    border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 72%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 18%, transparent);
+  }
+  50%,
+  100% {
+    border-color: transparent;
+    box-shadow: none;
+  }
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="pulse"] {
+  animation: notif-ring-pulse var(--cmux-motion-emphasis) var(--cmux-ease-out) infinite;
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="blink"] {
+  animation: notif-ring-blink var(--cmux-motion-emphasis) step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="pulse"],
+  :root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="blink"] {
+    animation: none;
+  }
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-name {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-emphasis);
+  color: var(--polish-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Exact sidebar unread dot: Palette.notificationBlue / --cmux-status-unread (STATUS_UNREAD). */
+:root[data-settings-look="refined"] .settings .notif-ws-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--notif-unread-color);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-meta svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-dock-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-dock-tile {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 9%, var(--polish-base));
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 14%, transparent);
+  color: var(--polish-ink);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-dock-tile svg {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-settings-look="refined"] .settings .notif-dock-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 14px;
+  block-size: 14px;
+  padding: 0 var(--grid-half-step);
+  border-radius: 999px;
+  background: var(--ds-color-danger);
+  color: var(--ds-color-on-accent);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .notif-aside-caption {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  :root[data-settings-look="refined"] .settings .notif-preview-card {
+    grid-template-columns: 1fr;
+  }
+}

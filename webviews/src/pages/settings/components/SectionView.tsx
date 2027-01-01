@@ -1,6 +1,7 @@
 import { categoryById, type CategoryCard } from "../categories";
 import { text, t } from "../strings";
 import { GroupList } from "./GroupList";
+import { NotificationPreview } from "./NotificationPreview";
 import { APPEARANCE_CATEGORIES } from "../appearanceUndo";
 import { AppearanceBar } from "./AppearanceBar";
 import { DENSITY_CARD_ROWS } from "../density";
@@ -165,6 +166,7 @@ export function SectionView({
     <div className="section" data-section={category.id}>
       <h1 className="section-title">{pageTitle}</h1>
       {unmatched && <LinkMissing name={unmatched} />}
+      {category.id === "notifications" && <NotificationPreview />}
       {lead.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
       ))}
