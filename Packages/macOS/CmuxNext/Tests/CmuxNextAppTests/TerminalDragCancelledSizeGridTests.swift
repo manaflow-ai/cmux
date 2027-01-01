@@ -13,8 +13,7 @@ import Testing
 /// S4's rig on a display (`TerminalKeyResizeFrameTests.PaneScreen`, its daemon announcing each grid). The split's divider
 /// moves left until p1 has a size in flight (its frame not drawn yet); p1's host is hidden in that frame (the presenter
 /// cancels the size), and the drag ends at that point. Shown again and settled, p1's program has the grid p1 fits.
-@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }, "needs a display (cmux-ci run --display)"))
+@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)))
 struct TerminalDragCancelledSizeGridTests {
     typealias Rig = TerminalKeyResizeFrameTests
 

@@ -39,8 +39,7 @@ import Testing
 /// that presents with the terminal's new bounds, which Ghostty draws before any announcement.
 /// In an unzoom the pane's last picture shows over that layer while the pane's clip closes (`PaneCommitMotion`
 /// `closeOver`): these tests do not judge that picture, only whether it covers the terminal (``Motion/uncovered``).
-@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }, "needs a display (cmux-ci run --display)"))
+@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)))
 struct TerminalCommitMotionFrameTests {
     typealias Frames = TerminalKeyResizeFrameTests
 

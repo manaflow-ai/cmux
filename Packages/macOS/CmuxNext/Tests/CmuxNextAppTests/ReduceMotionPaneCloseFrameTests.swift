@@ -29,9 +29,8 @@ import Testing
 /// gives it before the next refresh (here: until each size drawn ahead is drawn, at most 1 s). The close must show by
 /// the first stepped frame.
 ///
-/// It needs a window on a display (a display worker: `cmux-ci run --display`).
-@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }, "needs a display (cmux-ci run --display)"))
+/// It opens a real window and runs on a Mac without a display too.
+@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)))
 struct ReduceMotionPaneCloseFrameTests {
     @Test func theFirstFrameAfterAReduceMotionPaneCloseShowsEachTerminalAtItsPanesSize() async throws {
         let screen = try await ThreePanes()
