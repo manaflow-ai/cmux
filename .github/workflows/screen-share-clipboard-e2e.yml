@@ -1,0 +1,363 @@
+name: screen-share-clipboard-e2e
+
+# Leo, 2026-11-29: "ok well the hetzner thing was quite uncomfy the clipboard was not shared to the screen sharing
+# thing etc"
+#
+# Screen Sharing's clipboard end to end, on throwaway machines, with a video of both screens: an image and a file
+# copied each way between a Linux X11 host and the Mac viewer in Full Control, then nothing either way in View Only.
+#
+# - host (a cmux-linux pool VM): Xvfb with openbox, `cmux-rd linux-host` from this commit (openh264, link: the
+#   release features), signed in as the staging agent account on the development device hub under a name with
+#   the run in it (scripts/cmux-next/screen_share_clipboard_e2e.py host-enable: a Stack session for this run only,
+#   signed out once the host holds its own device key), serving the display. ffmpeg films the display.
+# - viewer (an ephemeral macOS 26 VM): a tagged DEBUG app of this commit (reload.sh, signed in as the same account
+#   through a 0600 credentials file removed at the end) opens the host's Mac Screen tab in Full Control and then
+#   View Only. screencapture films the screen (a system TCC row grants it; the VM gives root).
+# The two jobs share no service: each step is a copy on one side that the other waits for on its own clipboard,
+# and each side derives every item from the run's seed (the script's docstring lists the steps). The viewer removes
+# the run's Linux device from the account and signs the app out at the end; the host turns sharing off.
+#
+# Both jobs read the cmux-next-vm-image-dev environment's CMUX_DOGFOOD_STACK_* pair, which that environment gives
+# only to feat-cmux-next, main, pair-e2e/** and lane/pair-e2e-** refs and pull request merge refs: a pull request
+# into feat-cmux-next (pr-router.yml calls this file; scripts/ci/pr_router.json lists the paths), a push to
+# feat-cmux-next, or a dispatch at one of those refs. A fork's pull request has no secrets and skips.
+#
+# Advisory: no ruleset requires it until it has passed twice on its own.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screen-share-clipboard-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  CMUX_GHOSTTY_SRC: ""
+  # Both jobs derive the device name and every clipboard item from this.
+  SSCLIP_SEED: ${{ github.run_id }}-${{ github.run_attempt }}
+  SSCLIP_DEVICE: ssclip-${{ github.run_id }}-${{ github.run_attempt }}
+  SSCLIP_HUB: https://cmux-device-hub-dev.debussy.workers.dev
+
+jobs:
+  host:
+    name: Linux X11 host
+    if: github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The viewer's tagged build takes most of this; the host waits for it (its ready marker) up to 90 min.
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Script unit tests
+        run: python3 scripts/cmux-next/test_screen_share_clipboard_e2e.py
+
+      - name: Install the display, clipboard and recording tools
+        run: |
+          set -euo pipefail
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          pkgs="clang libclang-dev pkg-config xvfb openbox xclip xterm x11-apps imagemagick ffmpeg"
+          if dpkg -s $pkgs >/dev/null 2>&1; then
+            echo "$pkgs: already installed"
+          else
+            sudo apt-get update -q
+            sudo apt-get install -y -q $pkgs
+          fi
+
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      # The release features (cmux-rd-release.yml): Cisco's OpenH264, downloaded at run time, and the device hub
+      # link. cmux-rd-host is its own Cargo workspace.
+      - name: Build cmux-rd
+        id: cmuxrd
+        run: |
+          set -euo pipefail
+          manifest=cmux-tui/crates/cmux-rd-host/Cargo.toml
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked --manifest-path "$manifest" --no-default-features --features openh264,link --bin cmux-rd
+          target_dir="$(cargo metadata --format-version 1 --no-deps --manifest-path "$manifest" | jq -r .target_directory)"
+          echo "bin=$target_dir/debug/cmux-rd" >> "$GITHUB_OUTPUT"
+
+      # A home and a session runtime directory of the run's own: the host's identity, consent and received files
+      # live there, never in the runner account's.
+      - name: Start the display and film it
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/ssclip-home"; run="$RUNNER_TEMP/ssclip-run"; out="$RUNNER_TEMP/ssclip-out/host"
+          mkdir -p "$home" "$run" "$out"
+          chmod 700 "$home" "$run"
+          {
+            echo "SSCLIP_HOME=$home"
+            echo "XDG_RUNTIME_DIR=$run"
+            echo "SSCLIP_OUT=$out"
+            echo "DISPLAY=:99"
+          } >> "$GITHUB_ENV"
+          Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$out/xvfb.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ssclip-xvfb.pid"
+          for _ in $(seq 1 50); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.2; done
+          [ -S /tmp/.X11-unix/X99 ] || { echo "::error::Xvfb did not start"; exit 1; }
+          export DISPLAY=:99
+          openbox >"$out/openbox.log" 2>&1 &
+          # What the viewer sees: the clipboard's offered types, refreshed every second.
+          xterm -geometry 100x30+20+20 -fa Monospace -fs 11 -T "host clipboard" -e bash -c \
+            'while true; do clear; date -u +%T; echo "CLIPBOARD targets:"; timeout 3 xclip -selection clipboard -t TARGETS -o 2>/dev/null | tr "\n" " "; echo; echo; echo "text:"; timeout 3 xclip -selection clipboard -o 2>/dev/null | head -c 300; sleep 1; done' &
+          ffmpeg -nostdin -loglevel error -f x11grab -framerate 5 -video_size 1280x800 -i :99 \
+            -c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p "$out/linux-host.mp4" &
+          echo $! > "$RUNNER_TEMP/ssclip-ffmpeg.pid"
+
+      - name: Sign in the host (staging agent account, development hub)
+        env:
+          STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          BIN: ${{ steps.cmuxrd.outputs.bin }}
+        run: |
+          set -euo pipefail
+          if [ -z "${STACK_EMAIL:-}" ] || [ -z "${STACK_PASSWORD:-}" ]; then
+            echo "::error::the staging agent Stack pair is missing from this job's environment"
+            exit 1
+          fi
+          HOME="$SSCLIP_HOME" "$BIN" openh264-install
+          HOME="$SSCLIP_HOME" python3 scripts/cmux-next/screen_share_clipboard_e2e.py host-enable \
+            --rd "$BIN" --hub "$SSCLIP_HUB" --name "$SSCLIP_DEVICE"
+
+      - name: Serve the display and run the host's clipboard steps
+        env:
+          BIN: ${{ steps.cmuxrd.outputs.bin }}
+        timeout-minutes: 110
+        run: |
+          set -uo pipefail
+          HOME="$SSCLIP_HOME" "$BIN" linux-host run --display :99 --capture x11 >"$SSCLIP_OUT/linux-host.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ssclip-host.pid"
+          HOME="$SSCLIP_HOME" python3 scripts/cmux-next/screen_share_clipboard_e2e.py host \
+            --seed "$SSCLIP_SEED" --out "$SSCLIP_OUT" --display :99 --ready-timeout 5400 --view-window 360
+
+      - name: Stop sharing and the recording
+        if: always()
+        env:
+          BIN: ${{ steps.cmuxrd.outputs.bin }}
+        run: |
+          set -u
+          if [ -n "${BIN:-}" ] && [ -x "$BIN" ] && [ -n "${SSCLIP_HOME:-}" ]; then
+            HOME="$SSCLIP_HOME" "$BIN" linux-host share off || true
+          fi
+          # Only the processes this job started, by the pids it wrote.
+          for name in host ffmpeg xvfb; do
+            pidfile="$RUNNER_TEMP/ssclip-$name.pid"
+            [ -s "$pidfile" ] || continue
+            pid="$(cat "$pidfile")"
+            kill -TERM "$pid" 2>/dev/null || true
+            for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+          done
+          if [ -s "${SSCLIP_OUT:-/nonexistent}/result.json" ]; then
+            {
+              echo "## Linux X11 host"
+              python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [print(("- PASS " if c["ok"] else "- FAIL ")+c["name"]) for c in d["checks"]]' "$SSCLIP_OUT/result.json"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Never the identity: only the result, the logs, the received image and the film.
+          rm -rf -- "${SSCLIP_OUT:-/nonexistent}/work"
+
+      - name: Upload the host's film and result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: screen-share-clipboard-host-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ssclip-out/host
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
+      - name: Remove the host's identity
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ssclip-home" "$RUNNER_TEMP/ssclip-run"
+
+  viewer:
+    name: macOS viewer
+    if: github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
+    # An ephemeral macOS 26 VM, never a laptop: the screen film needs a system TCC row, which takes root.
+    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).macos_26 }} # ephemeral-required: grants screen capture as root
+    timeout-minutes: 130
+    env:
+      SSCLIP_TAG: ssclip-${{ github.run_id }}
+      CMUX_SKIP_ZIG_BUILD: "1"
+      SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
+      TOOLCHAIN_R2_ALL: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+
+      - name: Setup Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+
+      - name: Install build prerequisites
+        run: |
+          set -euo pipefail
+          ./scripts/install-zig-ci.sh
+          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
+          ./scripts/download-prebuilt-ghosttykit.sh || ./scripts/ensure-ghosttykit.sh
+
+      - name: Build in-tree acpmux
+        run: |
+          set -euo pipefail
+          ./scripts/install-rust-ci.sh
+          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
+          scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
+          echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
+
+      - name: Install the matching published cmux-tui client
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! client_commit="$(scripts/ci/resolve-cmux-tui-client-commit.sh)" \
+            || ! git diff --quiet "$client_commit" HEAD -- cmux-tui ghostty ghostty-next; then
+            echo "::notice::no published cmux-tui client for $(git rev-parse --short HEAD)'s tree; building the client set here"
+            if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+            client="$(scripts/cmux-next/build-cmux-tui-client.sh --print-path)"
+            echo "CMUX_TUI_CLIENT_LOCAL=$client" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          client_bundle="$RUNNER_TEMP/cmux-tui-prebuilt"
+          mkdir -p "$client_bundle/Contents"
+          env -u CMUX_TUI_CLIENT_LOCAL scripts/install-cmux-tui-client.sh "$client_bundle" --arch native \
+            --manifest-url "https://files.cmux.com/cmux-tui/$client_commit/manifest.json" \
+            --expected-commit "$client_commit" --require-capability wireguard-hub \
+            --attest-signer-workflow "$GITHUB_REPOSITORY/.github/workflows/cmux-tui-artifacts.yml"
+          echo "CMUX_TUI_CLIENT_LOCAL=$client_bundle/Contents/Resources/bin/cmux" >> "$GITHUB_ENV"
+
+      # The only place the pair is read: a 0600 file the build and the app read; removed by the last step.
+      - name: Write the staging agent credentials file
+        env:
+          STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${STACK_EMAIL:-}" ] || [ -z "${STACK_PASSWORD:-}" ]; then
+            echo "::error::the staging agent Stack pair is missing from this job's environment"
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/ssclip-creds"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          (
+            umask 077
+            printf 'CMUX_UITEST_STACK_EMAIL=%s\nCMUX_UITEST_STACK_PASSWORD=%s\n' "$STACK_EMAIL" "$STACK_PASSWORD"
+          ) > "$dir/staging.env"
+          # The redirect runs in this shell, outside the subshell's umask; reload.sh refuses anything but 0600.
+          chmod 600 "$dir/staging.env"
+          echo "SSCLIP_CREDENTIALS_FILE=$dir/staging.env" >> "$GITHUB_ENV"
+
+      - name: Build the tagged app
+        run: |
+          set -euo pipefail
+          ./scripts/reload.sh \
+            --tag "$SSCLIP_TAG" \
+            --build-only \
+            --keep-app "$RUNNER_TEMP/ssclip-app/cmux DEV $SSCLIP_TAG.app" \
+            --auth-profile agent \
+            --credentials-file "$SSCLIP_CREDENTIALS_FILE" \
+            --swift-frontend-workaround | tee "$RUNNER_TEMP/reload.out"
+          app="$(awk '/^App path:/{getline; sub(/^ +/, ""); print; exit}' "$RUNNER_TEMP/reload.out")"
+          if [ -z "$app" ] || [ ! -d "$app" ]; then
+            echo "::error::reload.sh printed no app path"
+            exit 1
+          fi
+          echo "SSCLIP_APP=$app" >> "$GITHUB_ENV"
+
+      - name: Build the pasteboard tool
+        run: |
+          set -euo pipefail
+          pb="$RUNNER_TEMP/ssclip-pb/pb"
+          mkdir -p "$(dirname "$pb")"
+          xcrun swiftc -O -o "$pb" scripts/cmux-next/screen_share_clipboard_pb.swift
+          echo "SSCLIP_PB=$pb" >> "$GITHUB_ENV"
+
+      # As cmux-next-media.yml's grant: screencapture from a job otherwise fails with "could not create image".
+      - name: Grant screen capture to screencapture
+        continue-on-error: true
+        run: |
+          tcc="/Library/Application Support/com.apple.TCC/TCC.db"
+          sudo -n sqlite3 "$tcc" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceScreenCapture', '/usr/sbin/screencapture', 1, 2, 4, 1, NULL, NULL, 0, 'UNUSED', NULL, 0, $(date +%s));" \
+            || echo "::warning::could not grant screen capture in the system TCC database"
+
+      - name: Open the host and run the viewer's clipboard steps
+        timeout-minutes: 60
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/ssclip-out/viewer"
+          mkdir -p "$out"
+          python3 scripts/cmux-next/screen_share_clipboard_e2e.py viewer \
+            --app "$SSCLIP_APP" --tag "$SSCLIP_TAG" --target "$SSCLIP_DEVICE" --pb "$SSCLIP_PB" \
+            --seed "$SSCLIP_SEED" --out "$out" --wait-online-s 1800 --record "$out/mac-viewer.mov"
+
+      - name: Remove the run's device and sign the app out
+        if: always() && env.SSCLIP_APP != ''
+        run: |
+          set -u
+          out="$RUNNER_TEMP/ssclip-out/viewer"
+          python3 scripts/cmux-next/screen_share_clipboard_e2e.py viewer-cleanup \
+            --app "$SSCLIP_APP" --tag "$SSCLIP_TAG" --target "$SSCLIP_DEVICE" --pb "${SSCLIP_PB:-/usr/bin/true}" \
+            --seed "$SSCLIP_SEED" --out "$out" || true
+          if [ -s "$out/result.json" ]; then
+            {
+              echo "## macOS viewer"
+              python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [print(("- PASS " if c["ok"] else "- FAIL ")+c["name"]) for c in d["checks"]]' "$out/result.json"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -rf -- "$out/work"
+
+      - name: Upload the viewer's film and result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: screen-share-clipboard-viewer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ssclip-out/viewer
+            !${{ runner.temp }}/ssclip-out/viewer/app.std*
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
+      - name: Remove the credentials file and the app
+        if: always()
+        run: |
+          rm -f -- "$RUNNER_TEMP/ssclip-creds/staging.env"
+          rm -rf -- "$RUNNER_TEMP/ssclip-app" "$RUNNER_TEMP/ssclip-creds"
