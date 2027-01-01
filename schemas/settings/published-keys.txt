@@ -177,6 +177,7 @@ announcements.enabled
 announcements.fetch
 app.appIcon
 app.captureScreenshotGlobalHotKey
+app.closeAgentChat
 app.confirmQuit
 app.globalHotKey
 app.hideDockIconWithoutWindows

@@ -57,6 +57,17 @@ struct Asked {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ChatClosing {
+    #[serde(default)]
+    chats: Vec<close::ClosingChat>,
+    #[serde(default)]
+    setting: close::ChatSessionClose,
+    warn_agent: bool,
+    user: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct KnownToAsk {
     #[serde(default)]
     reads: close::Reads,
@@ -110,6 +121,11 @@ pub(crate) fn respond_into(
                     request.warnings,
                 ),
             })
+        }
+        // What closing agent chat tabs does to their sessions (`app.closeAgentChat`).
+        b"window_close_chat" => {
+            let request: ChatClosing = read(request)?;
+            json!({ "close": close::chat_close(&request.chats, request.setting, request.warn_agent, request.user) })
         }
         // What Cmd-W or Shift-Cmd-W naming no object does in a main window (cmux-window-rules `close_key`).
         b"window_close_key" => {

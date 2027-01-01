@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.app.closeAgentChat.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما يحدث لوكيل الدردشة عند إغلاق علامة تبويبها. تبقى الدردشة المنتهية في الدردشات وتُستأنف مع رسالتها التالية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šta zatvaranje kartice chata radi njegovom agentu. Završeni chat ostaje u Chatovima i nastavlja se sljedećom porukom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvad det gør ved agenten at lukke en chatfane. En afsluttet chat bliver i Chats og genoptages ved næste besked."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was das Schließen eines Chat-Tabs mit seinem Agenten macht. Ein beendeter Chat bleibt unter Chats und läuft mit der nächsten Nachricht weiter."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What closing a chat tab does to its agent. An ended chat stays in Chats and resumes on its next message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qué le pasa al agente al cerrar la pestaña de un chat. Un chat finalizado sigue en Chats y se reanuda con el siguiente mensaje."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce que la fermeture d’un onglet de conversation fait à son agent. Une conversation terminée reste dans Chats et reprend au prochain message."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cosa succede all’agente quando chiudi la scheda di una chat. Una chat terminata resta in Chat e riprende al messaggio successivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットタブを閉じたときにエージェントをどうするか。終了したチャットはチャットに残り、次のメッセージで再開します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អ្វីដែលការបិទផ្ទាំងជជែកធ្វើចំពោះភ្នាក់ងាររបស់វា។ ការជជែកដែលបានបញ្ចប់នៅតែមាននៅក្នុងការជជែក ហើយបន្តនៅសារបន្ទាប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅 탭을 닫을 때 에이전트를 어떻게 할지 정합니다. 종료된 채팅은 채팅에 남아 있으며 다음 메시지에서 다시 시작됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hva det gjør med agenten å lukke en chatfane. En avsluttet chat blir i Chatter og fortsetter ved neste melding."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Co zamknięcie karty czatu robi z jego agentem. Zakończony czat zostaje w Czatach i wznawia się przy następnej wiadomości."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que fechar a aba de um chat faz com o agente. Um chat encerrado continua em Chats e é retomado na próxima mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что происходит с агентом при закрытии вкладки чата. Завершённый чат остаётся в разделе «Чаты» и возобновляется со следующим сообщением."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สิ่งที่การปิดแท็บแชตทำกับเอเจนต์ แชตที่สิ้นสุดแล้วยังอยู่ในแชตและทำต่อเมื่อมีข้อความถัดไป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir sohbet sekmesini kapatmanın ajanına ne yaptığı. Sonlandırılan sohbet Sohbetler'de kalır ve sonraki mesajla devam eder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Що відбувається з агентом під час закриття вкладки чату. Завершений чат лишається в розділі «Чати» й відновлюється з наступним повідомленням."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Điều gì xảy ra với tác tử khi đóng thẻ trò chuyện. Cuộc trò chuyện đã kết thúc vẫn nằm trong Trò chuyện và tiếp tục ở tin nhắn tiếp theo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭聊天标签页时如何处理它的智能体。已结束的聊天仍保留在“聊天”中，并在下一条消息时恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉聊天分頁時如何處理它的代理。已結束的聊天仍保留在「聊天」中，並在下一則訊息時恢復。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

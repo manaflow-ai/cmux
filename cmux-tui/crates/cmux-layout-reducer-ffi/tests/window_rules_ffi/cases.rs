@@ -70,6 +70,29 @@ fn close_reads_then_warning_names_the_working_agent() {
 }
 
 #[test]
+fn close_chat_asks_ends_or_keeps_by_the_setting() {
+    let chats = json!([{"session": true, "atWork": true, "agent": "claude"}, {"session": false}]);
+    let (code, body) = call_json(
+        c"window_close_chat",
+        &json!({"chats": chats, "setting": "ask", "warnAgent": true, "user": true}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(
+        body,
+        json!({"close": {"kind": "choose", "count": 1, "working": true, "agent": "Claude"}})
+    );
+    let (_, body) = call_json(
+        c"window_close_chat",
+        &json!({"chats": chats, "setting": "end", "warnAgent": true, "user": false}),
+    );
+    assert_eq!(body, json!({"close": {"kind": "end"}}));
+    let (_, body) =
+        call_json(c"window_close_chat", &json!({"chats": chats, "warnAgent": true, "user": true}));
+    assert_eq!(body, json!({"close": {"kind": "keep"}}), "an absent setting keeps");
+    assert_eq!(call_json(c"window_close_chat", &json!({"chats": chats})).0, ERR_INVALID);
+}
+
+#[test]
 fn close_reads_nothing_with_both_warnings_off() {
     let (code, body) = call_json(
         c"window_close_reads",
