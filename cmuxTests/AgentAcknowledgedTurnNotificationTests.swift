@@ -172,6 +172,112 @@ extension AgentNotificationRegressionTests {
         #expect(unreadCount(fixture) == 1)
     }
 
+    /// A reminder repeats its turn's completion, so a turn the user has not
+    /// looked at yet is one unread entry, not two.
+    @Test func claudeIdleReminderReplacesItsUnreadCompletion() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let harness = try makeJournalHarness(fixture, source: "claude")
+        defer { harness.close() }
+        expectRemindersAndCompletionsEnabled()
+
+        await settle(harness, fixture, [
+            draft(fixture, .sessionStarted, source: "claude", at: 1),
+            draft(fixture, .turnStarted, source: "claude", at: 2),
+            draft(fixture, .turnCompleted, source: "claude", at: 3, category: "turn-complete", nativeEvent: "Stop"),
+        ])
+        #expect(fixture.store.notifications.map(\.agentCategory) == ["turn-complete"])
+        // Another producer's entry on the same pane is not what the reminder repeats.
+        #expect(AgentNotificationDelivery().enqueue(
+            workspaceID: fixture.source.id, surfaceID: fixture.panelId,
+            title: "Other", subtitle: "", body: "Unrelated",
+            category: nil, pending: false, correlationKey: "unrelated"))
+        TerminalMutationBus.shared.drainForTesting()
+        #expect(unreadCount(fixture) == 2)
+
+        await settle(harness, fixture, [idleReminder(fixture, at: 60_003)])
+        #expect(fixture.store.notifications.map(\.agentCategory) == ["idle-reminder", nil])
+        #expect(unreadCount(fixture) == 2)
+
+        // The next prompt retires the turn's entry in whichever form it has.
+        await settle(harness, fixture, [draft(fixture, .turnStarted, source: "claude", at: 70_000)])
+        #expect(fixture.store.notifications.map(\.agentCategory) == [nil])
+    }
+
+    /// A second Stop on the same turn is deduplicated against the completion
+    /// the reminder replaced, so it must not retire the reminder: that is the
+    /// unseen turn's only entry.
+    @Test(arguments: [false, true])
+    func claudeRepeatedStopKeepsTheReminderThatReplacedItsCompletion(continuesWithoutPrompt: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let harness = try makeJournalHarness(fixture, source: "claude")
+        defer { harness.close() }
+        expectRemindersAndCompletionsEnabled()
+
+        await settle(harness, fixture, [
+            draft(fixture, .sessionStarted, source: "claude", at: 1),
+            draft(fixture, .turnStarted, source: "claude", at: 2),
+            draft(fixture, .turnCompleted, source: "claude", at: 3, category: "turn-complete", nativeEvent: "Stop"),
+            idleReminder(fixture, at: 60_003),
+        ])
+        #expect(fixture.store.notifications.map(\.agentCategory) == ["idle-reminder"])
+
+        if continuesWithoutPrompt {
+            var resumed = draft(fixture, .stateChanged, source: "claude", at: 70_000, nativeEvent: "PreToolUse")
+            resumed.declaredPhase = .running
+            await settle(harness, fixture, [resumed])
+        }
+        await settle(harness, fixture, [
+            draft(fixture, .turnCompleted, source: "claude", at: 70_001, category: "turn-complete", nativeEvent: "Stop"),
+        ])
+        #expect(unreadCount(fixture) == 1)
+    }
+
+    /// The completion goes away only when the reminder takes its place. A
+    /// reminder that is never recorded (here, the workspace is muted) must not
+    /// cost the user the turn's only notification.
+    @Test func claudeUnrecordedIdleReminderKeepsItsUnreadCompletion() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let harness = try makeJournalHarness(fixture, source: "claude")
+        defer { harness.close() }
+        expectRemindersAndCompletionsEnabled()
+
+        await settle(harness, fixture, [
+            draft(fixture, .sessionStarted, source: "claude", at: 1),
+            draft(fixture, .turnStarted, source: "claude", at: 2),
+            draft(fixture, .turnCompleted, source: "claude", at: 3, category: "turn-complete", nativeEvent: "Stop"),
+        ])
+        fixture.source.isMuted = true
+        await settle(harness, fixture, [idleReminder(fixture, at: 60_003)])
+        fixture.source.isMuted = false
+
+        #expect(fixture.store.notifications.map(\.agentCategory) == ["turn-complete"])
+        #expect(unreadCount(fixture) == 1)
+    }
+
+    /// A policy can record a reminder as already read. That entry must not
+    /// replace the unread completion, or the turn would lose its unread mark.
+    @Test(arguments: [true, false])
+    func idleReminderReplacesItsCompletionOnlyWhenUnread(markUnread: Bool) throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        func add(_ category: String, markUnread: Bool) {
+            fixture.store.addNotification(
+                tabId: fixture.source.id, surfaceId: fixture.panelId, title: "claude", subtitle: "", body: category,
+                correlationKey: "turn",
+                agent: TerminalNotificationPolicyAgentContext(kind: "claude", category: category),
+                effects: TerminalNotificationPolicyEffectsPatch(markUnread: markUnread))
+        }
+        add("turn-complete", markUnread: true)
+        add("idle-reminder", markUnread: markUnread)
+
+        #expect(fixture.store.notifications.map(\.agentCategory)
+            == (markUnread ? ["idle-reminder"] : ["idle-reminder", "turn-complete"]))
+        #expect(unreadCount(fixture) == 1)
+    }
+
     /// Codex can deliver the same Stop again (a resumed session re-announcing
     /// its last turn, or a second hook producer). The replay keeps its turn
     /// identity and must not resurrect the completion the user read.
