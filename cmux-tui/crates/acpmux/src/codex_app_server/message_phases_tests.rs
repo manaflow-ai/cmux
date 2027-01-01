@@ -89,3 +89,16 @@ fn history_phases_only_annotate_actual_replayed_messages_in_the_same_session() {
     phases.enrich(&raw, &mut no_replay);
     assert!(no_replay.is_empty());
 }
+
+#[test]
+fn an_async_question_item_gets_no_phase_chunk() {
+    // cmux-codex-acp draws it as a question card; an empty annotated chunk would start a message.
+    let mut phases = MessagePhases::default();
+    exposed(&mut phases);
+    let mut raw = item("item/completed", "t", json!("final_answer"));
+    raw["params"]["item"]["delivery"] = json!("async");
+    raw["params"]["item"]["questions"] = json!([{"title": "Which season?", "options": ["Spring"]}]);
+    let mut out = Vec::new();
+    phases.enrich(&raw, &mut out);
+    assert!(out.is_empty(), "{out:?}");
+}

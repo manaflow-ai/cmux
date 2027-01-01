@@ -1,0 +1,30 @@
+{
+  "id": "perm_codex_async_1",
+  "source": {
+    "harness": "codex",
+    "session": "sess_codex_1",
+    "permission": "perm_codex_async_1",
+    "agentName": "Codex",
+    "answerOption": "answer",
+    "rejectOption": "skip",
+    "toolCall": "call_season",
+    "async": true
+  },
+  "items": [
+    {
+      "id": "q0",
+      "prompt": "What's your favorite season?",
+      "options": [
+        { "id": "Spring", "label": "Spring" },
+        { "id": "Summer", "label": "Summer" },
+        { "id": "Autumn", "label": "Autumn" },
+        { "id": "Winter", "label": "Winter" }
+      ],
+      "multiSelect": false,
+      "allowsOther": true
+    }
+  ],
+  "state": {
+    "kind": "pending"
+  }
+}
