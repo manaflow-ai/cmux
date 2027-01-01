@@ -1,0 +1,22 @@
+{
+  "images": [
+    {
+      "filename": "browser-light.heic",
+      "idiom": "iphone"
+    },
+    {
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "filename": "browser-dark.heic",
+      "idiom": "iphone"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

@@ -25,6 +25,8 @@ struct IntroStep: View {
     /// (Continue, a swipe, a dot): a page set before its first layout was not reliably applied,
     /// so the line and dot could name a page the strip was not showing (round 7, fleet captures).
     @State private var page: IntroTourPage.ID? = IntroTourPage.all.first?.id
+    /// The display the previews are drawn for; it changes as the device turns or folds.
+    @State private var display: IntroDisplay?
 
     /// The page after the current one, or nil on the last page (Continue then leaves). The
     /// strip's scroll position can read nil mid-bounce; that is the first page, not the last.
@@ -53,6 +55,7 @@ struct IntroStep: View {
                 .padding(.bottom, 24)
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
+        .background(IntroDisplayReader { display = $0 }.accessibilityHidden(true))
         .toolbar {
             // Hidden on the last page, where Continue already leaves. The item stays in the bar,
             // unseen and without its glass: a bar left with no item collapsed and the strip jumped
@@ -112,14 +115,20 @@ struct IntroStep: View {
             GeometryReader { proxy in
                 // The next page peeks in: each page is the width less a margin on both sides.
                 let peek: CGFloat = min(56, proxy.size.width * 0.14)
+                let shot = display.map { Self.shotSize(ratio: $0.ratio, in: CGSize(width: proxy.size.width - peek * 2, height: proxy.size.height)) }
+                // A page is no wider than its preview and the peek on both sides of it, so the
+                // neighbours show in a wide window too; the current page stays in the middle.
+                let width = max(min(proxy.size.width - peek * 2, (shot?.width ?? .infinity) + peek * 2), 1)
                 ScrollView(.horizontal) {
                     // Not lazy: four fixed pages, all laid out, so a dot can jump to any page, the
                     // last one included, and land on it exactly.
                     HStack(alignment: .top, spacing: 12) {
                         // visible-only: four fixed pages (IntroTourPage.all), never a growing list.
                         ForEach(IntroTourPage.all) { item in
-                            IntroTourShot(page: item)
-                                .frame(width: max(proxy.size.width - peek * 2, 1), height: proxy.size.height)
+                            ZStack {
+                                if let display, let shot { IntroTourShot(page: item, display: display, size: shot) }
+                            }
+                                .frame(width: width, height: proxy.size.height)
                                 // Depth as it pages: the neighbours sit a little back and dim,
                                 // the current page comes forward with the finger.
                                 .scrollTransition(.interactive, axis: .horizontal) { content, phase in
@@ -132,7 +141,7 @@ struct IntroStep: View {
                     }
                     .scrollTargetLayout()
                 }
-                .contentMargins(.horizontal, peek, for: .scrollContent)
+                .contentMargins(.horizontal, max((proxy.size.width - width) / 2, 0), for: .scrollContent)
                 // One page per swipe, as a pager. `.viewAligned`'s automatic limit holds only in a
                 // compact width: on iPhone Duo's inner display (regular) a fling crossed every page.
                 .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
@@ -149,6 +158,12 @@ struct IntroStep: View {
                 .onboardingRise(2)
         }
         .padding(.top, 24)
+    }
+
+    /// The largest size of `ratio` (the display's width over its height) that fits `room`.
+    static func shotSize(ratio: CGFloat, in room: CGSize) -> CGSize {
+        let width = max(min(room.width, room.height * ratio), 1)
+        return CGSize(width: width, height: width / ratio)
     }
 
     /// The current page's line, above the strip. Every page's line is laid out in one place
@@ -214,7 +229,8 @@ struct IntroStep: View {
 /// app's own screens in demo mode) and one short line.
 struct IntroTourPage: Identifiable, Sendable {
     let id: String
-    /// The image set in the module's asset catalog (any and dark appearances).
+    /// The image set in the module's asset catalog (any and dark appearances), before its display's
+    /// suffix (``image(on:)``).
     let image: String
     /// The page's name: the dots' VoiceOver label, and said before the line.
     let title: LocalizedStringResource
@@ -223,8 +239,11 @@ struct IntroTourPage: Identifiable, Sendable {
     /// What the screenshot shows, for VoiceOver.
     let shows: LocalizedStringResource
 
-    /// The catalog has the screenshot.
-    var hasImage: Bool { UIImage(named: image, in: .module, with: nil) != nil }
+    /// The module's bundle, whose asset catalog has the screenshots.
+    static var bundle: Bundle { .module }
+
+    /// The image set of this page's screenshot on `layout`'s display.
+    func image(on layout: IntroShotLayout) -> String { image + layout.suffix }
 
     /// What VoiceOver says for the page's line: its name, then the line.
     var spoken: String {
@@ -233,25 +252,32 @@ struct IntroTourPage: Identifiable, Sendable {
     }
 
     /// The page after `id` in the strip; nil after the last page (or for an unknown id).
-    static func page(after id: ID?) -> IntroTourPage? {
+    @MainActor static func page(after id: ID?) -> IntroTourPage? {
         guard let index = all.firstIndex(where: { $0.id == id }), all.indices.contains(index + 1) else { return nil }
         return all[index + 1]
     }
 
-    static let all: [IntroTourPage] = [
-        IntroTourPage(id: "terminal", image: "OnboardingTourTerminal", title: "Your terminals",
-                      detail: "Ghostty terminals on your phone, with smooth scrolling.",
-                      shows: "Codex in a terminal of the Mac, open on the phone, with its key row."),
-        IntroTourPage(id: "agent", image: "OnboardingTourAgent", title: "Your agent sessions",
-                      detail: "Agent chats, diff views and session artifacts in one place.",
-                      shows: "A Claude Code session on the Mac, asking which transport to use, under its diff."),
-        IntroTourPage(id: "chief", image: "OnboardingTourChief", title: "Chief",
-                      detail: "Orchestrate your cmux experience with Chief.",
-                      shows: "A conversation with Chief, which starts agents on the Mac."),
-        IntroTourPage(id: "browser", image: "OnboardingTourBrowser", title: "Your browser",
-                      detail: "Stream your browser sessions.",
-                      shows: "A browser tab of the Mac, open on the phone."),
-    ]
+    @MainActor static let all = pages(isPad: CmuxMobileDevice.isPad)
+
+    /// The strip's pages, naming the device they are read on.
+    static func pages(isPad: Bool) -> [IntroTourPage] {
+        [
+            IntroTourPage(id: "terminal", image: "OnboardingTourTerminal", title: "Your terminals",
+                          detail: isPad ? "Ghostty terminals on your iPad, with smooth scrolling."
+                              : "Ghostty terminals on your phone, with smooth scrolling.",
+                          shows: isPad ? "A terminal of the Mac, open on the iPad, with its key row."
+                              : "Codex in a terminal of the Mac, open on the phone, with its key row."),
+            IntroTourPage(id: "agent", image: "OnboardingTourAgent", title: "Your agent sessions",
+                          detail: "Agent chats, diff views and session artifacts in one place.",
+                          shows: "A Claude Code session on the Mac, asking which transport to use, under its diff."),
+            IntroTourPage(id: "chief", image: "OnboardingTourChief", title: "Chief",
+                          detail: "Orchestrate your cmux experience with Chief.",
+                          shows: "A conversation with Chief, which starts agents on the Mac."),
+            IntroTourPage(id: "browser", image: "OnboardingTourBrowser", title: "Your browser",
+                          detail: "Stream your browser sessions.",
+                          shows: isPad ? "A browser tab of the Mac, open on the iPad." : "A browser tab of the Mac, open on the phone."),
+        ]
+    }
 }
 
 /// Wraps its one text child balanced: at the narrowest width that keeps the number of rows it
@@ -287,19 +313,22 @@ struct BalancedLines: Layout {
     }
 }
 
-/// A page of the strip: the screenshot, rounded like a phone's screen, as tall as the strip.
+/// A page of the strip: the screenshot of cmux on this display, in the display's exact shape.
 private struct IntroTourShot: View {
     let page: IntroTourPage
+    let display: IntroDisplay
+    let size: CGSize
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        Image(page.image, bundle: .module)
+        let layout = IntroShotLayout.best(for: display)
+        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius(width: size.width, height: size.height), style: .continuous)
+        Image(page.image(on: layout), bundle: IntroTourPage.bundle)
             .resizable()
-            .scaledToFit()
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
             .clipShape(shape)
             .overlay(shape.strokeBorder(theme.colors.separator.color, lineWidth: 0.5))
             .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement()
             .accessibilityLabel(Text(page.shows))
             .accessibilityAddTraits(.isImage)
