@@ -253,6 +253,7 @@ if (process.env.FAKE_ACP_LOG)
 
 const hold = process.env.FAKE_ACP_HOLD_INIT;
 if (flags.has("ignoreterm") && hold && existsSync(hold)) {
+  if (process.env.FAKE_ACP_HELD_PID) writeFileSync(process.env.FAKE_ACP_HELD_PID, String(process.pid));
   process.on("SIGTERM", () => {
     if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, "SIGTERM\n");
   });
