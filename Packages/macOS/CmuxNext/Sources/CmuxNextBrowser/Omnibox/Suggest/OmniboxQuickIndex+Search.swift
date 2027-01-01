@@ -61,8 +61,9 @@ nonisolated extension OmniboxQuickIndex {
         return search(plan, now: now, limit: limit)
     }
 
-    func search(_ plan: QueryPlan, now: Date, limit: Int) -> [OmniboxQuickMatch] {
-        guard limit > 0, !entries.isEmpty else { return [] }
+    /// `inlineOnly`: only rows the input may complete to inline (`OmniboxQuickMatch.allowsInlineCompletion`).
+    func search(_ plan: QueryPlan, now: Date, limit: Int, inlineOnly: Bool = false) -> [OmniboxQuickMatch] {
+        guard limit > 0, !entries.isEmpty, plan.single || !inlineOnly else { return [] }
         let tokens = plan.tokens
         let tokensASCII = plan.tokensASCII
         let lookups = plan.lookups
@@ -118,6 +119,11 @@ nonisolated extension OmniboxQuickIndex {
         bestIDs.reserveCapacity(limit + 1)
         func consider(_ id: Int, _ entry: Entry) {
             guard !bestIDs.contains(id) else { return }
+            let row = entry.row
+            let hostPrefix = single && OmniboxText.fastHasPrefix(entry.bare, prefix, hayASCII: entry.urlASCII, needleASCII: prefixASCII)
+            let allowsInline = OmniboxQuickScore.allowsInlineCompletion(
+                hostPrefix: hostPrefix, visitCount: row.visitCount, typedCount: row.typedCount)
+            if inlineOnly, !allowsInline { return }
             if !others.isEmpty {
                 for oi in others.indices {
                     let word = others[oi], ascii = othersASCII[oi]
@@ -134,16 +140,13 @@ nonisolated extension OmniboxQuickIndex {
                 hostASCII: entry.hostASCII, urlASCII: entry.urlASCII, titleASCII: entry.titleASCII
             ) else { return }
             if best.count == limit, match + entry.fixed + OmniboxQuickScore.maxRecency + 1e-9 < floor { return }
-            let row = entry.row
             let score = match + entry.usage + OmniboxQuickScore.recency(lastVisit: row.lastVisit, now: now) + entry.brevity
             if best.count == limit, score < floor { return }
-            let hostPrefix = single && OmniboxText.fastHasPrefix(entry.bare, prefix, hayASCII: entry.urlASCII, needleASCII: prefixASCII)
             let candidate = OmniboxQuickMatch(
                 row: row,
                 score: score,
                 hostPrefix: hostPrefix,
-                allowsInlineCompletion: OmniboxQuickScore.allowsInlineCompletion(
-                    hostPrefix: hostPrefix, visitCount: row.visitCount, typedCount: row.typedCount),
+                allowsInlineCompletion: allowsInline,
                 key: entry.key, display: entry.display
             )
             guard best.count < limit || OmniboxQuickMatch.ranks(candidate, before: best[best.count - 1]) else { return }

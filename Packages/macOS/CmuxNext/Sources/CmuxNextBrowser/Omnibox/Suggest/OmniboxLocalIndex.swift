@@ -5,6 +5,8 @@ public import Foundation
 /// executor, never the main thread. One suggestion engine owns one.
 public actor OmniboxLocalIndex {
     private var history: OmniboxQuickIndex
+    /// The front page of each site in the history.
+    private var sites: OmniboxSiteRows
     private var bookmarks = OmniboxQuickIndex(admission: .all)
     /// The profile's open tabs by tab key, as the App last set them.
     private var openTabs: [String: OmniboxTabRow] = [:]
@@ -15,11 +17,15 @@ public actor OmniboxLocalIndex {
 
     public init(cap: Int = OmniboxQuickIndex.defaultCap) {
         history = OmniboxQuickIndex(cap: cap)
+        sites = OmniboxSiteRows(cap: cap)
     }
 
     /// History changes, in the order the source made them.
     public func apply(_ changes: [OmniboxHistoryChange], now: Date) {
-        for change in changes { history.apply(change, now: now) }
+        for change in changes {
+            history.apply(change, now: now)
+            sites.apply(change, now: now)
+        }
     }
 
     /// Every bookmark of the profile; replaces the previous set. A bookmark
@@ -37,7 +43,7 @@ public actor OmniboxLocalIndex {
     /// omnibar started (its gate moved on): stale work never delivers.
     public func run(_ query: OmniboxLocalQuery) -> [BrowserSuggestion]? {
         guard query.gate.isCurrent(query.generation) else { return nil }
-        let rows = OmniboxPhaseA.rows(for: query, history: history, bookmarks: bookmarks, tabs: tabIndex, tabKeys: tabKeys)
+        let rows = OmniboxPhaseA.rows(for: query, history: history, sites: sites.index, bookmarks: bookmarks, tabs: tabIndex, tabKeys: tabKeys)
         return query.gate.isCurrent(query.generation) ? rows : nil
     }
 
