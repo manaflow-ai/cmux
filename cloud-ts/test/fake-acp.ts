@@ -8,7 +8,7 @@
 //   FAKE_ACP_INIT_MS   delay `initialize`
 //   FAKE_ACP_HOLD_INIT hold `initialize` while this file exists
 //   FAKE_ACP_STATE     folder where sessions persist across processes (for session/load)
-//   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload,
+//   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload, wrongid (conflicting load/resume ID),
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
 //                      ignoreterm (acknowledge SIGTERM but keep waiting when initialization is held)
 //   FAKE_ACP_LOG       append every received method to this file
@@ -293,6 +293,7 @@ async function handle(m: any): Promise<unknown> {
           update(s.id, { sessionUpdate: "user_message_chunk", content: { type: "text", text: old } });
           text(s.id, `replayed:${old}`);
         }
+      if (flags.has("wrongid")) return { ...describe(s.settings), sessionId: "different" };
       return describe(s.settings); // a new process starts from the default settings
     }
     case "session/close":
