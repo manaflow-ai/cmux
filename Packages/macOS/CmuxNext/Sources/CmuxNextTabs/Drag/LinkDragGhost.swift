@@ -6,6 +6,8 @@ import CmuxNextDesign
 /// above every window. It only moves; the layout's own drop preview shows where the link lands.
 package final class LinkDragGhost {
     package let panel: NSPanel
+    private var lastOrigin: CGPoint?
+    var onMoveOrigin: (@MainActor () -> Void)?
     private static let offset = CGPoint(x: 14, y: 10)
     private static let maxWidth: CGFloat = 320
 
@@ -16,7 +18,8 @@ package final class LinkDragGhost {
         label.lineBreakMode = .byTruncatingMiddle
         label.maximumNumberOfLines = 1
         let height: CGFloat = 28
-        let width = min(Self.maxWidth, ceil(label.intrinsicContentSize.width) + Metrics.space2 * 3)
+        let intrinsic = label.intrinsicContentSize
+        let width = min(Self.maxWidth, ceil(intrinsic.width) + Metrics.space2 * 3)
         let size = CGSize(width: width, height: height)
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -37,8 +40,8 @@ package final class LinkDragGhost {
         glass.autoresizingMask = [.width, .height]
         // The text box sits `1.5 × space2` in from each side; the frame adds the label's padding
         // around it (a frame the size of the text alone truncated every title in the middle).
-        label.frame = label.frame(forAlignmentRect: NSRect(x: Metrics.space2 * 1.5, y: (height - label.intrinsicContentSize.height) / 2,
-                                                           width: width - Metrics.space2 * 3, height: label.intrinsicContentSize.height))
+        label.frame = label.frame(forAlignmentRect: NSRect(x: Metrics.space2 * 1.5, y: (height - intrinsic.height) / 2,
+                                                           width: width - Metrics.space2 * 3, height: intrinsic.height))
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.addSubview(glass)
         root.addSubview(label)
@@ -48,7 +51,11 @@ package final class LinkDragGhost {
     /// Puts the pill just right of and below the pointer at `screenPoint` (y up).
     package func move(to screenPoint: CGPoint) {
         let size = panel.frame.size
-        panel.setFrameOrigin(CGPoint(x: screenPoint.x + Self.offset.x, y: screenPoint.y - Self.offset.y - size.height))
+        let target = CGPoint(x: screenPoint.x + Self.offset.x, y: screenPoint.y - Self.offset.y - size.height)
+        guard lastOrigin != target || panel.frame.origin != target else { return }
+        lastOrigin = target
+        panel.setFrameOrigin(target)
+        onMoveOrigin?()
     }
 
     package func show(at screenPoint: CGPoint) {
