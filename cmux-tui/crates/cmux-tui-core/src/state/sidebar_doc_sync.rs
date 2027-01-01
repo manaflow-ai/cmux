@@ -620,7 +620,11 @@ fn sync_group(
     }
     let doc = batch.doc();
     let Some(item) = doc.item(&item.id).cloned() else { return Ok(()) };
-    if doc.section(&item.section).is_none_or(|section| section.kind.machine().is_none()) {
+    // A legacy row has only a top-level slot; the document owns a subgroup's
+    // parent and order. Metadata edits above still apply to nested groups.
+    if item.parent.is_some()
+        || doc.section(&item.section).is_none_or(|section| section.kind.machine().is_none())
+    {
         return Ok(());
     }
     // A slot keeps the old anchor rule: a closed or foreign neighbor leaves
