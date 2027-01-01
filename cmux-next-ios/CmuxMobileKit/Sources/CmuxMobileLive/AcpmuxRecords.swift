@@ -238,7 +238,7 @@ struct AcpmuxRecords {
             guard let turnID = msg["turnId"]?.stringValue else { return [] }
             let status: AgentTurn.Status = switch msg["status"]?.stringValue {
             case "cancelled": .cancelled
-            case "failed": .failed
+            case "failed", "error": .failed
             default: .completed
             }
             return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at,

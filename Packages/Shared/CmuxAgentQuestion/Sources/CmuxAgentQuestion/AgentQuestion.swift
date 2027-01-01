@@ -44,6 +44,8 @@ extension AgentQuestion {
         public var answerOption: String?
         /// The permission option that declines the ask (`reject_once`).
         public var rejectOption: String?
+        /// Codex can keep working while this question waits. Absent on blocking asks.
+        public var async: Bool?
 
         public init(harness: Harness, session: String, permission: String? = nil, toolCall: String? = nil, agentName: String? = nil) {
             self.harness = harness
