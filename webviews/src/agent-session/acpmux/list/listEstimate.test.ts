@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { importWithDom } from "../../../../test/support/importWithDom";
 import type { AcpmuxRow } from "../model";
+import type { DiskRecord } from "../conversation/turnRenderCache";
 import type { NativeRegistry } from "../rows/rowProps";
 
 const { ListEstimator } = await importWithDom(() => import("./listEstimate"));
@@ -122,4 +123,74 @@ describe("ListEstimator live partial resize", () => {
     expect(noWindow.isPartial()).toBe(false);
     expect(counter.calls).toBe(largeRows.length);
   });
+});
+
+test.each(["single", "repeated"])("a %s drag persists the open row at its settled width", async (drag) => {
+  const { setMessageOpened } = await import("../conversation/incomingOpened");
+  const { setTurnRenderCacheForTest, TurnRenderCache } = await import("../conversation/turnRenderCache");
+  const { heightLook } = await import("./listEstimate");
+  const { gridScale } = await import("../transcriptGrid");
+  const disk = new Map<string, DiskRecord>();
+  let writes = 0;
+  const cache = new TurnRenderCache({
+    l1MaxEntries: 32,
+    backend: {
+      async getMany(keys) {
+        return keys.flatMap((key) => disk.get(key) ?? []);
+      },
+      async putMany(records) {
+        writes += records.length;
+        for (const record of records) disk.set(record.key, record);
+      },
+      async prune() {},
+    },
+  });
+  const restore = setTurnRenderCacheForTest(cache);
+  const estimator = new ListEstimator();
+  const sessionId = "resize-open-message-" + drag;
+  const source = { registry: {} as NativeRegistry, sessionId, look: "default", attachments: "inline" };
+  const rows = makeRows(160);
+  const text = Array.from({ length: 15 }, (_, i) => "Report line " + i).join("\n");
+  const message: AcpmuxRow = {
+    id: "message",
+    version: 1,
+    at: 1140,
+    kind: "user",
+    text,
+    incoming: { kind: "message", message: { name: "worker", text, raw: text } },
+  };
+  rows[140] = message;
+  const cached = () => cache.getRowHeight(message, 760, gridScale(), heightLook(source));
+  try {
+    const closed = estimator.estimate(rows, 760, source).heights[140]!;
+    estimator.record();
+    await cache.flush();
+    expect(cached()?.height).toBe(closed);
+    estimator.noteMounted(sessionId, rows, 136, 144);
+    setMessageOpened(sessionId, message.id, true);
+    // Persistence is deferred during a drag. A new turn lands before the width settles.
+    estimator.estimate(rows, 710, source);
+    estimator.record({ persist: false });
+    const appended = [...rows, { id: "next", version: 1, at: 1160, kind: "user", text: "Next question" }];
+    // A second return to 760 uses the older sample without promoting it.
+    for (const width of drag === "single" ? [760] : [760, 690, 760]) {
+      estimator.estimate(appended, width, source);
+      estimator.record({ persist: false });
+    }
+    const open = estimator.estimate(appended, 760, source, undefined, { settleToken: 1 }).heights[140]!;
+    writes = 0;
+    estimator.persistHeights();
+    await cache.flush();
+    expect(open).toBeGreaterThan(closed);
+    expect(cached()?.height).toBe(open);
+    const expected = { width: 760, height: open, scale: gridScale(), open: "m", edge: "+before-reply-plain" };
+    expect(cached()).toEqual(expected);
+    expect(writes).toBeLessThanOrEqual(3);
+    cache.clearMemory();
+    await cache.hydrateRows([message], 760, gridScale(), heightLook(source));
+    expect(cached()).toEqual(expected);
+  } finally {
+    setMessageOpened(sessionId, message.id, false);
+    restore();
+  }
 });
