@@ -442,6 +442,7 @@ async fn reconnect_times(
     let client = ClientConnection::connect(
         group_on(&daemon, session, &sent, path, lane_policy).await,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity,
             expected_daemon: Some(daemon.auth.identity().public_key()),
             auth: ClientAuthMode::Carrier,
@@ -538,6 +539,7 @@ async fn a_replayed_ik_resume_is_refused_and_the_live_session_carries_on() {
     let client = ClientConnection::connect(
         group(&daemon, session, &sent).await,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity,
             expected_daemon: Some(daemon.auth.identity().public_key()),
             auth: ClientAuthMode::Carrier,
@@ -610,6 +612,7 @@ async fn withheld_then_delivered(path: Path, session: SessionId) -> Withheld {
     let client = ClientConnection::connect(
         group_withholding(&daemon, session, &sent, path, LanePolicy::Auto, withhold.clone()).await,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(daemon.auth.identity().public_key()),
             auth: ClientAuthMode::Carrier,
@@ -743,6 +746,7 @@ async fn cold_connect_time(daemon: &mut Daemon, group: Arc<dyn LinkGroup>, hint:
     let client = ClientConnection::connect_with_ik_hint(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(daemon.auth.identity().public_key()),
             auth: ClientAuthMode::Carrier,

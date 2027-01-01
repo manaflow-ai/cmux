@@ -71,6 +71,36 @@ fn network_change_window(direct: bool, fast_fallback: bool) -> Duration {
     if direct && fast_fallback { FAST_FALLBACK_PROBE_TIMEOUT } else { NETWORK_CHANGE_PROBE_TIMEOUT }
 }
 
+/// How a link learns that the machine behind it is paused. Every connection says it
+/// ([`ClientConnectionConfig::sleep`] has no default), so a new client of a machine that can pause
+/// cannot leave the question out: a link that does wakes the machine with its own heartbeat.
+#[derive(Clone)]
+pub enum FarSleep {
+    /// Read before each heartbeat and redial the link makes on its own.
+    Gate(Arc<dyn SleepGate>),
+    /// Nothing tells this client, and why: the link probes and redials whatever the machine does.
+    Untold(&'static str),
+}
+
+impl FarSleep {
+    /// Whether the machine is known to be asleep now.
+    pub async fn asleep(&self) -> bool {
+        match self {
+            Self::Gate(gate) => gate.asleep().await,
+            Self::Untold(_) => false,
+        }
+    }
+}
+
+impl fmt::Debug for FarSleep {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Gate(_) => formatter.write_str("Gate"),
+            Self::Untold(why) => formatter.debug_tuple("Untold").field(why).finish(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ClientConnectionConfig {
     pub identity: StaticIdentity,
@@ -81,6 +111,8 @@ pub struct ClientConnectionConfig {
     pub lane_policy: LanePolicy,
     pub limits: SessionLimits,
     pub reconnect: ReconnectPolicy,
+    /// Whether this link can know that the machine is paused.
+    pub sleep: FarSleep,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -344,8 +376,6 @@ pub struct ClientConnection {
     /// every lane: the next redial starts its second route 1.5 times this after the first
     /// ([`ClientConnection::redial_stagger`]).
     last_handshake: StdMutex<Option<Duration>>,
-    /// Read before an idle link sends a heartbeat or redials ([`SleepGate`]).
-    sleep_gate: StdMutex<Option<Arc<dyn SleepGate>>>,
     /// When the application last sent a frame (heartbeats are not sends).
     last_action: StdMutex<Instant>,
     /// True while the gate said asleep and nothing acted since: the link
@@ -544,7 +574,6 @@ impl ClientConnection {
             network: watch::channel(0).0,
             last_failure: StdMutex::new(None),
             last_handshake: StdMutex::new(None),
-            sleep_gate: StdMutex::new(None),
             last_action: StdMutex::new(Instant::now()),
             quiet: watch::channel(false).0,
         });
@@ -561,14 +590,11 @@ impl ClientConnection {
         *self.resume_hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hooks);
     }
 
-    /// Install the gate an idle link reads before it sends a heartbeat or
-    /// redials ([`SleepGate`]).
-    pub fn set_sleep_gate(&self, gate: Arc<dyn SleepGate>) {
-        *self.sleep_gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(gate);
-    }
-
-    fn sleep_gate(&self) -> Option<Arc<dyn SleepGate>> {
-        self.sleep_gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    fn sleep_gate(&self) -> Option<&Arc<dyn SleepGate>> {
+        match &self.config.sleep {
+            FarSleep::Gate(gate) => Some(gate),
+            FarSleep::Untold(_) => None,
+        }
     }
 
     /// Whether the link holds quiet: its gate said asleep and nothing acted since.

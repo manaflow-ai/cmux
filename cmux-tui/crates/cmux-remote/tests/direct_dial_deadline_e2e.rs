@@ -162,6 +162,7 @@ fn endpoint() -> Url {
 
 fn config(session: SessionId, reconnect: ReconnectPolicy) -> ClientConnectionConfig {
     ClientConnectionConfig {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         identity: StaticIdentity::generate().unwrap(),
         expected_daemon: None,
         auth: ClientAuthMode::Carrier,

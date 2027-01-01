@@ -215,3 +215,37 @@ async fn the_dial_returns_the_connection_after_the_reply_line() {
     assert_eq!(request["params"], json!({"machine": "mac", "port": 7781}));
     assert!(dialer.dial("10.0.0.1", 7781).await.is_err());
 }
+
+/// The word on a machine `cmux remote connect --via-machine` reaches comes from the local acpmux;
+/// one that predates the method, or is not there, reads as awake.
+#[tokio::test]
+async fn the_local_acpmux_says_whether_the_machine_is_paused() {
+    use crate::connection::SleepGate as _;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("s");
+    let gate = MachinePipeSleep::new(socket.clone(), "m1".into());
+    assert!(!gate.asleep().await, "no acpmux");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let replies = [
+        json!({"jsonrpc": "2.0", "id": 1, "result": {"resting": true}}),
+        json!({"jsonrpc": "2.0", "id": 1, "result": {"resting": false}}),
+        json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no such method"}}),
+    ];
+    let served = tokio::spawn(async move {
+        for reply in replies {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = tokio::io::BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let asked: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(asked["method"], MACHINE_REST_METHOD);
+            assert_eq!(asked["params"], json!({"machine": "m1"}));
+            let said = json!({"jsonrpc": "2.0", "method": "_acpmux/hello", "params": {}});
+            stream.write_all(format!("{said}\n{reply}\n").as_bytes()).await.unwrap();
+        }
+    });
+    assert!(gate.asleep().await);
+    assert!(!gate.asleep().await);
+    assert!(!gate.asleep().await, "an older acpmux");
+    served.await.unwrap();
+}

@@ -38,6 +38,7 @@ fn startup_deadline_waits_for_ssh_authentication() {
     ];
     let startup_timeout = Duration::from_secs(1);
     let error = start_client_runtime(ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes,
         providers,
         identity: StaticIdentity::generate().unwrap(),

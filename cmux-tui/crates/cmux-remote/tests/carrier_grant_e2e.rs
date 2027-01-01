@@ -145,6 +145,7 @@ async fn dial(
         ClientConnection::connect(
             group,
             ClientConnectionConfig {
+                sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                 identity,
                 expected_daemon: Some(daemon.auth.identity().public_key()),
                 auth: ClientAuthMode::Grant { token: Zeroizing::new(token) },

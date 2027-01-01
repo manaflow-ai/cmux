@@ -350,6 +350,7 @@ async fn serve_connection(
 
 fn client_config(session: SessionId, expected: [u8; 32]) -> Result<ClientConnectionConfig, String> {
     Ok(ClientConnectionConfig {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         identity: StaticIdentity::generate().map_err(|e| format!("identity: {e}"))?,
         expected_daemon: Some(expected),
         auth: ClientAuthMode::Carrier,

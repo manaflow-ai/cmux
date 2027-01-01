@@ -205,6 +205,7 @@ async fn connect(name: &str, session: SessionId) -> Session {
     let client = ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation { id: invitation.id, secret },

@@ -83,6 +83,7 @@ async fn invitation_enrolls_over_direct_websocket_with_isolated_lanes() {
     let client = ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
@@ -166,6 +167,7 @@ async fn carrier_dial_is_accepted_only_by_a_trusted_listener() {
             ClientConnection::connect(
                 group,
                 ClientConnectionConfig {
+                    sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                     identity: StaticIdentity::generate().unwrap(),
                     expected_daemon: None,
                     auth: ClientAuthMode::Carrier,
@@ -239,6 +241,7 @@ async fn dial_once(
     ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity,
             expected_daemon: Some(daemon_key),
             auth,

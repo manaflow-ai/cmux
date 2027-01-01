@@ -66,6 +66,7 @@ async fn connect_client(
     ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity,
             expected_daemon: Some(daemon_public_key),
             auth,

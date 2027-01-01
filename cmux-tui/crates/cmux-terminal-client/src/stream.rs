@@ -178,6 +178,9 @@ pub(super) async fn connect_client(
     let connection = ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold(
+                "an invitation or a saved daemon names no machine to ask about",
+            ),
             identity: StaticIdentity::generate().map_err(|error| error.to_string())?,
             expected_daemon: Some(daemon_key),
             auth: ClientAuthMode::Invitation {
