@@ -288,7 +288,12 @@ function libraryItem(entry: LibraryEntry, locked: string | null): ChecklistItem 
     title: entry.name,
     help: shortLine(words),
     detail: words,
-    terms: [...entry.settings, ...entry.files].join(" "),
+    terms:
+      entry.settings.length === 0
+        ? entry.files.join(" ")
+        : entry.files.length === 0
+          ? entry.settings.join(" ")
+          : `${entry.settings.join(" ")} ${entry.files.join(" ")}`,
     on: entry.on,
     locked,
   };
@@ -305,8 +310,8 @@ function codeItem(entry: LibraryEntry, line: StandupLine | undefined, locked: st
     group: "code",
     title,
     help: shortLine(status),
-    detail: [status, line?.link].filter(Boolean).join(" "),
-    terms: [entry.name, line?.link ?? "", code.repo].join(" "),
+    detail: status ? (line?.link ? `${status} ${line.link}` : status) : (line?.link ?? ""),
+    terms: `${entry.name} ${line?.link ?? ""} ${code.repo}`,
     on: entry.on,
     locked,
   };
@@ -444,29 +449,42 @@ export function stripJsonComments(source: string): string {
 /** The verified looks from each setup's text (by folder under the examples root, `looks/ember`),
  * in folder order. A setup that does not parse, or that the index marks `needs`, is left out. */
 export function verifiedLooks(index: GalleryIndex, setups: ReadonlyMap<string, string>): VerifiedLook[] {
-  const waiting = new Set(index.entries.filter((entry) => entry.needs).map((entry) => entry.path));
-  const folders = [...setups.keys()]
-    .filter((folder) => LOOK_FOLDERS.some((root) => folder.startsWith(root)) && !waiting.has(folder))
-    .sort();
-  return folders.flatMap((folder) => {
+  const waiting = new Set<string>();
+  for (let i = 0; i < index.entries.length; i += 1) {
+    const entry = index.entries[i]!;
+    if (entry.needs) waiting.add(entry.path);
+  }
+  const folders: string[] = [];
+  for (const folder of setups.keys()) {
+    if (waiting.has(folder)) continue;
+    for (let r = 0; r < LOOK_FOLDERS.length; r += 1) {
+      if (folder.startsWith(LOOK_FOLDERS[r]!)) {
+        folders.push(folder);
+        break;
+      }
+    }
+  }
+  folders.sort();
+  const out: VerifiedLook[] = [];
+  for (let i = 0; i < folders.length; i += 1) {
+    const folder = folders[i]!;
     try {
       const setup = JSON.parse(stripJsonComments(setups.get(folder)!)) as {
         id?: string;
         name?: string;
         tagline?: string;
       };
-      if (!setup.id || !setup.name) return [];
-      return [
-        {
-          id: setup.id,
-          name: setup.name,
-          tagline: setup.tagline ?? "",
-          reference: `${index.repository}/${index.root}/${folder}@${index.ref}`,
-          folder,
-        },
-      ];
+      if (!setup.id || !setup.name) continue;
+      out.push({
+        id: setup.id,
+        name: setup.name,
+        tagline: setup.tagline ?? "",
+        reference: `${index.repository}/${index.root}/${folder}@${index.ref}`,
+        folder,
+      });
     } catch {
-      return [];
+      // Ignore malformed setup entries.
     }
-  });
+  }
+  return out;
 }

@@ -226,19 +226,24 @@ export function inboxNotice(notice: string, provenance: Record<string, unknown>)
     const count = typeof p.new === "number" && p.new > 0 ? p.new : Math.max(1, promptIds.length);
     const held = Array.isArray(p.messages) ? inboxMessages(p.messages) : undefined;
     const newest = held?.at(-1)?.text;
-    const senders = strings(p.from).map(bareSender);
+    const rawFrom = strings(p.from);
+    const senders = rawFrom.length > 0 ? rawFrom.map(bareSender) : [];
     const record = senderRecord(p.sender);
     const sender = senderRef(record);
-    const harness = text(p.fromHarness) || record?.harness || held?.at(-1)?.harness;
-    const unverified = senderUnverified(record, senders.at(-1)?.declared ?? false) || held?.at(-1)?.unverified === true;
+    const lastHeld = held && held.length > 0 ? held[held.length - 1] : undefined;
+    const harness = text(p.fromHarness) || record?.harness || lastHeld?.harness;
+    const unverified =
+      senderUnverified(record, senders.length > 0 ? senders[senders.length - 1]!.declared : false) ||
+      lastHeld?.unverified === true;
     // The thread's flag is its newest sender's (its record, or an older acpmux's suffix on its
     // `from`), which acpmux may say only on the thread: that message is marked too, so its row and
     // the group's hover show it (laneNoticeBatches.ts, MessageGroupHover.tsx).
     const toolNotice = threadNotice(p.notice);
-    const messages =
-      unverified && held?.length && !held.at(-1)!.unverified
-        ? [...held.slice(0, -1), { ...held.at(-1)!, unverified: true as const }]
-        : held;
+    let messages = held;
+    if (unverified && held && lastHeld && !lastHeld.unverified) {
+      messages = held.slice();
+      messages[messages.length - 1] = { ...lastHeld, unverified: true as const };
+    }
     let preview = withoutRelayHead(text(p.preview).trim());
     if (!preview) {
       const fromText = !threadId.includes(" (thread ")
@@ -298,24 +303,24 @@ export function inboxNotice(notice: string, provenance: Record<string, unknown>)
 /// without the broker label it came in (relayEnvelope.ts): every one is another agent's. An opened
 /// thread's sender is its `fromName`, the name alone; its `from` is the agent's words for it.
 export function inboxMessages(records: unknown[]): InboxMessage[] {
-  return records.flatMap((m): InboxMessage[] => {
-    const r = m as Record<string, unknown> | null;
-    if (!r || typeof r.text !== "string") return [];
+  const out: InboxMessage[] = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const r = records[i] as Record<string, unknown> | null;
+    if (!r || typeof r.text !== "string") continue;
     const name = bareSender(text(r.from));
     const record = senderRecord(r.sender);
     const sender = senderRef(record);
-    return [
-      {
-        from: text(r.fromName) || name.name,
-        ...(sender && { sender }),
-        text: withoutRelayEnvelope(r.text),
-        ...(senderUnverified(record, name.declared) && { unverified: true as const }),
-        ...(record?.harness && { harness: record.harness }),
-        ...(typeof r.promptId === "string" && { promptId: r.promptId }),
-        ...(typeof r.at === "number" && { at: r.at }),
-      },
-    ];
-  });
+    out.push({
+      from: text(r.fromName) || name.name,
+      ...(sender && { sender }),
+      text: withoutRelayEnvelope(r.text),
+      ...(senderUnverified(record, name.declared) && { unverified: true as const }),
+      ...(record?.harness && { harness: record.harness }),
+      ...(typeof r.promptId === "string" && { promptId: r.promptId }),
+      ...(typeof r.at === "number" && { at: r.at }),
+    });
+  }
+  return out;
 }
 
 function firstLine(value: string): string {
@@ -471,12 +476,17 @@ export function mergeInboxNotices(rows: AcpmuxRow[]): AcpmuxRow[] {
     while (start > 0 && (isNotice(rows[start - 1]!) || rows[start - 1]!.incoming?.kind === "hidden")) start -= 1;
     // The rows each earlier run took in (the source index after the run, and how many rows the
     // merge has dropped by then) say where the kept rows' items end in the last output.
-    swallowed = lastMerge.swallowed.filter((at) => at <= start);
-    const left = swallowed.length ? lastMerge.dropped[swallowed.length - 1]! : 0;
-    if (left > 0) out = lastOut.slice(0, start - left);
+    const prevSwallowed = lastMerge.swallowed;
+    let keepCount = 0;
+    while (keepCount < prevSwallowed.length && prevSwallowed[keepCount]! <= start) keepCount += 1;
+    if (keepCount > 0) {
+      swallowed = prevSwallowed.slice(0, keepCount);
+      const left = lastMerge.dropped[keepCount - 1]!;
+      if (left > 0) out = lastOut.slice(0, start - left);
+    }
   }
   const kept = swallowed.length;
-  const dropped: number[] = lastMerge && last ? lastMerge.dropped.slice(0, kept) : [];
+  const dropped: number[] = kept > 0 && lastMerge && last ? lastMerge.dropped.slice(0, kept) : [];
   for (let index = start; index < rows.length; index += 1) {
     const row = rows[index]!;
     if (!isNotice(row)) {
@@ -524,11 +534,25 @@ const merged = new WeakMap<AcpmuxRow, { run: readonly AcpmuxRow[]; row: AcpmuxRo
 function mergedRow(run: AcpmuxRow[]): AcpmuxRow {
   const first = run[0]!;
   const held = merged.get(first);
-  if (held && held.run.length === run.length && held.run.every((row, i) => row === run[i])) return held.row;
-  const joined = run.slice(1).map((row) => row.id);
-  const version = run.reduce((sum, row) => sum + row.version, 0);
+  if (held && held.run.length === run.length) {
+    let same = true;
+    for (let i = 0; i < run.length; i += 1) {
+      if (held.run[i] !== run[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return held.row;
+  }
+  const joined: string[] = [];
+  let version = first.version;
   let notice = (first.incoming as { kind: "inbox"; notice: InboxNotice }).notice;
-  for (const row of run.slice(1)) notice = joinNotices(notice, (row.incoming as { notice: InboxNotice }).notice);
+  for (let i = 1; i < run.length; i += 1) {
+    const member = run[i]!;
+    joined.push(member.id);
+    version += member.version;
+    notice = joinNotices(notice, (member.incoming as { notice: InboxNotice }).notice);
+  }
   const row = { ...first, version, joined, text: inboxText(notice), incoming: { kind: "inbox" as const, notice } };
   merged.set(first, { run, row });
   return row;

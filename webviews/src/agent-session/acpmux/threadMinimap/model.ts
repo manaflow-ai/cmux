@@ -299,17 +299,21 @@ export function zipRetarget(
   now: number,
 ): void {
   const targets = zipTargets(hovered, rows);
-  for (const index of new Set([...motions.keys(), ...targets.keys()])) {
+  for (const [index, motion] of motions) {
     const to = targets.get(index) ?? 0;
-    const motion = motions.get(index);
-    if (motion?.to === to) continue;
-    const value = motion ? zipValue(motion, now) : 0;
+    if (motion.to === to) continue;
+    const value = zipValue(motion, now);
     if (value === 0 && to === 0) {
       motions.delete(index);
       continue;
     }
     const ms = hovered === undefined ? ZIP_RELEASE_MS : index === hovered || to > value ? ZIP_HOVER_MS : ZIP_MS;
     motions.set(index, { from: value, to, start: now, ms });
+  }
+  for (const [index, to] of targets) {
+    if (motions.has(index) || to === 0) continue;
+    const ms = hovered === undefined ? ZIP_RELEASE_MS : index === hovered || to > 0 ? ZIP_HOVER_MS : ZIP_MS;
+    motions.set(index, { from: 0, to, start: now, ms });
   }
 }
 /// The ticks' values `now` by row. The hovered tick is always the single longest: if another tick
@@ -594,17 +598,49 @@ function cardState(prompt: AcpmuxRow, row: AcpmuxRow, before?: CardState): CardS
   let files = state.files;
   // A link in a still-streaming reply is not stable. Read its bounded prefix once it finishes; prompts are immutable and the row cache reads their links once.
   if (!before || (row.kind === "assistant" && !row.streaming)) {
-    const links = [...(row.text ?? "").slice(0, METADATA_TEXT_LIMIT).matchAll(PR_LINK)].map((match) => match[0]);
-    const added = links.filter((link) => !metadata.links.includes(link));
-    if (added.length) metadata = { ...metadata, links: [...metadata.links, ...new Set(added)] };
+    const rawText = row.text;
+    if (rawText) {
+      const bounded = rawText.length > METADATA_TEXT_LIMIT ? rawText.slice(0, METADATA_TEXT_LIMIT) : rawText;
+      let nextLinks: string[] | undefined;
+      for (const match of bounded.matchAll(PR_LINK)) {
+        const link = match[0];
+        const current = nextLinks ?? metadata.links;
+        if (!current.includes(link)) {
+          nextLinks ??= metadata.links.slice();
+          nextLinks.push(link);
+        }
+      }
+      if (nextLinks) metadata = { ...metadata, links: nextLinks };
+    }
   }
   let paths = cached?.paths;
   if (row.kind === "activity") {
     if (!paths) {
-      paths = (row.items ?? []).flatMap((item) => item.tool?.diffs?.map((diff) => diff.canonical ?? diff.path) ?? []);
+      const items = row.items;
+      const collected: string[] = [];
+      if (items) {
+        for (let i = 0; i < items.length; i += 1) {
+          const diffs = items[i]!.tool?.diffs;
+          if (!diffs) continue;
+          for (let d = 0; d < diffs.length; d += 1) {
+            const diff = diffs[d]!;
+            collected.push(diff.canonical ?? diff.path);
+          }
+        }
+      }
+      paths = collected;
     }
-    if (paths.some((path) => !files.has(path))) {
-      files = new Set([...files, ...paths]);
+    let nextFiles: Set<string> | undefined;
+    for (let i = 0; i < paths.length; i += 1) {
+      const path = paths[i]!;
+      const current = nextFiles ?? files;
+      if (!current.has(path)) {
+        nextFiles ??= new Set(files);
+        nextFiles.add(path);
+      }
+    }
+    if (nextFiles) {
+      files = nextFiles;
       metadata = { ...metadata, fileCount: files.size };
     }
   }
@@ -1784,8 +1820,9 @@ function incomingRuns(ticks: readonly MinimapTick[], loadedStart: number) {
     let at = 0;
     for (const [start, end] of ranges) {
       for (; at < start; at += 1) list.push(ticks[at]!);
-      const run = ticks.slice(start, end);
-      list.push({ ...run[0]!, from: senders(run), members: run.map((tick) => tick.id) });
+      const members: string[] = [];
+      for (let i = start; i < end; i += 1) members.push(ticks[i]!.id);
+      list.push({ ...ticks[start]!, from: sendersSlice(ticks, start, end), members });
       at = end;
     }
     for (; at < ticks.length; at += 1) list.push(ticks[at]!);
@@ -1797,8 +1834,31 @@ function incomingRuns(ticks: readonly MinimapTick[], loadedStart: number) {
 }
 
 /// A run's senders, each once, in first-written order.
-const senders = (run: readonly Pick<MinimapTurn, "from">[]) =>
-  [...new Set(run.map((turn) => turn.from).filter((from): from is string => from !== undefined))].join(", ");
+function sendersSlice(run: readonly Pick<MinimapTurn, "from">[], start: number, end: number): string {
+  let first: string | undefined;
+  let out = "";
+  let seen: Set<string> | undefined;
+  for (let i = start; i < end; i += 1) {
+    const from = run[i]!.from;
+    if (from === undefined) continue;
+    if (first === undefined) {
+      first = from;
+      out = from;
+      continue;
+    }
+    if (from === first) continue;
+    if (!seen) {
+      seen = new Set([first, from]);
+      out = `${out}, ${from}`;
+    } else if (!seen.has(from)) {
+      seen.add(from);
+      out = `${out}, ${from}`;
+    }
+  }
+  return out;
+}
+
+const senders = (run: readonly Pick<MinimapTurn, "from">[]) => sendersSlice(run, 0, run.length);
 
 const foldedTurns = new WeakMap<MinimapTurn, { run: readonly MinimapTurn[]; turn: MinimapTurn }>();
 
@@ -1810,16 +1870,27 @@ function foldedTurn(run: readonly MinimapTurn[]): MinimapTurn {
   const last = run.at(-1)!;
   // The run's card expands to its last message's reply (`replyMore`), which streams in place.
   const lastReply = replyRowFor(last);
-  if (held && held.run.length === run.length && held.run.every((turn, i) => turn === run[i])) {
-    if (lastReply) replyRows.set(held.turn, lastReply);
-    return held.turn;
+  if (held && held.run.length === run.length) {
+    let same = true;
+    for (let i = 0; i < run.length; i += 1) {
+      if (held.run[i] !== run[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) {
+      if (lastReply) replyRows.set(held.turn, lastReply);
+      return held.turn;
+    }
   }
+  const members: string[] = [];
+  for (let i = 0; i < run.length; i += 1) members.push(run[i]!.id);
   const turn: MinimapTurn = {
     ...first,
     from: senders(run),
     reply: last.reply,
     metadata: last.metadata,
-    members: run.map((member) => member.id),
+    members,
   };
   if (lastReply) replyRows.set(turn, lastReply);
   foldedTurns.set(first, { run, turn });
@@ -1888,10 +1959,17 @@ export function railShowsOffered(turns: readonly MinimapTurn[], ticks: readonly 
     for (const kind of TURN_KINDS) if (turnHas(turn, kind)) union |= OFFERED_BIT[kind];
     unions[at] = union;
   }
-  const offered =
-    last && union === last.union
-      ? last.offered
-      : new Set<RailShow>(RAIL_SHOWS.filter((each) => (union & OFFERED_BIT[each]) !== 0));
+  let offered: ReadonlySet<RailShow>;
+  if (last && union === last.union) {
+    offered = last.offered;
+  } else {
+    const next = new Set<RailShow>();
+    for (let i = 0; i < RAIL_SHOWS.length; i += 1) {
+      const each = RAIL_SHOWS[i]!;
+      if ((union & OFFERED_BIT[each]) !== 0) next.add(each);
+    }
+    offered = next;
+  }
   if (last) {
     last.turns = turns;
     last.rewrites = rewritesOf(turns);

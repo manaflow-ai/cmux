@@ -188,8 +188,14 @@ export function tableWidthsOver(path: () => string | undefined, backend: TableWi
           kept.push({ ...table, i: at });
         }
       }
-      if (widths) kept.push({ i: index, h: header, w: widths.slice(0, MAX_COLUMNS).map((width) => Math.round(width)) });
-      save(file, kept.sort((a, b) => a.i - b.i).slice(0, MAX_TABLES));
+      if (widths) {
+        const limit = Math.min(widths.length, MAX_COLUMNS);
+        const rounded: number[] = [];
+        for (let c = 0; c < limit; c += 1) rounded.push(Math.round(widths[c]!));
+        kept.push({ i: index, h: header, w: rounded });
+      }
+      kept.sort((a, b) => a.i - b.i);
+      save(file, kept.length > MAX_TABLES ? kept.slice(0, MAX_TABLES) : kept);
     },
     clear() {
       const file = path();
@@ -509,24 +515,34 @@ export class ResizableTableView extends TableView {
 
   /** Fixed widths for every column, or null for the natural (auto) layout. */
   private layout(widths: number[] | null): void {
-    const columns = this.columns();
+    const columns = this.colgroup.children;
     if (!widths) {
-      for (const column of columns) column.style.width = "";
+      for (let i = 0; i < columns.length; i += 1) (columns[i] as HTMLTableColElement).style.width = "";
       this.table.style.tableLayout = "";
       this.table.style.width = "";
       this.table.style.minWidth = `${columns.length * this.defaultCellMinWidth}px`;
       return;
     }
-    widths.forEach((width, index) => columns[index] && (columns[index].style.width = `${width}px`));
+    let totalWidth = 0;
+    for (let i = 0; i < widths.length; i += 1) {
+      const width = widths[i]!;
+      totalWidth += width;
+      const column = columns[i] as HTMLTableColElement | undefined;
+      if (column) column.style.width = `${width}px`;
+    }
     this.table.style.tableLayout = "fixed";
-    this.table.style.width = `${widths.reduce((sum, width) => sum + width, 0)}px`;
+    this.table.style.width = `${totalWidth}px`;
     this.table.style.minWidth = "";
   }
 
   /** Each column's drawn width now (the first row's cells; GFM tables have no spans). */
   private measured(): number[] {
     const row = this.table.querySelector("tr");
-    return row ? [...row.children].map((cell) => cell.getBoundingClientRect().width) : [];
+    if (!row) return [];
+    const cells = row.children;
+    const out: number[] = [];
+    for (let i = 0; i < cells.length; i += 1) out.push(cells[i]!.getBoundingClientRect().width);
+    return out;
   }
 
   private readonly hover = (event: MouseEvent): void => {
