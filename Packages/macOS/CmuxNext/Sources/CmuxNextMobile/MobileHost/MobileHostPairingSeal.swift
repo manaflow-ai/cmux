@@ -244,8 +244,13 @@ public final class MobileHostMemoryPairingSeal: MobileHostPairingSealStore {
 }
 
 enum MobileHostPairingSeal {
+    private static let domainPrefix = Data("cmux-paired-devices-seal-v1\0".utf8)
+
     /// The digest of a saved list: SHA-256 over a domain, then the file's exact bytes.
     static func digest(_ data: Data) -> Data {
-        Data(SHA256.hash(data: Data("cmux-paired-devices-seal-v1".utf8) + Data([0]) + data))
+        var hasher = SHA256()
+        hasher.update(data: Self.domainPrefix)
+        hasher.update(data: data)
+        return Data(hasher.finalize())
     }
 }

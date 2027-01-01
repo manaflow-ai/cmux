@@ -116,12 +116,36 @@ public nonisolated struct ImportFinding: Codable, Sendable, Hashable, Identifiab
     /// Settings › Import lists it, to run the import again.
     public var offersNothingNew: Bool { kind == .cmuxClassic && count == 0 }
 
+    private static let orderedKinds: [ImportDataKind] =
+        [.history, .bookmarks] + ImportDataKind.allCases.filter { $0 != .history && $0 != .bookmarks }
+
+    @inline(__always)
+    private static func kindBit(_ kind: ImportDataKind) -> UInt8 {
+        switch kind {
+        case .bookmarks: 1 << 0
+        case .history: 1 << 1
+        case .openTabs: 1 << 2
+        case .extensions: 1 << 3
+        case .passwords: 1 << 4
+        case .cookies: 1 << 5
+        case .searchEngines: 1 << 6
+        }
+    }
+
     /// Every kind any profile holds, in `ImportDataKind` order.
     public var kinds: [ImportDataKind] {
         // History first, as the cards name them ("history, bookmarks and cookies"), then the rest.
-        let held = Set(profiles.flatMap(\.kinds))
-        let order: [ImportDataKind] = [.history, .bookmarks] + ImportDataKind.allCases.filter { $0 != .history && $0 != .bookmarks }
-        return order.filter(held.contains)
+        var mask: UInt8 = 0
+        for profile in profiles {
+            for kind in profile.kinds { mask |= Self.kindBit(kind) }
+        }
+        guard mask != 0 else { return [] }
+        var result: [ImportDataKind] = []
+        result.reserveCapacity(mask.nonzeroBitCount)
+        for kind in Self.orderedKinds where (mask & Self.kindBit(kind)) != 0 {
+            result.append(kind)
+        }
+        return result
     }
 
     /// What has to change for a dismissed card to come back: a new profile
@@ -133,10 +157,28 @@ public nonisolated struct ImportFinding: Codable, Sendable, Hashable, Identifiab
         case .browser, .iterm2:
             // One entry per profile and kind, so a profile imported elsewhere (fewer entries)
             // keeps the card dismissed and only a new one brings it back (ImportSuggestionState.hides).
-            let held = profiles.flatMap { profile in profile.kinds.map { "\(profile.directoryName)=\($0.rawValue)" } }.sorted()
-            return ([id, access.rawValue] + held).joined(separator: "|")
+            var totalEntries = 0
+            for profile in profiles { totalEntries += profile.kinds.count }
+            var held: [String] = []
+            held.reserveCapacity(totalEntries)
+            for profile in profiles {
+                for kind in profile.kinds {
+                    held.append("\(profile.directoryName)=\(kind.rawValue)")
+                }
+            }
+            held.sort()
+            var out = ""
+            out.reserveCapacity(id.utf8.count + access.rawValue.utf8.count + 1 + totalEntries * 20)
+            out.append(id)
+            out.append("|")
+            out.append(access.rawValue)
+            for entry in held {
+                out.append("|")
+                out.append(entry)
+            }
+            return out
         case .claudeCode, .codex, .ghostty, .cmuxClassic, .conductor, .cmuxInstall:
-            return [id, access.rawValue].joined(separator: "|")
+            return "\(id)|\(access.rawValue)"
         }
     }
 }

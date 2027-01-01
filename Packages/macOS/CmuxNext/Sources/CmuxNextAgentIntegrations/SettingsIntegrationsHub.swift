@@ -52,9 +52,14 @@ public final class SettingsIntegrationsHub: PageProvider {
 
     /// How many Chief cards show: one per waiting approval, the answered one in place of its own.
     public var chiefCards: Int {
-        let waiting = (overview["approvalCards"]?.arrayValue ?? []).compactMap { $0["approvalId"]?.stringValue }
-        guard let answered = lastAnswer["approvalId"]?.stringValue else { return waiting.count }
-        return waiting.filter { $0 != answered }.count + 1
+        let cards = overview["approvalCards"]?.arrayValue ?? []
+        let answered = lastAnswer["approvalId"]?.stringValue
+        var count = 0
+        for card in cards {
+            guard let id = card["approvalId"]?.stringValue else { continue }
+            if answered == nil || id != answered { count += 1 }
+        }
+        return answered == nil ? count : count + 1
     }
 
     @ObservationIgnored private let cli: @MainActor () async -> URL?
@@ -180,7 +185,7 @@ public final class SettingsIntegrationsHub: PageProvider {
     nonisolated static func answerRequest(action: String, params: JSONValue, overview: JSONValue) throws
         -> (platform: URL, team: String?, path: String, body: Data) {
         let id = params["id"]?.stringValue ?? ""
-        guard listed(overview, "approvals", key: "approvalId").contains(id),
+        guard containsListed(overview, "approvals", key: "approvalId", id: id),
               id.hasPrefix("apr_"), id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
             throw PageError.invalidParams("id must be a waiting approval")
         }
@@ -204,6 +209,12 @@ public final class SettingsIntegrationsHub: PageProvider {
         return Data(key.utf8)
     }
 
+    private nonisolated static func containsListed(_ overview: JSONValue, _ list: String, key: String = "id", id: String) -> Bool {
+        guard let items = overview[list]?.arrayValue else { return false }
+        for item in items where item[key]?.stringValue == id { return true }
+        return false
+    }
+
     /// The ids the overview listed under `list` (`id`, or `approvalId` for approvals).
     nonisolated static func listed(_ overview: JSONValue, _ list: String, key: String = "id") -> Set<String> {
         Set((overview[list]?.arrayValue ?? []).compactMap { $0[key]?.stringValue })
@@ -224,10 +235,10 @@ public final class SettingsIntegrationsHub: PageProvider {
             }
             return words
         case "remove":
-            guard listed(overview, "connections").contains(id) else { throw PageError.invalidParams("id must be a listed account") }
+            guard containsListed(overview, "connections", id: id) else { throw PageError.invalidParams("id must be a listed account") }
             return ["remove", id]
         case "removeRule":
-            guard listed(overview, "rules").contains(id) else { throw PageError.invalidParams("id must be a listed rule") }
+            guard containsListed(overview, "rules", id: id) else { throw PageError.invalidParams("id must be a listed rule") }
             return ["rule", "remove", id]
         case "pause":
             return [params["paused"]?.boolValue == true ? "pause" : "resume"]
@@ -254,9 +265,7 @@ public final class SettingsIntegrationsHub: PageProvider {
     /// The CLI's answer: the whole output (one JSON document, compact or pretty), or its last line when
     /// progress lines came before it.
     nonisolated static func lastLine(_ data: Data) -> JSONValue? {
-        if let whole = try? JSONValue.parse(data) { return whole }
-        let last = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map { Data($0.utf8) } ?? Data()
-        return try? JSONValue.parse(last)
+        SettingsAgentMcpServers.lastLine(data)
     }
 
     /// Reads the overview again; only the newest read writes it. A refresh an answer did not run

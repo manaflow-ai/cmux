@@ -74,36 +74,126 @@ public nonisolated struct WorkspaceActivityName: Equatable, Sendable {
         }
     }
 
+    private static let promptHeader =
+        "Name this workspace in 2 to 5 words from what its tabs show.\n"
+        + "Reply with the name only: no quotes, no punctuation at the end, no explanation.\n\nTabs:"
+    private static let quoteWhitespaceTrimSet = CharacterSet(charactersIn: "\"'`“”‘’*#").union(.whitespaces)
+    private static let trailingPunctTrimSet = CharacterSet(charactersIn: ".!")
+
+    @inline(__always)
+    private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || (byte >= 0x09 && byte <= 0x0D)
+    }
+
+    @inline(__always)
+    private static func isASCIINewline(_ byte: UInt8) -> Bool {
+        byte >= 0x0A && byte <= 0x0D
+    }
+
+    @inline(__always)
+    private static func isASCIIQuoteOrSpace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x22 || byte == 0x27 || byte == 0x60 || byte == 0x2A || byte == 0x23
+    }
+
     /// One line of at most ``snippetLimit`` characters; nil when empty.
     public static func snippet(_ text: String?) -> String? {
         guard let text else { return nil }
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !line.isEmpty else { return nil }
-        return line.count > snippetLimit ? String(line.prefix(snippetLimit - 1)) + "…" : line
+        let limit = snippetLimit
+        var fastResult: String?? = nil
+        text.utf8.withContiguousStorageIfAvailable { buf in
+            var out: [UInt8] = []
+            out.reserveCapacity(min(buf.count, limit + 2))
+            var pendingSpace = false
+            var hasContent = false
+            var exceeded = false
+            for byte in buf {
+                if byte >= 0x80 {
+                    fastResult = nil
+                    return
+                }
+                if isASCIIWhitespace(byte) {
+                    if hasContent { pendingSpace = true }
+                } else {
+                    if pendingSpace {
+                        if out.count == limit { exceeded = true; break }
+                        out.append(0x20)
+                        pendingSpace = false
+                    }
+                    if out.count == limit { exceeded = true; break }
+                    out.append(byte)
+                    hasContent = true
+                }
+            }
+            if !hasContent {
+                fastResult = .some(nil)
+            } else if exceeded {
+                out.removeLast()
+                out.append(0xE2); out.append(0x80); out.append(0xA6)
+                fastResult = .some(String(decoding: out, as: UTF8.self))
+            } else {
+                fastResult = .some(String(decoding: out, as: UTF8.self))
+            }
+        }
+        if let resolved = fastResult { return resolved }
+        var out = ""
+        out.reserveCapacity(min(text.utf8.count, limit * 2))
+        var count = 0
+        var pendingSpace = false
+        var exceeded = false
+        for character in text {
+            if character.isWhitespace {
+                if count > 0 { pendingSpace = true }
+            } else {
+                if pendingSpace {
+                    if count == limit { exceeded = true; break }
+                    out.append(" ")
+                    count += 1
+                    pendingSpace = false
+                }
+                if count == limit { exceeded = true; break }
+                out.append(character)
+                count += 1
+            }
+        }
+        guard count > 0 else { return nil }
+        if exceeded {
+            out.removeLast()
+            out.append("…")
+        }
+        return out
     }
 
     /// The completion's prompt: the instruction, then each tab's lines while they fit in
     /// ``promptByteLimit`` (`_acpmux/complete` refuses a prompt over 4096 bytes).
     public var prompt: String {
-        var text = [
-            "Name this workspace in 2 to 5 words from what its tabs show.",
-            "Reply with the name only: no quotes, no punctuation at the end, no explanation.",
-            "",
-            "Tabs:",
-        ].joined(separator: "\n")
+        var text = Self.promptHeader
+        text.reserveCapacity(min(Self.promptByteLimit, text.utf8.count + tabs.count * 96))
         for tab in tabs {
-            let lines: [String]
+            let deltaBytes: Int
             switch tab {
             case let .chat(title, prompts):
-                lines = ["- Agent chat" + (title.map { ": \($0)" } ?? "")] + prompts.map { "  - asked: \($0)" }
+                var bytes = 13 + (title.map { 2 + $0.utf8.count } ?? 0)
+                for prompt in prompts { bytes += 12 + prompt.utf8.count }
+                deltaBytes = bytes
             case let .terminal(folder, title):
-                lines = ["- Terminal" + (folder.map { " in \($0)" } ?? "") + (title.map { ": \($0)" } ?? "")]
+                deltaBytes = 11 + (folder.map { 4 + $0.utf8.count } ?? 0) + (title.map { 2 + $0.utf8.count } ?? 0)
             case let .browser(title):
-                lines = ["- Web page" + (title.map { ": \($0)" } ?? "")]
+                deltaBytes = 11 + (title.map { 2 + $0.utf8.count } ?? 0)
             }
-            let next = text + "\n" + lines.joined(separator: "\n")
-            guard next.utf8.count <= Self.promptByteLimit else { break }
-            text = next
+            guard text.utf8.count + deltaBytes <= Self.promptByteLimit else { break }
+            switch tab {
+            case let .chat(title, prompts):
+                text.append("\n- Agent chat")
+                if let title { text.append(": "); text.append(title) }
+                for prompt in prompts { text.append("\n  - asked: "); text.append(prompt) }
+            case let .terminal(folder, title):
+                text.append("\n- Terminal")
+                if let folder { text.append(" in "); text.append(folder) }
+                if let title { text.append(": "); text.append(title) }
+            case let .browser(title):
+                text.append("\n- Web page")
+                if let title { text.append(": "); text.append(title) }
+            }
         }
         return text
     }
@@ -123,13 +213,76 @@ public nonisolated struct WorkspaceActivityName: Equatable, Sendable {
     /// The name in the model's reply: its first line, without quotes, a "Name:" label or a final
     /// period, at most ``maxWords`` words; nil when nothing is left.
     public static func name(fromReply reply: String) -> String? {
+        var fastResult: String?? = nil
+        reply.utf8.withContiguousStorageIfAvailable { buf in
+            let count = buf.count
+            var index = 0
+            var lineStart = -1
+            var lineEnd = -1
+            while index < count {
+                let byte = buf[index]
+                if byte >= 0x80 { fastResult = nil; return }
+                if isASCIINewline(byte) { index += 1; continue }
+                var start = index
+                while index < count {
+                    let c = buf[index]
+                    if c >= 0x80 { fastResult = nil; return }
+                    if isASCIINewline(c) { break }
+                    index += 1
+                }
+                var end = index
+                while start < end && (buf[start] == 0x20 || buf[start] == 0x09) { start += 1 }
+                while end > start && (buf[end - 1] == 0x20 || buf[end - 1] == 0x09) { end -= 1 }
+                if start < end {
+                    lineStart = start
+                    lineEnd = end
+                    break
+                }
+            }
+            guard lineStart >= 0 else { fastResult = .some(nil); return }
+            var start = lineStart
+            var end = lineEnd
+            var colon = start
+            while colon < end && buf[colon] != 0x3A { colon += 1 }
+            if colon < end && (colon - start) == 4 {
+                if (buf[start] | 0x20) == 0x6E && (buf[start + 1] | 0x20) == 0x61
+                    && (buf[start + 2] | 0x20) == 0x6D && (buf[start + 3] | 0x20) == 0x65 {
+                    start = colon + 1
+                }
+            }
+            while start < end && isASCIIQuoteOrSpace(buf[start]) { start += 1 }
+            while end > start && isASCIIQuoteOrSpace(buf[end - 1]) { end -= 1 }
+            while start < end && (buf[start] == 0x2E || buf[start] == 0x21) { start += 1 }
+            while end > start && (buf[end - 1] == 0x2E || buf[end - 1] == 0x21) { end -= 1 }
+            guard start < end else { fastResult = .some(nil); return }
+            let limit = NewWorkspaceName.maxLength
+            var out: [UInt8] = []
+            out.reserveCapacity(min(end - start, limit))
+            var words = 0
+            var pos = start
+            while pos < end && words < maxWords && out.count < limit {
+                while pos < end && isASCIIWhitespace(buf[pos]) { pos += 1 }
+                if pos >= end { break }
+                if words > 0 {
+                    if out.count >= limit { break }
+                    out.append(0x20)
+                }
+                words += 1
+                while pos < end && !isASCIIWhitespace(buf[pos]) {
+                    if out.count < limit { out.append(buf[pos]) }
+                    pos += 1
+                }
+            }
+            fastResult = .some(out.isEmpty ? nil : String(decoding: out, as: UTF8.self))
+        }
+        if let resolved = fastResult { return resolved }
         guard var line = reply.split(whereSeparator: \.isNewline).lazy
             .map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }) else { return nil }
-        if let colon = line.firstIndex(of: ":"), line[..<colon].lowercased() == "name" {
+        if let colon = line.firstIndex(of: ":"), line[..<colon].utf8.count == 4, line[..<colon].lowercased() == "name" {
             line = String(line[line.index(after: colon)...])
         }
-        let trimmed = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`“”‘’*#").union(.whitespaces))
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
+        let trimmed = line.trimmingCharacters(in: Self.quoteWhitespaceTrimSet)
+            .trimmingCharacters(in: Self.trailingPunctTrimSet)
         let words = trimmed.split(whereSeparator: \.isWhitespace).prefix(maxWords)
         return NewWorkspaceName.clean(words.joined(separator: " "))
     }

@@ -223,8 +223,7 @@ public final class SettingsMcpServers: PageProvider {
     /// The `servers` of a list answer: the whole output, or its last line when something printed before it.
     /// Parsed off the main actor: the output grows with the person's servers.
     @concurrent nonisolated static func rows(_ data: Data) async -> [Row]? {
-        let last = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map { Data($0.utf8) } ?? Data()
-        guard let value = (try? JSONValue.parse(data)) ?? (try? JSONValue.parse(last)),
+        guard let value = SettingsAgentMcpServers.lastLine(data),
               let servers = value["servers"]?.arrayValue else { return nil }
         return servers.compactMap { item in
             guard let name = item["name"]?.stringValue else { return nil }
@@ -238,7 +237,8 @@ public final class SettingsMcpServers: PageProvider {
     /// The CLI's refusal from a failed run's last line; nil when it succeeded.
     @concurrent nonisolated static func refusal(_ reply: (Int32, Data, Data)) async -> String? {
         guard reply.0 != 0 else { return nil }
-        let last = String(data: reply.1, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
-        return (try? JSONValue.parse(Data(last.utf8)))?["why"]?.stringValue ?? ""
+        let last = SettingsAgentMcpServers.lastLineSlice(reply.1)
+        guard !last.isEmpty else { return "" }
+        return (try? JSONValue.parse(last))?["why"]?.stringValue ?? ""
     }
 }

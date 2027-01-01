@@ -116,7 +116,17 @@ public final class SettingsAgentMcpServers: PageProvider {
 
     /// The row's identity on the page: `agent:scope:name`.
     static func key(_ params: JSONValue) -> String {
-        ["agent", "scope", "name"].map { params[$0]?.stringValue ?? "" }.joined(separator: ":")
+        "\(params["agent"]?.stringValue ?? ""):\(params["scope"]?.stringValue ?? ""):\(params["name"]?.stringValue ?? "")"
+    }
+
+    nonisolated static func isValidServerName(_ name: String) -> Bool {
+        let utf8 = name.utf8
+        guard !utf8.isEmpty, utf8.count <= 64 else { return false }
+        for byte in utf8 {
+            let isAlnum = (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+            if !(isAlnum || byte == 0x5F || byte == 0x2D) { return false }
+        }
+        return true
     }
 
     /// The CLI words for one edit. A switch or a removal names a row the page was shown; an add
@@ -126,10 +136,11 @@ public final class SettingsAgentMcpServers: PageProvider {
         let name = params["name"]?.stringValue ?? ""
         let scope = params["scope"]?.stringValue ?? ""
         guard agent == "claude" || agent == "codex" else { throw PageError.invalidParams("agent must be claude or codex") }
-        guard !name.isEmpty, name.count <= 64,
-              name.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "_" || $0 == "-" })
-        else { throw PageError.invalidParams("name: letters, digits, _ and -") }
-        guard ["user", "local", "project", "plugin"].contains(scope) else { throw PageError.invalidParams("unknown scope") }
+        guard isValidServerName(name) else { throw PageError.invalidParams("name: letters, digits, _ and -") }
+        switch scope {
+        case "user", "local", "project", "plugin": break
+        default: throw PageError.invalidParams("unknown scope")
+        }
         let head = [name, "--agent", agent, "--scope", scope]
         switch action {
         case "enable", "disable", "remove":
@@ -169,11 +180,26 @@ public final class SettingsAgentMcpServers: PageProvider {
         return words
     }
 
+    /// Extracts the last non-empty `\n`-delimited slice directly from UTF-8 bytes without decoding the whole buffer.
+    nonisolated static func lastLineSlice(_ data: Data) -> Data {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress, raw.count > 0 else { return Data() }
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var end = bytes.count
+            while end > 0 && bytes[end - 1] == 0x0A { end -= 1 }
+            guard end > 0 else { return Data() }
+            var start = end
+            while start > 0 && bytes[start - 1] != 0x0A { start -= 1 }
+            return Data(bytes: base.advanced(by: start), count: end - start)
+        }
+    }
+
     /// The CLI's answer: the whole output (one JSON document, compact or pretty), or its last line when
     /// progress lines came before it.
     nonisolated static func lastLine(_ data: Data) -> JSONValue? {
         if let whole = try? JSONValue.parse(data) { return whole }
-        let last = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map { Data($0.utf8) } ?? Data()
+        let last = lastLineSlice(data)
+        guard !last.isEmpty else { return nil }
         return try? JSONValue.parse(last)
     }
 

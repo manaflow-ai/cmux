@@ -18,7 +18,74 @@ import CmuxNextCompat
 @MainActor
 @Observable
 public final class SettingsDeveloperTokens: PageProvider {
-    private nonisolated static let repositoryRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"#)
+    private nonisolated static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    /// Fast UTF-8 validation matching `^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`.
+    nonisolated static func isValidRepository(_ repository: String) -> Bool {
+        var ownerLen = 0
+        var repoLen = 0
+        var sawSlash = false
+        for byte in repository.utf8 {
+            if !sawSlash {
+                if byte == 0x2F {
+                    guard ownerLen >= 1 && ownerLen <= 39 else { return false }
+                    sawSlash = true
+                } else if ownerLen == 0 {
+                    guard (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A)
+                        || (byte >= 0x61 && byte <= 0x7A) else { return false }
+                    ownerLen = 1
+                } else {
+                    guard ownerLen < 39,
+                          (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A)
+                          || (byte >= 0x61 && byte <= 0x7A) || byte == 0x2D else { return false }
+                    ownerLen += 1
+                }
+            } else {
+                guard repoLen < 100,
+                      (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A)
+                      || (byte >= 0x61 && byte <= 0x7A) || byte == 0x2E || byte == 0x5F || byte == 0x2D else { return false }
+                repoLen += 1
+            }
+        }
+        return sawSlash && repoLen >= 1
+    }
+
+    /// Formats a positive finite USD spend cap to two decimal places when exact at 0.01 precision.
+    nonisolated static func formatSpendCap(_ cap: Double) -> String? {
+        guard cap > 0, cap.isFinite else { return nil }
+        if cap < 9e13 {
+            let cents = (cap * 100.0).rounded()
+            guard cents >= 0, cents < 9e15 else { return nil }
+            let totalCents = UInt64(cents)
+            let dollars = totalCents / 100
+            let rem = UInt8(truncatingIfNeeded: totalCents % 100)
+            var out: [UInt8] = []
+            out.reserveCapacity(24)
+            if dollars == 0 {
+                out.append(0x30)
+            } else {
+                var current = dollars
+                while current > 0 {
+                    out.append(UInt8(truncatingIfNeeded: current % 10) &+ 48)
+                    current /= 10
+                }
+                out.reverse()
+            }
+            out.append(0x2E)
+            out.append(48 &+ (rem / 10))
+            out.append(48 &+ (rem % 10))
+            let formatted = String(decoding: out, as: UTF8.self)
+            return Double(formatted) == cap ? formatted : nil
+        }
+        let formatted = String(format: "%.2f", locale: Self.posixLocale, cap)
+        return Double(formatted) == cap ? formatted : nil
+    }
+
+    private nonisolated static func containsListed(_ value: JSONValue, _ key: String, id: String) -> Bool {
+        guard let items = value[key]?.arrayValue else { return false }
+        for item in items where item["id"]?.stringValue == id { return true }
+        return false
+    }
     public static let stateOp = "cmux.settings.tokens.state"
     public static let runOp = "cmux.settings.tokens.run"
 
@@ -112,18 +179,65 @@ public final class SettingsDeveloperTokens: PageProvider {
 
     /// The scopes a gesture names, each one of the three, at least one.
     nonisolated static func scopes(_ params: JSONValue) throws -> [String] {
-        let known = ["machines", "chats", "usage"]
-        let named = (params["scopes"]?.arrayValue ?? []).compactMap(\.stringValue)
-        guard !named.isEmpty, named.allSatisfy(known.contains) else {
+        var mask: UInt8 = 0
+        for item in params["scopes"]?.arrayValue ?? [] {
+            guard let name = item.stringValue else { continue }
+            switch name {
+            case "machines": mask |= 1 << 0
+            case "chats": mask |= 1 << 1
+            case "usage": mask |= 1 << 2
+            default:
+                throw PageError.invalidParams("scopes are machines, chats or usage, at least one")
+            }
+        }
+        guard mask != 0 else {
             throw PageError.invalidParams("scopes are machines, chats or usage, at least one")
         }
-        return known.filter(named.contains)
+        var result: [String] = []
+        result.reserveCapacity(3)
+        if (mask & (1 << 0)) != 0 { result.append("machines") }
+        if (mask & (1 << 1)) != 0 { result.append("chats") }
+        if (mask & (1 << 2)) != 0 { result.append("usage") }
+        return result
     }
 
     /// A free-text value as one `--flag=value` word: trimmed, one line, at most `limit` characters.
     nonisolated static func text(_ params: JSONValue, _ key: String, limit: Int) -> String? {
-        guard let value = params[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !value.isEmpty, value.count <= limit, !value.contains(where: \.isNewline) else { return nil }
+        guard let raw = params[key]?.stringValue else { return nil }
+        var fastResult: String?? = nil
+        raw.utf8.withContiguousStorageIfAvailable { buf in
+            let count = buf.count
+            var start = 0
+            while start < count {
+                let byte = buf[start]
+                if byte >= 0x80 { fastResult = nil; return }
+                if !(byte == 0x20 || (byte >= 0x09 && byte <= 0x0D)) { break }
+                start += 1
+            }
+            if start == count { fastResult = .some(nil); return }
+            var end = count - 1
+            while end > start {
+                let byte = buf[end]
+                if byte >= 0x80 { fastResult = nil; return }
+                if !(byte == 0x20 || (byte >= 0x09 && byte <= 0x0D)) { break }
+                end -= 1
+            }
+            let len = end - start + 1
+            for index in start...end {
+                let byte = buf[index]
+                if byte >= 0x80 { fastResult = nil; return }
+                if byte >= 0x0A && byte <= 0x0D { fastResult = .some(nil); return }
+            }
+            guard len <= limit else { fastResult = .some(nil); return }
+            if start == 0 && len == count {
+                fastResult = .some(raw)
+            } else {
+                fastResult = .some(String(decoding: buf[start...end], as: UTF8.self))
+            }
+        }
+        if let resolved = fastResult { return resolved }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.count <= limit, !value.contains(where: \.isNewline) else { return nil }
         return value
     }
 
@@ -146,11 +260,7 @@ public final class SettingsDeveloperTokens: PageProvider {
             case nil: break
             }
             if let rawCap = params["spendCapUsd"], !rawCap.isNull {
-                guard let cap = rawCap.doubleValue, cap > 0, cap.isFinite else {
-                    throw PageError.invalidParams("spendCapUsd is a positive amount with at most two decimal places")
-                }
-                let formatted = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), cap)
-                guard Double(formatted) == cap else {
+                guard let cap = rawCap.doubleValue, let formatted = Self.formatSpendCap(cap) else {
                     throw PageError.invalidParams("spendCapUsd is a positive amount with at most two decimal places")
                 }
                 words.append("--spend-cap=" + formatted)
@@ -162,12 +272,11 @@ public final class SettingsDeveloperTokens: PageProvider {
             words.append("--owner=\(owner)")
             return words
         case "revoke":
-            guard listed(list, "tokens").contains(id) else { throw PageError.invalidParams("id must be a listed token") }
+            guard containsListed(list, "tokens", id: id) else { throw PageError.invalidParams("id must be a listed token") }
             return ["revoke", id]
         case "allowRepository":
             guard list["canManageTeamTokens"]?.boolValue == true else { throw PageError.invalidParams("only a team admin allows a repository") }
-            guard let repository = text(params, "repository", limit: 140),
-                  Self.repositoryRegex?.firstMatch(in: repository, range: NSRange(repository.startIndex..., in: repository)) != nil else {
+            guard let repository = text(params, "repository", limit: 140), Self.isValidRepository(repository) else {
                 throw PageError.invalidParams("repository is owner/name")
             }
             var words = ["github", "allow", "--repository=\(repository)"]
@@ -183,7 +292,7 @@ public final class SettingsDeveloperTokens: PageProvider {
             words += try scopes(params).map { "--scope=\($0)" }
             return words
         case "removeRepository":
-            guard listed(rules, "rules").contains(id) else { throw PageError.invalidParams("id must be a listed repository") }
+            guard containsListed(rules, "rules", id: id) else { throw PageError.invalidParams("id must be a listed repository") }
             return ["github", "remove", id]
         default:
             throw PageError.invalidParams("unknown action \(action)")

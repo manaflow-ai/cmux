@@ -133,11 +133,11 @@ public final class SettingsConnections: PageProvider {
     /// shown, so a page script cannot pass flags of its own.
     nonisolated static func arguments(action: String, params: JSONValue, catalog: JSONValue, returnTo: String) throws -> [String] {
         let id = params["id"]?.stringValue ?? ""
-        let connections = Set(entries(catalog).compactMap { $0["connectionId"]?.stringValue })
+        let catalogEntries = entries(catalog)
         switch action {
         case "connect":
             let name = params["name"]?.stringValue ?? ""
-            guard let entry = entries(catalog).first(where: { $0["name"]?.stringValue == name }),
+            guard let entry = catalogEntries.first(where: { $0["name"]?.stringValue == name }),
                   entry["state"]?.stringValue == "connect" else {
                 throw PageError.invalidParams("name must be a listed server that is not connected")
             }
@@ -145,8 +145,11 @@ public final class SettingsConnections: PageProvider {
             guard owner == "me" || owner == "team" else { throw PageError.invalidParams("owner is me or team") }
             var words = ["connect", name, "--owner", owner, "--return-to", returnTo]
             if let team = params["team"]?.stringValue {
-                guard !team.isEmpty, !team.hasPrefix("-"), team.count <= 128,
-                      team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+                guard !team.isEmpty, !team.hasPrefix("-"), team.utf8.count <= 128,
+                      team.utf8.allSatisfy({ byte in
+                          (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A)
+                              || (byte >= 0x61 && byte <= 0x7A) || byte == 0x5F || byte == 0x2D
+                      }) else {
                     throw PageError.invalidParams("team must be a team id")
                 }
                 words += ["--team", team]
@@ -154,10 +157,14 @@ public final class SettingsConnections: PageProvider {
             if entry["keyField"]?.boolValue == true { words.append("--key-stdin") }
             return words
         case "reconnect":
-            guard connections.contains(id) else { throw PageError.invalidParams("id must be a listed connection") }
+            guard catalogEntries.contains(where: { $0["connectionId"]?.stringValue == id }) else {
+                throw PageError.invalidParams("id must be a listed connection")
+            }
             return ["reconnect", id, "--return-to", returnTo]
         case "remove", "enable":
-            guard connections.contains(id) else { throw PageError.invalidParams("id must be a listed connection") }
+            guard catalogEntries.contains(where: { $0["connectionId"]?.stringValue == id }) else {
+                throw PageError.invalidParams("id must be a listed connection")
+            }
             return [action, id]
         default:
             throw PageError.invalidParams("unknown action \(action)")

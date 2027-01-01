@@ -142,12 +142,26 @@ public struct MobileHostLaunch: Sendable, Equatable {
 
     /// The control line that hands hostd an access token (never logged).
     public static func tokenLine(_ token: String) -> Data {
-        line(["type": "token", "token": token])
+        var out: [UInt8] = []
+        out.reserveCapacity(32 + token.utf8.count)
+        out.append(contentsOf: #"{"token":"#.utf8)
+        appendJSONString(token, to: &out)
+        out.append(contentsOf: #","type":"token"}"#.utf8)
+        out.append(0x0A)
+        return Data(out)
     }
 
     /// The control line that tells hostd where the app's acpmux listens.
     public static func acpmuxLine(url: URL, token: String) -> Data {
-        line(["type": "acpmux", "url": url.absoluteString, "token": token])
+        let urlString = url.absoluteString
+        var out: [UInt8] = []
+        out.reserveCapacity(48 + token.utf8.count + urlString.utf8.count)
+        out.append(contentsOf: #"{"token":"#.utf8)
+        appendJSONString(token, to: &out)
+        out.append(contentsOf: #","type":"acpmux","url":"#.utf8)
+        appendJSONString(urlString, to: &out)
+        out.append(contentsOf: "}\n".utf8)
+        return Data(out)
     }
 
     /// The control line that hands hostd each paired phone's own acpmux credential, by phone
@@ -199,56 +213,151 @@ public struct MobileHostLaunch: Sendable, Equatable {
 
     /// The control line that ends a removed phone's live links.
     public static func dropPhoneLine(_ phoneDeviceID: String) -> Data {
-        line(["type": "drop_phone", "phone_device_id": phoneDeviceID])
+        var out: [UInt8] = []
+        out.reserveCapacity(48 + phoneDeviceID.utf8.count)
+        out.append(contentsOf: #"{"phone_device_id":"#.utf8)
+        appendJSONString(phoneDeviceID, to: &out)
+        out.append(contentsOf: #","type":"drop_phone"}"#.utf8)
+        out.append(0x0A)
+        return Data(out)
     }
 
     /// Why the app lets hostd go: hostd says it on its signaling socket and answers `went_offline`.
     public static func goingOfflineLine(_ reason: MobileHostOfflineReason) -> Data {
-        line(["type": "going_offline", "reason": reason.rawValue])
+        var out: [UInt8] = []
+        out.reserveCapacity(48 + reason.rawValue.utf8.count)
+        out.append(contentsOf: #"{"reason":"#.utf8)
+        appendJSONString(reason.rawValue, to: &out)
+        out.append(contentsOf: #","type":"going_offline"}"#.utf8)
+        out.append(0x0A)
+        return Data(out)
     }
 
     /// The person's per-chat Remote Control choice. Persistence and enforcement stay in
     /// `cmux-mobile-host`; this line is only an intent sent to the running host.
     public static func sessionExposureLine(sessionID: String, allowed: Bool) -> Data {
-        anyLine(["type": "session_exposure", "session_id": sessionID, "allowed": allowed])
+        var out: [UInt8] = []
+        out.reserveCapacity(64 + sessionID.utf8.count)
+        out.append(contentsOf: (allowed ? #"{"allowed":true,"session_id":"# : #"{"allowed":false,"session_id":"#).utf8)
+        appendJSONString(sessionID, to: &out)
+        out.append(contentsOf: #","type":"session_exposure"}"#.utf8)
+        out.append(0x0A)
+        return Data(out)
     }
 
     /// The answer to `need_browser` `request`: the browser host listens on
     /// `127.0.0.1:port` and admits the hello that carries `secret` (never logged).
     public static func browserLine(request: UInt64, port: UInt16, secret: String) -> Data {
-        anyLine(["type": "browser", "request": request, "addr": "127.0.0.1:\(port)", "secret": secret])
+        hostReadyLine(type: "browser", request: request, port: port, secret: secret)
     }
 
     /// No browser host for `request`.
     public static func browserFailedLine(request: UInt64, reason: String) -> Data {
-        anyLine(["type": "browser_failed", "request": request, "reason": reason])
+        hostFailedLine(type: "browser_failed", request: request, reason: reason)
     }
 
     /// The browser host of `tab` exited.
     public static func browserGoneLine(tab: String) -> Data {
-        line(["type": "browser_gone", "tab": tab])
+        var out: [UInt8] = []
+        out.reserveCapacity(40 + tab.utf8.count)
+        out.append(contentsOf: #"{"tab":"#.utf8)
+        appendJSONString(tab, to: &out)
+        out.append(contentsOf: #","type":"browser_gone"}"#.utf8)
+        out.append(0x0A)
+        return Data(out)
     }
 
     /// The answer to `need_surface` `request`: the surface source listens on
     /// `127.0.0.1:port` and admits the `sf/1` hello that carries `secret` (never logged).
     public static func surfaceLine(request: UInt64, port: UInt16, secret: String) -> Data {
-        anyLine(["type": "surface", "request": request, "addr": "127.0.0.1:\(port)", "secret": secret])
+        hostReadyLine(type: "surface", request: request, port: port, secret: secret)
     }
 
     /// No surface source for `request`.
     public static func surfaceFailedLine(request: UInt64, reason: String) -> Data {
-        anyLine(["type": "surface_failed", "request": request, "reason": reason])
+        hostFailedLine(type: "surface_failed", request: request, reason: reason)
     }
 
     /// The surface source of `tab` ended.
     public static func surfaceGoneLine(tab: String) -> Data {
-        line(["type": "surface_gone", "tab": tab])
+        var out: [UInt8] = []
+        out.reserveCapacity(40 + tab.utf8.count)
+        out.append(contentsOf: #"{"tab":"#.utf8)
+        appendJSONString(tab, to: &out)
+        out.append(contentsOf: #","type":"surface_gone"}"#.utf8)
+        out.append(0x0A)
+        return Data(out)
     }
 
     /// `mobile.startFromPhone` as it applies now (`standby`, cmux-next-ios PROTOCOL.md
     /// "Starting cmux from a phone"): hostd makes or deletes the standby key and `standby.json`.
     public static func standbyLine(enabled: Bool) -> Data {
-        anyLine(["type": "standby", "enabled": enabled])
+        Data((enabled ? #"{"enabled":true,"type":"standby"}"# + "\n" : #"{"enabled":false,"type":"standby"}"# + "\n").utf8)
+    }
+
+    private static func hostReadyLine(type: StaticString, request: UInt64, port: UInt16, secret: String) -> Data {
+        var out: [UInt8] = []
+        out.reserveCapacity(64 + secret.utf8.count)
+        out.append(contentsOf: #"{"addr":"127.0.0.1:"#.utf8)
+        appendUInt64(UInt64(truncatingIfNeeded: port), to: &out)
+        out.append(contentsOf: #"","request":"#.utf8)
+        appendUInt64(request, to: &out)
+        out.append(contentsOf: #","secret":"#.utf8)
+        appendJSONString(secret, to: &out)
+        out.append(contentsOf: #","type":""#.utf8)
+        type.withUTF8Buffer { out.append(contentsOf: $0) }
+        out.append(contentsOf: "\"}\n".utf8)
+        return Data(out)
+    }
+
+    private static func hostFailedLine(type: StaticString, request: UInt64, reason: String) -> Data {
+        var out: [UInt8] = []
+        out.reserveCapacity(64 + reason.utf8.count)
+        out.append(contentsOf: #"{"reason":"#.utf8)
+        appendJSONString(reason, to: &out)
+        out.append(contentsOf: #","request":"#.utf8)
+        appendUInt64(request, to: &out)
+        out.append(contentsOf: #","type":""#.utf8)
+        type.withUTF8Buffer { out.append(contentsOf: $0) }
+        out.append(contentsOf: "\"}\n".utf8)
+        return Data(out)
+    }
+
+    @inline(__always)
+    private static func appendJSONString(_ value: String, to out: inout [UInt8]) {
+        out.append(0x22)
+        for byte in value.utf8 {
+            switch byte {
+            case 0x22: out.append(0x5C); out.append(0x22)
+            case 0x5C: out.append(0x5C); out.append(0x5C)
+            case 0x2F: out.append(0x5C); out.append(0x2F)
+            case 0x08: out.append(0x5C); out.append(0x62)
+            case 0x0C: out.append(0x5C); out.append(0x66)
+            case 0x0A: out.append(0x5C); out.append(0x6E)
+            case 0x0D: out.append(0x5C); out.append(0x72)
+            case 0x09: out.append(0x5C); out.append(0x74)
+            case 0x00..<0x20:
+                out.append(0x5C); out.append(0x75); out.append(0x30); out.append(0x30)
+                let hi = byte >> 4
+                let lo = byte & 0x0F
+                out.append(hi < 10 ? 48 &+ hi : 87 &+ hi)
+                out.append(lo < 10 ? 48 &+ lo : 87 &+ lo)
+            default:
+                out.append(byte)
+            }
+        }
+        out.append(0x22)
+    }
+
+    private static func appendUInt64(_ value: UInt64, to out: inout [UInt8]) {
+        var divisor: UInt64 = 1
+        while value / divisor >= 10 { divisor &*= 10 }
+        var remaining = value
+        while divisor > 0 {
+            out.append(UInt8(truncatingIfNeeded: remaining / divisor) &+ 48)
+            remaining %= divisor
+            divisor /= 10
+        }
     }
 
     static func anyLine(_ object: [String: Any]) -> Data {
@@ -258,8 +367,17 @@ public struct MobileHostLaunch: Sendable, Equatable {
     }
 
     static func line(_ object: [String: String]) -> Data {
-        var data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
-        data.append(0x0A)
-        return data
+        let sorted = object.sorted { $0.key < $1.key }
+        var out: [UInt8] = [0x7B]
+        out.reserveCapacity(object.count * 24 + 4)
+        for (index, entry) in sorted.enumerated() {
+            if index > 0 { out.append(0x2C) }
+            appendJSONString(entry.key, to: &out)
+            out.append(0x3A)
+            appendJSONString(entry.value, to: &out)
+        }
+        out.append(0x7D)
+        out.append(0x0A)
+        return Data(out)
     }
 }
