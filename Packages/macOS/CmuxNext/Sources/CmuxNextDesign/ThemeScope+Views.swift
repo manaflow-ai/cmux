@@ -22,15 +22,20 @@ enum ThemeScopeRegistry {
     /// Nearest scope: the view and its ancestors, then its window, then the
     /// windows that own that window (child windows, sheets), then `app`.
     static func resolve(_ view: NSView) -> ThemeScope {
-        if views.count > 0 {
-            var current: NSView? = view
-            while let candidate = current {
-                if let scope = views.object(forKey: candidate) { return scope }
-                current = candidate.superview
-            }
-        }
+        if let scope = nearest(view) { return scope }
         guard windows.count > 0, let window = view.window else { return .app }
         return resolve(window)
+    }
+
+    /// The scope the view or an ancestor of it roots, nil when none does.
+    static func nearest(_ view: NSView) -> ThemeScope? {
+        guard views.count > 0 else { return nil }
+        var current: NSView? = view
+        while let candidate = current {
+            if let scope = views.object(forKey: candidate) { return scope }
+            current = candidate.superview
+        }
+        return nil
     }
 
     static func resolve(_ window: NSWindow) -> ThemeScope {
@@ -74,9 +79,12 @@ extension NSView {
 
     /// When this view roots a scope (a workspace's content, a terminal
     /// surface), makes the scope inherit from wherever the view now sits.
-    /// Call after installing the view.
+    /// Call after installing the view. A tree that is in no window yet and has no scope above the view does
+    /// not say where the view sits: the scope keeps its parent (a pane of a workspace being built took the
+    /// app's colors here, and flashed them on its first show).
     public func reparentRootedThemeScope() {
-        guard let scope = ThemeScopeRegistry.scope(of: self), let superview else { return }
+        guard let scope = ThemeScopeRegistry.scope(of: self), let superview,
+              superview.window != nil || ThemeScopeRegistry.nearest(superview) != nil else { return }
         scope.setParent(superview.themeScope)
     }
 
