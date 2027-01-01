@@ -1,6 +1,138 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "handlers.agent.harness.updateNotOnCloud": {
+      "comment": "Agent CLI update refusal on a Cloud machine, whose agents come with the machine; %@ is the machine's name",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يستطيع cmux تحديث الوكلاء على %@ بعد. قد يحتوي جهاز تنشئه لاحقًا على إصدارات أحدث."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux još ne može ažurirati agente na %@. Mašina koju kasnije napraviš može imati novije verzije."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kan ikke opdatere agenter på %@ endnu. En maskine, du opretter senere, kan have nyere versioner."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kann Agenten auf %@ noch nicht aktualisieren. Eine später erstellte Maschine kann neuere Versionen haben."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux can't update agents on %@ yet. A machine you create later can have newer versions."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux aún no puede actualizar agentes en %@. Una máquina que crees más adelante puede tener versiones más recientes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne peut pas encore mettre à jour les agents sur %@. Une machine créée plus tard peut avoir des versions plus récentes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non può ancora aggiornare gli agenti su %@. Una macchina creata in seguito può avere versioni più recenti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux はまだ %@ のエージェントを更新できません。後で作成するマシンには新しいバージョンが入っていることがあります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនទាន់អាចធ្វើបច្ចុប្បន្នភាពភ្នាក់ងារនៅលើ %@ បានទេ។ ម៉ាស៊ីនដែលអ្នកបង្កើតពេលក្រោយអាចមានកំណែថ្មីជាង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux는 아직 %@의 에이전트를 업데이트할 수 없습니다. 나중에 만드는 머신에는 더 최신 버전이 있을 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kan ikke oppdatere agenter på %@ ennå. En maskin du oppretter senere, kan ha nyere versjoner."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie może jeszcze aktualizować agentów na %@. Maszyna utworzona później może mieć nowsze wersje."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux ainda não pode atualizar agentes em %@. Uma máquina criada depois pode ter versões mais novas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux пока не может обновлять агентов на %@. На машине, созданной позже, могут быть более новые версии."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ยังอัปเดตเอเจนต์บน %@ ไม่ได้ เครื่องที่คุณสร้างภายหลังอาจมีเวอร์ชันใหม่กว่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux henüz %@ üzerindeki ajanları güncelleyemiyor. Daha sonra oluşturduğun bir makinede daha yeni sürümler olabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux поки не може оновлювати агентів на %@. На машині, створеній пізніше, можуть бути новіші версії."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux chưa thể cập nhật tác nhân trên %@. Máy bạn tạo sau này có thể có phiên bản mới hơn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 尚无法更新 %@ 上的代理。之后创建的机器可能带有更新的版本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 尚無法更新 %@ 上的代理。之後建立的機器可能帶有較新的版本。"
+          }
+        }
+      }
+    },
     "handlers.attention.needsFocus": {
       "extractionState": "manual",
       "localizations": {

@@ -5,8 +5,11 @@ public import CmuxNextDaemon
 extension AgentCLIUpdateActions {
     public struct Daemons {
         let active: @MainActor () -> (any AgentUpdateDaemonTarget)?, all: @MainActor () -> [any AgentUpdateDaemonTarget], machine: @MainActor (String) -> (any AgentUpdateDaemonTarget)?
-        public init(active: @escaping @MainActor () -> (any AgentUpdateDaemonTarget)?, all: @escaping @MainActor () -> [any AgentUpdateDaemonTarget], machine: @escaping @MainActor (String) -> (any AgentUpdateDaemonTarget)?) {
-            (self.active, self.all, self.machine) = (active, all, machine)
+        /// Why a daemon that takes no agent update never will (a Cloud machine), in the person's words; nil: an older cmux.
+        let never: @MainActor (any AgentUpdateDaemonTarget) -> String?
+        public init(active: @escaping @MainActor () -> (any AgentUpdateDaemonTarget)?, all: @escaping @MainActor () -> [any AgentUpdateDaemonTarget], machine: @escaping @MainActor (String) -> (any AgentUpdateDaemonTarget)?,
+                    never: @escaping @MainActor (any AgentUpdateDaemonTarget) -> String? = { _ in nil }) {
+            (self.active, self.all, self.machine, self.never) = (active, all, machine, never)
         }
     }
 
@@ -21,13 +24,13 @@ extension AgentCLIUpdateActions {
         self.init(capture: { invocation in
             if let target = invocation.target {
                 guard target.kind == .machine, let daemon = daemons.machine(target.id) else { throw DaemonError.notConnected }
-                return try Route.capture(daemon, registered: registered)
+                return try Route.capture(daemon, registered: registered, never: daemons.never)
             }
             guard let daemon = daemons.active() else { throw DaemonError.notConnected }
-            return try Route.capture(daemon, registered: registered)
+            return try Route.capture(daemon, registered: registered, never: daemons.never)
         }, persistence: .ledger(ledger), captureRecovered: { machine, session in
             guard let original = daemons.all().first(where: { $0.identity?.machineResourceID == machine && $0.identity?.sessionResourceID == session }) else { throw DaemonError.notConnected }
-            return try Route.capture(original, registered: registered)
+            return try Route.capture(original, registered: registered, never: daemons.never)
         }, unsupported: unsupported, nothingToUpdate: nothingToUpdate, stillUpdating: stillUpdating, personOnlyMessage: personOnlyMessage, describeError: describeError ?? { AgentCLIUpdateActions.text($0) }, localMachine: localMachine)
     }
 }
@@ -57,9 +60,19 @@ extension AgentCLIUpdateActions.Route {
         return (connection, machine, session, current)
     }
 
-    public static func capture(_ daemon: any AgentUpdateDaemonTarget, registered: @escaping @MainActor (any AgentUpdateDaemonTarget) -> Bool) throws -> Self {
+    private static let updates = "agent-cli-update-job-resolve-v1"
+
+    /// A machine that takes no agent update from the app says why in words that help, not "needs a cmux update".
+    static func requireUpdates(_ served: Bool, never: @MainActor () -> String?) throws {
+        if served { return }
+        if let reason = never() { throw ActionFailure(message: reason) }
+        throw DaemonError.missingCapabilities([updates])
+    }
+
+    public static func capture(_ daemon: any AgentUpdateDaemonTarget, registered: @escaping @MainActor (any AgentUpdateDaemonTarget) -> Bool,
+                               never: @MainActor (any AgentUpdateDaemonTarget) -> String? = { _ in nil }) throws -> Self {
         let (connection, machine, session, current) = try connected(daemon, registered: registered)
-        guard daemon.identity?.capabilities.contains("agent-cli-update-job-resolve-v1") == true else { throw DaemonError.missingCapabilities(["agent-cli-update-job-resolve-v1"]) }
+        try requireUpdates(daemon.identity?.capabilities.contains(updates) == true, never: { never(daemon) })
         let sideEvents = daemon.store.sideEvents
         guard let stamp = sideEvents.controlStamp, stamp.sourceID == connection.eventSourceID else { throw DaemonError.notConnected }
         var carrier: AgentCLIJobCarrier?

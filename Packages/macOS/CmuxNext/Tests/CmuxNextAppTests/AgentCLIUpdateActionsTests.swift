@@ -212,6 +212,17 @@ import Testing
     }
 
     /// acpmux binds a Bun installation's roots in its fixed argv, so the owner runs it.
+    @Test func aCloudMachineSaysWhatHelpsAndAnOlderCmuxKeepsItsUpdateMessage() throws {
+        #expect(throws: Never.self) { try AgentCLIUpdateActions.Route.requireUpdates(true) { "unused" } }
+        #expect(throws: DaemonError.self) { try AgentCLIUpdateActions.Route.requireUpdates(false) { nil } }
+        let reason = AgentHarnessStrings.notOnCloud("dev-vm-2")
+        #expect(reason.contains("dev-vm-2"))
+        do {
+            try AgentCLIUpdateActions.Route.requireUpdates(false) { reason }
+            Issue.record("a machine without agent updates was taken")
+        } catch { #expect(RefusalStrings.describe(error) == reason) }
+    }
+
     @Test func bunInstallationsReachTheOwner() async throws {
         let (owner, updates, registry) = make()
         owner.claudeChannel = "bun"
