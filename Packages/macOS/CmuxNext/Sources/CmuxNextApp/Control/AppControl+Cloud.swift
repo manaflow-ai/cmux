@@ -30,8 +30,8 @@ extension AppControl {
             },
             .mainActor("cloud.machines") { _ in
                 if let refusal = ControlError.policyRefusal("cloud.machines", disabled: services.registry.disabledFeatures) { throw refusal }
-                return .value(.object(["machines": .array([]), "loaded": .bool(true),
-                                       "creations": .array([]),
+                // The app keeps no machine list: "not loaded" sends the CLI to the server's, where "loaded" said there are none.
+                return .value(.object(["machines": .array([]), "loaded": .bool(false), "creations": .array([]),
                                        "last_error": .null, "plan_id": services.machines.cloudLimits?.planId.map(JSONValue.string) ?? .null, "plan_read_error": services.cloud.planReadError.map(JSONValue.string) ?? .null]))
             },
             // `cmux automation --target cloud`, and `cmux app ls|versions` off a Cloud machine: as the signed-in person.

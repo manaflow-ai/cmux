@@ -16,6 +16,7 @@
 //! stay the VM API's verbs (vm.rs). A name the app does not list that looks like a VM API id
 //! (`vm_…`) goes there too.
 
+mod status;
 #[cfg(test)]
 mod tests;
 
@@ -411,7 +412,8 @@ pub(super) fn confirmed(short: &Short) -> bool {
 pub(super) const CONFIRM_NOTE: &str = "cmux: `--confirm` is now `--yes` (or `-y`); both work.";
 
 /// The people-facing table `cmux vm ls` prints from the app's `list-machines` answer: one row per
-/// VM (and per VM still being made), its name first because that is what the verbs take.
+/// VM (and per VM still being made), its name first because that is what the verbs take. TEAM is
+/// there only when the VMs are in more than one team.
 pub(super) fn table(listed: &Value) -> String {
     let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let creating = listed.get("creating").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -422,11 +424,16 @@ pub(super) fn table(listed: &Value) -> String {
             row.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or("-");
         super::wire::sanitize_remote_text(text)
     };
-    let mut lines: Vec<[String; 5]> = rows
+    let team = |row: &Value| {
+        if row.get("team").is_some() { text(row, "team") } else { "personal".to_owned() }
+    };
+    let teams: Vec<String> = rows.iter().map(team).collect();
+    let by_team = teams.iter().any(|name| Some(name) != teams.first());
+    let mut lines: Vec<Vec<String>> = rows
         .iter()
         .map(|row| {
             let created = text(row, "created_at");
-            [
+            vec![
                 text(row, "title"),
                 format!("vm:{}", text(row, "machine_id")),
                 text(row, "status"),
@@ -437,8 +444,15 @@ pub(super) fn table(listed: &Value) -> String {
         .collect();
     lines.extend(creating.iter().map(|row| {
         // The app names a VM being made `name` (a listed VM's is `title`).
-        [text(row, "name"), "-".to_owned(), text(row, "status"), "-".to_owned(), "-".to_owned()]
+        vec![text(row, "name"), "-".to_owned(), text(row, "status"), "-".to_owned(), "-".to_owned()]
     }));
+    if by_team {
+        // A VM still being made is in the personal team, where the app makes its VMs.
+        let cells = teams.into_iter().chain(std::iter::repeat("personal".to_owned()));
+        for (line, name) in lines.iter_mut().zip(cells) {
+            line.insert(2, name);
+        }
+    }
     if lines.is_empty() && listed.get("loaded").and_then(Value::as_bool) == Some(false) {
         return "The VM list has not loaded yet; run `cmux vm ls` again in a moment.\n".to_owned();
     }
@@ -446,8 +460,13 @@ pub(super) fn table(listed: &Value) -> String {
         return "No Cloud VMs. Make one: cmux vm new (or cmux chat --on vm:new 'PROMPT')\n"
             .to_owned();
     }
-    lines.insert(0, ["NAME", "ID", "STATUS", "CREATED", "DISK"].map(str::to_owned));
-    let widths: Vec<usize> = (0..5)
+    let mut heads = vec!["NAME", "ID", "STATUS", "CREATED", "DISK"];
+    if by_team {
+        heads.insert(2, "TEAM");
+    }
+    let columns = heads.len();
+    lines.insert(0, heads.into_iter().map(str::to_owned).collect());
+    let widths: Vec<usize> = (0..columns)
         .map(|column| {
             lines
                 .iter()
@@ -671,6 +690,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     // `vm move` with no name: the app picks (a connected VM, else any, else a new one).
     let unnamed_move = short.cloud_verb == "move" && short.named.is_none();
+    let status_here =
+        short.cloud_verb == "machine-status" && global.output == super::OutputMode::Human;
+    if status_here && short.targeted {
+        return Some(status::print_status(&global, &action, &cloud_words(&short, None), &listed));
+    }
     if short.cloud_verb == "list-machines" || short.targeted || unnamed_move {
         if let Err(code) = forward_stdin(&global, &mut short, None) {
             return Some(code);
@@ -690,6 +714,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
                 if !confirmed(&short) {
                     short.tail.push("--yes".to_owned());
                 }
+            }
+            if status_here {
+                let words = cloud_words(&short, Some(&id));
+                return Some(status::print_status(&global, &action, &words, &listed));
             }
             if short.cloud_verb == "exec" && global.output == super::OutputMode::Human {
                 return Some(exec_here(&global, &action, &cloud_words(&short, Some(&id))));
