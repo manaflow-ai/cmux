@@ -107,6 +107,7 @@ extension PaneCommitMotion {
 
 /// Shows a pane's last frame as it is: AppKit never draws over it, and it takes no click.
 final class PaneLastFrameView: NSView {
+    static let noActions: [String: any CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
     private let picture: Any
 
     // The layer shows the picture as it is.
@@ -118,7 +119,7 @@ final class PaneLastFrameView: NSView {
         identifier = NSUserInterfaceItemIdentifier(PaneCommitMotion.lastFrameName)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        layer?.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+        layer?.actions = Self.noActions
         layer?.contentsGravity = last.gravity
         layer?.contentsScale = last.scale
         layer?.contents = last.contents
@@ -130,6 +131,7 @@ final class PaneLastFrameView: NSView {
     }
 
     override func updateLayer() {
+        guard (layer?.contents as AnyObject?) !== (picture as AnyObject?) else { return }
         layer?.contents = picture
     }
 

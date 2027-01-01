@@ -33,7 +33,7 @@ extension TabCell {
 
     func applyBadgeColor() {
         guard let badgeLayer else { return }
-        themeScope.perform { badgeLayer.backgroundColor = badgeColor?.cgColor }
+        themeScope.perform { let c = badgeColor?.cgColor; if badgeLayer.backgroundColor != c { badgeLayer.backgroundColor = c } }
     }
 
     func makeCloseLayers() -> (background: CALayer, glyph: CALayer) {
@@ -62,11 +62,12 @@ extension TabCell {
             // `ChromeHover` fill (`Palette.hoverFill` / `Palette.pressedFill`).
             let tint = isCloseHovered || isClosePressed ? Palette.textPrimary : Palette.textSecondary
             closeGlyphTint = tint
-            closeGlyphLayer.removeAnimation(forKey: ColorTransition.layerKey)
-            closeGlyphLayer.mask = nil
-            closeGlyphLayer.backgroundColor = nil
-            closeGlyphLayer.contentsScale = scale
-            closeGlyphLayer.contents = TabPackIconCache.shared.image(name: .actionClose, tint: tint, size: metrics.closeGlyphSize, scale: scale)
+            if closeGlyphLayer.animation(forKey: ColorTransition.layerKey) != nil { closeGlyphLayer.removeAnimation(forKey: ColorTransition.layerKey) }
+            if closeGlyphLayer.mask != nil { closeGlyphLayer.mask = nil }
+            if closeGlyphLayer.backgroundColor != nil { closeGlyphLayer.backgroundColor = nil }
+            if closeGlyphLayer.contentsScale != scale { closeGlyphLayer.contentsScale = scale }
+            let img = TabPackIconCache.shared.image(name: .actionClose, tint: tint, size: metrics.closeGlyphSize, scale: scale)
+            if (closeGlyphLayer.contents as AnyObject?) !== (img as AnyObject?) { closeGlyphLayer.contents = img }
             // The `disc` treatment draws the fill while the x stands in for the status, so it reads as a button there.
             let disc = metrics.hoverCloseSwap == .disc && visibility.closeReplacesStatus
             let fill = ChromeHover.fillColor(.init(hovering: isCloseHovered || disc, pressed: isClosePressed))

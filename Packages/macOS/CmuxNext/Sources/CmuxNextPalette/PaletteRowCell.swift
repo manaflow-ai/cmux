@@ -48,12 +48,16 @@ final class PaletteTableRowView: NSTableRowView {
         isHovered = hovered
     }
 
+    struct LayoutKey: Equatable { let bounds: NSRect, inset: CGFloat, radius: CGFloat }
+    private(set) var appliedLayoutKey: LayoutKey?
     override func layout() {
         super.layout()
-        let nextFrame = bounds.insetBy(dx: PaletteLayout.listInset, dy: 0)
+        let inset = PaletteLayout.listInset, radius = PaletteLayout.rowCornerRadius
+        let key = LayoutKey(bounds: bounds, inset: inset, radius: radius)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        let nextFrame = bounds.insetBy(dx: inset, dy: 0)
         if fill.frame != nextFrame { fill.frame = nextFrame }
-        // Read again here, so a density change while the palette is open reshapes a reused row.
-        let radius = PaletteLayout.rowCornerRadius
         if fill.cornerRadius != radius { fill.cornerRadius = radius }
     }
 
@@ -115,6 +119,15 @@ final class PaletteRowCell: NSTableCellView {
     private var showsFavicon = false
     /// The favicon is a picture that fills the tile (``PaletteItem/imageFillsTile``).
     private var imageFillsTile = false
+    struct LayoutKey: Equatable {
+        let bounds: NSRect, scale: CGFloat, iconBox: CGFloat, iconGap: CGFloat, gutter: CGFloat, trailingInset: CGFloat
+        let tileCornerRadius: CGFloat, faviconSize: CGFloat, faviconCornerRadius: CGFloat, rowFont: NSFont
+        let showsFavicon: Bool, imageFillsTile: Bool, flags: UInt8, layoutVersion: Int
+    }
+    struct WellPaintKey: Equatable { let primary: CGColor, hoverFill: CGColor, separator: CGColor }
+    private var layoutVersion = 0
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var appliedWellPaintKey: WellPaintKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -154,9 +167,9 @@ final class PaletteRowCell: NSTableCellView {
         swatches = item.swatches
         ball = item.ball
         let drawsColor = !item.swatches.isEmpty || item.ball != nil
-        swatch.isHidden = !drawsColor
-        icon.isHidden = drawsColor
-        tile.isHidden = drawsColor || showsFavicon
+        if swatch.isHidden != !drawsColor { swatch.isHidden = !drawsColor }
+        if icon.isHidden != drawsColor { icon.isHidden = drawsColor }
+        if tile.isHidden != (drawsColor || showsFavicon) { tile.isHidden = drawsColor || showsFavicon }
         self.isSelected = isSelected
         titleText = item.title
         titleFace = item.fontFamily.flatMap { PaletteFontFaces.shared.font(family: $0, size: PaletteLayout.rowFont.pointSize) }
@@ -168,27 +181,28 @@ final class PaletteRowCell: NSTableCellView {
         subtitleText = item.subtitle ?? ""
         subtitleHighlights = item.subtitleHighlights
         // A snippet keeps its start, where its words are; a path keeps both ends.
-        subtitle.lineBreakMode = subtitleHighlights.isEmpty ? .byTruncatingMiddle : .byTruncatingTail
-        subtitle.isHidden = item.subtitle == nil
-        // After the subtitle's text: a snippet draws its words emphasized there.
+        let nextBreak: NSLineBreakMode = subtitleHighlights.isEmpty ? .byTruncatingMiddle : .byTruncatingTail
+        if subtitle.lineBreakMode != nextBreak { subtitle.lineBreakMode = nextBreak }
+        if subtitle.isHidden != (item.subtitle == nil) { subtitle.isHidden = item.subtitle == nil }
         applyColors()
-        // The kind label: the row's own, else, with no shortcut to show, what kind of row it is (Raycast's
-        // "Command", "Application"). Drawn only: search and ranking read `item.accessory`, unchanged.
         let kind = item.accessory ?? (item.keycaps == nil && item.toggleState == nil ? Self.kindLabel(for: item) : nil)
         let kindText = kind ?? ""
         if accessory.stringValue != kindText { accessory.stringValue = kindText }
-        accessory.isHidden = kind == nil
-        keycaps.keycaps = item.keycaps ?? []
-        keycaps.isHidden = item.keycaps == nil
+        if accessory.isHidden != (kind == nil) { accessory.isHidden = kind == nil }
+        let nextKeycaps = item.keycaps ?? []
+        if keycaps.keycaps != nextKeycaps { keycaps.keycaps = nextKeycaps }
+        if keycaps.isHidden != (item.keycaps == nil) { keycaps.isHidden = item.keycaps == nil }
         let toggleStyle = PaletteTunables.toggleStyle.value
-        toggleBadge.style = toggleStyle
-        toggleBadge.isOn = item.toggleState ?? false
-        toggleBadge.isHidden = item.toggleState == nil || !toggleStyle.drawsBadge
-        // Yab's inert rows: 0.4.
-        alphaValue = item.isEnabled ? 1 : 0.4
+        if toggleBadge.style != toggleStyle { toggleBadge.style = toggleStyle }
+        let nextOn = item.toggleState ?? false
+        if toggleBadge.isOn != nextOn { toggleBadge.isOn = nextOn }
+        let toggleHidden = item.toggleState == nil || !toggleStyle.drawsBadge
+        if toggleBadge.isHidden != toggleHidden { toggleBadge.isHidden = toggleHidden }
+        let nextAlpha: CGFloat = item.isEnabled ? 1 : 0.4
+        if alphaValue != nextAlpha { alphaValue = nextAlpha }
         setAccessibilityLabel(item.title)
-        // VoiceOver reads the state with the title in every style ("Toggle Left Sidebar, On").
         setAccessibilityValue(item.toggleState.map { $0 ? PaletteStrings.on : PaletteStrings.off })
+        layoutVersion &+= 1; appliedLayoutKey = nil
         needsLayout = true
     }
 
@@ -227,12 +241,13 @@ final class PaletteRowCell: NSTableCellView {
 
     private func applyColors() {
         performWithTheme {
-            // Glyphs in the ink, selected or not (Yab's IconWell glyphs).
-            let primary = Palette.textPrimary
-            icon.contentTintColor = primary
-            // The well: Yab's labelColor 0.04 fill and its 0.12 to 0.025 rim, here the theme's hover fill and separator.
-            tile.layer?.backgroundColor = Palette.hoverFill.cgColor
-            tile.layer?.borderColor = Palette.separator.cgColor
+            let primary = Palette.textPrimary, hoverCG = Palette.hoverFill.cgColor, sepCG = Palette.separator.cgColor
+            let wellKey = WellPaintKey(primary: primary.cgColor, hoverFill: hoverCG, separator: sepCG)
+            if appliedWellPaintKey != wellKey || tile.layer?.backgroundColor != hoverCG || tile.layer?.borderColor != sepCG {
+                appliedWellPaintKey = wellKey; icon.contentTintColor = primary
+                if tile.layer?.backgroundColor != hoverCG { tile.layer?.backgroundColor = hoverCG }
+                if tile.layer?.borderColor != sepCG { tile.layer?.borderColor = sepCG }
+            }
             var resolvedPrimary: NSColor?, resolvedSecondary: NSColor?
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 resolvedPrimary = primary.usingColorSpace(.extendedSRGB)
@@ -274,16 +289,22 @@ final class PaletteRowCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let midY = bounds.midY, box = PaletteLayout.iconBox, gap = PaletteLayout.iconGap
-        let slot = pixelAligned(NSRect(x: PaletteLayout.gutter, y: midY - box / 2, width: box, height: box))
+        let box = PaletteLayout.iconBox, gap = PaletteLayout.iconGap, gutter = PaletteLayout.gutter, trailing = PaletteLayout.trailingInset
+        let tileRadius = PaletteLayout.tileCornerRadius, favSize = PaletteLayout.faviconSize, favRadius = PaletteLayout.faviconCornerRadius
+        let flags: UInt8 = (keycaps.isHidden ? 1 : 0) | (toggleBadge.isHidden ? 2 : 0) | (accessory.isHidden ? 4 : 0) | (subtitle.isHidden ? 8 : 0)
+        let key = LayoutKey(bounds: bounds, scale: window?.backingScaleFactor ?? 2, iconBox: box, iconGap: gap, gutter: gutter,
+                            trailingInset: trailing, tileCornerRadius: tileRadius, faviconSize: favSize, faviconCornerRadius: favRadius,
+                            rowFont: PaletteLayout.rowFont, showsFavicon: showsFavicon, imageFillsTile: imageFillsTile, flags: flags, layoutVersion: layoutVersion)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        let midY = bounds.midY, slot = pixelAligned(NSRect(x: gutter, y: midY - box / 2, width: box, height: box))
         place(tile, slot)
-        let tileRadius = PaletteLayout.tileCornerRadius
         if tile.layer?.cornerRadius != tileRadius { tile.layer?.cornerRadius = tileRadius }
         if tile.layer?.borderWidth != 0.5 { tile.layer?.borderWidth = 0.5 }
         if showsFavicon {
-            let side = imageFillsTile ? slot.width : PaletteLayout.faviconSize
+            let side = imageFillsTile ? slot.width : favSize
             place(icon, pixelAligned(NSRect(x: slot.midX - side / 2, y: slot.midY - side / 2, width: side, height: side)))
-            let iconRadius = imageFillsTile ? tileRadius : PaletteLayout.faviconCornerRadius
+            let iconRadius = imageFillsTile ? tileRadius : favRadius
             if icon.layer?.cornerRadius != iconRadius { icon.layer?.cornerRadius = iconRadius }
             if icon.layer?.masksToBounds != true { icon.layer?.masksToBounds = true }
         } else {
@@ -293,7 +314,7 @@ final class PaletteRowCell: NSTableCellView {
         }
         place(swatch, slot)
         // Keys and kind labels end on the panel's one right edge, the field's hint's too.
-        var right = bounds.maxX - PaletteLayout.trailingInset
+        var right = bounds.maxX - trailing
         if !keycaps.isHidden {
             let size = keycaps.intrinsicContentSize; right -= size.width
             place(keycaps, pixelAligned(NSRect(x: right, y: midY - size.height / 2, width: size.width, height: size.height)))

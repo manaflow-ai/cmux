@@ -29,8 +29,8 @@ extension SidebarView {
     func layoutEditBar(over list: CGRect) {
         guard let editBar else { return }
         let height = editBar.fittingSize.height, inset = SidebarStyle.horizontalInset
-        editBar.frame = NSRect(x: list.minX + inset, y: list.maxY - height - Metrics.space2,
-                               width: max(0, list.width - inset * 2), height: height)
+        let nextFrame = NSRect(x: list.minX + inset, y: list.maxY - height - Metrics.space2, width: max(0, list.width - inset * 2), height: height)
+        if editBar.frame != nextFrame { editBar.frame = nextFrame }
     }
 }
 
@@ -38,8 +38,24 @@ extension SidebarView {
 final class SidebarEditBar: NSView {
     var onAdd: (() -> Void)?
     var onDone: (() -> Void)?
+    struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let pad: CGFloat
+        let addSize: NSSize
+        let doneSize: NSSize
+    }
+
+    struct PaintKey: Equatable {
+        let opaque: Bool
+        let background: CGColor
+        let border: CGColor
+        let borderWidth: CGFloat
+    }
+
     let add = ThemedBezelButton()
     let done = ThemedBezelButton()
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var appliedPaintKey: PaintKey?
 
     init() {
         super.init(frame: .zero)
@@ -72,8 +88,13 @@ final class SidebarEditBar: NSView {
     override func layout() {
         super.layout()
         let a = add.fittingSize, d = done.fittingSize, pad = Metrics.space1
-        add.frame = NSRect(x: pad, y: (bounds.height - a.height) / 2, width: a.width, height: a.height)
-        done.frame = NSRect(x: bounds.width - pad - d.width, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)
+        let key = LayoutKey(bounds: bounds, pad: pad, addSize: a, doneSize: d)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        let addFrame = NSRect(x: pad, y: (bounds.height - a.height) / 2, width: a.width, height: a.height)
+        if add.frame != addFrame { add.frame = addFrame }
+        let doneFrame = NSRect(x: bounds.width - pad - d.width, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)
+        if done.frame != doneFrame { done.frame = doneFrame }
     }
 
     override func updateLayer() {
@@ -82,15 +103,30 @@ final class SidebarEditBar: NSView {
         let opaque = ReduceTransparency.shared.isEnabled
         performWithTheme {
             // glass-opaque-allow: Reduce Transparency draws every surface solid.
-            layer?.backgroundColor = (opaque ? Palette.elevatedBackground : Palette.veil(of: .card)).cgColor
-            layer?.borderColor = Palette.separator.cgColor
-            layer?.borderWidth = Metrics.lineWidth(1)
+            let bgCG = (opaque ? Palette.elevatedBackground : Palette.veil(of: .card)).cgColor
+            let borderCG = Palette.separator.cgColor
+            let borderWidth = Metrics.lineWidth(1)
+            let key = PaintKey(opaque: opaque, background: bgCG, border: borderCG, borderWidth: borderWidth)
+            if appliedPaintKey == key, layer?.backgroundColor == bgCG, layer?.borderColor == borderCG, layer?.borderWidth == borderWidth { return }
+            appliedPaintKey = key
+            if layer?.backgroundColor != bgCG { layer?.backgroundColor = bgCG }
+            if layer?.borderColor != borderCG { layer?.borderColor = borderCG }
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
         }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        appliedPaintKey = nil
         needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        appliedPaintKey = nil
+        appliedLayoutKey = nil
+        needsDisplay = true
+        needsLayout = true
     }
 
     @objc private func addPressed() { onAdd?() }

@@ -26,9 +26,9 @@ extension TabCell {
             machineLayer = label
             return label
         }()
-        label.font = Typography.caption
-        label.string = badge
-        themeScope.perform { label.foregroundColor = item.machineBadgeColor.cgColor }
+        if label.font != Typography.caption { label.font = Typography.caption }
+        if label.string != badge { label.string = badge }
+        themeScope.perform { let c = item.machineBadgeColor.cgColor; if label.foregroundColor != c { label.foregroundColor = c } }
     }
 
     /// The badge as a glyph (`TabItem.machineBadgeIcon`, a Cloud chat's cloud), in the badge's color.
@@ -51,8 +51,8 @@ extension TabCell {
     /// theme-scoped: callers run it inside `themeScope.perform`.
     func applyMachineIcon() {
         guard let icon = machineIconLayer, let name = item.machineBadgeIcon else { return }
-        icon.contentsScale = scale
-        icon.contents = TabPackIconCache.shared.image(name: name, tint: item.machineBadgeColor, size: Self.machineIconSize, scale: scale)
+        if icon.contentsScale != scale { icon.contentsScale = scale }
+        let img = TabPackIconCache.shared.image(name: name, tint: item.machineBadgeColor, size: Self.machineIconSize, scale: scale); if (icon.contents as AnyObject?) !== (img as AnyObject?) { icon.contents = img }
     }
 
     /// Places the machine badge at the end of the title area when the title
@@ -61,23 +61,22 @@ extension TabCell {
         if let machineIconLayer {
             let size = Self.machineIconSize
             guard titleEnd - titleX - size - Metrics.space2 >= 48 else {
-                machineIconLayer.opacity = 0
-                return titleEnd
+                if machineIconLayer.opacity != 0 { machineIconLayer.opacity = 0 }; return titleEnd
             }
-            machineIconLayer.frame = CGRect(x: pixel(titleEnd - size), y: pixel(midY - size / 2), width: size, height: size)
-            machineIconLayer.opacity = 1
+            let next = CGRect(x: pixel(titleEnd - size), y: pixel(midY - size / 2), width: size, height: size)
+            if machineIconLayer.frame != next { machineIconLayer.frame = next }; if machineIconLayer.opacity != 1 { machineIconLayer.opacity = 1 }
             return titleEnd - size - Metrics.space2
         }
         guard let machineLayer else { return titleEnd }
-        machineLayer.font = Typography.caption
-        let width = min(ceil(machineLayer.textWidth), 56)
-        let lineHeight = ceil(machineLayer.font.ascender - machineLayer.font.descender + machineLayer.font.leading)
+        let font = Typography.caption
+        if machineLayer.font != font { machineLayer.font = font }
+        let width = min(ceil(machineLayer.textWidth), 56), lineHeight = ceil(font.ascender - font.descender + font.leading)
         guard titleEnd - titleX - width - Metrics.space2 >= 64 else {
-            machineLayer.opacity = 0
-            return titleEnd
+            if machineLayer.opacity != 0 { machineLayer.opacity = 0 }; return titleEnd
         }
-        machineLayer.frame = CGRect(x: pixel(titleEnd - width), y: pixel(midY - lineHeight / 2), width: width, height: lineHeight)
-        machineLayer.opacity = 1
+        let next = CGRect(x: pixel(titleEnd - width), y: pixel(midY - lineHeight / 2), width: width, height: lineHeight)
+        if machineLayer.frame != next { machineLayer.frame = next }
+        if machineLayer.opacity != 1 { machineLayer.opacity = 1 }
         return titleEnd - width - Metrics.space2
     }
 }
