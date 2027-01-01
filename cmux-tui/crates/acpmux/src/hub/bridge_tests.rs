@@ -1605,28 +1605,26 @@ async fn until_seen(n: usize, what: &str, f: impl Fn() -> usize) {
     }
 }
 
-/// What Claude Code writes when a turn hits the account's weekly limit, its reset three days
-/// out (Leo's chat, 2026-12-09: "You've hit your weekly limit · resets Dec 14 at 3pm
-/// (America/Los_Angeles)", `usage_limit_reached`, no retry-after).
+/// A Claude weekly limit three days out, with the year Claude includes across New Year
+/// (#91886) or just the month and day. Neither form supplies a Retry-After header.
 #[cfg(unix)]
-fn weekly_limit_line() -> Value {
+fn weekly_limit_line(with_year: bool) -> Value {
     let reset = chrono::Utc::now().with_timezone(&chrono_tz::America::Los_Angeles)
         + chrono::Duration::days(3);
     let text = format!(
-        "You've hit your weekly limit · resets {} at 3pm (America/Los_Angeles)",
-        reset.format("%b %-d")
+        "You've hit your weekly limit · resets {} at 3pm",
+        reset.format(if with_year { "%b %-d, %Y" } else { "%b %-d" })
     );
     json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
         "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
         "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
-            "stop_sequence": "", "type": "message", "content": [{"type": "text", "text": text}]}})
+            "stop_sequence": "", "type": "message", "content": [
+                {"type": "text", "text": text}, {"type": "text", "text": "(America/Los_Angeles)"},
+                {"type": "text", "text": "Other time (UTC)"}]}})
 }
 
-/// Leo, 2026-12-09: "i want acpmux/etc to stop spamming my account". A desktop chat on the
-/// weekly limit was held a guessed hour (its "resets Dec 14 at 3pm" went unread), then sent the
-/// 429 line with what it held; that turn failed on the limit at once, and the next release sent
-/// the line again: a turn and a card each round until the reset days later. Now the chat is held
-/// to the reset the error names, starts no turn before it, and reads the line exactly once.
+/// A later text block must not move the Los Angeles reset to UTC. Keep both queued
+/// messages until the named reset and send the notice once, even on repeated limits.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_one_notice() {
@@ -1637,7 +1635,7 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     // The cut turn, the reset's turn and the next held message's turn all meet the limit again;
     // the message after that is answered.
     let answers = |n: usize| match n {
-        0..=2 => weekly_limit_line(),
+        0..=2 => weekly_limit_line(n == 0),
         _ => json!({"type": "assistant", "message": {"role": "assistant",
             "stop_reason": "end_turn", "content": [{"type": "text", "text": "DONE"}]}}),
     };
@@ -1723,8 +1721,6 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     let held = events_of("rate_limit_held");
     let lifted = events_of("rate_limit_lifted");
 
-    // The app's turn fails on the weekly limit: held to the reset the error names, days out,
-    // not a guessed minute or hour.
     let (cut, _) = send("p-cut", "first report");
     cut.await.unwrap().unwrap();
     until_seen(1, "the hold", || held().len()).await;
@@ -1734,6 +1730,9 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     let now = crate::store::now_ms();
     let until = first["until"].as_u64().unwrap();
     assert!(until > now + 2 * 86_400_000, "held to the named reset: {first}");
+    let utc = chrono::DateTime::from_timestamp_millis(until as i64).unwrap();
+    let local = utc.with_timezone(&chrono_tz::America::Los_Angeles);
+    assert_eq!(local.format("%H:%M").to_string(), "15:00");
     assert_eq!(hold::held_until(&session.id), Some(until));
 
     // Messages from other sessions meanwhile are kept: zero turns before the reset.
@@ -1757,6 +1756,7 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     // That turn meets the limit again: held again, and the next reset with nothing held starts
     // no turn and sends no second line.
     until_seen(2, "the second hold", || held().len()).await;
+    assert_eq!(held()[1]["resetKnown"], true, "{}", held()[1]);
     assert_eq!(held()[1]["noticed"], true, "{}", held()[1]);
     let (four, four_seen) = send("p-four", "fourth report");
     assert_eq!(accepted(four_seen).await["state"], "held");

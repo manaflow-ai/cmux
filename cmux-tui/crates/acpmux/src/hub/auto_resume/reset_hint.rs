@@ -44,19 +44,27 @@ fn duration_ms(s: &str) -> Option<u64> {
 }
 
 fn fixed_offset(zone: &str) -> Option<time::UtcOffset> {
-    let sign = if zone.starts_with('-') { -1 } else { 1 };
-    let digits = zone.trim_start_matches(['+', '-']);
-    let (h, m) = if let Some((h, m)) = digits.split_once(':') {
-        (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?)
-    } else if digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        let (h, m) = digits.split_at_checked(2)?;
-        (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?)
-    } else {
-        (digits.parse::<i32>().ok()?, 0)
+    let (sign, digits) = zone.split_at_checked(1)?;
+    let sign: i8 = match sign {
+        "+" => 1,
+        "-" => -1,
+        _ => return None,
     };
-    let hours = i8::try_from(sign * h).ok()?;
-    let minutes = i8::try_from(sign * m).ok()?;
-    time::UtcOffset::from_hms(hours, minutes, 0).ok()
+    let (h, m) = match digits.split_once(':') {
+        Some(parts) => parts,
+        None if digits.len() == 4 => digits.split_at_checked(2)?,
+        None => (digits, "00"),
+    };
+    // Integer parsing alone also accepts a leading sign on either component.
+    if !(1..=2).contains(&h.len())
+        || m.len() != 2
+        || !h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let hours = h.parse::<i8>().ok().filter(|&h| h < 24)?;
+    let minutes = m.parse::<i8>().ok().filter(|&m| m < 60)?;
+    time::UtcOffset::from_hms(sign.checked_mul(hours)?, sign.checked_mul(minutes)?, 0).ok()
 }
 
 fn named_deadline_ms(
@@ -125,11 +133,26 @@ fn resets_in(error: &str, now_ms: u64) -> Option<u64> {
     bounded_deadline(now_ms.checked_add(total)?, now_ms)
 }
 
+struct ResetDay {
+    month: u32,
+    day: u32,
+    year: Option<i32>,
+}
+
+impl ResetDay {
+    fn years(&self, local_year: i32) -> std::ops::RangeInclusive<i32> {
+        match self.year {
+            Some(year) => year..=year,
+            None => local_year..=local_year + 1,
+        }
+    }
+}
+
 /// The calendar day a weekly limit names ahead of its clock, as Claude Code writes it: "You've hit
 /// your weekly limit · resets Dec 14 at 3pm (America/Los_Angeles)" (2026-12-09). Unread, a desktop
 /// chat on that limit was held for a guessed hour, replayed, failed again at once, and replayed
-/// again (`bridge_hold.rs`). Gives the month, the day and what follows ("3pm ...").
-fn month_day(tail: &str) -> Option<(u32, u32, &str)> {
+/// again (`bridge_hold.rs`). Gives the date and what follows ("3pm ...").
+fn month_day(tail: &str) -> Option<(ResetDay, &str)> {
     const MONTHS: [&str; 12] =
         ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let letters = tail.bytes().take_while(u8::is_ascii_alphabetic).count();
@@ -147,16 +170,23 @@ fn month_day(tail: &str) -> Option<(u32, u32, &str)> {
     let day = day.parse::<u32>().ok().filter(|d| (1..=31).contains(d))?;
     let rest = ["st", "nd", "rd", "th"].iter().find_map(|s| rest.strip_prefix(s)).unwrap_or(rest);
     let rest = rest.trim_start_matches(',').trim_start();
-    let rest = rest.strip_prefix("at ").unwrap_or(rest).trim_start();
-    Some((u32::try_from(month).ok()? + 1, day, rest))
+    // Claude includes the year across New Year ("Jan 5, 2027 at 9am"). Only infer
+    // a year when it is absent, so an expired date cannot roll into next January.
+    let (year, clock) = match rest.split_once(char::is_whitespace) {
+        Some((year, after)) if year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()) => {
+            (Some(year.parse().ok()?), after.trim_start().strip_prefix("at ")?)
+        }
+        _ => (None, rest.strip_prefix("at ").unwrap_or(rest)),
+    };
+    Some((ResetDay { month: u32::try_from(month).ok()? + 1, day, year }, clock.trim_start()))
 }
 
-fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
+fn clock_reset(error: &str, now_ms: u64, saved: Option<u64>) -> Option<u64> {
     let lower = error.to_ascii_lowercase();
     let at = lower.find("resets ")? + "resets ".len();
     let tail = lower.get(at..)?.trim_start();
     let (dated, tail) = match month_day(tail) {
-        Some((month, day, rest)) => (Some((month, day)), rest),
+        Some((date, rest)) => (Some(date), rest),
         None => (None, tail),
     };
     let end = tail.bytes().take_while(u8::is_ascii_digit).count();
@@ -165,39 +195,56 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     }
     let (hour_digits, mut rest) = tail.split_at_checked(end)?;
     let mut hour = hour_digits.parse::<u8>().ok()?;
+    let explicit_year = dated.as_ref().is_some_and(|date| date.year.is_some());
+    if explicit_year && (end > 2 || !(1..=12).contains(&hour)) {
+        return None;
+    }
     let mut minute = 0u8;
     if let Some(after_colon) = rest.strip_prefix(':') {
         let minute_end = after_colon.bytes().take_while(u8::is_ascii_digit).count();
+        if explicit_year && minute_end != 2 {
+            return None;
+        }
         let (minute_digits, after) = after_colon.split_at_checked(minute_end)?;
         minute = minute_digits.parse::<u8>().ok()?;
         rest = after;
     }
-    let meridiem = rest.trim_start().as_bytes().get(..2).and_then(|m| std::str::from_utf8(m).ok());
+    let (meridiem, suffix) = rest.trim_start().split_at_checked(2)?;
     match meridiem {
-        Some("am") if hour == 12 => hour = 0,
-        Some("pm") if hour < 12 => hour = hour.saturating_add(12),
-        Some("am") | Some("pm") => {}
+        "am" if hour == 12 => hour = 0,
+        "pm" if hour < 12 => hour = hour.saturating_add(12),
+        "am" | "pm" => {}
         _ => return None,
     }
     if hour > 23 || minute > 59 {
         return None;
     }
     let now = time::OffsetDateTime::from_unix_timestamp((now_ms / 1000) as i64).ok()?;
-    let zone = error
-        .rsplit_once('(')
-        .and_then(|(_, tail)| tail.split_once(')').map(|(zone, _)| zone))
-        .unwrap_or("UTC");
+    // Text blocks are joined with newlines. Only whitespace may separate the clock
+    // and its zone. Read the original case (ASCII folding preserves byte lengths).
+    let original = error.get(error.len().checked_sub(suffix.len())?..)?;
+    let zone = match original.trim_start().strip_prefix('(') {
+        Some(tail) => tail.split_once(')')?.0,
+        None => {
+            let rest = original.lines().next().unwrap_or_default().trim();
+            if explicit_year && !matches!(rest, "" | ".") {
+                return None;
+            }
+            "UTC"
+        }
+    };
+    // A dated reset, with or without a year, cannot shorten a full usage window.
     if let Ok(named) = zone.parse::<Tz>() {
         let utc = Utc.timestamp_millis_opt(now_ms as i64).single()?;
         let local_now = utc.with_timezone(&named);
-        if let Some((month, day)) = dated {
-            // This year's day, else next year's once it has passed.
-            return [local_now.year(), local_now.year() + 1]
-                .into_iter()
-                .filter_map(|year| chrono::NaiveDate::from_ymd_opt(year, month, day))
+        if let Some(date) = dated {
+            return date
+                .years(local_now.year())
+                .filter_map(|year| chrono::NaiveDate::from_ymd_opt(year, date.month, date.day))
                 .filter_map(|date| named_deadline_ms(named, date, hour, minute, now_ms))
                 .find(|&deadline| deadline > now_ms)
-                .and_then(|deadline| dated_deadline(deadline, now_ms));
+                .and_then(|deadline| dated_deadline(deadline, now_ms))
+                .max(saved);
         }
         let mut deadline = named_deadline_ms(named, local_now.date_naive(), hour, minute, now_ms)?;
         if deadline <= now_ms {
@@ -211,21 +258,22 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
         }
         return Some(deadline);
     }
-    let offset = fixed_offset(&zone.to_ascii_lowercase())?;
+    let offset = fixed_offset(zone)?;
     let local_now = now.to_offset(offset);
     let clock = time::Time::from_hms(hour, minute, 0).ok()?;
-    if let Some((month, day)) = dated {
-        let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
-        let day = u8::try_from(day).ok()?;
-        return [local_now.year(), local_now.year() + 1]
-            .into_iter()
+    if let Some(date) = dated {
+        let month = time::Month::try_from(u8::try_from(date.month).ok()?).ok()?;
+        let day = u8::try_from(date.day).ok()?;
+        return date
+            .years(local_now.year())
             .filter_map(|year| time::Date::from_calendar_date(year, month, day).ok())
             .filter_map(|date| {
                 let at = time::PrimitiveDateTime::new(date, clock).assume_offset(offset);
                 u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
             })
             .find(|&deadline| deadline > now_ms)
-            .and_then(|deadline| dated_deadline(deadline, now_ms));
+            .and_then(|deadline| dated_deadline(deadline, now_ms))
+            .max(saved);
     }
     let mut deadline = u64::try_from(
         time::PrimitiveDateTime::new(local_now.date(), clock)
@@ -355,15 +403,13 @@ pub(in crate::hub) fn reset_at(
             })
         })
         .or_else(|| resets_in(error, now_ms))
-        .or_else(|| clock_reset(error, now_ms))
         .or_else(|| {
-            // Saved Claude usage windows only describe a usage-limit failure.  A later
-            // transport/gateway error must not inherit a stale weekly reset deadline.
-            let lower = error.to_ascii_lowercase();
-            let usage_error =
-                lower.contains("limit") || lower.contains("quota") || lower.contains("credit");
-            usage_error.then_some(())?;
-            usage_limits
+            // Only a usage-limit failure can inherit a saved Claude window.
+            let saved = usage_limits
+                .filter(|_| {
+                    let lower = error.to_ascii_lowercase();
+                    lower.contains("limit") || lower.contains("quota") || lower.contains("credit")
+                })
                 .and_then(|v| v.get("windows"))
                 .and_then(Value::as_array)
                 .into_iter()
@@ -376,7 +422,8 @@ pub(in crate::hub) fn reset_at(
                     let reset = seconds.checked_mul(1000)?;
                     bounded_deadline(reset, now_ms)
                 })
-                .max()
+                .max();
+            clock_reset(error, now_ms, saved).or(saved)
         })
 }
 

@@ -12,20 +12,22 @@ fn parses_antigravity_resets_in() {
     assert_eq!(reset_at("quota reached. Resets in a while", None, 0), None);
     assert_eq!(reset_at("quota reached. Resets in 99999d", None, 0), None);
 }
+
+fn at(y: i32, mo: time::Month, d: u8, h: u8, mi: u8) -> u64 {
+    time::PrimitiveDateTime::new(
+        time::Date::from_calendar_date(y, mo, d).unwrap(),
+        time::Time::from_hms(h, mi, 0).unwrap(),
+    )
+    .assume_utc()
+    .unix_timestamp_nanos() as u64
+        / 1_000_000
+}
+
 /// 2026-12-09, word for word: Claude Code's weekly limit names the day of its reset. Unread, a
 /// desktop chat on it was held a guessed hour, replayed into the limit and held again, over and
 /// over ("i want acpmux/etc to stop spamming my account").
 #[test]
 fn parses_a_weekly_limit_reset_that_names_its_day() {
-    let at = |y, mo, d, h, mi| {
-        time::PrimitiveDateTime::new(
-            time::Date::from_calendar_date(y, mo, d).unwrap(),
-            time::Time::from_hms(h, mi, 0).unwrap(),
-        )
-        .assume_utc()
-        .unix_timestamp_nanos() as u64
-            / 1_000_000
-    };
     let now = at(2026, time::Month::December, 9, 12, 0);
     // 3pm PST on Dec 14 is 23:00Z.
     let reset = at(2026, time::Month::December, 14, 23, 0);
@@ -64,6 +66,62 @@ fn parses_a_weekly_limit_reset_that_names_its_day() {
     );
     assert_eq!(
         reset_at("You've hit your weekly limit · resets Feb 31 at 9am (UTC)", None, now),
+        None
+    );
+}
+
+#[test]
+fn weekly_limit_uses_the_reported_year() {
+    use time::Month::{December, February, January};
+
+    let now = at(2026, December, 31, 12, 0);
+    let weekly = "You've hit your weekly limit · resets Jan 5, 2027 at 9am (UTC)";
+    assert_eq!(reset_at(weekly, None, now), Some(at(2027, January, 5, 9, 0)));
+    assert_eq!(reset_at("resets Jan 5, 2027 at 9am", None, now), Some(at(2027, January, 5, 9, 0)));
+    assert_eq!(
+        reset_at("resets Dec 31, 2026 at 11pm (-0800)", None, now),
+        Some(at(2027, January, 1, 7, 0))
+    );
+    assert_eq!(
+        reset_at("resets Jan 5, 2027 at 9am (America/Los_Angeles)", None, now),
+        Some(at(2027, January, 5, 17, 0))
+    );
+    assert_eq!(
+        reset_at("resets Jan 1, 2027 at 12:15am (+05:30)", None, now),
+        Some(at(2026, December, 31, 18, 45))
+    );
+    assert_eq!(
+        reset_at("resets Feb 29, 2028 at 12pm (UTC)", None, at(2028, February, 21, 0, 0)),
+        Some(at(2028, February, 29, 12, 0))
+    );
+}
+
+#[test]
+fn weekly_limit_never_guesses_a_replacement_year() {
+    use time::Month::{December, February};
+
+    let now = at(2026, December, 31, 12, 0);
+    for hint in [
+        "resets Jan 5, 2026 at 9am (UTC)",
+        "resets Jan 5, 2026 at 9am (-0800)",
+        "resets Jan 5, 2028 at 9am (UTC)",
+        "resets Dec 31, 2026 at 12pm (UTC)",
+        "resets Feb 2, 2027 at 9am (UTC)",
+        "resets Jan 5, 27 at 9am (UTC)",
+        "resets Jan 5, 20270 at 9am (UTC)",
+        "resets Jan 5, 2027at 9am (UTC)",
+        "resets Jan 5, 2027 (UTC)",
+        "resets Jan 5, 2027 at 13pm (UTC)",
+        "resets Jan 5, 2027 at 9:60am (UTC)",
+        "resets Jan 5, 2027 at 9:6am (UTC)",
+        "resets Jan 5, 2027 at 9am PST",
+        "resets Jan 5, 2027 at 9am (America/Los_Angeles",
+        "resets Jan 5, 2027 at 9am (Unknown)",
+    ] {
+        assert_eq!(reset_at(hint, None, now), None, "{hint}");
+    }
+    assert_eq!(
+        reset_at("resets Feb 29, 2027 at 9am (UTC)", None, at(2027, February, 21, 0, 0)),
         None
     );
 }
@@ -177,4 +235,93 @@ fn parses_router_claude_and_http_hints() {
         ),
         Some(200_000)
     );
+}
+
+#[test]
+fn weekly_reset_takes_the_zone_next_to_the_clock() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    let reset = at(2027, time::Month::January, 5, 17, 0);
+    let inline = "weekly limit · resets Jan 5, 2027 at 9am (America/Los_Angeles) · Other (UTC)";
+    assert_eq!(reset_at(inline, None, now), Some(reset));
+    for zone in ["America/Los_Angeles", "-08:00", "-0800", "-8"] {
+        let text = format!("weekly limit · resets Jan 5, 2027 at 9am ({zone})\nOther text (UTC)");
+        assert_eq!(reset_at(&text, None, now), Some(reset), "{text}");
+    }
+}
+
+#[test]
+fn a_malformed_offset_cannot_supply_a_reset() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    for zone in [
+        "+-08:00",
+        "--08",
+        "++0800",
+        "-+08:00",
+        "+08:-30",
+        "+08:+0",
+        "+08:5",
+        "+08:60",
+        "+24:00",
+        "+008",
+        "0800",
+        "",
+        "America/Los_Angeles (UTC",
+    ] {
+        let text = format!("weekly limit · resets Jan 5, 2027 at 9am ({zone})");
+        assert_eq!(reset_at(&text, None, now), None, "{text}");
+    }
+}
+
+#[test]
+fn a_dated_reset_cannot_shorten_a_full_usage_window() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    let reset = at(2027, time::Month::January, 5, 17, 0);
+    let saved = serde_json::json!({"windows": [
+        {"usedPercent":100,"resetsAt":reset / 1000},
+        {"usedPercent":99,"resetsAt":reset / 1000 + 3600}
+    ]});
+    for hint in
+        ["9am (America/Los_Angeles)\nMore text (UTC)", "9am (+-08:00)", "9am (UTC)", "9am (-07:30)"]
+    {
+        let text = format!("weekly limit · resets Jan 5, 2027 at {hint}");
+        assert_eq!(reset_at(&text, Some(&saved), now), Some(reset), "{text}");
+    }
+    // The existing Retry-After and undated clock paths retain precedence.
+    assert_eq!(reset_at("weekly limit · retry after 60s", Some(&saved), now), Some(now + 60_000));
+    assert_eq!(
+        reset_at("weekly limit · resets 1pm (UTC)", Some(&saved), now),
+        Some(now + 3_600_000)
+    );
+    let later = "weekly limit · resets Jan 5, 2027 at 10am (-0800)";
+    assert_eq!(reset_at(later, Some(&saved), now), Some(reset + 3_600_000));
+}
+
+#[test]
+fn the_reset_zone_can_wrap_across_text_blocks() {
+    let now = at(2026, time::Month::December, 31, 12, 0);
+    let reset = at(2027, time::Month::January, 5, 17, 0);
+    let saved = serde_json::json!({"windows": [{"usedPercent":100,"resetsAt":reset / 1000}]});
+    for date in ["Jan 5", "Jan 5, 2027"] {
+        let clock = format!("weekly limit · resets {date} at 9am");
+        for gap in ["", " ", "\t", "\n", "\r\n", "\n \n", "\u{a0}", " \r\n\t\u{2009}"] {
+            for zone in ["America/Los_Angeles", "-08:00", "-0800"] {
+                let text = format!("{clock}{gap}({zone})\nOther time (UTC)");
+                assert_eq!(reset_at(&text, None, now), Some(reset), "{text:?}");
+            }
+        }
+        // A later note or punctuation ends the clock. Only whitespace connects a zone.
+        for tail in ["\nOther time (America/Los_Angeles)", ".\n(America/Los_Angeles)"] {
+            let text = format!("{clock}{tail}");
+            assert_eq!(reset_at(&text, None, now), Some(at(2027, time::Month::January, 5, 9, 0)));
+        }
+        for tail in ["(+-08:00)", "(America/Los_Angeles", "(Unknown)", "(-08:5)"] {
+            let text = format!("{clock}\n{tail}\nOther time (UTC)");
+            assert_eq!(reset_at(&text, None, now), None, "{text:?}");
+            assert_eq!(reset_at(&text, Some(&saved), now), Some(reset), "{text:?}");
+        }
+        let earlier = format!("{clock}\n(UTC)");
+        assert_eq!(reset_at(&earlier, Some(&saved), now), Some(reset));
+        let later = format!("{clock}\r\n(-09:00)");
+        assert_eq!(reset_at(&later, Some(&saved), now), Some(reset + 3_600_000));
+    }
 }
