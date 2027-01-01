@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CreateThreadRequest, FromControl, HarnessInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { resolveRoute } from "../apps/web/src/app.tsx";
 import { matchCommands, readAttachment } from "../apps/web/src/composer.tsx";
 import { usageText } from "../apps/web/src/pages/thread.tsx";
 import { EFFORTS, effortChoices, harnessChoices, harnessName, HARNESSES, modeChoices, modelChoices, modelsOf, MODES, parseRepo, valid } from "../apps/web/src/catalog.ts";
@@ -122,6 +123,14 @@ test("markdown: blocks, an unclosed fence while streaming, no unsafe links", () 
   expect(html).toContain("&lt;img");
   expect(html).toContain("<ul><li>b</li></ul>");
   expect(safeHref("//evil.example")).toBeNull();
+});
+
+test("machine navigation isolates terminal and file state while thread navigation preserves the chat view", () => {
+  const source = resolveRoute("/app/machines/m_1");
+  const fork = resolveRoute("/app/machines/m_2");
+  expect(source.key).not.toBe(fork.key);
+  expect(resolveRoute("/app/machines/m_1/").key).toBe(source.key);
+  expect(resolveRoute("/t/th_1").key).toBe(resolveRoute("/t/th_2").key);
 });
 
 test("router match, repo parsing, thread search", () => {

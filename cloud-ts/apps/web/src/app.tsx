@@ -94,12 +94,12 @@ const NAV: { label: string; items: { to: string; label: string; page: keyof type
   },
 ];
 
-export function resolveRoute(path: string): { page: keyof typeof loaders | "new"; params: Record<string, string> } {
+export function resolveRoute(path: string): { page: keyof typeof loaders | "new"; key: string; params: Record<string, string> } {
   for (const [pattern, page, extra] of ROUTES) {
     const params = match(pattern, path);
-    if (params) return { page, params: { ...params, ...extra } };
+    if (params) return { page, key: page, params: { ...params, ...extra } };
   }
-  return { page: "new", params: {} };
+  return { page: "new", key: "new", params: {} };
 }
 
 function Sidebar({ path, onNavigate }: { path: string; onNavigate: () => void }) {
@@ -182,7 +182,7 @@ export function App() {
           {Lazy ? (
             <Suspense fallback={<div className="page" aria-busy="true" />}>
               {/* Keyed by the page, not its params: moving between threads keeps the view mounted. */}
-              <Lazy key={route.page} params={route.params} />
+              <Lazy key={route.key} params={route.params} />
             </Suspense>
           ) : (
             <NewThreadPage />
