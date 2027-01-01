@@ -168,3 +168,20 @@ fn an_ack_detail_is_clipped_to_what_the_hub_takes() {
     assert_eq!(ack.detail.unwrap().chars().count(), MAX_DETAIL_CHARS);
     assert_eq!(clip(Ack::refused("short")).detail.as_deref(), Some("short"));
 }
+
+#[test]
+fn move_control_ops_receive_move_delivery_bound_above_generic_ninety_second_cap() {
+    let generic = RelayOptions::default().delivery_bound;
+    assert_eq!(generic, Duration::from_secs(90));
+    let start = control_message("msg_00000000000000000000000000000001", "start");
+    let mv =
+        control_message("msg_00000000000000000000000000000002", crate::mesh_relay_config::MOVE_OP);
+    let mv_out = control_message(
+        "msg_00000000000000000000000000000003",
+        crate::mesh_relay_config::MOVE_OUT_OP,
+    );
+    assert_eq!(delivery::effective_bound(&start, generic), generic);
+    assert_eq!(delivery::effective_bound(&mv, generic), Hub::MOVE_DELIVERY_BOUND);
+    assert_eq!(delivery::effective_bound(&mv_out, generic), Hub::MOVE_DELIVERY_BOUND);
+    assert!(Hub::MOVE_DELIVERY_BOUND > generic);
+}

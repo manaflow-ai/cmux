@@ -84,6 +84,10 @@ pub(super) struct Row {
     /// (`hub/transfer_env_ask.rs`, RFD 0181 B7); none from a target older than the question.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     env_lacking: Vec<String>,
+    /// When a hub move moved the tail first (`historyLater`), the seq through which earlier
+    /// history is streaming in the background on the source daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_following: Option<Value>,
     /// This daemon went away under the move (its connection closed, or it answered that it
     /// is restarting): `one_across_restart` sends it again on the next daemon.
     #[serde(skip)]
@@ -105,6 +109,7 @@ impl Row {
             error: None,
             timings: None,
             env_lacking: Vec::new(),
+            history_following: None,
             daemon_gone: false,
         }
     }
@@ -357,8 +362,9 @@ async fn steps(
         let checkout = checkout_unless_named(&cwd, args, &Source::Here).await;
         (checkout, prep.ms())
     };
+    let history_later = hub_history_later_turns(&info);
     let stage = async {
-        let (staged, steps) = precopy(src, &id, daemon).await;
+        let (staged, steps) = precopy(src, &id, daemon, history_later).await;
         staged.map(|s| (s, steps))
     };
     let ((checkout, checkout_ms), staged) = read_while_staging(read, stage, args.dry_run).await;
@@ -423,12 +429,13 @@ async fn steps(
         env_ask: env_ask.as_ref(),
         offer: &offer,
     };
-    let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
-        Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
-            moving.run(daemon, host, None).await?
-        }
-        done => done?,
-    };
+    let (sent, answer, timing, history_after) =
+        match moving.run(daemon, host, staged.as_ref()).await {
+            Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
+                moving.run(daemon, host, None).await?
+            }
+            done => done?,
+        };
     let moved = field(&answer, "moved");
     let mut to_meta = json!({"host": host, "via": "hub", "daemonId": daemon,
                              "sessionId": moved.get("sessionId").cloned().unwrap_or(json!(id)),
@@ -444,6 +451,25 @@ async fn steps(
                "epoch": field(&sent, "epoch")}),
     )
     .await?;
+    // The chat is now live on the target. When the move used `historyLater`, tell the source
+    // daemon to stream the packed earlier history in the background so this command returns as
+    // soon as the tail is usable.
+    if let Some(through) = history_after {
+        let ask = json!({
+            "sessionId": id,
+            "historyFollow": {"daemon": daemon, "throughSeq": through},
+        });
+        match src.request("_acpmux/transfer_hub", ask).await {
+            Ok(_) => {
+                o.history_following = Some(json!({"throughSeq": through}));
+            }
+            Err(e) => {
+                eprintln!(
+                    "acpmux: the chat moved, but its history through seq {through} did not start following: {e:#}; it is still on the source"
+                );
+            }
+        }
+    }
     let commit_ms = elapsed_ms(timing.started);
     let mut timings = timing.value(commit_ms);
     // The freeze ended; the move ends once the target's heartbeat lists the chat, so `HOST/NAME`
@@ -612,8 +638,40 @@ impl Timing {
 /// inventory, each in a 1 s budget) took up to seconds of a move on a busy lane VM, only to
 /// read a capability the refusal says as well. With the stage, the source daemon's `steps`
 /// (its prepare, the control round trip and the target's own `pullSteps`).
-async fn precopy(src: &Client, id: &str, daemon: &str) -> (Option<Staged>, Option<Value>) {
-    let ask = json!({"sessionId": id, "stage": {"daemon": daemon}});
+/// Logs at least this big (or forked chats, whose flattened ancestor history can dwarf their
+/// local segment size) move tail-first over the hub automatically when both daemons support
+/// `transfer-history-later-v1`.
+const AUTO_HISTORY_LATER_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Recent turns carried upfront in the freeze when `historyLater` triggers automatically.
+const AUTO_HISTORY_LATER_KEEP_TURNS: u64 = 4;
+
+/// How many recent turns to keep upfront on a hub move: `ACPMUX_MOVE_HISTORY_LATER` overrides
+/// (0 disables); when unset, large chats (`>= 4 MiB`) and forked chats (`forkSeq > 0`)
+/// automatically use `historyLater` so the move lands in `<2 s` while history streams behind.
+fn hub_history_later_turns(info: &Value) -> Option<u64> {
+    hub_history_later_turns_with(info, std::env::var("ACPMUX_MOVE_HISTORY_LATER").ok().as_deref())
+}
+
+fn hub_history_later_turns_with(info: &Value, env_override: Option<&str>) -> Option<u64> {
+    if let Some(raw) = env_override {
+        return raw.trim().parse::<u64>().ok().filter(|turns| *turns > 0);
+    }
+    let bytes = info.get("historyBytes").and_then(Value::as_u64).unwrap_or(0);
+    let forked = info.get("forkSeq").and_then(Value::as_u64).is_some_and(|s| s > 0);
+    (bytes >= AUTO_HISTORY_LATER_BYTES || forked).then_some(AUTO_HISTORY_LATER_KEEP_TURNS)
+}
+
+async fn precopy(
+    src: &Client,
+    id: &str,
+    daemon: &str,
+    history_later: Option<u64>,
+) -> (Option<Staged>, Option<Value>) {
+    let mut ask = json!({"sessionId": id, "stage": {"daemon": daemon}});
+    if let Some(keep) = history_later {
+        ask.set("historyLater", json!({"keepTurns": keep}));
+    }
     let Ok(staged) = src.request("_acpmux/transfer_hub", ask).await else {
         return (None, None);
     };
@@ -626,7 +684,7 @@ fn staged_of(staged: &Value) -> Option<Staged> {
         prepare_id: field(staged, "prepareId").as_str()?.to_owned(),
         after_seq: field(staged, "afterSeq").as_u64()?,
         stage_id: field(staged, "stageId").as_str()?.to_owned(),
-        history_later: false,
+        history_later: *field(staged, "historyLater") == true,
     })
 }
 
@@ -639,7 +697,7 @@ impl Moving<'_> {
         daemon: &str,
         host: &str,
         staged: Option<&Staged>,
-    ) -> Result<(Value, Value, Timing)> {
+    ) -> Result<(Value, Value, Timing, Option<u64>)> {
         let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask, offer } =
             *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
@@ -761,6 +819,7 @@ impl Moving<'_> {
                         waits: begun.waits.clone(),
                         target: target_timings,
                     },
+                    begun.history_after,
                 ))
             }
             Err(e) => {

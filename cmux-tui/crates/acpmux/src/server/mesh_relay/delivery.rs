@@ -5,6 +5,23 @@ use super::*;
 /// Delivers `message` and acks it. Past `bound` the delivery is dropped and its slot freed: a read
 /// answers with a retryable error, a send or start is left unacked and its lease brings it back.
 #[allow(clippy::too_many_arguments)]
+/// `MOVE_OP` (`stage`, `historyInstall`, `move`) and `MOVE_OUT_OP` can pull multi-GB chat
+/// histories while the source extends `STAGE_WAIT` up to `STAGE_MAX_WAIT` on active page reads.
+/// Give them at least `Hub::MOVE_DELIVERY_BOUND` so the target relay does not abort an active
+/// transfer at the generic 90 s `delivery_bound`.
+pub(super) fn effective_bound(message: &InMessage, bound: Duration) -> Duration {
+    if message.kind == Kind::Control
+        && matches!(
+            message.op.as_deref(),
+            Some(crate::mesh_relay_config::MOVE_OP | crate::mesh_relay_config::MOVE_OUT_OP)
+        )
+    {
+        bound.max(Hub::MOVE_DELIVERY_BOUND)
+    } else {
+        bound
+    }
+}
+
 pub(super) async fn run(
     hub: Arc<Hub>,
     message: InMessage,
@@ -16,6 +33,7 @@ pub(super) async fn run(
     bound: Duration,
     is_read: bool,
 ) {
+    let bound = effective_bound(&message, bound);
     let delivery = async {
         let ack = deliver(&hub, &message, control.as_ref(), own_id.as_deref()).await;
         // A started session is in the hub's address book before its sender hears the start went

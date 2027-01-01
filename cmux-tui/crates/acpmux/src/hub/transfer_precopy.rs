@@ -598,6 +598,12 @@ impl Hub {
         // A prefix whose history follows the chat stages an empty segment; a history that
         // followed is unpacked first (`transfer_history.rs`).
         let history_later = *field(&manifest, "historyLater") == true;
+        if history_later && super::transfer_history::is_packed(&manifest) {
+            return Err(transfer_error(
+                "stage",
+                "a stage cannot be both historyLater and packed history",
+            ));
+        }
         // A stage a hub move made (`transfer_hub_precopy.rs`) has its records rewritten for the
         // control it will run under, as a guarded import rewrites a bundle's.
         let control = super::super::transfer_hub_precopy::stage_control(&dir);

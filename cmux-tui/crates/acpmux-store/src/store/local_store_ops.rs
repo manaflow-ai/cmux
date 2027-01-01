@@ -28,8 +28,7 @@ impl StoreOps for LocalStore {
         crate::config::private_state_dir(&self.dir(id))?;
         crate::config::private_state_dir(&dir)?;
         let path = dir.join("000000.ndjson");
-        let tmp = dir.join("000000.ndjson.history");
-        let _ = crate::home_fs::remove_file(&tmp);
+        let tmp = dir.join(format!("000000.ndjson.history.{}", uuid::Uuid::now_v7()));
         let file = std::io::BufWriter::with_capacity(256 * 1024, open_private_append(&tmp)?);
         Ok(Some(Box::new(SegmentZero { store: self, file: Some(file), tmp, path, dir })))
     }
@@ -215,5 +214,62 @@ impl StoreOps for LocalStore {
 
     fn usage_tracker_dir(&self) -> Option<PathBuf> {
         self.root.parent().map(|home| home.join("usage-trackers"))
+    }
+}
+
+#[cfg(test)]
+mod history_writer_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_history_writers_use_distinct_temp_files_without_corrupting_segment_zero() {
+        let root = tempfile::tempdir().unwrap();
+        let store = LocalStore::new(root.path().to_path_buf(), 1 << 20).unwrap();
+        let id = "hist-concurrent";
+        let meta: SessionMeta = serde_json::from_value(serde_json::json!({
+            "schema": "acpmux.session.v1",
+            "id": id,
+            "name": "hist",
+            "harness": "fake",
+            "cwd": "/tmp",
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap();
+        store.save(&meta).unwrap();
+
+        let mut w1 = store.history_writer(id).unwrap().unwrap();
+        let mut w2 = store.history_writer(id).unwrap().unwrap();
+        let rec = |seq: u64, text: &str| EventRecord {
+            seq,
+            at: seq,
+            dir: "in".into(),
+            kind: "user_message".into(),
+            msg: serde_json::json!({"text": text}),
+            host_seq: None,
+        };
+        w1.write(&rec(1, "from-w1-a")).unwrap();
+        w2.write(&rec(1, "from-w2-a")).unwrap();
+        w1.write(&rec(2, "from-w1-b")).unwrap();
+
+        // Committing w1 must not be broken by w2 having opened earlier, and dropping w2 cleans
+        // up its own temp file without disturbing segment 000000.
+        w1.commit().unwrap();
+        drop(w2);
+
+        let events = store.events(id, 0, 100).unwrap();
+        let texts: Vec<&str> =
+            events.iter().filter_map(|e| e.msg.get("text").and_then(|v| v.as_str())).collect();
+        assert_eq!(texts, vec!["from-w1-a", "from-w1-b"]);
+
+        let events_dir = root.path().join(id).join("events");
+        let leftover: Vec<_> = std::fs::read_dir(&events_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".history"))
+            .collect();
+        assert!(leftover.is_empty(), "leftover history temp files: {leftover:?}");
     }
 }

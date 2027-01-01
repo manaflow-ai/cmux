@@ -307,7 +307,7 @@ async fn a_hub_precopy_asks_only_the_stage_and_keeps_its_steps() {
         _ => json!({"error": {"code": -32601, "message": "not asked for"}}),
     });
     let src = Client::connect(&sock).await.unwrap();
-    let (staged, steps) = precopy(&src, "c1", "d-b").await;
+    let (staged, steps) = precopy(&src, "c1", "d-b", None).await;
     let staged = staged.expect("staged");
     assert_eq!((staged.prepare_id.as_str(), staged.after_seq), ("pre-1", 41));
     assert_eq!(staged.stage_id, "st-1");
@@ -322,7 +322,51 @@ async fn a_hub_precopy_asks_only_the_stage_and_keeps_its_steps() {
         |_| json!({"error": {"code": -32602, "message": "transfer: bad path \"\""}}),
     );
     let src = Client::connect(&sock).await.unwrap();
-    let (staged, steps) = precopy(&src, "c1", "d-b").await;
+    let (staged, steps) = precopy(&src, "c1", "d-b", None).await;
     assert!(staged.is_none() && steps.is_none());
+    task.abort();
+}
+
+#[test]
+fn hub_history_later_triggers_for_large_or_forked_chats_and_honors_env_override() {
+    assert_eq!(hub_history_later_turns_with(&json!({"historyBytes": 1024}), None), None);
+    assert_eq!(
+        hub_history_later_turns_with(&json!({"historyBytes": AUTO_HISTORY_LATER_BYTES}), None),
+        Some(AUTO_HISTORY_LATER_KEEP_TURNS)
+    );
+    assert_eq!(
+        hub_history_later_turns_with(&json!({"historyBytes": 1024, "forkSeq": 42}), None),
+        Some(AUTO_HISTORY_LATER_KEEP_TURNS)
+    );
+    // Explicit override: 0 disables even for huge forks; N > 0 enables even for small chats.
+    assert_eq!(
+        hub_history_later_turns_with(&json!({"historyBytes": 100 << 20, "forkSeq": 42}), Some("0")),
+        None
+    );
+    assert_eq!(hub_history_later_turns_with(&json!({"historyBytes": 10}), Some("2")), Some(2));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hub_precopy_threads_history_later_and_reads_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("hl.sock");
+    let (task, _) = answering_daemon(&sock, |m| match m {
+        "_acpmux/transfer_hub" => json!({
+            "prepareId": "pre-hl",
+            "afterSeq": 99,
+            "stageId": "st-hl",
+            "historyLater": true,
+            "steps": {"prepare": 2, "control": 10, "totalMs": 12}
+        }),
+        _ => json!({"error": {"code": -32601, "message": "not asked for"}}),
+    });
+    let src = Client::connect(&sock).await.unwrap();
+    let (staged, _) = precopy(&src, "c1", "d-b", Some(4)).await;
+    let staged = staged.expect("staged");
+    assert_eq!(staged.prepare_id, "pre-hl");
+    assert_eq!(staged.after_seq, 99);
+    assert_eq!(staged.stage_id, "st-hl");
+    assert!(staged.history_later, "history_later must be propagated from stage reply");
     task.abort();
 }
