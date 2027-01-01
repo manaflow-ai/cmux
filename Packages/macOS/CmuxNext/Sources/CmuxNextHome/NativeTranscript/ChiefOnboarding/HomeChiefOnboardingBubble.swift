@@ -53,7 +53,16 @@ final class HomeChiefOnboardingBubble: NSView {
     private var lastGradientKey: (topY: CGFloat, height: CGFloat, span: CGFloat, topDown: Bool)?
     private(set) var cachedLayout: (key: BubbleLayoutKey, path: CGPath)?
     private var cachedTextSize: (maxWidth: CGFloat, text: String, scale: CGFloat, size: CGSize)?
-    private var attributed = NSAttributedString()
+    private struct StyleKey: Equatable {
+        let text: String
+        let scale: CGFloat
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+    }
+    private var styledKey: StyleKey?
+    private(set) var attributed = NSAttributedString()
 
     static var padX: CGFloat { HomeBubbleStyle.padX }
     static var padY: CGFloat { HomeBubbleStyle.padY }
@@ -137,7 +146,20 @@ final class HomeChiefOnboardingBubble: NSView {
         CATransaction.commit()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if styledKey != nil { restyle() }
+    }
+
     private func restyle() {
+        var resolved: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = textColor.usingColorSpace(.extendedSRGB)
+        }
+        let key = resolved.map {
+            StyleKey(text: text, scale: scale, r: $0.redComponent, g: $0.greenComponent, b: $0.blueComponent, a: $0.alphaComponent)
+        }
+        if let key, styledKey == key { return }
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = Self.lineHeight * scale
         paragraph.maximumLineHeight = Self.lineHeight * scale
@@ -145,6 +167,7 @@ final class HomeChiefOnboardingBubble: NSView {
         attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor, .paragraphStyle: paragraph, .kern: Self.kern * scale,
         ])
+        styledKey = key
         ink.attributed = attributed
         needsLayout = true
     }
