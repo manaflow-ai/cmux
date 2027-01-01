@@ -10,13 +10,19 @@ import Testing
 /// `parkContentForPage()` left Dock and Cmd-` with the old space name).
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct WindowTitleLifecycleTests {
+    private static let spaces = ["profiles-v1", "personal-mixed-order-v1"]
+    /// A title names its space only from the second space on.
+    private static let second = ProfileSnapshot(id: ProfileID(rawValue: "second"), name: "Second", index: 1)
+
     @Test func profileRenameWhileTopPageIsShownUpdatesNativeWindowTitle() async throws {
         var tree = SidebarMultiViewWindowTests.Fixture.tree(["k0", "k1"])
         var personal = try #require(tree.personal, "the fixture's tree has no personal state")
-        personal.profiles = [ProfileSnapshot(id: .defaultProfile, name: "Personal", index: 0)]
+        personal.profiles = [ProfileSnapshot(id: .defaultProfile, name: "Personal", index: 0), Self.second]
         tree.personal = personal
-        let fixture = try await SidebarMultiViewWindowTests.Fixture(keys: ["k0", "k1"], tree: tree)
+        let fixture = try await SidebarMultiViewWindowTests.Fixture(keys: ["k0", "k1"], tree: tree, capabilities: Self.spaces)
         defer { fixture.close() }
+        // The app registers its pages as it binds its actions: without it there is no stats page to show.
+        AppActions.bind(fixture.services)
 
         let store = fixture.services.machines.local.store
         try await Self.until(fixture, title: "Personal — k0")
@@ -26,7 +32,7 @@ struct WindowTitleLifecycleTests {
         #expect(fixture.controller.window?.title == "Personal — k0", "the initial top-page native title changed")
         let pageTitle = fixture.controller.root.titlebar.title
         #expect(!pageTitle.isEmpty, "the top page did not set the titlebar title")
-        store.profiles = [ProfileModel(ProfileSnapshot(id: .defaultProfile, name: "Work", index: 0))]
+        store.profiles = [ProfileModel(ProfileSnapshot(id: .defaultProfile, name: "Work", index: 0)), ProfileModel(Self.second)]
         try await Self.until(fixture, title: "Work — k0")
         let workspace = try #require(fixture.services.machines.workspace(id: "k0")?.0)
         workspace.name = "Renamed"
@@ -59,7 +65,7 @@ struct WindowTitleLifecycleTests {
         tree.personal = state
 
         let fixture = try await SidebarMultiViewWindowTests.Fixture(
-            keys: ["k0", "k1"], tree: tree, capabilities: ["profiles-v1", "personal-mixed-order-v1"])
+            keys: ["k0", "k1"], tree: tree, capabilities: Self.spaces)
         defer { fixture.close() }
         let second = try #require(fixture.services.windows.openWindow(
             id: "window-title-work", workspaces: ["k1"], frame: CGRect(x: 220, y: 180, width: 1200, height: 760)))
@@ -78,9 +84,9 @@ struct WindowTitleLifecycleTests {
     @Test func restoredTopPageHasNativeTitleBeforeWorkspaceMounts() async throws {
         var tree = SidebarMultiViewWindowTests.Fixture.tree(["k0"])
         var personal = try #require(tree.personal, "the fixture's tree has no personal state")
-        personal.profiles = [ProfileSnapshot(id: .defaultProfile, name: "Personal", index: 0)]
+        personal.profiles = [ProfileSnapshot(id: .defaultProfile, name: "Personal", index: 0), Self.second]
         tree.personal = personal
-        let fixture = try await SidebarMultiViewWindowTests.Fixture(keys: ["k0"], tree: tree)
+        let fixture = try await SidebarMultiViewWindowTests.Fixture(keys: ["k0"], tree: tree, capabilities: Self.spaces)
         defer { fixture.close() }
         let state = WindowState()
         state.workspaceID = "k0"
