@@ -18,6 +18,10 @@ public final class QuickComposerPanel: NSPanel, QuickComposerWindow, NSWindowDel
     var expandedHeight: CGFloat?
     let frames = FloatingChatFrames(defaults: .standard)
     let grip = FloatingChatGrip()
+    private var appliedPlacementFrame: CGRect?
+    private var appliedActualFrame: CGRect?
+    private(set) var frameWriteCount = 0
+    private(set) var firstResponderWriteCount = 0
 
     public init() {
         super.init(
@@ -56,7 +60,8 @@ public final class QuickComposerPanel: NSPanel, QuickComposerWindow, NSWindowDel
 
     public func present(_ content: NSView, focus: NSView?) {
         // Read per show: the panel is reused, and motion settings change live.
-        animationBehavior = Motion.overlays.animatesMovement ? .utilityWindow : .none
+        let behavior: NSWindow.AnimationBehavior = Motion.overlays.animatesMovement ? .utilityWindow : .none
+        if animationBehavior != behavior { animationBehavior = behavior }
         if content.superview !== surface.contentView {
             surface.contentView.subviews.forEach { $0.removeFromSuperview() }
             content.frame = surface.contentView.bounds
@@ -73,15 +78,30 @@ public final class QuickComposerPanel: NSPanel, QuickComposerWindow, NSWindowDel
             let composer = Self.placement(size: holdsChat ? Self.size : frame.size, in: screen.visibleFrame)
             let display = FloatingChatFrames.display(screen)
             if !holdsChat {
-                setFrame(composer, display: false)
+                applyPlacementFrame(composer)
             } else if let target = FloatingChatFrames.summoned(onDisplay: self.screen.map(FloatingChatFrames.display), toDisplay: display,
                                                                saved: frames.frame(onDisplay: display), near: composer, in: screen.visibleFrame) {
-                setFrame(target, display: false)
+                applyPlacementFrame(target)
             }
         }
         // Raise never activates the app; under no-activate it does not take the keys either.
         WindowActivation.show(self, .raise)
-        if let focus { makeFirstResponder(focus) }
+        if let focus {
+            let alreadyFocused = firstResponder === focus
+                || ((firstResponder as? NSTextView)?.delegate as AnyObject?) === focus
+            if !alreadyFocused {
+                makeFirstResponder(focus)
+                firstResponderWriteCount += 1
+            }
+        }
+    }
+
+    func applyPlacementFrame(_ target: CGRect) {
+        if appliedPlacementFrame == target, appliedActualFrame == frame { return }
+        setFrame(target, display: false)
+        appliedPlacementFrame = target
+        appliedActualFrame = frame
+        frameWriteCount += 1
     }
 
     public func dismiss() {

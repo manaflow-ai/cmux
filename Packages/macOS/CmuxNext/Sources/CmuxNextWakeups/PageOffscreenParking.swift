@@ -51,6 +51,8 @@ public final class PageOffscreenParking: NSView {
 
     /// The counts since this view was made.
     public private(set) var counts = Counts()
+    private(set) var frameWriteCount = 0
+    private(set) var layoutPassCount = 0
 
     package func notePageLayout() { counts.pageLayouts += 1 }
 
@@ -74,19 +76,33 @@ public final class PageOffscreenParking: NSView {
         return Double(seconds) * 1_000 + Double(attoseconds) / 1e15
     }
 
+    private static func hasDirtyLayout(in view: NSView) -> Bool {
+        if view.needsLayout || view.needsUpdateConstraints { return true }
+        for subview in view.subviews {
+            if hasDirtyLayout(in: subview) { return true }
+        }
+        return false
+    }
+
     /// Sizes the parking view and the page in it to `size` and lays them out now.
     public func fit(to size: NSSize) {
         guard let superview else { return }
         let start = ContinuousClock.now
         let target = Self.frame(in: superview.bounds, size: size)
         var resized = frame != target
-        frame = target
+        if resized {
+            frame = target
+            frameWriteCount += 1
+        }
         for view in subviews where view.frame != bounds {
             view.frame = bounds
             counts.pagesResized += 1
             resized = true
         }
-        layoutSubtreeIfNeeded()
+        if resized || Self.hasDirtyLayout(in: self) {
+            layoutSubtreeIfNeeded()
+            layoutPassCount += 1
+        }
         counts.fits += 1
         if resized { counts.resizes += 1 }
         counts.fitMilliseconds += Self.milliseconds(ContinuousClock.now - start)

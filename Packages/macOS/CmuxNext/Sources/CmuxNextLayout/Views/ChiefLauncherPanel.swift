@@ -30,6 +30,8 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
 
     private var drag: (start: NSPoint, origin: NSPoint, moved: Bool, swallowsPress: Bool)?
     private var dismissing = false
+    private var lastSavedFrame: (display: String, frame: CGRect)?
+    private(set) var frameSaveCount = 0
 
     /// - Parameter frames: Where the window was left on each screen; it saves there after each move and resize.
     public init(frames: FloatingChatFrames) {
@@ -154,8 +156,9 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
     }
 
     override public func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let previous = firstResponder
         let made = super.makeFirstResponder(responder)
-        onFirstResponderChange?()
+        if firstResponder !== previous { onFirstResponderChange?() }
         return made
     }
 
@@ -168,7 +171,17 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
 
     private func saveFrame() {
         guard let screen else { return }
-        frames.save(frame, onDisplay: FloatingChatFrames.display(screen))
+        saveFrame(frame, onDisplay: FloatingChatFrames.display(screen))
+    }
+
+    func saveFrame(_ target: CGRect, onDisplay display: String) {
+        if let last = lastSavedFrame, last.display == display, last.frame == target,
+           frames.frame(onDisplay: display) == target {
+            return
+        }
+        frames.save(target, onDisplay: display)
+        lastSavedFrame = (display, target)
+        frameSaveCount += 1
     }
 
     // MARK: Dragging
@@ -201,7 +214,8 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
                 if drag.moved || hypot(dx, dy) >= Self.dragThreshold {
                     drag.moved = true
                     self.drag = drag
-                    setFrameOrigin(NSPoint(x: (drag.origin.x + dx).rounded(), y: (drag.origin.y + dy).rounded()))
+                    let nextOrigin = NSPoint(x: (drag.origin.x + dx).rounded(), y: (drag.origin.y + dy).rounded())
+                    if frame.origin != nextOrigin { setFrameOrigin(nextOrigin) }
                     return
                 }
                 if drag.swallowsPress { return }

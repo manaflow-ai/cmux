@@ -7,6 +7,10 @@ public final class PlusButton: ClickableButton {
     public private(set) lazy var look = PlusButtonLook(host: self)
     private lazy var pointer = PointerHover(self) { [weak self] _ in self?.applyState(animated: true) }
     private var isHeld = false
+    private var lastBackingScale: CGFloat?
+    private var appliedState: PlusButtonLook.State?
+    private(set) var backingScaleInvalidationCount = 0
+    private(set) var stateApplyCount = 0
 
     /// - Parameter label: What the + adds, for VoiceOver and the tooltip.
     public init(label: String) {
@@ -34,11 +38,17 @@ public final class PlusButton: ClickableButton {
 
     public override func layout() {
         super.layout()
-        look.layout(in: bounds, scale: window?.backingScaleFactor ?? 2)
+        let scale = window?.backingScaleFactor ?? 2
+        lastBackingScale = scale
+        look.layout(in: bounds, scale: scale)
     }
 
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor ?? 2
+        guard lastBackingScale != scale else { return }
+        lastBackingScale = scale
+        backingScaleInvalidationCount += 1
         needsLayout = true
     }
 
@@ -65,7 +75,11 @@ public final class PlusButton: ClickableButton {
         applyState(animated: false)
     }
 
-    private func applyState(animated: Bool) {
-        look.apply(.init(hovering: pointer.isHovering, pressed: isHeld), animated: animated)
+    func applyState(animated: Bool) {
+        let next = PlusButtonLook.State(hovering: pointer.isHovering, pressed: isHeld)
+        if appliedState == next, look.state == next { return }
+        appliedState = next
+        stateApplyCount += 1
+        look.apply(next, animated: animated)
     }
 }
