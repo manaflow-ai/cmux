@@ -502,7 +502,7 @@ pub fn reduce(document: &Document, op: &Op) -> Result<Document, Reject> {
         }
         Op::SectionRemove { id } => {
             let s = find_section(id, &sections)?;
-            if sections[s].content == Content::Workspaces {
+            if sections.get(s).is_some_and(|sec| sec.content == Content::Workspaces) {
                 return Err(Reject::WorkspacesRequired);
             }
             sections.remove(s);
@@ -511,7 +511,9 @@ pub fn reduce(document: &Document, op: &Op) -> Result<Document, Reject> {
         Op::ItemMove { id, section, index } => move_item(id, section, *index, &mut sections)?,
         Op::ItemRemove { id } => {
             let (s, i) = locate(id, &sections).ok_or(Reject::UnknownItem)?;
-            sections[s].items.remove(i);
+            if let Some(sec) = sections.get_mut(s) {
+                sec.items.remove(i);
+            }
         }
         Op::ItemRemoveRef { reference } => {
             if !sections.iter().any(|s| s.items.iter().any(|item| item.reference.same(reference))) {
@@ -523,7 +525,9 @@ pub fn reduce(document: &Document, op: &Op) -> Result<Document, Reject> {
         }
         Op::ItemUpdate { id, shows_label } => {
             let (s, i) = locate(id, &sections).ok_or(Reject::UnknownItem)?;
-            sections[s].items[i].shows_label = *shows_label;
+            if let Some(item) = sections.get_mut(s).and_then(|sec| sec.items.get_mut(i)) {
+                item.shows_label = *shows_label;
+            }
         }
         Op::Reset => sections = defaults().sections,
     }
@@ -627,16 +631,19 @@ fn clamp(index: i64, count: usize) -> usize {
 /// Document index for the `index`-th slot (clamped) among `region`'s
 /// sections; an empty region goes after every section of an earlier region.
 fn insertion_index(region: &Region, index: i64, sections: &[Section]) -> usize {
-    let in_region: Vec<usize> =
-        (0..sections.len()).filter(|&s| &sections[s].region == region).collect();
-    if in_region.is_empty() {
+    let in_region: Vec<usize> = sections
+        .iter()
+        .enumerate()
+        .filter_map(|(s, sec)| (&sec.region == region).then_some(s))
+        .collect();
+    let Some(&last_in_region) = in_region.last() else {
         return sections
             .iter()
             .rposition(|section| section.region.rank() <= region.rank())
-            .map_or(0, |s| s + 1);
-    }
+            .map_or(0, |s| s.saturating_add(1));
+    };
     let slot = clamp(index, in_region.len());
-    if slot == in_region.len() { in_region[in_region.len() - 1] + 1 } else { in_region[slot] }
+    in_region.get(slot).copied().unwrap_or_else(|| last_in_region.saturating_add(1))
 }
 
 fn ensure_items(section: &Section) -> Result<(), Reject> {
@@ -739,7 +746,7 @@ fn add_section(section: &Section, index: i64, sections: &mut Vec<Section>) -> Re
 
 fn update_section(id: &str, patch: &SectionPatch, sections: &mut [Section]) -> Result<(), Reject> {
     let s = find_section(id, sections)?;
-    let section = &mut sections[s];
+    let section = sections.get_mut(s).ok_or(Reject::UnknownSection)?;
     if let Update::Set(title) = &patch.title {
         validate_title(Some(title))?;
     }
@@ -782,7 +789,7 @@ fn add_item(
     sections: &mut [Section],
 ) -> Result<(), Reject> {
     let s = find_section(section, sections)?;
-    ensure_items(&sections[s])?;
+    ensure_items(sections.get(s).ok_or(Reject::UnknownSection)?)?;
     validate_span(item.span)?;
     if locate(&item.id, sections).is_some()
         || sections.iter().any(|existing| existing.id == item.id)
@@ -790,28 +797,38 @@ fn add_item(
         return Err(Reject::DuplicateId);
     }
     // L3: pinning a reference twice into one section is a no-op.
-    if sections[s].items.iter().any(|existing| existing.reference.same(&item.reference)) {
+    if sections.get(s).is_some_and(|sec| {
+        sec.items.iter().any(|existing| existing.reference.same(&item.reference))
+    }) {
         return Ok(());
     }
     if item_count(sections) >= MAX_ITEMS {
         return Err(Reject::TooMany);
     }
-    let at = clamp(index, sections[s].items.len());
-    sections[s].items.insert(at, item.clone());
+    let target_sec = sections.get_mut(s).ok_or(Reject::UnknownSection)?;
+    let at = clamp(index, target_sec.items.len());
+    target_sec.items.insert(at, item.clone());
     Ok(())
 }
 
 fn move_item(id: &str, target: &str, index: i64, sections: &mut [Section]) -> Result<(), Reject> {
     let (s, i) = locate(id, sections).ok_or(Reject::UnknownItem)?;
     let t = find_section(target, sections)?;
-    ensure_items(&sections[t])?;
-    let item = sections[s].items[i].clone();
-    if t != s && sections[t].items.iter().any(|existing| existing.reference.same(&item.reference)) {
+    ensure_items(sections.get(t).ok_or(Reject::UnknownSection)?)?;
+    let item = sections.get(s).and_then(|sec| sec.items.get(i)).ok_or(Reject::UnknownItem)?.clone();
+    if t != s
+        && sections.get(t).is_some_and(|sec| {
+            sec.items.iter().any(|existing| existing.reference.same(&item.reference))
+        })
+    {
         return Err(Reject::DuplicateRef);
     }
-    sections[s].items.remove(i);
-    let at = clamp(index, sections[t].items.len());
-    sections[t].items.insert(at, item);
+    if let Some(src) = sections.get_mut(s) {
+        src.items.remove(i);
+    }
+    let dst = sections.get_mut(t).ok_or(Reject::UnknownSection)?;
+    let at = clamp(index, dst.items.len());
+    dst.items.insert(at, item);
     Ok(())
 }
 

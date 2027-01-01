@@ -224,7 +224,7 @@ pub(crate) fn apply_checked(
                 state.panes.get_mut(&source).ok_or(Reject::UnknownPane(source))?.push(respawn.tab);
                 events.push(LayoutEvent::TabCreated { tab: respawn.tab, pane: source });
             }
-            let screen = state.screen_mut(slot);
+            let screen = state.screen_mut(slot).ok_or(Reject::UnknownPane(source))?;
             let at = if edge.before() { slot.pane } else { slot.pane + 1 };
             let column = screen.columns.get_mut(slot.column).ok_or(Reject::UnknownPane(source))?;
             column.note_inserted(slot.pane);
@@ -235,7 +235,7 @@ pub(crate) fn apply_checked(
             state.move_tab(tab, source, new_pane, 0, events)?;
         }
         Checked::Column { tab, source, slot, position, new_pane, new_column, base_column } => {
-            let screen = state.screen_mut(slot);
+            let screen = state.screen_mut(slot).ok_or(Reject::UnknownPane(source))?;
             if !screen.columns_active {
                 screen.columns_active = true;
                 if let Some(first) = screen.columns.first_mut() {

@@ -175,11 +175,10 @@ impl<'d> Batch<'d> {
         let items = std::mem::take(&mut self.items);
         let sections = std::mem::take(&mut self.sections);
         let mut applied = Applied::default();
-        let mut section_ids: Vec<&SectionId> = sections.keys().collect();
-        section_ids.sort();
-        for id in section_ids {
-            let old = &sections[id];
-            let now = self.doc.section(id);
+        let mut sections: Vec<_> = sections.into_iter().collect();
+        sections.sort_by(|a, b| a.0.cmp(&b.0));
+        for (id, old) in sections {
+            let now = self.doc.section(&id);
             if old.as_ref() == now {
                 continue;
             }
@@ -188,15 +187,14 @@ impl<'d> Batch<'d> {
                 None => applied.changes.deleted_sections.push(id.clone()),
             }
             applied.inverse.push(match old {
-                Some(section) => Op::SectionPut { section: section.clone() },
-                None => Op::SectionDelete { id: id.clone() },
+                Some(section) => Op::SectionPut { section },
+                None => Op::SectionDelete { id },
             });
         }
-        let mut item_ids: Vec<&ItemId> = items.keys().collect();
-        item_ids.sort();
-        for id in item_ids {
-            let old = &items[id];
-            let now = self.doc.item(id);
+        let mut items: Vec<_> = items.into_iter().collect();
+        items.sort_by(|a, b| a.0.cmp(&b.0));
+        for (id, old) in items {
+            let now = self.doc.item(&id);
             if old.as_ref() == now {
                 continue;
             }
@@ -204,11 +202,11 @@ impl<'d> Batch<'d> {
                 Some(item) => applied.changes.items.push(item.clone()),
                 None => applied.changes.deleted_items.push(id.clone()),
             }
-            applied.inverse.push(match old {
+            applied.inverse.push(match &old {
                 Some(item) => Op::ItemPut { item: item.clone() },
                 None => Op::ItemDelete { id: id.clone() },
             });
-            applied.previous_items.insert(id.clone(), old.clone());
+            applied.previous_items.insert(id, old);
         }
         if !applied.changes.is_empty() {
             self.doc.revision = self.start_revision + 1;
@@ -796,11 +794,13 @@ fn place_run(
             Some(high) => siblings.iter().position(|entry| entry == high).unwrap_or(siblings.len()),
             None => siblings.len(),
         };
-        let run: Vec<ItemId> = siblings[..at]
+        let run: Vec<ItemId> = siblings
+            .get(..at)
+            .unwrap_or(&[])
             .iter()
             .map(|(_, id)| id.clone())
             .chain(moved.iter().cloned())
-            .chain(siblings[at..].iter().map(|(_, id)| id.clone()))
+            .chain(siblings.get(at..).unwrap_or(&[]).iter().map(|(_, id)| id.clone()))
             .collect();
         assignments = run.iter().cloned().zip(order_key::spread(run.len())).collect();
     }
@@ -1218,7 +1218,7 @@ pub(super) fn place_section(
         (None, None, Some(index)) => index.clamp(0, siblings.len() as i64) as usize,
         (None, None, None) => siblings.len(),
     };
-    let low = position.checked_sub(1).map(|i| siblings[i].1.as_str());
+    let low = position.checked_sub(1).and_then(|i| siblings.get(i)).map(|(_, o)| o.as_str());
     let high = siblings.get(position).map(|(_, order)| order.as_str());
     let key = order_key::between(low, high);
     if key.len() <= MAX_ORDER_KEY_CHARS && !order_key::needs_spread(low, high) {

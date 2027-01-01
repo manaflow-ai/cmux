@@ -1437,15 +1437,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-layout-reducer": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 73,
-   "string_slice": 7,
-   "panic_in_result_fn": 0,
+   "deny": "yes",
    "arithmetic_side_effects": 181,
    "cast_possible_truncation": 17
   },

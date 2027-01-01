@@ -452,7 +452,9 @@ impl Doc {
     /// items.
     pub fn last_before_section(&self, section: &str) -> Option<&Item> {
         let at = self.section_position(section)?;
-        self.sections[..at]
+        self.sections
+            .get(..at)
+            .unwrap_or(&[])
             .iter()
             .rev()
             .find_map(|section| self.list(&section.id, None).next_back())
