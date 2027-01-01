@@ -54,7 +54,10 @@ export class GridViewport {
       if (hidden) return;
       if (this.pendingMeasure) {
         this.pendingMeasure = false;
-        this.measure();
+        // Commit the updated layout height before any deferred reveal sets scrollTop, so the
+        // browser does not clamp scrollTop against the pre-resize .icon-grid-body height.
+        if (this.observing && this.listeners.size > 0) flushSync(() => this.measure());
+        else this.measure();
       }
       if (this.pendingReveal) {
         const next = this.pendingReveal;

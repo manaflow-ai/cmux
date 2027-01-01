@@ -1,7 +1,7 @@
 // The person's review of the pull request shown, and their reply or resolve on one of its review
 // threads. Each write goes through the host's `cmux.github.review.submit` / `thread.*` ops, which
 // need a click and say an approval or a request for changes only as the person, never as the App.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import type { GitHubStore } from "./store";
 import { useGitHubSlice } from "./useGitHubSlice";
@@ -131,6 +131,12 @@ export function ThreadActions({
   const { t } = strings;
   const [replying, setReplying] = useState(initialReplying);
   const [body, setBody] = useState("");
+  const [prevThreadState, setPrevThreadState] = useState(thread);
+  if (prevThreadState !== thread) {
+    setPrevThreadState(thread);
+    setBody("");
+    setReplying(initialReplying);
+  }
   const write = useGitHubSlice(store, (s) => s.write);
   const mounted = useRef(true);
   const submitting = useRef(false);
@@ -144,14 +150,12 @@ export function ThreadActions({
       submitting.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastThread.current === thread) return;
     lastThread.current = thread;
     generation.current += 1;
     submitting.current = false;
-    setBody("");
-    setReplying(initialReplying);
-  }, [thread, initialReplying]);
+  }, [thread]);
   const mine = write.phase !== "idle" && write.what === thread;
   const sending = write.phase === "sending";
   const reply = () => {

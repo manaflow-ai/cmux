@@ -395,19 +395,23 @@ class Host implements GlassHost {
     this.live = false;
   }
 
+  private startDeadline(entry: Entry) {
+    if (entry.timer !== undefined || entry.surface.phase !== "pending" || !this.live) return;
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      if (entry.surface.phase !== "pending") return;
+      this.setPhase(entry, "fallback");
+      // Its glass may be on its way: the next report goes without it, so a late app takes it away.
+      this.flushSoon();
+    }, this.deadline);
+  }
+
   private add(state: Omit<GlassSurfaceState, "id">, extra: Pick<Entry, "read" | "element"> = {}): GlassSurface {
     const surface = new SurfaceImpl(`g${++this.nextId}`, this);
     const entry: Entry = { surface, state, ...extra };
     this.entries.set(surface.id, entry);
     if (!this.live) this.setPhase(entry, "fallback");
-    else
-      entry.timer = setTimeout(() => {
-        entry.timer = undefined;
-        if (entry.surface.phase !== "pending") return;
-        this.setPhase(entry, "fallback");
-        // Its glass may be on its way: the next report goes without it, so a late app takes it away.
-        this.flushSoon();
-      }, this.deadline);
+    else if (!(entry.read && this.pageHidden())) this.startDeadline(entry);
     this.flushSoon();
     return surface;
   }
@@ -467,6 +471,7 @@ class Host implements GlassHost {
           }
           continue;
         }
+        if (entry.surface.phase === "pending") this.startDeadline(entry);
         const now = entry.read();
         if (!now) {
           if (entry.element && !entry.element.isConnected) {

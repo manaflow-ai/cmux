@@ -2,7 +2,7 @@
 // "Copied", with a check, only when the clipboard took the text, and goes back to Copy after a
 // moment. Its name is also its tooltip: a bare copy glyph does not say what it copies.
 import { cornerAction } from "./cornerActions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { rovingTabStopProps } from "../../../ui/listRowKeyboard";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
@@ -38,6 +38,11 @@ export function CopyButton({
 } & Partial<ReturnType<typeof rovingTabStopProps>>) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const [prevTextState, setPrevTextState] = useState(text);
+  if (prevTextState !== text) {
+    setPrevTextState(text);
+    setCopied(false);
+  }
   const resetCleanup = useRef<(() => void) | undefined>(undefined);
   const mounted = useRef(true);
   const request = useRef(0);
@@ -52,13 +57,12 @@ export function CopyButton({
       resetCleanup.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevText.current === text) return;
     prevText.current = text;
     request.current += 1;
     resetCleanup.current?.();
     resetCleanup.current = undefined;
-    setCopied(false);
   }, [text]);
   const name = copied ? t("code.copied") : label;
   return (
