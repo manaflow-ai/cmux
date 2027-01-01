@@ -752,5 +752,5 @@ fn line_of_key(text: &str, dotted: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod contrast_tests;
-#[cfg(all(test, feature = "full"))]
+#[cfg(all(test, feature = "app-ops"))]
 mod tests;

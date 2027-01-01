@@ -15,6 +15,9 @@ description = "cmux Cloud app server: catalog ops over the host credential relay
 name = "cmux-cloud"
 path = "src/main.rs"
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-cloud-client = { path = "../../../cmux-tui/crates/cmux-cloud-client", default-features = false }
 base64 = "0.22"

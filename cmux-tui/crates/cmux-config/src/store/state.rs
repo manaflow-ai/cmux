@@ -134,7 +134,7 @@ impl State {
         self.replay.len()
     }
 
-    #[cfg(feature = "full")]
+    #[cfg(feature = "app-ops")]
     pub(crate) fn with_revision(mut self, revision: u64) -> State {
         self.revision = revision;
         self

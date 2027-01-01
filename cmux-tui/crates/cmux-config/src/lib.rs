@@ -25,23 +25,23 @@
 //!   the single writer with IO (atomic publish, cold-start cache); `watch`
 //!   (`watch`): kernel file events.
 
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod app_ops;
 #[cfg(feature = "schema")]
 pub mod backdrop_placement;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod backdrop_switch;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod cache;
 #[cfg(feature = "schema")]
 pub mod diagnostics;
 #[cfg(feature = "schema")]
 pub mod domains;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod editor_import;
 #[cfg(feature = "schema")]
 pub mod effective;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod explain;
 #[cfg(feature = "schema")]
 pub mod font_faces;
@@ -53,28 +53,28 @@ pub mod guard;
 pub mod history;
 #[cfg(feature = "schema")]
 pub mod hosts;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod hosts_edit;
 pub mod jsonc;
 #[cfg(feature = "keybindings")]
 pub mod keybindings;
 pub mod keypath;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod language;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod link_rules;
 pub mod location;
-#[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "managed-read", feature = "app-ops"))]
 pub mod managed;
 #[cfg(feature = "schema")]
 pub mod migrations;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod notifications;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod owner;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod project;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod project_actions;
 #[cfg(feature = "schema")]
 pub mod refusal;
@@ -92,7 +92,7 @@ pub mod schema {
 pub mod session_worktrees;
 #[cfg(feature = "schema")]
 pub mod sidebar_look;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod site_engines;
 #[cfg(feature = "schema")]
 pub mod store;
@@ -113,7 +113,7 @@ pub mod transcript_look;
 pub mod value;
 #[cfg(feature = "watch")]
 pub mod watch;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod worktree_names;
 #[cfg(feature = "schema")]
 pub mod youtube;
@@ -126,7 +126,7 @@ pub use domains::Domains;
 pub use effective::EffectiveSettings;
 #[cfg(feature = "schema")]
 pub use history::HistoryEntry;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub use keybindings::owner::{
     KeybindingsApplied, KeybindingsChange, KeybindingsOp, KeybindingsOutcome, KeybindingsRefusal,
     KeybindingsStore,
@@ -134,9 +134,9 @@ pub use keybindings::owner::{
 pub use location::{
     CONFIG_OVERRIDE, NEXT_DIR, cache_dir, cache_dir_from, config_path, keybindings_path, seed_path,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub use managed::{ManagedPreferences, ManagedReader, ManagedSource, Policy, TeamPolicyLayer};
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub use owner::{ApplyResult, ConfigStore};
 #[cfg(feature = "schema")]
 pub use refusal::Refusal;

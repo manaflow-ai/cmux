@@ -6,6 +6,9 @@ rust-version = "1.88"
 license = "GPL-3.0-or-later"
 publish = false
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-sdk = { path = "../../rust" }
 

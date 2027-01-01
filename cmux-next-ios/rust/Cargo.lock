@@ -674,8 +674,6 @@ dependencies = [
  "cmux-mobile-host",
  "cmux-mobile-link",
  "cmux-mobile-workspaces-list",
- "cmux-rd-core",
- "cmux-rd-engine",
  "cmux-rd-ffi",
  "cmux-rd-proto",
  "cmux-terminal-prediction",

@@ -473,7 +473,6 @@ dependencies = [
  "cmux-theme-tokens",
  "core-foundation",
  "core-foundation-sys",
- "notify",
  "plist",
  "regex",
  "serde",

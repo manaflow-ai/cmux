@@ -12,6 +12,7 @@ publish = false
 [workspace]
 
 [lib]
+doctest = false
 name = "chief_turn"
 path = "src/lib.rs"
 

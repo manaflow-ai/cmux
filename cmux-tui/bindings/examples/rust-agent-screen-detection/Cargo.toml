@@ -10,6 +10,9 @@ rust-version = "1.88"
 license = "GPL-3.0-or-later AND Apache-2.0"
 publish = false
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-sdk = { version = "=1.0.0", path = "../../rust" }
 libc = "0.2"

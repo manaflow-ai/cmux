@@ -11,7 +11,7 @@
 
 pub mod bare;
 pub mod edit;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod owner;
 pub mod stroke;
 

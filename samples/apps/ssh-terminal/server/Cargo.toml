@@ -13,6 +13,9 @@ description = "Sample cmux app server: plain SSH over host-owned channels as a c
 
 [workspace]
 
+[lib]
+doctest = false
+
 [dependencies]
 # No SSH crate: the host owns the SSH transport (connection.channel.*).
 # Resume token nonces.

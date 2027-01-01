@@ -23,7 +23,6 @@ system-proxy = ["reqwest/system-proxy"]
 
 [dependencies]
 bytes.workspace = true
-futures.workspace = true
 progenitor-client.workspace = true
 regress.workspace = true
 reqwest.workspace = true

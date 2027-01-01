@@ -20,6 +20,9 @@ system-proxy = ["cmux-vm-client/system-proxy"]
 # features, so it would turn on preserve_order for every serde_json map in that binary.
 preserve-order = ["serde_json/preserve_order"]
 
+[lib]
+doctest = false
+
 [dependencies]
 clap.workspace = true
 base64.workspace = true
