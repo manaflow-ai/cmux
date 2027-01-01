@@ -140,10 +140,10 @@ export function reconnectRefusalStarts(error: unknown, restartOffered: boolean):
 /// Events that make a slow pane ask now (`hostRetryStep` `slow`): on `document`,
 /// `visibilitychange` (only to visible); on `window`, `focus`, `online`, `acpmux-host-status` (host's
 /// word on a restore), and `acpmux-daemon-answered` (this app's acpmux answered a lookup, AgentPaneView
-/// `observeAcpmuxAnswers`: the daemon is back).
+/// `observeAcpmuxAnswers`: the daemon is back). A persisted `pageshow` can also restore a lost Cloud bridge.
 export const HOST_WAKE_EVENTS = {
   document: ["visibilitychange"],
-  window: ["focus", "online", "acpmux-host-status", "acpmux-daemon-answered"],
+  window: ["focus", "online", "pageshow", "acpmux-host-status", "acpmux-daemon-answered"],
 } as const;
 
 /// Whether a wake event makes a slow pane ask now: never while hidden (the next `visibilitychange`

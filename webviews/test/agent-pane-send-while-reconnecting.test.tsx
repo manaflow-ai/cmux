@@ -91,6 +91,7 @@ class Daemon {
     Daemon.open.clear();
     Daemon.answered = [];
     Daemon.prompts = [];
+    Daemon.history = [];
     Daemon.history = [
       record("mux", "user_message", { text: FIRST_PROMPT, promptId: "p-0", turnId: "turn-0" }),
       record("mux", "turn_started", { promptId: "p-0", turnId: "turn-0" }),
@@ -258,6 +259,7 @@ let root: import("react-dom/client").Root | undefined;
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
+  (await import("../src/agent-session/acpmux/machineLink")).setMachineLink(null);
   Daemon.drop();
   doc().getElementById("root")!.replaceChildren();
   await settleReact();
@@ -336,7 +338,7 @@ async function until(check: () => boolean, what: string, within = 20_000) {
 }
 
 /// The pane on the chat, connected: its composer up and its actions installed.
-async function mount() {
+async function mount(bridge?: (method: string, params: Record<string, unknown>) => Promise<unknown>) {
   Daemon.reset();
   frames.length = 0;
   phase = "mount";
@@ -344,8 +346,9 @@ async function mount() {
     webkit: {
       messageHandlers: {
         agentSession: {
-          postMessage: (message: { method: string }) =>
-            Promise.resolve({
+          postMessage: (message: { method: string; params: Record<string, unknown> }) => {
+            if (bridge) return bridge(message.method, message.params).then((value) => ({ ok: true, value }));
+            return Promise.resolve({
               ok: true,
               value:
                 message.method === "ready"
@@ -360,7 +363,8 @@ async function mount() {
                   : message.method === "transport.gesture"
                     ? { ticket: "ticket-1" }
                     : null,
-            }),
+            });
+          },
         },
       },
     },
@@ -459,3 +463,125 @@ test("Send never blocks while the link to acpmux is down; the prompts go once, i
     blocked: blocked.slice(0, 10),
   }).toEqual({ acts: true, mutations: true, blocked: [] });
 });
+
+// The synthetic host owns the socket. Exercise the native bridge, composer, held
+// prompt and seen cursor through AcpmuxApp, without giving the page a token.
+async function restorePane(kind: "cloud" | "local" | "paused" | "unknown") {
+  const cloud = kind !== "local";
+  const { setMachineLink } = await import("../src/agent-session/acpmux/machineLink");
+  const { receiveTransportEvent } = await import("../src/agent-session/acpmux/bridgeSocket");
+  const connections = new Map<number, Daemon>();
+  const handshakes: boolean[] = [];
+  const attaches: Record<string, unknown>[] = [];
+  const seen: Record<string, unknown>[] = [];
+  const wakes: string[] = [];
+  const removed: string[] = [];
+  const sentTo: string[] = [];
+  await mount(async (method, params) => {
+    if (method === "ready") {
+      handshakes.push(params?.reconnect === true);
+      return {
+        protocolVersion: 1,
+        transport: "acpmux-bridge",
+        sessionId: CHAT,
+        ...(cloud
+          ? {
+              cloudMachineID: "cloud-test",
+              cloudAccount: [kind === "unknown" ? null : "fixture", null],
+              machineName: "Cloud",
+            }
+          : { machineName: "Mac" }),
+      };
+    }
+    if (method === "transport.open") {
+      const connection = connections.size + 1;
+      const socket = new Daemon();
+      connections.set(connection, socket);
+      socket.onmessage = ({ data }) => receiveTransportEvent({ connection, frames: [data] });
+      socket.onclose = () => receiveTransportEvent({ connection, closed: { code: 1006, reason: "dropped" } });
+      await new Promise<void>((resolve) => {
+        socket.onopen = resolve;
+      });
+      return { connection };
+    }
+    if (method === "transport.send") {
+      const socket = connections.get(Number(params.connection))!;
+      for (const frame of params.frames as string[]) {
+        const request = JSON.parse(frame);
+        if (request.method === "_acpmux/attach") attaches.push(request.params);
+        if (request.method === "_acpmux/seen") seen.push(request.params);
+        if (request.method === "session/prompt") sentTo.push(request.params.sessionId);
+        socket.send(frame);
+      }
+    }
+    if (method === "transport.close") connections.get(Number(params.connection))?.close();
+    // The send can ask to wake its machine, but the inventory has no live result yet.
+    if (method === "cloudMachine.list") return { signedIn: true, loaded: false };
+    if (method === "cloudMachine.attach") wakes.push(String(params.id));
+    if (method === "chat.unsentPrompt.remove") removed.push(String(params.promptId));
+    if (method === "transport.gesture") return { ticket: "ticket-1" };
+    return null;
+  });
+  const before = Daemon.history.at(-1)!.seq;
+  const restore = () => dom.window.dispatchEvent(new dom.window.PageTransitionEvent("pageshow", { persisted: true }));
+  let hidden = true;
+  Object.defineProperty(doc(), "visibilityState", {
+    configurable: true,
+    get: () => (hidden ? "hidden" : "visible"),
+  });
+  try {
+    if (kind === "paused") {
+      await step(() => setMachineLink({ machine: "cloud-test", link: "paused", words: "Paused" }));
+    }
+    await step(() => Daemon.drop());
+    await until(() => !actions()?.["chat.send"], "the pane lost the native link");
+    await step(restore);
+    expect(handshakes).toEqual([false]);
+    hidden = false;
+    await step(() => dom.window.dispatchEvent(new dom.window.PageTransitionEvent("pageshow", { persisted: false })));
+    expect(handshakes).toEqual([false]);
+    if (kind !== "cloud") {
+      await step(restore);
+      expect(handshakes).toEqual([false]);
+      expect(wakes).toEqual([]);
+      return;
+    }
+    // A send waits in the transcript while the link is down. No focus, online or
+    // visibilitychange event reaches the pane. Only pageshow can resume the link.
+    const text = "send when back";
+    expect(await typeAndSend(text, "click")).toEqual({ left: "", shown: true });
+    const rows = localRows();
+    expect(rows).toHaveLength(1);
+    expect(wakes).toEqual(["cloud-test"]);
+    expect(removed).toEqual([]);
+    expect(Daemon.prompts).toEqual([]);
+    expect(handshakes).toEqual([false]);
+    await step(() => {
+      restore();
+      restore();
+    });
+    expect(handshakes).toEqual([false, true]);
+    await until(() => host().textContent!.includes("Reply 1."), "the restored pane gets the reply");
+    await step(restore);
+    await until(
+      () => seen.some((row) => row.sessionId === CHAT && row.seq === Daemon.history.at(-1)?.seq),
+      "the resumed chat reports the visible reply as seen",
+    );
+    expect(Daemon.history.at(-1)!.seq).toBe(before + 4);
+    expect(handshakes).toEqual([false, true]);
+    expect(attaches.map((attach) => attach.sessionId)).toEqual([CHAT, CHAT]);
+    expect(connections.size).toBe(2);
+    expect(sentTo).toEqual([CHAT]);
+    expect(wakes).toEqual(["cloud-test"]);
+    expect(removed).toContain(rows[0]!.promptId);
+    expect(Daemon.prompts).toEqual([{ text, promptId: rows[0]!.promptId }]);
+    expect(host().textContent!.split(text)).toHaveLength(2);
+  } finally {
+    Reflect.deleteProperty(doc(), "visibilityState");
+  }
+}
+
+test("a restored Cloud chat resumes its native bridge and sends its held prompt once", () => restorePane("cloud"));
+test("a page restore leaves the local chat's retry policy alone", () => restorePane("local"));
+test("a page restore needs a resolved Cloud account", () => restorePane("unknown"));
+test("a page restore leaves a paused Cloud machine asleep", () => restorePane("paused"));

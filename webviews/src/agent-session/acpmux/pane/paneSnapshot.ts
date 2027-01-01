@@ -1174,6 +1174,7 @@ export function paneSnapshotEffect({
   // After a daemon loss, handshakes only look for one (the user may have stopped it); looking is
   // cheap, so a restarted daemon is found within seconds.
   let reconnect = false;
+  let restoreCloudChat = false;
   /// The next ask is the starting `ready` handshake though the page reconnects: a reconnect was
   /// refused definitively, e.g. the agent service stopped (hostRetry.ts `reconnectRefusalStarts`),
   /// and only `ready` starts it.
@@ -1272,6 +1273,7 @@ export function paneSnapshotEffect({
     let requestedSession: string | undefined;
     // A `reconnect` only looks for a daemon; after a definite refusal this ask starts one (`startOnAsk`).
     const asksReconnect = reconnect && !startOnAsk;
+    restoreCloudChat = false;
     startOnAsk = false;
     try {
       acpmuxPerf.markAgent("handshakeStart");
@@ -1374,16 +1376,16 @@ export function paneSnapshotEffect({
         typeof host.cloudMachineID === "string" && host.cloudMachineID ? host.cloudMachineID : undefined,
       );
       cloudIdentityBound.current = true;
-      setCloudChatIdentity(
+      const cloudChat =
         typeof host.cloudMachineID === "string" &&
-          Array.isArray(host.cloudAccount) &&
-          host.cloudAccount.every((part) => part === null || typeof part === "string")
+        Array.isArray(host.cloudAccount) &&
+        host.cloudAccount.every((part) => part === null || typeof part === "string")
           ? {
               id: host.cloudMachineID,
               account: host.cloudAccount as (string | null)[],
             }
-          : undefined,
-      );
+          : undefined;
+      setCloudChatIdentity(cloudChat);
       setNewSession(host.newSession === true && !host.sessionId);
       // The store's start folder: the app's same folder changes nothing, another replaces it, none clears it unless the person picked a folder meanwhile.
       if (host.newSession && !host.sessionId && typeof host.cwd === "string" && host.cwd) setProjectDraft(host.cwd);
@@ -1604,6 +1606,13 @@ export function paneSnapshotEffect({
           // The daemon went away. Ask Swift again: a restarted daemon has a new port and token.
           if (cancelled) return;
           reconnect = true;
+          restoreCloudChat = Boolean(
+            bridge &&
+            cloudChat?.id &&
+            cloudChat.account[0] &&
+            host.sessionId &&
+            host.sessionId === directClient.current?.selectedSession,
+          );
           carriedChat = directClient.current?.takeCarried() ?? carriedChat;
           // A switch in flight runs again on the next client.
           harnessSwitch.disconnect(switchPort);
@@ -3598,7 +3607,16 @@ export function paneSnapshotEffect({
     retryTimer = undefined;
     void connectHost();
   };
-  const wake = (event: Event) => wakeType(event.type);
+  const wake = (event: Event) => {
+    // A restored page can miss visibilitychange. Only look up an existing Cloud link,
+    // never start a service on page load or while a machine is asleep.
+    if (
+      event.type === "pageshow" &&
+      (!(event as PageTransitionEvent).persisted || !restoreCloudChat || !reconnect || startOnAsk)
+    )
+      return;
+    wakeType(event.type);
+  };
   const stopVisibilityWake = subscribePageVisibilityWake(() => wakeType("visibilitychange"), document);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
   // A browser that just signed in connects now, not at the retry loop's next tick.
