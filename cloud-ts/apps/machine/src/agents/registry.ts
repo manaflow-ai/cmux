@@ -26,6 +26,8 @@ export type Harness = {
   envVar: string;
   /** The adapter package and version cmux pins, for the image build and the docs. */
   pkg?: string;
+  /** After a restart, refuse the turn if the adapter cannot reopen the saved session. */
+  requireSavedSession?: true;
   /** Composer mode (default, acceptEdits, plan, bypassPermissions) -> this harness's own. */
   modeAliases?: Record<string, ModeAlias>;
   /**
@@ -130,6 +132,7 @@ export const HARNESSES: Record<AcpKind, Harness> = {
     command: ["gemini", "--acp"],
     envVar: "CLOUD_TS_GEMINI_ACP",
     pkg: "@google/gemini-cli@0.71.1",
+    requireSavedSession: true,
     modeAliases: { acceptEdits: "autoEdit", bypassPermissions: "yolo" },
   },
   opencode: {
@@ -141,11 +144,16 @@ export const HARNESSES: Record<AcpKind, Harness> = {
   },
   pi: { id: "pi", name: "Pi", command: ["pi-acp"], envVar: "CLOUD_TS_PI_ACP", pkg: "pi-acp@0.0.35" },
   cursor: { id: "cursor", name: "Cursor", command: ["cursor-agent", "acp"], envVar: "CLOUD_TS_CURSOR_ACP" },
-  antigravity: { id: "antigravity", name: "Antigravity", command: ["agy", "acp"], envVar: "CLOUD_TS_ANTIGRAVITY_ACP" },
+  antigravity: { id: "antigravity", name: "Antigravity", command: ["agy", "acp"], envVar: "CLOUD_TS_ANTIGRAVITY_ACP", requireSavedSession: true },
   hermes: { id: "hermes", name: "Hermes Agent", command: ["hermes", "acp"], envVar: "CLOUD_TS_HERMES_ACP" },
   openclaw: { id: "openclaw", name: "OpenClaw", command: ["openclaw", "acp"], envVar: "CLOUD_TS_OPENCLAW_ACP" },
   muse: { id: "muse", name: "Muse Code", command: ["muse-acp"], envVar: "CLOUD_TS_MUSE_ACP" },
 };
+
+/** A picker family can include harnesses with incompatible session stores. */
+export function incompatibleHarness(a: string, b: string): boolean {
+  return a !== b && !!(HARNESSES[a as AcpKind]?.requireSavedSession || HARNESSES[b as AcpKind]?.requireSavedSession);
+}
 
 export const ACP_KINDS = Object.keys(HARNESSES) as AcpKind[];
 

@@ -12,7 +12,7 @@ import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { AcpHost } from "./agents/acp.ts";
 import { EchoHost } from "./agents/echo.ts";
-import { ACP_KINDS, type AcpKind } from "./agents/registry.ts";
+import { ACP_KINDS, type AcpKind, HARNESSES, incompatibleHarness } from "./agents/registry.ts";
 import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
 import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
@@ -124,11 +124,18 @@ function remember(sessionId: string) {
   index[sessionId] = info;
   writeFileSync(indexPath, JSON.stringify(index));
 }
-/** Stops a session's harness and forgets it, so nothing loads it again by itself. */
-function endSession(sessionId: string) {
-  sessions.get(sessionId)?.close();
+function closeLiveSession(sessionId: string) {
+  const session = sessions.get(sessionId);
   sessions.delete(sessionId);
   startedBy.delete(sessionId);
+  working.delete(sessionId);
+  session?.close();
+}
+/** Stops a session's harness and forgets it, so nothing loads it again by itself. */
+function endSession(sessionId: string) {
+  opening.get(sessionId)?.release.abort();
+  opening.delete(sessionId);
+  closeLiveSession(sessionId);
   if (index[sessionId] === null) return;
   index[sessionId] = null;
   writeFileSync(indexPath, JSON.stringify(index));
@@ -692,7 +699,8 @@ function announce(sessionId: string, warmHit: boolean, ms: number, resumed: bool
 }
 
 type Start = { host: AgentHost; opts: StartOpts };
-const opening = new Map<string, { key: string; p: Promise<AgentSession | null> }>();
+type SessionIdentity = { agent: string; acpSessionId?: string };
+const opening = new Map<string, { key: string; identity: SessionIdentity; release: AbortController; p: Promise<AgentSession | null> }>();
 // The start request each live session was made by. The control plane sends a start again when this machine links
 // again before it heard the session was ready (the answer may have been lost with the link): the same request for
 // a session that is running is answered, not run a second time.
@@ -705,25 +713,34 @@ const startedBy = new Map<string, string>();
  * to another folder, or its chat came back): it runs after the start under way, and the
  * harness the session had is closed before the new one starts.
  */
-function openSession(sessionId: string, key: string, prepare: () => Start | Promise<Start>): Promise<AgentSession | null> {
+function openSession(sessionId: string, key: string, identity: SessionIdentity, prepare: () => Start | Promise<Start>): Promise<AgentSession | null> {
   const prev = opening.get(sessionId);
   if (prev?.key === key) return prev.p;
+  // Starts queued behind each other all belong to the same local session until release.
+  const release = prev?.release ?? new AbortController();
+  const { signal } = release;
   const t = performance.now();
   const p = (async () => {
     await prev?.p;
+    if (signal.aborted) return null;
     const { host, opts } = await prepare();
-    sessions.get(sessionId)?.close();
-    sessions.delete(sessionId);
-    startedBy.delete(sessionId);
+    if (signal.aborted) return null;
+    closeLiveSession(sessionId);
     let started: AgentSession | undefined; // set once the start returned; events before that are the start's own
-    const { session, warmHit } = await host.start(opts, (ev) => {
+    const { session, warmHit } = await host.start({ ...opts, signal }, (ev) => {
+      // A released adapter can still have output in flight after a replacement takes the same local ID.
+      if (signal.aborted || (started && sessions.get(sessionId) !== started)) return;
       sessionEvent(sessionId, ev);
-      if (!started || sessions.get(sessionId) !== started) return;
+      if (!started) return;
       // A session that brought its agent back by itself (the process had died) may have a new
       // harness session id and has its settings applied again: record both, here and upstream.
       if (ev.t === "resumed") queueMicrotask(() => announce(sessionId, false, 0, true));
       else if (ev.t === "config") queueMicrotask(() => remember(sessionId));
     });
+    if (signal.aborted) {
+      session.close();
+      return null;
+    }
     started = session;
     sessions.set(sessionId, session);
     announce(sessionId, warmHit, Math.round(performance.now() - t), !!opts.resume);
@@ -731,14 +748,24 @@ function openSession(sessionId: string, key: string, prepare: () => Start | Prom
     return session;
   })()
     .catch((e: Error) => {
-      sessionError(sessionId, e.message);
+      if (!signal.aborted) sessionError(sessionId, e.message);
       return null;
     })
     .finally(() => {
       if (opening.get(sessionId)?.p === p) opening.delete(sessionId);
     });
-  opening.set(sessionId, { key, p });
+  opening.set(sessionId, { key, identity, release, p });
   return p;
+}
+
+// A prompt can carry both an old saved ID and its environment. A fresh opening has no
+// saved ID yet, so it cannot be the destination of a prompt for an existing Gemini chat.
+function resumeConflict(sessionId: string, hint: SessionResume): string | undefined {
+  const local = opening.get(sessionId)?.identity ?? sessions.get(sessionId)?.resumeInfo?.() ?? index[sessionId];
+  if (!local) return;
+  if (incompatibleHarness(local.agent, hint.agent)) return "Reopen this chat with its original harness.";
+  if (HARNESSES[local.agent as AcpKind]?.requireSavedSession && local.acpSessionId !== hint.acpSessionId)
+    return "Reopen this chat with its original saved session.";
 }
 
 /**
@@ -747,6 +774,11 @@ function openSession(sessionId: string, key: string, prepare: () => Start | Prom
  * here stays ended until it is started again.
  */
 function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSession | null> {
+  const conflict = hint && resumeConflict(sessionId, hint);
+  if (conflict) {
+    sessionError(sessionId, conflict);
+    return Promise.resolve(null);
+  }
   const live = sessions.get(sessionId);
   if (live) return Promise.resolve(live);
   const pending = opening.get(sessionId);
@@ -760,7 +792,7 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   // The environment comes from the control plane's hint only (it is never in the index on disk).
   const { env, ...kept } = resume;
   const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, env: modelDirect.env(hint?.env ?? env), resume: kept };
-  return openSession(sessionId, `resume ${JSON.stringify(kept)}`, async () => {
+  return openSession(sessionId, `resume ${JSON.stringify(kept)}`, kept, async () => {
     for (const e of MACHINE_EXTS) await e.ready?.(opts);
     return { host, opts };
   });
@@ -818,12 +850,17 @@ async function act(m: ToMachine) {
     case "session.start": {
       const host = hosts[m.agent];
       if (!host) return sessionError(m.sessionId, `no harness ${m.agent} on this machine`);
+      if (m.resume) {
+        if (incompatibleHarness(m.agent, m.resume.agent)) return sessionError(m.sessionId, "Reopen this chat with its original harness.");
+        const conflict = resumeConflict(m.sessionId, m.resume);
+        if (conflict) return sessionError(m.sessionId, conflict);
+      }
       const key = JSON.stringify(m);
       // Sent again (see `startedBy`): a session this request already made says it is ready once more; one whose
       // start is still under way is joined, and its first prompt is the first request's to send.
       if (sessions.has(m.sessionId) && startedBy.get(m.sessionId) === key && !opening.has(m.sessionId)) return announce(m.sessionId, false, 0, false);
       const joined = opening.get(m.sessionId)?.key === key;
-      const starting = openSession(m.sessionId, key, async () => {
+      const starting = openSession(m.sessionId, key, { agent: m.agent, acpSessionId: m.resume?.acpSessionId }, async () => {
         let opts: StartOpts = { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env, config: m.config, resume: m.resume };
         // Machine extensions may change the start (a moved chat loads its session instead of creating one).
         for (const e of MACHINE_EXTS) await e.ready?.(opts);

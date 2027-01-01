@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -663,6 +663,105 @@ test("session/resume is used when the adapter has it; without load or resume the
   expect(of(lost, "resumed")[0]).toMatchObject({ how: "new" });
   expect(said(lost)).toBe("history=0");
 });
+
+test("Gemini cannot replace a saved chat with a new one in another profile", async () => {
+  const a = makeHost("", {}, newDir(), "gemini");
+  const original = await open(a);
+  await turn(original, "only in the first profile");
+  const resume = original.session.resumeInfo!()!;
+  original.session.close();
+
+  // Same project, separate CLI stores. The other profile even has its own chat in this folder.
+  const b = makeHost("", {}, newDir(), "gemini");
+  const other = await open(b, { cwd: resume.cwd });
+  await turn(other, "unrelated");
+  const separate = other.session.resumeInfo!()!;
+  other.session.close();
+  const before = readFileSync(join(b.dir, "log"), "utf8");
+  await expect(open(b, { resume })).rejects.toThrow("Gemini CLI");
+  const methods = readFileSync(join(b.dir, "log"), "utf8").slice(before.length);
+  expect(methods).toContain("session/load");
+  expect(methods).not.toContain("session/new");
+  expect(methods).not.toContain("session/prompt");
+  expect(said(await turn(await open(b, { resume: separate }), "!history"))).toBe("history=1");
+
+  const back = await open(makeHost("", {}, a.dir, "gemini"), { resume });
+  expect(back.session.resumeInfo!()).toEqual(resume);
+  expect(of(back.evs, "resumed")).toMatchObject([{ how: "load" }]);
+  expect(of(back.evs, "user")).toHaveLength(0);
+  expect(said(back.evs)).toBe("");
+  expect(said(await turn(back, "!history"))).toBe("history=1");
+});
+
+test("Gemini keeps the original session after a failed reload and sends only the next explicit prompt", async () => {
+  const h = makeHost("", {}, newDir(), "gemini");
+  const s = await open(h);
+  await turn(s, "before the crash");
+  const resume = s.session.resumeInfo!()!;
+  await turn(s, "!crash");
+  const path = join(h.dir, "state", `${resume.acpSessionId}.json`);
+  renameSync(path, path + ".away");
+  const failed = await turn(s, "do not send", { promptId: "blocked" });
+  expect(of(failed, "turn_end")).toEqual([{ t: "turn_end", id: "blocked", stop: "error" }]);
+  expect(of(failed, "error")[0]?.message).toContain("Gemini CLI");
+  expect(of(failed, "resumed")).toHaveLength(0);
+  expect(s.session.resumeInfo!()).toEqual(resume);
+
+  renameSync(path + ".away", path);
+  expect(said(await turn(s, "!history"))).toBe("history=2");
+  expect(s.session.resumeInfo!()).toEqual(resume);
+  expect(JSON.parse(readFileSync(path, "utf8")).prompts).toEqual(["before the crash", "!crash", "!history"]);
+  const methods = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(methods.filter((m) => m === "session/new")).toHaveLength(1);
+  expect(methods.filter((m) => m === "session/prompt")).toHaveLength(3);
+});
+
+test("Gemini refuses a restart without load support or a valid session reply", async () => {
+  const h = makeHost("", {}, newDir(), "gemini");
+  const s = await open(h);
+  const resume = s.session.resumeInfo!()!;
+  s.session.close();
+  for (const flags of ["wrongid", "resume,wrongid", "noload", "emptyreply"]) {
+    await expect(open(makeHost(flags, {}, h.dir, "gemini"), { resume })).rejects.toThrow("Gemini CLI");
+  }
+});
+
+for (const kind of ["antigravity", "gemini"] as const) {
+  test(`${kind} requires the original harness, profile and project before continuing a saved session`, async () => {
+    // Fake ACP owns access to a pre-existing store. No provider login or checkpoint is transferred.
+    const store = newDir();
+    const env = { FAKE_ACP_STATE: store, FAKE_ACP_PROFILE: "owner" };
+    const source = makeHost("", env, newDir(), kind);
+    const first = await open(source);
+    await turn(first, "known first turn");
+    const resume = first.session.resumeInfo!()!;
+    expect(resume.agent).toBe(kind);
+    first.session.close();
+
+    const other = kind === "gemini" ? "antigravity" : "gemini";
+    const wrong = makeHost("", env, newDir(), other);
+    await expect(open(wrong, { resume })).rejects.toThrow("harness");
+    expect(readdirSync(wrong.dir)).not.toContain("log");
+
+    for (const fault of ["profile", "project", "signedout", "noload", "interruptload"]) {
+      const target = makeHost(fault, { ...env, FAKE_ACP_PROFILE: fault === "profile" ? "someone-else" : "owner" }, newDir(), kind);
+      const cwd = fault === "project" ? newDir() : resume.cwd;
+      await expect(open(target, { resume: { ...resume, cwd } })).rejects.toThrow(HARNESSES[kind].name);
+      const log = readFileSync(join(target.dir, "log"), "utf8");
+      expect(log.includes("session/load")).toBe(fault !== "noload");
+      expect(log).not.toContain("session/new");
+      expect(log).not.toContain("session/prompt");
+    }
+
+    const target = makeHost("", env, newDir(), kind);
+    const next = await open(target, { resume });
+    expect(next.session.resumeInfo!()).toEqual(resume);
+    await first.session.prompt("stale sender");
+    expect(said(await turn(next, "!previous"))).toBe("known first turn");
+    expect(JSON.parse(readFileSync(join(store, `${resume.acpSessionId}.json`), "utf8")).prompts).toEqual(["known first turn", "!previous"]);
+    for (const h of [source, target]) expect(readFileSync(join(h.dir, "log"), "utf8").match(/session\/prompt/g)).toHaveLength(1);
+  });
+}
 
 test("a machine that restarted loads a thread's session from what the first one recorded", async () => {
   const a = makeHost();
