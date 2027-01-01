@@ -42,14 +42,19 @@ export function readCloudGitHubAuthMode(value: unknown): CloudGitHubAuthMode | u
   return value === "unset" || value === "app" || value === "local" || value === "none" ? value : undefined;
 }
 
+function stripLeadingAt(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.charCodeAt(0) === 64 ? trimmed.slice(1) : trimmed;
+}
+
 export function readLocalGitHubAccount(value: unknown): LocalGitHubAccount | undefined {
   if (typeof value === "string") {
-    const user = value.trim().replace(/^@/, "");
+    const user = stripLeadingAt(value);
     return user ? { user } : undefined;
   }
   if (!value || typeof value !== "object") return undefined;
   const raw = value as { user?: unknown; host?: unknown };
-  const user = typeof raw.user === "string" ? raw.user.trim().replace(/^@/, "") : "";
+  const user = typeof raw.user === "string" ? stripLeadingAt(raw.user) : "";
   if (!user) return undefined;
   const host = typeof raw.host === "string" ? raw.host.trim() : "";
   return host ? { user, host } : { user };

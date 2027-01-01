@@ -16,6 +16,8 @@ const MARKDOWN_DATA_IMAGE =
 const BARE_DATA_URI = /data:([a-z]+\/[a-z0-9.+-]+)(?:;[a-z0-9-]+=[^;,\s)"'>]+)*;base64,[a-z0-9+/=]+/gi;
 /// Code in markdown: a fenced block (to its closing fence or the end) or an inline span.
 const CODE = /(^|\n)(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:\n\2[^\n]*(?=\n|$)|$)|`[^`\n]+`/g;
+const DATA_WS_RE = /\s+/g;
+const HAS_WS_RE = /\s/;
 
 /// Applies `edit` to the parts of `text` outside code.
 function outsideCode(text: string, edit: (prose: string) => string): string {
@@ -43,7 +45,7 @@ export function liftInlineImages(
     if (!prose.includes("![")) return prose;
     return prose.replace(MARKDOWN_DATA_IMAGE, (match, alt: string, type: string, _params: string, data: string) => {
       const mimeType = type.toLowerCase();
-      const clean = data.replace(/\s+/g, "");
+      const clean = HAS_WS_RE.test(data) ? data.replace(DATA_WS_RE, "") : data;
       if (!LIFTED_TYPES.has(mimeType) || !clean) return match;
       lifted.push({
         id: `inline-${attachments.length + lifted.length}-${clean.length}`,

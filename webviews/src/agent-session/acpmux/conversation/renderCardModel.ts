@@ -9,20 +9,33 @@ export const RENDER_FRAME_URL = ARTIFACT_FRAME_URL;
 let cachedRenderHref: string | undefined;
 let cachedRenderEndpoint: string | undefined;
 
+function fastRenderEndpoint(href: string): string | undefined {
+  if (href.startsWith("cmux-agent://pane")) {
+    const next = href.charCodeAt(17);
+    if (Number.isNaN(next) || next === 47 || next === 63 || next === 35) return ARTIFACT_FRAME_URL;
+  } else if (href.startsWith("cmux-page://cmux.agent")) {
+    const next = href.charCodeAt(22);
+    if (Number.isNaN(next) || next === 47 || next === 63 || next === 35) return SHARED_ARTIFACT_FRAME_URL;
+  }
+  return undefined;
+}
+
 export function renderFrameURL(): string | undefined {
   if (typeof location === "undefined") return undefined;
   const href = location.href;
   if (href === cachedRenderHref) return cachedRenderEndpoint;
-  let endpoint: string | undefined;
-  try {
-    const page = new URL(href);
-    if (!page.username && !page.password && !page.port) {
-      const host = page.hostname.toLowerCase();
-      if (page.protocol === "cmux-agent:" && host === "pane") endpoint = ARTIFACT_FRAME_URL;
-      else if (page.protocol === "cmux-page:" && host === "cmux.agent") endpoint = SHARED_ARTIFACT_FRAME_URL;
+  let endpoint = fastRenderEndpoint(href);
+  if (endpoint === undefined) {
+    try {
+      const page = new URL(href);
+      if (!page.username && !page.password && !page.port) {
+        const host = page.hostname.toLowerCase();
+        if (page.protocol === "cmux-agent:" && host === "pane") endpoint = ARTIFACT_FRAME_URL;
+        else if (page.protocol === "cmux-page:" && host === "cmux.agent") endpoint = SHARED_ARTIFACT_FRAME_URL;
+      }
+    } catch {
+      endpoint = undefined;
     }
-  } catch {
-    endpoint = undefined;
   }
   cachedRenderHref = href;
   cachedRenderEndpoint = endpoint;

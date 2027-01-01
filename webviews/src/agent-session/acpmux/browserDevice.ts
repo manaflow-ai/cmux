@@ -103,19 +103,39 @@ export function clearBrowserDeviceIdentity(): void {
 
 /** Check before opening the socket, so even its listener token cannot leave this origin. */
 export function prepareBrowserDevice(endpoint: URL): BrowserDeviceIdentity {
-  const page = new URL(window.location.href);
-  const protocol = page.protocol === "https:" ? "wss:" : page.protocol === "http:" ? "ws:" : undefined;
+  const loc = window.location;
+  let pageProtocol: string;
+  let pageHost: string;
+  let pageOrigin: string;
+  if (
+    (loc.protocol === "https:" || loc.protocol === "http:") &&
+    loc.host &&
+    loc.origin &&
+    loc.origin !== "null" &&
+    loc.href.startsWith(loc.origin) &&
+    (loc.href.length === loc.origin.length || loc.href.charCodeAt(loc.origin.length) === 47)
+  ) {
+    pageProtocol = loc.protocol;
+    pageHost = loc.host;
+    pageOrigin = loc.origin;
+  } else {
+    const page = new URL(loc.href);
+    pageProtocol = page.protocol;
+    pageHost = page.host;
+    pageOrigin = page.origin;
+  }
+  const protocol = pageProtocol === "https:" ? "wss:" : pageProtocol === "http:" ? "ws:" : undefined;
   if (
     !protocol ||
     endpoint.protocol !== protocol ||
-    endpoint.host !== page.host ||
+    endpoint.host !== pageHost ||
     endpoint.username ||
     endpoint.password ||
     endpoint.search ||
     endpoint.hash
   )
     throw browserDeviceError("device.origin_mismatch");
-  if (!identity || identity.origin !== page.origin) {
+  if (!identity || identity.origin !== pageOrigin) {
     setSignInNeeded(deviceRefusal ?? "device.identity_required");
     throw browserDeviceError(deviceRefusal);
   }
@@ -151,11 +171,19 @@ async function deviceRequest(request: RawRequest, method: string, params: Record
   }
 }
 
+const BASE64_PAD_RE = /=+$/;
+
+function bytesToBinary(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) out += String.fromCharCode(bytes[i]!);
+  return out;
+}
+
 const base64url = (bytes: ArrayBuffer) =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  btoa(bytesToBinary(new Uint8Array(bytes)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(BASE64_PAD_RE, "");
 
 /**
  * The device key the hub binds the credential to (RFD 0083, "Known gap: the device credential is a bearer"): ECDSA
@@ -264,7 +292,7 @@ function signInError(reason: string): BrowserSignInError {
   return Object.assign(new Error(reason), { reason });
 }
 
-const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const base64 = (bytes: Uint8Array) => btoa(bytesToBinary(bytes));
 
 /**
  * The person's email-code sign-in on its own socket to this daemon's `/app/ws` (web_device.rs header):

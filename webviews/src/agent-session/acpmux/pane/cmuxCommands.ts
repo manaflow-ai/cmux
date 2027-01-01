@@ -34,6 +34,9 @@ import { authText, slashLogin, type SessionAuth } from "../sessionAuth";
 import type { SignIn } from "../signIn";
 import { knownRefusalText } from "../transportErrors";
 
+const FAST_MODE_OFF_RE = /^(off|false|disabled)$/i;
+const FAST_MODE_ON_RE = /^(on|true|enabled|fast|priority)$/i;
+
 /// What AcpmuxPane's `handleCmuxCommand` reads from the pane (App.tsx builds it on every call).
 export type CmuxCommandDeps = {
   btwNotes: BtwNotes;
@@ -222,10 +225,9 @@ export function handleCmuxCommand(
     const option = snapshot.summary?.configOptions?.find(isFastModeOption);
     if (option) {
       const off =
-        option.options.find((choice) => /^(off|false|disabled)$/i.test(choice.value))?.value ??
-        option.options[0]?.value;
+        option.options.find((choice) => FAST_MODE_OFF_RE.test(choice.value))?.value ?? option.options[0]?.value;
       const on =
-        option.options.find((choice) => /^(on|true|enabled|fast|priority)$/i.test(choice.value))?.value ??
+        option.options.find((choice) => FAST_MODE_ON_RE.test(choice.value))?.value ??
         option.options.find((choice) => choice.value !== off)?.value;
       const next = option.currentValue === off ? on : off;
       if (next) return callNative("chat.effort", { configId: option.id, value: next });

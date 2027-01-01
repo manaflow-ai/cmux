@@ -132,12 +132,24 @@ export const CONFLICT_FILES_SHOWN = 5;
 /// The failed move's reason in one line: the bridge's words, then the files a conflict names, the first few by
 /// name and the rest as a count (`a.txt, b.txt +3`: a number, so it needs no translation).
 export function cloudV2MoveReason(move: Pick<CloudV2MoveNow, "message" | "files">): string | undefined {
-  const files = move.files ?? [];
-  const shown = files.slice(0, CONFLICT_FILES_SHOWN).join(", ");
-  const rest = files.length - CONFLICT_FILES_SHOWN;
-  const list = shown && rest > 0 ? `${shown} +${rest}` : shown;
-  const message = move.message?.trim().replace(/[.:]$/, "");
-  return [message, list].filter(Boolean).join(": ") || undefined;
+  const files = move.files;
+  let list = "";
+  if (files && files.length > 0) {
+    const limit = files.length < CONFLICT_FILES_SHOWN ? files.length : CONFLICT_FILES_SHOWN;
+    for (let i = 0; i < limit; i += 1) {
+      if (i > 0) list += ", ";
+      list += files[i]!;
+    }
+    const rest = files.length - CONFLICT_FILES_SHOWN;
+    if (list && rest > 0) list = `${list} +${rest}`;
+  }
+  let message = move.message?.trim() ?? "";
+  if (message) {
+    const last = message.charCodeAt(message.length - 1);
+    if (last === 46 || last === 58) message = message.slice(0, -1);
+  }
+  if (message && list) return `${message}: ${list}`;
+  return message || list || undefined;
 }
 
 /// The page's move as the app's `MoveView`, so the machine row draws it with the rows it has: Moving while it runs,

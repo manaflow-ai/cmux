@@ -24,6 +24,12 @@ import { t } from "../strings";
 import { rangeDrag } from "../../../ui/rangeRelease";
 
 const NAMED: ThemeEditToken[] = ["background", "foreground", "cursor", "selection", "accent"];
+const NORMAL_TOKENS = THEME_EDIT_TOKENS.slice(4, 12);
+const BRIGHT_TOKENS = THEME_EDIT_TOKENS.slice(12, 20);
+const HEX6_RE = /^#[0-9a-fA-F]{6}$/;
+const LIGHTNESS_STOPS = [0, 0.5, 1] as const;
+const CHROMA_STOPS = [0, 0.18, 0.37] as const;
+const HUE_STOPS = [0, 60, 120, 180, 240, 300, 360] as const;
 
 /** A token's name as the page shows it. */
 function tokenLabel(token: ThemeEditToken): string {
@@ -92,11 +98,11 @@ export function ThemeTokens({
     <fieldset className="theme-tokens" aria-label={t("settingsPage.theme.palette")}>
       <div className="theme-tokens-row">
         <span className="theme-tokens-label">{t("settingsPage.theme.normal")}</span>
-        {THEME_EDIT_TOKENS.slice(4, 12).map(swatch)}
+        {NORMAL_TOKENS.map(swatch)}
       </div>
       <div className="theme-tokens-row">
         <span className="theme-tokens-label">{t("settingsPage.theme.bright")}</span>
-        {THEME_EDIT_TOKENS.slice(12, 20).map(swatch)}
+        {BRIGHT_TOKENS.map(swatch)}
       </div>
       <div className="theme-tokens-named">
         {NAMED.map((token) => (
@@ -202,7 +208,7 @@ function TokenTuner({
             onChange={(event) => {
               const text = event.currentTarget.value.trim();
               setHex(text);
-              if (/^#[0-9a-fA-F]{6}$/.test(text)) {
+              if (HEX6_RE.test(text)) {
                 const next = text.toLowerCase();
                 setColor(next);
                 setLch(oklchFromHex(next));
@@ -216,7 +222,7 @@ function TokenTuner({
           value={lch.l}
           max={1}
           step={0.005}
-          track={[0, 0.5, 1].map((l) => hexFromOklch({ ...lch, l }))}
+          track={LIGHTNESS_STOPS.map((l) => hexFromOklch({ ...lch, l }))}
           onChange={(value) => slide("l", value)}
         />
         <Slider
@@ -224,7 +230,7 @@ function TokenTuner({
           value={lch.c}
           max={0.37}
           step={0.002}
-          track={[0, 0.18, 0.37].map((c) => hexFromOklch({ ...lch, c }))}
+          track={CHROMA_STOPS.map((c) => hexFromOklch({ ...lch, c }))}
           onChange={(value) => slide("c", value)}
         />
         <Slider
@@ -232,7 +238,7 @@ function TokenTuner({
           value={lch.h}
           max={360}
           step={1}
-          track={[0, 60, 120, 180, 240, 300, 360].map((h) => hexFromOklch({ l: lch.l, c: Math.max(lch.c, 0.1), h }))}
+          track={HUE_STOPS.map((h) => hexFromOklch({ l: lch.l, c: Math.max(lch.c, 0.1), h }))}
           onChange={(value) => slide("h", value)}
         />
         {snaps.length > 0 && (
