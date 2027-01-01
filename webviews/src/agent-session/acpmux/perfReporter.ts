@@ -160,10 +160,13 @@ export function pageLoadSpan(timeline: Record<string, number>): PerfSpan | undef
   const origin = timeline.page_origin_epoch_ms;
   const painted = timeline.painted_epoch_ms;
   if (origin === undefined || painted === undefined) return undefined;
-  const marks = PAGE_LOAD_MARKS.flatMap(([key, name]) => {
+  const marks: [string, number][] = [];
+  for (let i = 0; i < PAGE_LOAD_MARKS.length; i += 1) {
+    const [key, name] = PAGE_LOAD_MARKS[i]!;
     const at = timeline[`${key}_epoch_ms`];
-    return at === undefined ? [] : [[name, at] as const];
-  }).sort((left, right) => left[1] - right[1]);
+    if (at !== undefined) marks.push([name, at]);
+  }
+  marks.sort((left, right) => left[1] - right[1]);
   return {
     // l10n-allow: perf-report span names, a developer metric
     name: "page load",
@@ -219,12 +222,26 @@ export function keyPaintSpan(
   nominal = typingFrameInterval(samples),
 ): PerfSpan | undefined {
   if (!samples.length) return undefined;
-  const slowest = samples.reduce((worst, sample) => (sample.paint > worst.paint ? sample : worst));
+  let slowest = samples[0]!;
+  let droppedFrames = 0;
+  let chars = 0;
+  const sorted: number[] = [];
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = samples[i]!;
+    if (sample.paint > slowest.paint) slowest = sample;
+    sorted.push(sample.paint);
+    droppedFrames += keyDroppedFrames(sample, nominal);
+    const sampleChars = sample.chars ?? 0;
+    if (sampleChars > chars) chars = sampleChars;
+  }
+  sorted.sort((a, b) => a - b);
   const stages: [string, number][] = [];
   if (slowest.listener !== undefined) stages.push(["listener", slowest.listener]);
   if (slowest.work !== undefined) stages.push(["edit", slowest.work]);
   stages.push(["frame", slowest.frame], ["paint", slowest.paint]);
-  const sorted = samples.map((sample) => sample.paint).sort((a, b) => a - b);
+  const tailStart = Math.max(0, samples.length - KEY_PAINT_KEYS);
+  const paintMs: number[] = [];
+  for (let i = tailStart; i < samples.length; i += 1) paintMs.push(round(samples[i]!.paint));
   return {
     // l10n-allow: perf-report span names, a developer metric
     name: "key to paint",
@@ -236,10 +253,10 @@ export function keyPaintSpan(
       p50Ms: round(percentile(sorted, 0.5)),
       p95Ms: round(percentile(sorted, 0.95)),
       p99Ms: round(percentile(sorted, 0.99)),
-      droppedFrames: samples.reduce((total, sample) => total + keyDroppedFrames(sample, nominal), 0),
+      droppedFrames,
       frameIntervalMs: round(nominal),
-      chars: samples.reduce((most, sample) => Math.max(most, sample.chars ?? 0), 0),
-      paintMs: samples.slice(-KEY_PAINT_KEYS).map((sample) => round(sample.paint)),
+      chars,
+      paintMs,
     },
   };
 }
@@ -365,7 +382,12 @@ function domProbe(): PerfProbe {
       }
       return { user: true, reserved };
     },
-    rowIds: () => [...document.querySelectorAll<HTMLElement>(ROW_SELECTOR)].map((row) => row.dataset.rowId ?? ""),
+    rowIds: () => {
+      const nodes = document.querySelectorAll<HTMLElement>(ROW_SELECTOR);
+      const out: string[] = [];
+      for (let i = 0; i < nodes.length; i += 1) out.push(nodes[i]!.dataset.rowId ?? "");
+      return out;
+    },
   };
 }
 
@@ -388,10 +410,10 @@ export function bytesByMethod(entries: readonly WireEntry[], afterSeq: number): 
     if (label === OWN_METHOD) continue;
     sums.set(label, (sums.get(label) ?? 0) + entry.size);
   }
-  return [...sums]
-    .map(([label, bytes]) => ({ label, bytes }))
-    .sort((left, right) => right.bytes - left.bytes)
-    .slice(0, 64);
+  const out: { label: string; bytes: number }[] = [];
+  sums.forEach((bytes, label) => out.push({ label, bytes }));
+  out.sort((left, right) => right.bytes - left.bytes);
+  return out.length > 64 ? out.slice(0, 64) : out;
 }
 
 /**

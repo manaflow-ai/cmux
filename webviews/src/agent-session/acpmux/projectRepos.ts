@@ -406,25 +406,52 @@ export function chooserRowsScan<
     const text = `${project.label} ${project.cwd} ${project.host ?? ""}`.toLowerCase();
     return words.every((word) => text.includes(word));
   };
-  const local = projects.filter((project) => !project.peer);
-  const remote = projects.filter((project) => project.peer);
-  const folders = local.map((project) => ({
-    id: project.cwd,
-    label: project.label,
-    ...(project.repo ? { repo: project.repo } : {}),
-    project,
-  }));
+  const local: T[] = [];
+  const remote: T[] = [];
+  const folders: { id: string; label: string; repo?: ProjectRepo; project: T }[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const project = projects[i]!;
+    if (project.peer) {
+      remote.push(project);
+    } else {
+      local.push(project);
+      folders.push({
+        id: project.cwd,
+        label: project.label,
+        ...(project.repo ? { repo: project.repo } : {}),
+        project,
+      });
+    }
+  }
   const groups = groupByRepo(folders, current);
-  if (words.length === 0) return [...groups.map((group) => group.lead.project), ...remote];
+  if (words.length === 0) {
+    const out: T[] = [];
+    for (let i = 0; i < groups.length; i += 1) out.push(groups[i]!.lead.project);
+    for (let i = 0; i < remote.length; i += 1) out.push(remote[i]!);
+    return out;
+  }
   const rows: T[] = [];
-  for (const { group, worktrees } of shownRepoRowsScan(groups, query, new Set())) {
+  const shown = shownRepoRowsScan(groups, query, NO_KEYS);
+  for (let i = 0; i < shown.length; i += 1) {
+    const { group, worktrees } = shown[i]!;
     if (has(group.lead.project)) rows.push(group.lead.project);
-    rows.push(...worktrees.map((worktree) => worktree.project));
+    for (let j = 0; j < worktrees.length; j += 1) rows.push(worktrees[j]!.project);
   }
   // A folder no repository's row stands for (the home folder, a scratch folder): by its own words.
-  const grouped = new Set(groups.flatMap((group) => group.members.map((member) => member.project)));
-  rows.push(...local.filter((project) => !grouped.has(project) && has(project)));
-  return [...rows, ...remote.filter(has)];
+  const grouped = new Set<T>();
+  for (let i = 0; i < groups.length; i += 1) {
+    const members = groups[i]!.members;
+    for (let j = 0; j < members.length; j += 1) grouped.add(members[j]!.project);
+  }
+  for (let i = 0; i < local.length; i += 1) {
+    const project = local[i]!;
+    if (!grouped.has(project) && has(project)) rows.push(project);
+  }
+  for (let i = 0; i < remote.length; i += 1) {
+    const project = remote[i]!;
+    if (has(project)) rows.push(project);
+  }
+  return rows;
 }
 
 /// `rows` in the places an opening first showed them (`placed`, their `cwd`s, which this updates): a row the
@@ -442,14 +469,17 @@ export function keepPlaces<T extends { cwd: string }>(rows: readonly T[], placed
 /// them all, so a component that keeps it in state sets it only when a row is new (no ref read in render,
 /// which the React Compiler skips a component for: scripts/check-compiler-bails.mjs).
 export function withPlaces(rows: readonly { cwd: string }[], placed: readonly string[]): readonly string[] {
+  if (rows.length === 0) return placed;
   const have = new Set(placed);
-  const added: string[] = [];
-  for (const { cwd } of rows)
+  let added: string[] | undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const cwd = rows[i]!.cwd;
     if (!have.has(cwd)) {
       have.add(cwd);
-      added.push(cwd);
+      (added ??= []).push(cwd);
     }
-  return added.length ? [...placed, ...added] : placed;
+  }
+  return added ? [...placed, ...added] : placed;
 }
 
 /// `rows` sorted by their place in `places` (each row's `cwd` is in it: withPlaces).
