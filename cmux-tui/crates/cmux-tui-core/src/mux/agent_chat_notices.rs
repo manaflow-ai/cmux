@@ -30,6 +30,13 @@
 //!
 //! Only this machine's chats notify: a session a peer reports (`peer`) is
 //! not followed, so a peer cannot post on, or read, a local chat's tab.
+//!
+//! A child or subagent chat (one an agent or coordinator started: `parent`,
+//! `startedBy`, `spawnedBy`, or the `mux.parent` tag) never posts a notice of
+//! its own, even when it finishes or needs input while its parent still runs.
+//! The root chat's own turn completion waits for the work below it (its
+//! `subagentsWorkingSince` covers sub-sessions) and posts once, so the person
+//! hears the parent chat is done instead of every child.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -47,6 +54,10 @@ use super::{Mux, NotificationLevel, NotificationSource};
 use crate::resource::ContentPublicId;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 use crate::{Actor, SurfaceId};
+
+#[path = "agent_chat_notices_cache.rs"]
+mod cache;
+use cache::{cache_ttl_scheduler, parse_cache_ttl_timers};
 
 /// Sessions per page of the watch's list. 2786 sessions were 14.7 MB in
 /// one reply on cosmic-gray (2026-10-27), near acpmux's largest message.
@@ -110,180 +121,6 @@ enum CacheTtlCommand {
     Observe(CacheTtlTarget),
     Remove(String),
     Reload,
-}
-
-#[derive(Clone, Debug)]
-struct ScheduledCacheTtl {
-    target: CacheTtlTarget,
-    spec: CacheTtlSpec,
-    due: Instant,
-}
-
-/// A small cancellable queue. `now` is passed in by the caller instead of
-/// being captured, which keeps timer behavior deterministic in unit tests.
-#[derive(Default)]
-struct CacheTtlQueue {
-    entries: HashMap<(String, String), ScheduledCacheTtl>,
-    epochs: HashMap<String, (u64, Vec<CacheTtlSpec>, bool, String)>,
-    observed: HashMap<String, CacheTtlTarget>,
-    fired: HashSet<(String, String)>,
-}
-
-impl CacheTtlQueue {
-    fn observe(&mut self, target: CacheTtlTarget, now: Instant, now_ms: u64) {
-        let session = target.session.clone();
-        let signature =
-            (target.idle_since, target.timers.clone(), target.eligible(), target.name.clone());
-        self.observed.insert(session.clone(), target.clone());
-        if self.epochs.get(&session) == Some(&signature) {
-            return;
-        }
-        self.entries.retain(|(key, _), _| key != &session);
-        self.fired.retain(|(key, _)| key != &session);
-        self.epochs.insert(session.clone(), signature);
-        if !target.eligible() {
-            return;
-        }
-        for spec in &target.timers {
-            if self.fired.contains(&(session.clone(), spec.id.clone())) {
-                continue;
-            }
-            let elapsed = now_ms.saturating_sub(target.idle_since);
-            let elapsed = if target.idle_since > 10_000_000_000 {
-                Duration::from_millis(elapsed)
-            } else {
-                Duration::default()
-            };
-            self.entries.insert(
-                (session.clone(), spec.id.clone()),
-                ScheduledCacheTtl {
-                    target: target.clone(),
-                    spec: spec.clone(),
-                    due: now + spec.after.saturating_sub(elapsed),
-                },
-            );
-        }
-    }
-
-    fn remove(&mut self, session: &str) {
-        self.epochs.remove(session);
-        self.observed.remove(session);
-        self.fired.retain(|(key, _)| key != session);
-        self.entries.retain(|(key, _), _| key != session);
-    }
-
-    fn next_due(&self) -> Option<Instant> {
-        self.entries.values().map(|entry| entry.due).min()
-    }
-
-    fn take_due(&mut self, now: Instant) -> Vec<ScheduledCacheTtl> {
-        let due = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| entry.due <= now)
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        due.into_iter()
-            .filter_map(|key| {
-                let entry = self.entries.remove(&key)?;
-                self.fired.insert(key);
-                Some(entry)
-            })
-            .collect()
-    }
-
-    fn reload(&mut self, timers: HashMap<String, Vec<CacheTtlSpec>>, now: Instant, now_ms: u64) {
-        let mut targets = self.observed.clone();
-        self.entries.clear();
-        self.epochs.clear();
-        for target in targets.values_mut() {
-            target.timers = timers.get(&target.kind).cloned().unwrap_or_default();
-            self.observe(target.clone(), now, now_ms);
-        }
-    }
-}
-
-fn cache_ttl_scheduler(mux: &Weak<Mux>, receiver: mpsc::Receiver<CacheTtlCommand>) {
-    let mut queue = CacheTtlQueue::default();
-    loop {
-        let timeout = queue.next_due().map(|due| due.saturating_duration_since(Instant::now()));
-        let command = match timeout {
-            Some(timeout) => receiver.recv_timeout(timeout),
-            None => receiver.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-        };
-        match command {
-            Ok(CacheTtlCommand::Observe(target)) => {
-                queue.observe(target, Instant::now(), crate::startup_timings::unix_now_ms());
-            }
-            Ok(CacheTtlCommand::Remove(session)) => queue.remove(&session),
-            Ok(CacheTtlCommand::Reload) => {
-                if let Some(live) = mux.upgrade() {
-                    queue.reload(
-                        live.cache_ttl_timers(),
-                        Instant::now(),
-                        crate::startup_timings::unix_now_ms(),
-                    );
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let Some(live) = mux.upgrade() else { return };
-                for entry in queue.take_due(Instant::now()) {
-                    let notice = Notice {
-                        event: None,
-                        key: format!("cache-ttl-{}-{}", entry.spec.id, entry.target.idle_since),
-                        title: format!("{} cache ready", entry.target.name),
-                        subtitle: Some(format!(
-                            "cache-ttl:{} · agent:{}",
-                            entry.spec.id, entry.target.kind
-                        )),
-                        body: format!(
-                            "{} has been idle for a cache TTL; send a short prompt to keep its prompt cache warm.",
-                            entry.target.kind
-                        ),
-                        level: NotificationLevel::Info,
-                        restated: false,
-                        failure: None,
-                    };
-                    live.post_agent_chat_notice(&entry.target.session, &notice);
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
-        }
-    }
-}
-
-fn parse_cache_ttl_timers(root: &Value) -> HashMap<String, Vec<CacheTtlSpec>> {
-    let Some(families) = root.pointer("/notifications/agentIdleTimers").and_then(Value::as_object)
-    else {
-        return HashMap::new();
-    };
-    let mut parsed = HashMap::new();
-    for (kind, values) in families {
-        let Some(values) = values.as_array() else { continue };
-        let mut specs = Vec::new();
-        for value in values {
-            let Some(object) = value.as_object() else { continue };
-            let Some(id) = object.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())
-            else {
-                continue;
-            };
-            let Some(seconds) = object
-                .get("afterSeconds")
-                .and_then(Value::as_u64)
-                .filter(|seconds| (1..=7 * 24 * 60 * 60).contains(seconds))
-            else {
-                continue;
-            };
-            if specs.iter().any(|spec: &CacheTtlSpec| spec.id == id) {
-                continue;
-            }
-            specs.push(CacheTtlSpec { id: id.to_owned(), after: Duration::from_secs(seconds) });
-        }
-        if !specs.is_empty() {
-            parsed.insert(kind.to_ascii_lowercase(), specs);
-        }
-    }
-    parsed
 }
 
 impl Mux {
@@ -402,7 +239,7 @@ impl Mux {
     }
 
     fn update_cache_ttl_timer(self: &Arc<Self>, chat: &Chat) {
-        let command = if chat.idle_since.is_some() {
+        let command = if chat.idle_since.is_some() && !chat.child {
             CacheTtlCommand::Observe(CacheTtlTarget::from_chat(chat, self.cache_ttl_timers()))
         } else {
             CacheTtlCommand::Remove(chat.session.clone())
@@ -1119,6 +956,9 @@ fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut Hash
     next.notified_turn = before.and_then(|chat| chat.notified_turn.clone());
     next.notified_lost = before.is_some_and(|chat| chat.notified_lost);
     next.held_turn = before.and_then(|chat| chat.held_turn.clone());
+    // A parent link can leave a summary when its parent closes or is archived;
+    // a chat seen as a child stays a child for this watch.
+    next.child = next.child || before.is_some_and(|chat| chat.child);
     next.keep_asks(before);
     let waited = before.is_some_and(|chat| chat.indicator == "input");
     let read = before.is_some_and(|chat| chat.unread) && !next.unread;
@@ -1181,6 +1021,9 @@ struct Chat {
     /// summaries until the same dead turn is classified, so that classification cannot post a
     /// second notice.
     notified_lost: bool,
+    /// Whether this chat is a child/subagent chat, including a lineage child
+    /// whose direct parent id is omitted by an older acpmux.
+    child: bool,
     /// The list position this row came with ([`ListCursor`]): a push of a lower one is older
     /// than it. 0 when acpmux names none.
     list_seq: u64,
@@ -1208,6 +1051,20 @@ impl Chat {
         }
         let session = summary["sessionId"].as_str()?.to_owned();
         let text = |key: &str| summary[key].as_str().filter(|text| !text.trim().is_empty());
+        let tag = |key: &str| summary["tags"][key].as_str().filter(|text| !text.trim().is_empty());
+        // `parent`, `startedBy` and `spawnedBy` are acpmux's lineage and
+        // sub-session links; `mux.parent` is a coordinator's child tag (Chief
+        // subagents). `parentId` is a fork's source chat, not a parent: a fork
+        // is a root chat of the person's and notifies for itself.
+        let parent = ["parent", "startedBy", "spawnedBy"]
+            .into_iter()
+            .find_map(text)
+            .or_else(|| ["mux.parent", "spawnedBy"].into_iter().find_map(tag))
+            .filter(|parent| *parent != session)
+            .map(str::to_owned);
+        let child = parent.is_some()
+            || summary["depth"].as_u64().is_some_and(|depth| depth > 0)
+            || summary["root"].as_str().is_some_and(|root| !root.is_empty() && root != session);
         // The name it was given (`displayName`, its handle: "Mango") heads its notices, before
         // the task title, so the person reads who it is (Leo, 2026-11-22: "I DONT SEE MANGO").
         let name = text("displayName")
@@ -1255,6 +1112,7 @@ impl Chat {
             last_message: summary["lastMessage"]["text"].as_str().unwrap_or_default().to_owned(),
             last_seq: summary["lastSeq"].as_u64().unwrap_or(0),
             asks: HashSet::new(),
+            child,
             list_seq: 0,
         })
     }
@@ -1274,7 +1132,7 @@ impl Chat {
     /// an ask an acpmux restart re-issues (`permission_reissued`, which names no turn) was told
     /// before.
     fn asked(&mut self, ask: &Value) -> Option<Notice> {
-        if self.indicator != "input" || ask.get("turnId").is_none() {
+        if self.child || self.indicator != "input" || ask.get("turnId").is_none() {
             return None;
         }
         let key = ask["groupId"].as_str().or_else(|| ask["permissionId"].as_str())?;
@@ -1321,6 +1179,12 @@ impl Chat {
     /// that work to end (manaflow-ai/cmux#25563, #24386).
     fn notices(&mut self, before: Option<&Chat>) -> Vec<Notice> {
         let mut notices = Vec::new();
+        // A child/subagent chat reports to its parent chat, never to the
+        // person as a notice of its own. Its parent's finish waits for work
+        // below and is the one notice; a child's ask raises the parent's
+        // waiting state (`subsessionsWaiting`). State still advances below so
+        // a summary that later becomes a root chat starts from the truth.
+        let suppress = self.child;
         let name = &self.name;
         // The turn ended in this change (not one the watch saw ended before).
         let ended_now = |turn: &String| {
@@ -1426,7 +1290,7 @@ impl Chat {
                 failure: None,
             });
         }
-        notices
+        if suppress { Vec::new() } else { notices }
     }
 }
 
