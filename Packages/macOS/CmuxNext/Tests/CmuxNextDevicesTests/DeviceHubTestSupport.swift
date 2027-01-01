@@ -50,25 +50,41 @@ struct RecordedRequest: Sendable {
 final class StubHub: @unchecked Sendable {
     // @unchecked: state behind `lock`.
     typealias Handler = @Sendable (RecordedRequest) -> (Int, String)
+    /// A handler that also says how many seconds later the answer lands.
+    typealias LateHandler = @Sendable (RecordedRequest) -> (Int, String, after: TimeInterval)
 
     private let lock = NSLock()
-    private var handler: Handler
+    private var handler: LateHandler
     private var recorded: [RecordedRequest] = []
     let host: String
 
-    init(handler: @escaping Handler) {
+    convenience init(handler: @escaping Handler) {
+        self.init(late: Self.now(handler))
+    }
+
+    /// A hub whose answers may land late. A handler must never sleep for that: URLSession runs every URLProtocol
+    /// on one thread (com.apple.CFNetwork.CustomProtocols), so a sleeping handler holds every other request, in
+    /// this test and in every test running beside it, and the late answer still lands first.
+    init(late handler: @escaping LateHandler) {
         host = "hub-\(UUID().uuidString.lowercased()).test"
         self.handler = handler
         StubURLProtocol.register(self)
     }
 
+    private static func now(_ handler: @escaping Handler) -> LateHandler {
+        { request in
+            let (status, text) = handler(request)
+            return (status, text, 0)
+        }
+    }
+
     var baseURL: URL { URL(string: "https://\(host)")! }
     var requests: [RecordedRequest] { lock.withLock { recorded } }
 
-    func setHandler(_ handler: @escaping Handler) { lock.withLock { self.handler = handler } }
+    func setHandler(_ handler: @escaping Handler) { lock.withLock { self.handler = Self.now(handler) } }
 
-    func answer(_ request: RecordedRequest) -> (Int, String) {
-        let handler = lock.withLock { () -> Handler in
+    func answer(_ request: RecordedRequest) -> (Int, String, after: TimeInterval) {
+        let handler = lock.withLock { () -> LateHandler in
             recorded.append(request)
             return self.handler
         }
@@ -94,6 +110,8 @@ final class StubHub: @unchecked Sendable {
 }
 
 final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+    // @unchecked: `late` is read and written only on the URLProtocol thread.
+    private var late: Timer?
     private static let lock = NSLock()
     nonisolated(unsafe) private static var hubs: [String: StubHub] = [:]
 
@@ -122,15 +140,22 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         }
         let recorded = RecordedRequest(method: request.httpMethod ?? "GET", url: url,
                                        headers: request.allHTTPHeaderFields ?? [:], body: body)
-        let (status, text) = hub.answer(recorded)
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(text.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let (status, text, after) = hub.answer(recorded)
+        let finish: @Sendable () -> Void = { [self] in
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(text.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        guard after > 0 else { return finish() }
+        // A late answer waits on this thread's run loop, which keeps answering other requests meanwhile.
+        let timer = Timer(timeInterval: after, repeats: false) { _ in finish() }
+        RunLoop.current.add(timer, forMode: .common)
+        late = timer
     }
 
-    override func stopLoading() {}
+    override func stopLoading() { late?.invalidate() }
 }
 
 func makeClient(_ hub: StubHub, identity: DeviceIdentity = .software(), token: String = "stack-token",
