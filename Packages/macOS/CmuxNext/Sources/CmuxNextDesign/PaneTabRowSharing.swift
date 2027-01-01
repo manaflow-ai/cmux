@@ -162,15 +162,19 @@ extension NSView {
         let plate = existing ?? {
             let plate = CALayer()
             plate.name = Self.tabRowHoleID
-            plate.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+            plate.actions = Self.tabRowPlateActions
             host.insertSublayer(plate, at: 0)
             return plate
         }()
         // A flipped view's layer is geometry-flipped too: its top is y 0, else bounds.maxY.
         let top = min(max(0, rim), bounds.height)
-        plate.frame = CGRect(x: 0, y: isFlipped ? top : 0, width: bounds.width, height: bounds.height - top)
+        let plateFrame = CGRect(x: 0, y: isFlipped ? top : 0, width: bounds.width, height: bounds.height - top)
+        if plate.frame != plateFrame { plate.frame = plateFrame }
         if plate.backgroundColor != fill { plate.backgroundColor = fill }
     }
 
+    private static let tabRowPlateActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(),
+    ]
     private static let tabRowHoleID = "cmux.tabRowHoleFill"
 }

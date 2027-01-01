@@ -33,6 +33,9 @@ public final class LaunchMarkView: NSView {
     public static let height: CGFloat = 36
 
     /// The chevron's container: opacity, scale and glow animate here.
+    private static let markActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "transform": NSNull(),
+    ]
     let mark = CALayer()
     /// The chevron's edge (`trace` draws it in).
     let outline = CAShapeLayer()
@@ -53,7 +56,7 @@ public final class LaunchMarkView: NSView {
         mark.shadowOffset = .zero
         mark.shadowRadius = Metrics.space3
         mark.shadowOpacity = 0
-        mark.actions = ["bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "transform": NSNull()]
+        mark.actions = Self.markActions
         outline.fillColor = nil
         outline.lineJoin = .round
         // Siblings: the outline draws above the body while the body is
