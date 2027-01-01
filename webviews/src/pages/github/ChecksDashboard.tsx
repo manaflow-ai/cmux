@@ -11,7 +11,7 @@
 // clock's tick redraws only the rows with a running job.
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
-import { startVisibleInterval } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../../ui/visibleInterval";
 import {
   defaultRangeExtractor,
   measureElement,
@@ -365,10 +365,15 @@ function useColumns(list: RefObject<HTMLElement | null>, drawn: boolean): number
     const element = list.current;
     const probe = element?.querySelector<HTMLElement>(".gh-ci-probe");
     if (!element || !probe) return undefined;
+    const doc = element.ownerDocument;
     const countTracks = () => countGridTracks(getComputedStyle(probe).gridTemplateColumns);
-    let lastColumns = countTracks();
-    setColumns(lastColumns);
-    return observeElementResize(element, (entry) => {
+    let lastColumns: number | undefined;
+    if (!isPageHidden(doc)) {
+      lastColumns = countTracks();
+      setColumns(lastColumns);
+    }
+    const stopResize = observeElementResize(element, (entry) => {
+      if (isPageHidden(doc)) return;
       if (entry?.contentRect && entry.contentRect.width <= 0 && element.clientWidth <= 0) return;
       const next = countTracks();
       if (next === lastColumns) return;
@@ -377,6 +382,17 @@ function useColumns(list: RefObject<HTMLElement | null>, drawn: boolean): number
         flushSync(() => setColumns(next));
       };
     });
+    const stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden || (element.clientWidth <= 0 && lastColumns !== undefined)) return;
+      const next = countTracks();
+      if (next === lastColumns) return;
+      lastColumns = next;
+      setColumns(next);
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisible();
+    };
   }, [list, drawn]);
   return columns;
 }
@@ -403,11 +419,15 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
-    const readTop = () =>
-      Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0));
-    let lastTop = readTop();
-    setTop(lastTop);
-    return observeElementResize(element.closest("main") ?? element, (entry) => {
+    const doc = element.ownerDocument;
+    const readTop = () => Math.round(element.getBoundingClientRect().top + (doc.defaultView?.scrollY ?? 0));
+    let lastTop: number | undefined;
+    if (!isPageHidden(doc)) {
+      lastTop = readTop();
+      setTop(lastTop);
+    }
+    const stopResize = observeElementResize(element.closest("main") ?? element, (entry) => {
+      if (isPageHidden(doc)) return;
       if (
         entry?.contentRect &&
         entry.contentRect.width <= 0 &&
@@ -423,6 +443,17 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
         flushSync(() => setTop(next));
       };
     });
+    const stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden || (element.clientWidth <= 0 && element.clientHeight <= 0 && lastTop !== undefined)) return;
+      const next = readTop();
+      if (next === lastTop) return;
+      lastTop = next;
+      setTop(next);
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisible();
+    };
   }, [list, windowed]);
   // A row's parent line can change across a refresh or a column resize. Pin its current line by
   // row identity, so focus can follow the same control even when it is well outside the viewport.

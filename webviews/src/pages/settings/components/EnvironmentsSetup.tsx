@@ -10,6 +10,7 @@
 //
 // Signed out, it draws only the sign-in prompt and asks for nothing.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   nestedEnvDirectoriesFromFiles,
   normalizeDirectory,
@@ -563,14 +564,22 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const sectionRootRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!subpageOpen || !targetSection || !draft || !original) return;
-    const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
-    if (node) {
+    const scrollTarget = () => {
+      const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
+      if (!node || isPageHidden(node.ownerDocument)) return false;
       node.scrollIntoView?.({
         behavior: motionMode(node.ownerDocument, node) === "full" ? "smooth" : "auto",
         block: "start",
       });
       setTargetSection(null);
-    }
+      return true;
+    };
+    if (scrollTarget()) return;
+    const doc = sectionRootRef.current?.ownerDocument ?? document;
+    if (!isPageHidden(doc)) return;
+    return onPageVisibilityChange((hidden) => {
+      if (!hidden) scrollTarget();
+    }, doc);
   }, [draft, original, subpageOpen, targetSection]);
 
   // Save directly inside the user's gesture (blur, Enter, paste, button click, toggle).
