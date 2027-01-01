@@ -8,7 +8,7 @@ import { invalidate, useResource } from "../api/http.ts";
 import { type Choice, effortChoices, harnessChoices, loadDefaults, modeChoices, modelChoices, parseRepo, SIZE_CHOICES, valid } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
-import { store, useLists } from "../store.ts";
+import { type Lists, store, useLists } from "../store.ts";
 
 // The landing page: one box and the choices for the run. Sending makes the thread locally and
 // opens the chat view in the same frame; the server's answer and the machine catch up there.
@@ -31,9 +31,12 @@ function Pick<T extends string>(p: { label: string; value: T; choices: Choice<T>
 const CUSTOM = "__custom__";
 
 export function NewThreadPage() {
-  const q = useMemo(() => new URLSearchParams(location.search), []);
+  return <NewThreadForm lists={useLists()} search={location.search} />;
+}
+
+export function NewThreadForm({ lists, search }: { lists: Pick<Lists, "machines" | "loaded">; search: string }) {
+  const q = useMemo(() => new URLSearchParams(search), [search]);
   const d = useMemo(loadDefaults, []);
-  const lists = useLists();
   const [agent, setAgent] = useState<AgentKind>(d.agent);
   const [model, setModel] = useState(d.model);
   const [customModel, setCustomModel] = useState(false);

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CreateThreadRequest, FromControl, HarnessInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import type { CreateThreadRequest, FromControl, HarnessInfo, MachineInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { resolveRoute } from "../apps/web/src/app.tsx";
 import { matchCommands, readAttachment } from "../apps/web/src/composer.tsx";
+import { NewThreadForm } from "../apps/web/src/pages/new-thread.tsx";
 import { usageText } from "../apps/web/src/pages/thread.tsx";
 import { EFFORTS, effortChoices, harnessChoices, harnessName, HARNESSES, modeChoices, modelChoices, modelsOf, MODES, parseRepo, valid } from "../apps/web/src/catalog.ts";
 import { diffStat, lineDiff, looksLikeDiff, parseUnifiedDiff } from "../apps/web/src/diff.ts";
@@ -51,6 +52,48 @@ function harness(kv = new Kv()) {
   };
   return { store, sent, kv, created, submission, resolveCreate: (t: ThreadInfo) => resolveCreate(t), receive: (m: FromControl) => store.receive(m) };
 }
+
+const source: MachineInfo = { id: "m_source", name: "Source", state: "ready", size: "sm", pooled: false, driver: "local", createdAt: 1, lastActiveAt: 1 };
+
+function newThreadForm(rows: MachineInfo[], loaded = true, search = "?machine=m_source") {
+  const machines = Object.fromEntries(rows.map((m) => [m.id, m]));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const drafts = new Kv();
+  drafts.setItem("cloud-ts.draft.new", "Keep this first prompt");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: drafts });
+  try {
+    return renderToStaticMarkup(<NewThreadForm lists={{ machines, loaded }} search={search} />);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+}
+
+test("new thread: a missing or ineligible target cannot masquerade as New machine", () => {
+  const other = { ...source, id: "m_other" };
+  for (const row of [null, { ...source, state: "deleted" }, { ...source, state: "error" }, { ...source, pooled: true }] as const) {
+    const html = newThreadForm(row ? [other, row] : [other]);
+    expect(html).toContain("Keep this first prompt");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toMatch(/<option(?=[^>]*value="m_source")(?=[^>]*selected)(?=[^>]*disabled)[^>]*>/);
+    expect(html).toMatch(/role="status"[^>]*>[^<]*another machine/);
+  }
+});
+
+test("new thread: wait for the server to confirm a target even if it was cached", () => {
+  for (const rows of [[], [source]]) {
+    const html = newThreadForm(rows, false);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toContain("Checking machine");
+  }
+});
+
+test("new thread: a confirmed ready or paused machine and an explicit fresh start remain usable", () => {
+  for (const html of [newThreadForm([source]), newThreadForm([{ ...source, state: "paused" }]), newThreadForm([], false, "")]) {
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Start<\/button>/);
+    expect(html).not.toContain("another machine");
+  }
+});
 
 test("transcript: deltas merge, tools update in place, a turn end closes what was open", () => {
   seq = 0;
