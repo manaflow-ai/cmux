@@ -2,9 +2,11 @@
 //
 // #50987: a running turn drew every tool call and thought open under "Working for 8m 47s", dozens of
 // rows the reader found overwhelming. The Codex app and chatgpt.com fold a running turn's steps into
-// one live line with the latest step, which a click opens. A running turn now draws its replies and
-// that one line under a closed "Working for"; the line's click opens the work under the key the
-// turn's "Worked for" takes when it ends, so the end keeps what the reader chose, in the same place.
+// one live line with the latest step, which a click opens. The `folded` arm of liveTurnWork draws a
+// running turn's replies and that one line under a closed "Working for"; the line's click opens the
+// work under the key the turn's "Worked for" takes when it ends, so the end keeps what the reader
+// chose, in the same place. The default is `open`: every row stays in sight until the turn ends (the
+// user, 2026-12-05: "i dont think they should disappera right when they pop up as you're working").
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { THINKING, WORKED, turnHeaderId, turnView } from "../src/agent-session/acpmux/conversation/turns";
@@ -51,13 +53,51 @@ const ended: AcpmuxRow[] = [
   row("s1", "turnSummary", 41, { status: "completed", durationMs: 41_000 }),
 ];
 
+/// Draws by the `folded` arm; the tests that call nothing draw by the default one.
+const folded = () => {
+  globalThis.cmuxExperiments = { "live-turn-work": "folded" };
+};
+
 /// The turn's header: "Working for" while it runs, the same row as "Worked for" once it ended.
 const runningHeader = (rows: readonly AcpmuxRow[]) =>
   rows.find((shown) => shown.kind === WORKED && shown.turnPhase === "running");
 const calls = (rows: readonly AcpmuxRow[]) =>
   rows.flatMap((shown) => (shown.kind === "activity" ? (shown.items ?? []) : [])).map((item) => item.tool?.id);
 
+test("a running turn keeps every row it showed, and folds them once when it ends", () => {
+  const draw = (rows: AcpmuxRow[], working: boolean) =>
+    turnView(rows, new Set(), { now: START + 60_000, working, agentFamily: "claude" });
+  const thought: AcpmuxActivity = { kind: "thinking", text: "The blur value differs per theme." };
+  const turn: AcpmuxRow[] = [
+    running[0]!,
+    row("a1", "activity", 2, { items: [thought, ...running[1]!.items!] }),
+    ...running.slice(2),
+  ];
+  const drawn = new Set<string>();
+  // As the turn grows row by row, no row or call that was drawn goes away.
+  for (let length = 2; length <= turn.length; length += 1) {
+    const view = draw(turn.slice(0, length), true);
+    const now = new Set([...view.map((shown) => shown.id), ...calls(view).filter((id) => id !== undefined)]);
+    for (const id of ["u1", "a1", "m1", "c1", "c2", "c3"]) if (drawn.has(id)) expect(now).toContain(id);
+    for (const id of now) drawn.add(id);
+  }
+  const view = draw(turn, true);
+  expect(calls(view)).toEqual(expect.arrayContaining(["c1", "c2", "c3"]));
+  expect(view.some((shown) => shown.items?.some((item) => item.kind === "thinking"))).toBe(true);
+  // Nothing to open: the running header is no toggle.
+  expect(runningHeader(view)!.foldOpen).toBeUndefined();
+  expect(view.at(-1)!.kind).toBe(THINKING);
+  // The end folds the work under "Worked for" in the header's place; a click there opens it.
+  const done = draw(ended, false);
+  const worked = done.find((shown) => shown.kind === WORKED)!;
+  expect(worked.id).toBe(runningHeader(view)!.id);
+  expect(calls(done)).toEqual([]);
+  const opened = turnView(ended, new Set([worked.id]), { now: START + 60_000, working: false, agentFamily: "claude" });
+  expect(calls(opened)).toEqual(expect.arrayContaining(["c1", "c2", "c3", "c4"]));
+});
+
 test("a running turn draws its replies and one live line under a closed Working for", () => {
+  folded();
   const view = turnView(running, new Set(), { now: START + 30_000, working: true, agentFamily: "claude" });
   const header = runningHeader(view);
   expect(header).toBeDefined();
@@ -72,6 +112,7 @@ test("a running turn draws its replies and one live line under a closed Working 
 });
 
 test("opening the Working for shows every call while the turn runs", () => {
+  folded();
   const closed = turnView(running, new Set(), { now: START + 30_000, working: true, agentFamily: "claude" });
   // The header toggles its own id, the key its "Worked for" opens with.
   const key = runningHeader(closed)!.id;
@@ -82,6 +123,7 @@ test("opening the Working for shows every call while the turn runs", () => {
 });
 
 test("the turn's end keeps the fold the reader left, where the Working for stood", () => {
+  folded();
   for (const open of [false, true]) {
     const folds = new Set(open ? [turnHeaderId("u1")] : []);
     const live = turnView(running, folds, { now: START + 30_000, working: true, agentFamily: "claude" });
@@ -96,10 +138,4 @@ test("the turn's end keeps the fold the reader left, where the Working for stood
     // Closed, the work stays out of sight through the end, as it was while the turn ran.
     if (!open) expect(calls(done)).toEqual([]);
   }
-});
-
-test("the other arms still draw as they did", () => {
-  globalThis.cmuxExperiments = { "live-turn-work": "open" };
-  const view = turnView(running, new Set(), { now: START + 30_000, working: true, agentFamily: "claude" });
-  expect(calls(view)).toEqual(expect.arrayContaining(["c1", "c2", "c3"]));
 });

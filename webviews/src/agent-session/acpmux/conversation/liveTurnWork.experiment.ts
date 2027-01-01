@@ -1,7 +1,9 @@
 // l10n-allow-file: experiment descriptions are gallery (developer tool) text, never shown in the pane.
 import { defineExperiment } from "../../../experiments/experiment";
 
-/// What a running turn draws above its one live status line. The default is `folded`: the replies
+/// What a running turn draws above its one live status line. The default is `open` (the user, 2026-12-05,
+/// on rows that went away while the agent still worked: "i dont think they should disappera right when they
+/// pop up as you're working nor ever, they're hidden too fast"). `folded`, the default before it: the replies
 /// and the one live line of `line`, under a closed "Working for" whose click opens the work (#50987,
 /// the user, 2026-11-22: a running turn showing every tool call and thought open is overwhelming; the
 /// Codex app and chatgpt.com fold a running turn's steps into one live line with the latest step,
@@ -50,5 +52,5 @@ export const liveTurnWork = defineExperiment({
         "Each finished run stays in sight above the live line as its folded summary line, as the Codex app draws it.",
     },
   },
-  defaultArm: "folded",
+  defaultArm: "open",
 });
