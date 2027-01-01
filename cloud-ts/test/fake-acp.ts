@@ -9,8 +9,10 @@
 //   FAKE_ACP_HOLD_INIT hold `initialize` while this file exists
 //   FAKE_ACP_STATE     folder where sessions persist across processes (for session/load)
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload, wrongid (conflicting load/resume ID),
+//                      emptyreply, signedout, interruptload,
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
 //                      ignoreterm (acknowledge SIGTERM but keep waiting when initialization is held)
+//   FAKE_ACP_PROFILE   restrict a synthetic store to its saved profile and project on load
 //   FAKE_ACP_LOG       append every received method to this file
 //   FAKE_ACP_TOOL      a command that session/new (not session/load) starts and leaves running, as a tool server;
 //                      the answer waits until it has made the file $TOOL_UP
@@ -92,8 +94,9 @@ function describe(s: Settings) {
   return { modes: { currentModeId: s.mode, availableModes: MODES }, configOptions: configOptions(s) };
 }
 
+const profile = process.env.FAKE_ACP_PROFILE;
 const file = (id: string) => join(stateDir, `${id}.json`);
-const save = (s: Session) => writeFileSync(file(s.id), JSON.stringify({ cwd: s.cwd, prompts: s.prompts }));
+const save = (s: Session) => writeFileSync(file(s.id), JSON.stringify({ cwd: s.cwd, prompts: s.prompts, profile }));
 
 function open(id: string, cwd: string, prompts: string[] = []): Session {
   const s: Session = { id, cwd, settings: defaults(), prompts, running: false, cancelled: false, steered: [] };
@@ -115,6 +118,9 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
   switch (cmd) {
     case "config":
       text(sid, `model=${s.settings.model} effort=${s.settings.effort} mode=${s.settings.mode} fast=${s.settings.fast}`);
+      break;
+    case "previous":
+      text(sid, s.prompts.at(-2) ?? "empty");
       break;
     case "history":
       text(sid, `history=${s.prompts.length - 1}`);
@@ -286,13 +292,17 @@ async function handle(m: any): Promise<unknown> {
     case "session/load":
     case "session/resume": {
       if (!existsSync(file(p.sessionId))) throw { code: -32002, message: `no session ${p.sessionId}` };
-      const saved = JSON.parse(readFileSync(file(p.sessionId), "utf8")) as { prompts: string[] };
+      const saved = JSON.parse(readFileSync(file(p.sessionId), "utf8")) as { prompts: string[]; profile?: string; cwd: string };
+      if (flags.has("interruptload")) process.exit(1);
+      if (flags.has("signedout")) throw { code: -32000, message: "sign in required" };
+      if (saved.profile && (saved.profile !== profile || saved.cwd !== p.cwd)) throw { code: -32002, message: "session unavailable in this profile or project" };
       const s = open(p.sessionId, p.cwd, saved.prompts);
       if (m.method === "session/load")
         for (const old of saved.prompts) {
           update(s.id, { sessionUpdate: "user_message_chunk", content: { type: "text", text: old } });
           text(s.id, `replayed:${old}`);
         }
+      if (flags.has("emptyreply")) return [];
       if (flags.has("wrongid")) return { ...describe(s.settings), sessionId: "different" };
       return describe(s.settings); // a new process starts from the default settings
     }

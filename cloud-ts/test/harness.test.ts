@@ -716,15 +716,52 @@ test("Gemini keeps the original session after a failed reload and sends only the
   expect(methods.filter((m) => m === "session/prompt")).toHaveLength(3);
 });
 
-test("Gemini refuses a restart without load support or with a conflicting session ID", async () => {
+test("Gemini refuses a restart without load support or a valid session reply", async () => {
   const h = makeHost("", {}, newDir(), "gemini");
   const s = await open(h);
   const resume = s.session.resumeInfo!()!;
   s.session.close();
-  for (const flags of ["wrongid", "resume,wrongid", "noload"]) {
+  for (const flags of ["wrongid", "resume,wrongid", "noload", "emptyreply"]) {
     await expect(open(makeHost(flags, {}, h.dir, "gemini"), { resume })).rejects.toThrow("Gemini CLI");
   }
 });
+
+for (const kind of ["antigravity", "gemini"] as const) {
+  test(`${kind} requires the original harness, profile and project before continuing a saved session`, async () => {
+    // Fake ACP owns access to a pre-existing store. No provider login or checkpoint is transferred.
+    const store = newDir();
+    const env = { FAKE_ACP_STATE: store, FAKE_ACP_PROFILE: "owner" };
+    const source = makeHost("", env, newDir(), kind);
+    const first = await open(source);
+    await turn(first, "known first turn");
+    const resume = first.session.resumeInfo!()!;
+    expect(resume.agent).toBe(kind);
+    first.session.close();
+
+    const other = kind === "gemini" ? "antigravity" : "gemini";
+    const wrong = makeHost("", env, newDir(), other);
+    await expect(open(wrong, { resume })).rejects.toThrow("harness");
+    expect(readdirSync(wrong.dir)).not.toContain("log");
+
+    for (const fault of ["profile", "project", "signedout", "noload", "interruptload"]) {
+      const target = makeHost(fault, { ...env, FAKE_ACP_PROFILE: fault === "profile" ? "someone-else" : "owner" }, newDir(), kind);
+      const cwd = fault === "project" ? newDir() : resume.cwd;
+      await expect(open(target, { resume: { ...resume, cwd } })).rejects.toThrow(HARNESSES[kind].name);
+      const log = readFileSync(join(target.dir, "log"), "utf8");
+      expect(log.includes("session/load")).toBe(fault !== "noload");
+      expect(log).not.toContain("session/new");
+      expect(log).not.toContain("session/prompt");
+    }
+
+    const target = makeHost("", env, newDir(), kind);
+    const next = await open(target, { resume });
+    expect(next.session.resumeInfo!()).toEqual(resume);
+    await first.session.prompt("stale sender");
+    expect(said(await turn(next, "!previous"))).toBe("known first turn");
+    expect(JSON.parse(readFileSync(join(store, `${resume.acpSessionId}.json`), "utf8")).prompts).toEqual(["known first turn", "!previous"]);
+    for (const h of [source, target]) expect(readFileSync(join(h.dir, "log"), "utf8").match(/session\/prompt/g)).toHaveLength(1);
+  });
+}
 
 test("a machine that restarted loads a thread's session from what the first one recorded", async () => {
   const a = makeHost();
