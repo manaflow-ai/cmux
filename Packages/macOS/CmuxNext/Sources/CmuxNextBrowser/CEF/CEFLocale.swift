@@ -33,6 +33,22 @@ nonisolated struct CEFLocale: Equatable, Sendable {
         return resolve(preferredLanguages: preferredLanguages, available: available(lprojNames: names))
     }
 
+    /// Returns `directory` only when it resolves inside `bundleURL` (`BUNDLE_PATH`).
+    ///
+    /// Chromium's macOS Seatbelt profile (`sandbox/policy/mac/common.sb`) grants `file-read-metadata`
+    /// on `/` and `file-read*` only under `BUNDLE_PATH`. Passing an external `ChromiumLocales` folder
+    /// under Application Support as `locales_dir_path` lets sandboxed `cmux Helper (Renderer)` and
+    /// utility helpers `stat()` `<locale>.lproj/locale.pak` successfully and then fail `open()` with
+    /// `EPERM`, trapping in `ResourceBundle::LoadLocaleResources` (`EXC_BREAKPOINT` / `SIGTRAP`).
+    /// Keep external folders disabled until the CEF fork permits helper reads of `locales_dir_path`.
+    static func sandboxReadableDirectory(_ directory: URL?, inside bundleURL: URL) -> URL? {
+        guard let directory else { return nil }
+        let bundle = bundleURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let candidate = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        let prefix = bundle.hasSuffix("/") ? bundle : bundle + "/"
+        return (candidate == bundle || candidate.hasPrefix(prefix)) ? directory : nil
+    }
+
     /// The entries of `directory`, none when it is missing. The library is opened off the main thread.
     private static func listing(_ directory: URL) -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
