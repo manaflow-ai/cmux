@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_compiled_product.py"
+lane = "linux-guard"
