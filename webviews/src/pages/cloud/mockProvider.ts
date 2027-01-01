@@ -22,6 +22,7 @@ import {
   type CloudSnapshot,
   type MachineEvent,
   type MachineResult,
+  type PortChanged,
   type TransferChanged,
   type CloudUsage,
   type CloudSurge,
@@ -249,7 +250,12 @@ export class MockCloudProvider implements PageClient {
 
   async subscribe<E>(stream: string, onEvent: (data: E, seq: number) => void): Promise<() => void> {
     if (this.offline) throw pageError("cmux.protocol.transport", "disconnected", true);
-    if (stream !== CloudOps.machineWatch && stream !== CloudOps.fileTransferChanged && stream !== CloudOps.authWatch)
+    if (
+      stream !== CloudOps.machineWatch &&
+      stream !== CloudOps.fileTransferChanged &&
+      stream !== CloudOps.portChanged &&
+      stream !== CloudOps.authWatch
+    )
       throw pageError("cmux.protocol.unknown_op", stream);
     this.calls.push({ op: `subscribe ${stream}`, params: undefined });
     const sub = this.nextSub++;
@@ -336,6 +342,18 @@ export class MockCloudProvider implements PageClient {
     const ended = this.fs.cancelTransfers();
     for (const event of ended) this.deliverTo(CloudOps.fileTransferChanged, event);
     return ended;
+  }
+
+  /** Simulates a machine link drop and delivers each resulting `cmux.cloud.port.changed` event. */
+  dropMachineLink(machine: string, reason?: string): PortChanged[] {
+    const events = this.edge.dropLink(machine, reason);
+    for (const event of events) this.deliverTo(CloudOps.portChanged, event);
+    return events;
+  }
+
+  /** Delivers one raw `cmux.cloud.port.changed` event to active subscribers. */
+  emitPortChanged(event: PortChanged): void {
+    this.deliverTo(CloudOps.portChanged, event);
   }
 
   /** The owner changed a machine (or added one) and notifies: one change, one revision. */

@@ -83,7 +83,7 @@ network, tunnel, firewall, domain and publication ops, `snapshot.fork`, `machine
   refusal (`cmux.browser.*`), never an unproxied tab.
 - File push sends `{machine, path: <current folder>}`; the host's file panel adds `localPath` and the
   file name. Pull sends `{machine, path}`; the save panel picks `localPath`.
-- The host must deliver the server's `cloud.machine.watch` and `cloud.file.transfer.changed` lines as
+- The host must deliver the server's `cloud.machine.watch`, `cloud.port.changed` and `cloud.file.transfer.changed` lines as
   page events, move `idempotency_key` from the params to the op request's key, and pass the server
   error's `details` (`{limit, used}`, `{plan}`) to the page error.
 - The watch revision has no server epoch: after a server restart the host must restart the page.
