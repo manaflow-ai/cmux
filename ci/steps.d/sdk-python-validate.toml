@@ -1,0 +1,38 @@
+# sdk-publish-python.yml's build + Python SDK unit test checks: validates published SDK versions,
+# runs all 109 Python SDK unit tests, builds sdist + wheel with pinned packaging tools, and checks
+# distribution license metadata.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/sdk-publish-python.yml
+# so the step-table linux job and land gates run it directly.
+[step.sdk-python-validate]
+job = "linux"
+# reads_diff = false: pure-tree Python SDK unit tests, wheel/sdist build, and license checks; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "cmux-tui Python SDK tests, build, and license check"
+about = "Python SDK unittest suite, pinned sdist/wheel build, check_package_license.py, and check-versions.py (sdk-publish-python.yml)"
+inputs = [
+  "ci/steps.d/sdk-python-validate.toml",
+  "cmux-tui/bindings/python/**",
+  "cmux-tui/bindings/check-versions.py",
+  "cmux-tui/bindings/check_package_license.py",
+  ".github/workflows/sdk-publish-python.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+python3 cmux-tui/bindings/check-versions.py --published-only
+tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk-python-validate.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+python3 -m venv "$tmp/venv"
+"$tmp/venv/bin/pip" install -q --disable-pip-version-check \
+  "build==1.3.0" \
+  "setuptools==80.9.0" \
+  "wheel==0.45.1"
+(cd cmux-tui/bindings/python && PYTHONPATH=. "$tmp/venv/bin/python" -m unittest discover -s tests -v)
+(cd cmux-tui/bindings/python && "$tmp/venv/bin/python" -m build --no-isolation --sdist --wheel --outdir "$tmp/dist")
+python3 cmux-tui/bindings/check_package_license.py wheel "$tmp"/dist/*.whl
+python3 cmux-tui/bindings/check_package_license.py sdist "$tmp"/dist/*.tar.gz
+'''

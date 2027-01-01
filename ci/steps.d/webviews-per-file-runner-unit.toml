@@ -1,0 +1,23 @@
+# web-validation.yml's per-file webviews test runner contract test (tests/test_webviews_tests_per_file.py).
+# Runs directly in the step-table linux job on feat-cmux-next PRs touching the per-file runner or its test.
+[step.webviews-per-file-runner-unit]
+job = "linux"
+# reads_diff = false: pure-tree unit tests of scripts/ci/webviews-tests-per-file; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "Webviews per-file test runner unit tests"
+about = "python3 tests/test_webviews_tests_per_file.py (web-validation.yml changes)"
+inputs = [
+  "ci/steps.d/webviews-per-file-runner-unit.toml",
+  "tests/test_webviews_tests_per_file.py",
+  "scripts/ci/webviews_tests_per_file.py",
+  "scripts/ci/webviews-tests-per-file*",
+  ".github/workflows/web-validation.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+python3 tests/test_webviews_tests_per_file.py
+'''
