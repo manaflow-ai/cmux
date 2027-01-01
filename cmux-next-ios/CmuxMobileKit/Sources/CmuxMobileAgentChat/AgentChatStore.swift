@@ -1351,6 +1351,9 @@ public final class AgentChatStore {
                         turn.items[index] = .tool(call)
                     // Requests the turn no longer waits on stop looking live.
                     case .question(var question) where question.isPending:
+                        // A background Codex ask outlives a successful turn. Its own decision
+                        // closes the card, including when another device answered it.
+                        if status == .completed, question.source.harness == .codex, question.source.async == true { continue }
                         question.state = .cancelled
                         turn.items[index] = .question(question)
                     case .permission(var record) where record.resolution == nil:
