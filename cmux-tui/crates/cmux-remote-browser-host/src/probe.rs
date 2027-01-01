@@ -17,6 +17,10 @@ use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+/// The longest the probe waits for the frame a key should make before it sends the
+/// next key and counts the missed one as no sample.
+const KEY_FRAME_WAIT: Duration = Duration::from_secs(3);
+
 use cmux_rd_core::service::caps::INPUT_SERVICE;
 use cmux_rd_ffi::{Carrier, InputChannel, Session};
 use cmux_rd_proto::control::Control;
@@ -426,7 +430,14 @@ fn probe(
                 }
                 Phase::Keys { next: at }
             }
-            Phase::Keys { next } if at >= next => {
+            // The next key goes once the previous key's frame arrived (the frame
+            // event, not a clock): a slow runner answers late, and a key sent
+            // before then would take the previous key's frame. A frame that
+            // never comes ends the wait after KEY_FRAME_WAIT (no sample).
+            Phase::Keys { next }
+                if at >= next
+                    && key_sent_at.is_none_or(|sent| at.duration_since(sent) >= KEY_FRAME_WAIT) =>
+            {
                 if r.keys_sent >= plan.keys && plan.ui {
                     input
                         .push(InputEvent::Service { must_deliver: true, bytes: right_click(true) });
