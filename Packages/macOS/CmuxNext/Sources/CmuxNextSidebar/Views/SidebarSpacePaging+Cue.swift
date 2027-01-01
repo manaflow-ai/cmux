@@ -72,6 +72,10 @@ extension SidebarSpacePaging {
         let view = SpacePageView(frame: page.convert(rect, to: page.superview ?? host))
         view.wantsLayer = true
         let image = CALayer()
+        image.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "contents": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(),
+        ]
         Motion.sidebar.transaction(nil) {
             image.contents = top
             image.contentsGravity = .resize
@@ -89,7 +93,7 @@ extension SidebarSpacePaging {
         guard let still else { return }
         self.still = nil
         still.view.removeFromSuperview()
-        page.layer?.mask = nil
+        Motion.sidebar.transaction(nil) { page.layer?.mask = nil }
     }
 
     /// Points from `page`'s top to `point`, in its coordinates.
@@ -103,6 +107,7 @@ extension SidebarSpacePaging {
         guard let layer = view.layer else { return }
         let size = view.bounds.size, reach = max(size.width, 1) * 4, height = max(0, size.height - cut)
         let mask = CALayer()
+        mask.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "backgroundColor": NSNull()]
         Motion.sidebar.transaction(nil) {
             mask.backgroundColor = CGColor(gray: 0, alpha: 1) // colour-allow: a mask uses only the alpha
             mask.frame = CGRect(x: -reach, y: view.isFlipped ? cut : 0, width: reach * 2 + size.width, height: height)

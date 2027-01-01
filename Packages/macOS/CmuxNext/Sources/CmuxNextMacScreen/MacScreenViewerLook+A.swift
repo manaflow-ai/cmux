@@ -103,6 +103,10 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         super.init(frame: .zero)
         wantsLayer = true
         setAccessibilityElement(false)
+        edge.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "borderColor": NSNull(), "borderWidth": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(),
+        ]
         edge.borderWidth = MacScreenLookA.edgeWidth
         edge.isHidden = true
         layer?.addSublayer(edge)
