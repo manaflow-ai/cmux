@@ -36,3 +36,43 @@ fn a_plain_shell_is_not_the_admin() {
     }
     assert!(super::set_if_admin("control", true).unwrap().is_none());
 }
+
+fn join_as(home: &std::path::Path, user: &str) {
+    std::fs::create_dir_all(home).unwrap();
+    let record = serde_json::json!({
+        "credential": "x", "machine_id": "m", "team_id": "t", "name": "n", "hub_origin": "h",
+        "last_heartbeat": null, "revoked": false, "wgPublicKey": "k", "user_id": user,
+    });
+    std::fs::write(home.join("machine-credential.json"), record.to_string()).unwrap();
+}
+
+fn join(home: &std::path::Path) {
+    join_as(home, "user-a");
+}
+
+/// The admin's grant reads the join where it is: the default home, else a build that joined (a
+/// tagged build keeps its join in `builds/<bundle>`). Builds joined as one account are one answer;
+/// builds joined as different accounts are refused, not guessed between.
+#[test]
+fn the_admin_grant_reads_the_join_of_the_builds_that_joined() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(".acpmux");
+    assert_eq!(super::joined_home(&root).unwrap(), root, "nothing joined: the default home");
+
+    let builds = root.join("builds");
+    let b = builds.join("com.cmuxterm.app.debug.iospair.1aae5e3d.90002");
+    std::fs::create_dir_all(builds.join("com.cmuxterm.app.debug.other")).unwrap();
+    join(&b);
+    assert_eq!(super::joined_home(&root).unwrap(), b, "only a tagged build joined");
+
+    let a = builds.join("com.cmuxterm.app.debug.iospair.1aae5e3d.90001");
+    join(&a);
+    assert_eq!(super::joined_home(&root).unwrap(), a, "two builds, one account: the first by name");
+
+    join_as(&builds.join("com.cmuxterm.app.debug.second"), "user-b");
+    let refusal = super::joined_home(&root).unwrap_err().to_string();
+    assert!(refusal.contains("different accounts"), "{refusal}");
+
+    join(&root);
+    assert_eq!(super::joined_home(&root).unwrap(), root, "the default home's join comes first");
+}
