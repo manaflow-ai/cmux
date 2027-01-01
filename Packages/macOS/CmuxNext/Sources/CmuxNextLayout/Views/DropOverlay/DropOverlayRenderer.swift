@@ -52,11 +52,15 @@ enum DropOverlayRenderers {
         return view
     }
 
+    private static let shapeActions: [String: any CAAction] = [
+        "path": NSNull(), "position": NSNull(), "bounds": NSNull(), "frame": NSNull(),
+        "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(), "opacity": NSNull(),
+    ]
+
     /// A shape layer with no implicit animations.
     static func shape() -> CAShapeLayer {
         let layer = CAShapeLayer()
-        layer.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "frame": NSNull(),
-                         "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(), "opacity": NSNull()]
+        layer.actions = Self.shapeActions
         return layer
     }
 }

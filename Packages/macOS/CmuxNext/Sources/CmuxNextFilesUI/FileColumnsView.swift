@@ -17,6 +17,8 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
     private var loading: Set<String> = []
     /// Bounded per-instance 16x16 icon cache keyed by the provider's raw `NSImage` identity (keeping `raw` alive prevents address reuse).
     private(set) var sizedIcons: [ObjectIdentifier: (raw: NSImage, sized: NSImage)] = [:]
+    private var sizedIconOrder: [ObjectIdentifier] = []
+    private var sizedIconOrderHead = 0
     private static let maxSizedIcons = 128
     private let root = FileColumnNode(entry: FileEntry(url: URL(fileURLWithPath: "/"), kind: .folder))
     private var showsHidden = false
@@ -124,8 +126,16 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
         if let cached = sizedIcons[key] { return cached.sized }
         guard let copy = raw.copy() as? NSImage else { return nil }
         copy.size = NSSize(width: 16, height: 16)
-        if sizedIcons.count >= Self.maxSizedIcons { sizedIcons.removeAll(keepingCapacity: true) }
+        while sizedIcons.count >= Self.maxSizedIcons, sizedIconOrderHead < sizedIconOrder.count {
+            sizedIcons.removeValue(forKey: sizedIconOrder[sizedIconOrderHead])
+            sizedIconOrderHead += 1
+        }
+        if sizedIconOrderHead >= Self.maxSizedIcons {
+            sizedIconOrder.removeFirst(sizedIconOrderHead)
+            sizedIconOrderHead = 0
+        }
         sizedIcons[key] = (raw, copy)
+        sizedIconOrder.append(key)
         return copy
     }
 

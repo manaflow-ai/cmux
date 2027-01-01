@@ -13,6 +13,8 @@ final class FileSidebarCell: NSTableCellView {
     private static let symbolCacheLimit = 32
     private var currentSymbolName: String?
     private var cachedSymbols: [String: NSImage] = [:]
+    private var symbolOrder: [String] = []
+    private var symbolOrderHead = 0
     private var onEject: (() -> Void)?
     var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
 
@@ -67,8 +69,16 @@ final class FileSidebarCell: NSTableCellView {
     private func cachedSymbol(_ name: String) -> NSImage? {
         if let cached = cachedSymbols[name] { return cached }
         guard let image = resolveSymbol(name) else { return nil }
-        if cachedSymbols.count >= Self.symbolCacheLimit { cachedSymbols.removeAll(keepingCapacity: true) }
+        while cachedSymbols.count >= Self.symbolCacheLimit, symbolOrderHead < symbolOrder.count {
+            cachedSymbols.removeValue(forKey: symbolOrder[symbolOrderHead])
+            symbolOrderHead += 1
+        }
+        if symbolOrderHead >= Self.symbolCacheLimit {
+            symbolOrder.removeFirst(symbolOrderHead)
+            symbolOrderHead = 0
+        }
         cachedSymbols[name] = image
+        symbolOrder.append(name)
         return image
     }
 
