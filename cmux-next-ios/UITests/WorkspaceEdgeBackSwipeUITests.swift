@@ -271,6 +271,7 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         case .wideTUI: app.launchArguments += ["-CmuxMobileHostGridDemo", "120x24,tui"]
         default: break
         }
+        app.launchArguments += TeamSwitcherLaunch.drawer
         app.launch()
         return app
     }

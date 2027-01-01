@@ -146,6 +146,17 @@ import Testing
         #expect(teams.accessibilityIdentifier == "chief.teams")
     }
 
+    /// Aziz, 2026-12-22: "just make teams switch hidden in chief". With the team menu (no drawer) the
+    /// root has no leading circle; with the old drawer it keeps ≡.
+    @Test func theRootHasNoLeadingCircleWithoutTheTeamDrawer() {
+        let session = ChiefSession(backend: ChiefOfflineBackend())
+        defer { session.store.stop() }
+        let menu = ChiefRootChrome(openTeams: nil, menu: { [] }, notice: { nil })
+        #expect(ChiefConversationScreen(session: session, root: menu).options.header.leading == nil)
+        let drawer = ChiefRootChrome(openTeams: {}, menu: { [] }, notice: { nil })
+        #expect(ChiefConversationScreen(session: session, root: drawer).options.header.leading?.symbol == "line.3.horizontal")
+    }
+
     /// Before its Mac answers (offline, Chief not started, nothing kept), the root's header still
     /// names Chief with its avatar: the store has no conversation info then.
     @Test func theRootsHeaderNamesChiefBeforeItsMacAnswers() {
