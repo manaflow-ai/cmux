@@ -10,6 +10,8 @@
 mod cf;
 #[cfg(feature = "full")]
 pub mod chrome;
+#[cfg(feature = "managed-read")]
+pub mod classic;
 #[cfg(feature = "full")]
 pub mod features;
 #[cfg(feature = "full")]
@@ -52,11 +54,9 @@ pub use team::{TeamPolicyLayer, feature_value as team_feature_value};
 /// The managed preference domain every channel reads.
 #[cfg(feature = "managed-read")]
 pub const DOMAIN: &str = "com.manaflow.cmux";
-/// The shipped updater's domain; only its forced `DisableAutoUpdate` is read.
+/// Classic cmux's domain: only the forced keys of [`classic`] are read.
 #[cfg(feature = "managed-read")]
 pub const LEGACY_DOMAIN: &str = "com.cmuxterm.app";
-#[cfg(feature = "managed-read")]
-pub const LEGACY_KEYS: [&str; 1] = ["DisableAutoUpdate"];
 /// Debug builds read this file instead of the platform source.
 #[cfg(feature = "managed-read")]
 pub const FILE_OVERRIDE_KEY: &str = "CMUX_NEXT_MANAGED_PREFS_FILE";

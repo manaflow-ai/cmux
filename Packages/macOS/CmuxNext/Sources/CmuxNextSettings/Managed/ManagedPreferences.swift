@@ -30,10 +30,9 @@ public nonisolated struct ManagedPreferences: Sendable, Equatable {
     /// reads. Not a bundle id, so the app's own `UserDefaults` never mix in;
     /// non-forced values there act only as defaults (a user could write them).
     public static let domain = "com.manaflow.cmux"
-    /// The shipped app's domain; only its forced `DisableAutoUpdate` and
-    /// `DisableTelemetry` are read (profiles written for the shipped app keep working).
+    /// Classic cmux's domain: only the forced ``classicKeys`` are read, so a profile
+    /// written for it keeps its locks after the update to 2.0 (cmux#86216).
     public static let legacyDomain = "com.cmuxterm.app"
-    public static let legacyKeys = ["DisableAutoUpdate", "DisableTelemetry"]
     /// DEV and test builds read this plist instead of the domain.
     public static let fileOverrideKey = "CMUX_NEXT_MANAGED_PREFS_FILE"
 
