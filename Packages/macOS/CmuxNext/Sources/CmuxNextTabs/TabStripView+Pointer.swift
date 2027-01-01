@@ -339,7 +339,7 @@ extension TabStripView {
         if abs(event.scrollingDeltaY) > abs(delta) { delta = event.scrollingDeltaY }
         if !event.hasPreciseScrollingDeltas { delta *= 12 }
         settleScroll()
-        let next = TabScrollMath.clamp(scrollOffset - delta, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
+        let next = TabScrollMath.clamp(scrollOffset - delta, contentWidth: scrollContentWidth, viewportWidth: viewportWidth)
         guard next != scrollOffset else { return }
         scrollOffset = next
         hoverCards.dismiss(.action)
@@ -383,6 +383,7 @@ extension TabStripView {
         guard model.tab(id) != nil else { return }
         if source.entersClosingMode {
             closingModeWidth = TabLayoutEngine.closingModeWidth(afterClosing: id, in: result, current: closingModeWidth)
+            closingWatch.holdScroll(closing: id, in: result)
             if let point { closingHit.closePressed(at: convert(point, to: tabsClip)) }
             closingWatch.begin()
         }
