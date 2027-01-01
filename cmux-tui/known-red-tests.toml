@@ -1,0 +1,10 @@
+# The tests of this workspace that are red today, each with its cause and the one who fixes it. They do not fail a
+# run; one that passes again, or is gone, does until it leaves this list. The list only gets shorter
+# (.github/scripts/rust-workspaces.py check --base): a new red is fixed, not listed.
+#
+#   [[test]]
+#   package = "cmux-tui-core"
+#   name = "module::tests::the_test"
+#   why = "what is wrong, in one line"
+#   owner = "who fixes it"
+#   since = "2026-12-25"
