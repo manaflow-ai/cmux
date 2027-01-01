@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Icon } from "../icons";
 import { FindPill, type FindPillIconRole } from "../ui/FindPill";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import type { DiffViewerLabelResolver } from "../labels";
 import type { DiffFindController } from "./useDiffFind";
 
@@ -37,11 +38,30 @@ export function FindBar({ controller, label, query, requestToken }: FindBarProps
 
   // Focus and select the query on every open/refocus request. Selecting lets
   // a recovered previous query be typed over immediately.
-  useEffect(() => {
-    if (requestToken > 0) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
+  useLayoutEffect(() => {
+    if (requestToken <= 0) return;
+    const input = inputRef.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusAndSelect = () => {
+      if (isPageHidden(doc)) return false;
+      input.focus();
+      input.select();
+      return true;
+    };
+    if (focusAndSelect()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusAndSelect();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [requestToken]);
 
   const hasQuery = query !== "";

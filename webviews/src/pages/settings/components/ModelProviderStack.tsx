@@ -1,8 +1,9 @@
 // l10n-allow-file: collapsible provider stacks and multi-method inline account drawer.
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -94,23 +95,45 @@ export function ModelProviderStack({
     .map((item) => (item.kind === "connection" ? item.connection.id : `account:${item.account.id}`))
     .join(",");
 
-  useEffect(() => {
-    setHarnessError(null);
-  }, [itemIdsKey, adding]);
+  const [trackedErrorKey, setTrackedErrorKey] = useState(() => ({ itemIdsKey, adding }));
+  if (trackedErrorKey.itemIdsKey !== itemIdsKey || trackedErrorKey.adding !== adding) {
+    setTrackedErrorKey({ itemIdsKey, adding });
+    if (harnessError !== null) setHarnessError(null);
+  }
 
   const count = stack.items.length;
   const rowBusy = busy || harnessBusy;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (adding) {
       restoreFocusRef.current = false;
       return;
     }
     if (!rowBusy && restoreFocusRef.current) {
       restoreFocusRef.current = false;
-      focusRoute(addTrigger.current, "person", "Return focus to Add another account button after closing inline add", {
-        preventScroll: true,
-      });
+      const trigger = addTrigger.current;
+      if (!trigger) return;
+      const doc = trigger.ownerDocument;
+      const restore = () => {
+        if (isPageHidden(doc)) return false;
+        focusRoute(trigger, "person", "Return focus to Add another account button after closing inline add", {
+          preventScroll: true,
+        });
+        return true;
+      };
+      if (restore()) return;
+      let active = true;
+      let stop = () => {};
+      stop = onPageVisibilityChange((hidden) => {
+        if (!active || hidden) return;
+        stop();
+        stop = () => {};
+        restore();
+      }, doc);
+      return () => {
+        active = false;
+        stop();
+      };
     }
   }, [adding, rowBusy]);
 

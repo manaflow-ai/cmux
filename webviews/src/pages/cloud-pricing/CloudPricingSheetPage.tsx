@@ -101,8 +101,31 @@ export function CloudPricingSheetPage({ client, strings }: { client: PageClient 
     };
   }, [client]);
 
+  useLayoutEffect(() => {
+    const button = primaryButtonRef.current;
+    if (!button) return;
+    const doc = button.ownerDocument;
+    const focusPrimary = () => {
+      if (isPageHidden(doc)) return false;
+      focusRoute(button, "person", "opened Cloud pricing sheet");
+      return true;
+    };
+    if (focusPrimary()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusPrimary();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [client]);
+
   useEffect(() => {
-    focusRoute(primaryButtonRef.current, "person", "opened Cloud pricing sheet");
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
