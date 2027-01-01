@@ -231,11 +231,7 @@ fn the_link_entry_gate_admits_only_the_fs_ops() {
         team: "team_a".into(),
     };
     let fs_ops = cmux_tui_core::fs_ops::FS_COMMANDS;
-    for cmd in fs_ops
-        .iter()
-        .chain(&cmux_tui_core::fs_ops::FS_SYMLINK_COMMANDS)
-        .chain(&cmux_tui_core::fs_ops::FS_WATCH_COMMANDS)
-    {
+    for cmd in fs_ops.iter().chain(&cmux_tui_core::fs_ops::FS_SYMLINK_COMMANDS) {
         let frame = serde_json::json!({ "id": 1, "cmd": cmd, "path": "/home/cmux" }).to_string();
         assert!(gate.admit(&peer, &frame), "{cmd}");
     }
@@ -254,7 +250,7 @@ fn the_link_entry_gate_admits_only_the_fs_ops() {
         r#"{"id":1,"cmd":"shutdown-daemon"}"#,
         r#"{"id":1,"cmd":"new-tab","cwd":"/"}"#,
         r#"{"id":1,"cmd":"fs.trash","paths":["/x"]}"#,
-        r#"{"id":1,"cmd":"fs.chmod","path":"/x"}"#,
+        r#"{"id":1,"cmd":"fs.watch","path":"/x"}"#,
         r#"{"cmux":"protocol/2","id":1,"op":"session.snapshot"}"#,
     ] {
         assert!(!gate.admit(&peer, frame), "{frame}");

@@ -15,13 +15,10 @@ public nonisolated enum AgentPaneGitScope: String, CaseIterable, Equatable, Send
 public nonisolated struct AgentPaneGitDiffOptions: Equatable, Sendable {
     public var paths: [String]
     public var contextLines: Int?
-    /// Explicit base ref for `scope: "branch"` diffs (nil uses the repository's default base).
-    public var base: String?
 
-    public init(paths: [String] = [], contextLines: Int? = nil, base: String? = nil) {
+    public init(paths: [String] = [], contextLines: Int? = nil) {
         self.paths = paths
         self.contextLines = contextLines
-        self.base = base
     }
 
     /// The session host's limits.
