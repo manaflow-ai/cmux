@@ -43,13 +43,13 @@ impl Backoff {
             self.protocol_failures = 0;
         }
         if matches!(error, crate::VncError::Protocol(_)) {
-            self.protocol_failures += 1;
+            self.protocol_failures = self.protocol_failures.saturating_add(1);
             if self.protocol_failures >= MAX_PROTOCOL_FAILURES {
                 return None;
             }
         }
         let delay = self.next;
-        self.next = (self.next * 2).min(self.max);
+        self.next = self.next.saturating_mul(2).min(self.max);
         Some(delay)
     }
 

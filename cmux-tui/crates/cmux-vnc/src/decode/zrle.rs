@@ -32,23 +32,23 @@ pub(crate) fn decode_with_scratch(
     for ty in (0..rect.height).step_by(64) {
         for tx in (0..rect.width).step_by(64) {
             let tile = Rect::new(
-                rect.x + tx,
-                rect.y + ty,
-                (rect.width - tx).min(64),
-                (rect.height - ty).min(64),
+                rect.x.saturating_add(tx),
+                rect.y.saturating_add(ty),
+                rect.width.saturating_sub(tx).min(64),
+                rect.height.saturating_sub(ty).min(64),
             );
             let tw = usize::from(tile.width);
             let th = usize::from(tile.height);
-            let pixels = tw * th;
+            let pixels = tw.saturating_mul(th);
             let sub = data.u8()?;
             match sub {
                 0 => {
-                    let raw = data.take(pixels * cpixel)?;
-                    let src_stride = tw * cpixel;
+                    let raw = data.take(pixels.saturating_mul(cpixel))?;
+                    let src_stride = tw.saturating_mul(cpixel);
                     fb.write_rows(&tile, |row, dst| {
-                        let start = row * src_stride;
+                        let start = row.saturating_mul(src_stride);
                         let src = raw
-                            .get(start..start + src_stride)
+                            .get(start..start.saturating_add(src_stride))
                             .ok_or_else(|| VncError::protocol("ZRLE raw tile bounds"))?;
                         format.cpixel_to_rgba_slice(src, dst);
                         Ok(())
@@ -62,10 +62,13 @@ pub(crate) fn decode_with_scratch(
                     read_palette_into(&mut data, format, &mut pal)?;
                     let [c0, c1] = pal;
                     let stride = tw.div_ceil(8);
-                    let packed = data.take(stride * th)?;
+                    let packed = data.take(stride.saturating_mul(th))?;
                     fb.write_rows(&tile, |row, dst| {
                         let packed_row = packed
-                            .get(row * stride..(row + 1) * stride)
+                            .get(
+                                row.saturating_mul(stride)
+                                    ..row.saturating_add(1).saturating_mul(stride),
+                            )
                             .ok_or_else(|| VncError::protocol("ZRLE packed palette bounds"))?;
                         unpack_1bit_row(packed_row, dst, c0, c1);
                         Ok(())
@@ -75,13 +78,14 @@ pub(crate) fn decode_with_scratch(
                     let mut pal = [[0u8; 4]; 3];
                     read_palette_into(&mut data, format, &mut pal)?;
                     let [c0, c1, c2] = pal;
-                    let stride = (tw * 2).div_ceil(8);
-                    let packed = data.take(stride * th)?;
+                    let stride = tw.saturating_mul(2).div_ceil(8);
+                    let packed = data.take(stride.saturating_mul(th))?;
                     let tile_slice = tile_buf
-                        .get_mut(..pixels * 4)
+                        .get_mut(..pixels.saturating_mul(4))
                         .ok_or_else(|| VncError::protocol("ZRLE tile buffer bounds"))?;
-                    for (packed_row, dst_row) in
-                        packed.chunks_exact(stride).zip(tile_slice.chunks_exact_mut(tw * 4))
+                    for (packed_row, dst_row) in packed
+                        .chunks_exact(stride)
+                        .zip(tile_slice.chunks_exact_mut(tw.saturating_mul(4)))
                     {
                         unpack_2bit_row_checked(packed_row, dst_row, [c0, c1, c2])?;
                     }
@@ -91,11 +95,14 @@ pub(crate) fn decode_with_scratch(
                     let mut pal = [[0u8; 4]; 4];
                     read_palette_into(&mut data, format, &mut pal)?;
                     let [c0, c1, c2, c3] = pal;
-                    let stride = (tw * 2).div_ceil(8);
-                    let packed = data.take(stride * th)?;
+                    let stride = tw.saturating_mul(2).div_ceil(8);
+                    let packed = data.take(stride.saturating_mul(th))?;
                     fb.write_rows(&tile, |row, dst| {
                         let packed_row = packed
-                            .get(row * stride..(row + 1) * stride)
+                            .get(
+                                row.saturating_mul(stride)
+                                    ..row.saturating_add(1).saturating_mul(stride),
+                            )
                             .ok_or_else(|| VncError::protocol("ZRLE packed palette bounds"))?;
                         unpack_2bit_row_4(packed_row, dst, c0, c1, c2, c3);
                         Ok(())
@@ -107,22 +114,26 @@ pub(crate) fn decode_with_scratch(
                         .get_mut(..pal_size)
                         .ok_or_else(|| VncError::protocol("ZRLE palette size"))?;
                     read_palette_into(&mut data, format, pal_slice)?;
-                    let stride = (tw * 4).div_ceil(8);
-                    let packed = data.take(stride * th)?;
+                    let stride = tw.saturating_mul(4).div_ceil(8);
+                    let packed = data.take(stride.saturating_mul(th))?;
                     if pal_size == 16 {
                         fb.write_rows(&tile, |row, dst| {
                             let packed_row = packed
-                                .get(row * stride..(row + 1) * stride)
+                                .get(
+                                    row.saturating_mul(stride)
+                                        ..row.saturating_add(1).saturating_mul(stride),
+                                )
                                 .ok_or_else(|| VncError::protocol("ZRLE packed palette bounds"))?;
                             unpack_4bit_row_16(packed_row, dst, &palette16);
                             Ok(())
                         })?;
                     } else {
                         let tile_slice = tile_buf
-                            .get_mut(..pixels * 4)
+                            .get_mut(..pixels.saturating_mul(4))
                             .ok_or_else(|| VncError::protocol("ZRLE tile buffer bounds"))?;
-                        for (packed_row, dst_row) in
-                            packed.chunks_exact(stride).zip(tile_slice.chunks_exact_mut(tw * 4))
+                        for (packed_row, dst_row) in packed
+                            .chunks_exact(stride)
+                            .zip(tile_slice.chunks_exact_mut(tw.saturating_mul(4)))
                         {
                             unpack_4bit_row_checked(packed_row, dst_row, &palette16, pal_size)?;
                         }
@@ -131,25 +142,25 @@ pub(crate) fn decode_with_scratch(
                 }
                 128 => {
                     let tile_slice = tile_buf
-                        .get_mut(..pixels * 4)
+                        .get_mut(..pixels.saturating_mul(4))
                         .ok_or_else(|| VncError::protocol("ZRLE tile buffer bounds"))?;
                     let mut pos = 0usize;
                     while pos < pixels {
                         let color = format.cpixel_rgba(data.take(cpixel)?);
-                        let length = read_run_len(&mut data, pixels - pos)?;
+                        let length = read_run_len(&mut data, pixels.saturating_sub(pos))?;
                         fill_tile_run(tile_slice, pos, length, color)?;
-                        pos += length;
+                        pos = pos.saturating_add(length);
                     }
                     fb.put(&tile, tile_slice)?;
                 }
                 130..=255 => {
-                    let pal_size = usize::from(sub - 128);
+                    let pal_size = usize::from(sub.saturating_sub(128));
                     let pal_slice = palette128
                         .get_mut(..pal_size)
                         .ok_or_else(|| VncError::protocol("ZRLE palette size"))?;
                     read_palette_into(&mut data, format, pal_slice)?;
                     let tile_slice = tile_buf
-                        .get_mut(..pixels * 4)
+                        .get_mut(..pixels.saturating_mul(4))
                         .ok_or_else(|| VncError::protocol("ZRLE tile buffer bounds"))?;
                     let mut pos = 0usize;
                     while pos < pixels {
@@ -164,14 +175,16 @@ pub(crate) fn decode_with_scratch(
                             .ok_or_else(|| VncError::protocol("ZRLE palette index"))?;
                         if index & 128 == 0 {
                             let dst = tile_slice
-                                .get_mut(pos * 4..(pos + 1) * 4)
+                                .get_mut(
+                                    pos.saturating_mul(4)..pos.saturating_add(1).saturating_mul(4),
+                                )
                                 .ok_or_else(|| VncError::protocol("ZRLE run past its tile"))?;
                             dst.copy_from_slice(&color);
-                            pos += 1;
+                            pos = pos.saturating_add(1);
                         } else {
-                            let length = read_run_len(&mut data, pixels - pos)?;
+                            let length = read_run_len(&mut data, pixels.saturating_sub(pos))?;
                             fill_tile_run(tile_slice, pos, length, color)?;
-                            pos += length;
+                            pos = pos.saturating_add(length);
                         }
                     }
                     fb.put(&tile, tile_slice)?;
@@ -189,7 +202,7 @@ fn read_palette_into(
     out: &mut [[u8; 4]],
 ) -> Result<()> {
     let cpixel = format.cpixel_len();
-    let raw = data.take(out.len() * cpixel)?;
+    let raw = data.take(out.len().saturating_mul(cpixel))?;
     for (src, dst) in raw.chunks_exact(cpixel).zip(out.iter_mut()) {
         *dst = format.cpixel_rgba(src);
     }
@@ -200,28 +213,7 @@ fn read_palette_into(
 /// input byte in registers, plus tail bits when `width % 8 != 0`).
 #[inline]
 pub(crate) fn unpack_1bit_row(packed: &[u8], dst: &mut [u8], c0: [u8; 4], c1: [u8; 4]) {
-    let (eight_chunks, tail) = dst.as_chunks_mut::<32>();
-    for (&byte, group) in packed.iter().zip(eight_chunks.iter_mut()) {
-        let pixels = group.as_chunks_mut::<4>().0;
-        let [p0, p1, p2, p3, p4, p5, p6, p7] = pixels else {
-            continue;
-        };
-        *p0 = if byte & 0x80 != 0 { c1 } else { c0 };
-        *p1 = if byte & 0x40 != 0 { c1 } else { c0 };
-        *p2 = if byte & 0x20 != 0 { c1 } else { c0 };
-        *p3 = if byte & 0x10 != 0 { c1 } else { c0 };
-        *p4 = if byte & 0x08 != 0 { c1 } else { c0 };
-        *p5 = if byte & 0x04 != 0 { c1 } else { c0 };
-        *p6 = if byte & 0x02 != 0 { c1 } else { c0 };
-        *p7 = if byte & 0x01 != 0 { c1 } else { c0 };
-    }
-    if !tail.is_empty()
-        && let Some(&byte) = packed.get(eight_chunks.len())
-    {
-        for (bit, px) in tail.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            *px = if byte & (0x80 >> bit) != 0 { c1 } else { c0 };
-        }
-    }
+    crate::pixel_simd::unpack_1bit_row(packed, dst, c0, c1);
 }
 
 #[inline(always)]
@@ -258,7 +250,7 @@ fn unpack_2bit_row_4(
         && let Some(&byte) = packed.get(four_chunks.len())
     {
         for (i, px) in tail.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let idx = (byte >> (6 - i * 2)) & 3;
+            let idx = (byte >> (6usize.saturating_sub(i.saturating_mul(2)))) & 3;
             *px = pick4(idx, c0, c1, c2, c3);
         }
     }
@@ -289,7 +281,7 @@ fn unpack_2bit_row_checked(packed: &[u8], dst: &mut [u8], pal: [[u8; 4]; 3]) -> 
         && let Some(&byte) = packed.get(four_chunks.len())
     {
         for (i, px) in tail.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            *px = pick3((byte >> (6 - i * 2)) & 3)?;
+            *px = pick3((byte >> (6usize.saturating_sub(i.saturating_mul(2)))) & 3)?;
         }
     }
     Ok(())
@@ -363,14 +355,14 @@ fn unpack_4bit_row_checked(
 #[inline]
 fn read_run_len(data: &mut Cursor8<'_>, max_len: usize) -> Result<usize> {
     let first = data.u8()?;
-    let mut length = 1usize + usize::from(first);
+    let mut length = 1usize.saturating_add(usize::from(first));
     if first == 255 {
         loop {
             if length > max_len {
                 return Err(VncError::protocol("ZRLE run past its tile"));
             }
             let byte = data.u8()?;
-            length += usize::from(byte);
+            length = length.saturating_add(usize::from(byte));
             if byte != 255 {
                 break;
             }
@@ -385,7 +377,7 @@ fn read_run_len(data: &mut Cursor8<'_>, max_len: usize) -> Result<usize> {
 #[inline]
 fn fill_tile_run(tile_slice: &mut [u8], pos: usize, length: usize, color: [u8; 4]) -> Result<()> {
     let dst = tile_slice
-        .get_mut(pos * 4..(pos + length) * 4)
+        .get_mut(pos.saturating_mul(4)..pos.saturating_add(length).saturating_mul(4))
         .ok_or_else(|| VncError::protocol("ZRLE run past its tile"))?;
     if length == 1 {
         dst.copy_from_slice(&color);

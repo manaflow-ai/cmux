@@ -2,7 +2,7 @@
 
 use crate::error::{Result, VncError};
 
-const ALPHA_MASK: u32 = u32::from_ne_bytes([0, 0, 0, 255]);
+use crate::pixel_simd;
 
 /// A server pixel format (RFC 6143 7.4). Only true color is decoded; this
 /// client always asks for [`PixelFormat::RGBX`] and every server it targets
@@ -52,13 +52,18 @@ impl ChannelScale {
     #[inline(always)]
     pub(crate) fn apply(self, value: u32) -> u8 {
         match self {
-            Self::Direct => value as u8,
-            Self::Bits5 => ((value * 527 + 23) >> 6) as u8,
-            Self::Bits6 => ((value * 259 + 33) >> 6) as u8,
-            Self::Zero => 0,
-            Self::General { half, recip } => {
-                (((u64::from(value) * 255 + half) * recip) >> 40) as u8
+            Self::Direct => u8::try_from(value & 0xff).unwrap_or(0),
+            Self::Bits5 => {
+                u8::try_from(value.wrapping_mul(527).wrapping_add(23) >> 6).unwrap_or(255)
             }
+            Self::Bits6 => {
+                u8::try_from(value.wrapping_mul(259).wrapping_add(33) >> 6).unwrap_or(255)
+            }
+            Self::Zero => 0,
+            Self::General { half, recip } => u8::try_from(
+                u64::from(value).wrapping_mul(255).wrapping_add(half).wrapping_mul(recip) >> 40,
+            )
+            .unwrap_or(255),
         }
     }
 }
@@ -154,9 +159,7 @@ impl PixelFormat {
     #[cfg(feature = "client")]
     #[inline]
     pub(crate) fn set_alpha_opaque_in_place(rgba: &mut [u8]) {
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            *pixel = (u32::from_ne_bytes(*pixel) | ALPHA_MASK).to_ne_bytes();
-        }
+        pixel_simd::set_alpha_opaque_in_place(rgba);
     }
 
     /// The pixel value of `bytes` (exactly [`Self::bytes_per_pixel`] long).
@@ -207,7 +210,7 @@ impl PixelFormat {
         }
         let lane = |shift: u8| {
             let idx = shift >> 3;
-            if self.big_endian { 3 - idx } else { idx }
+            if self.big_endian { 3u8.saturating_sub(idx) } else { idx }
         };
         Some((lane(self.red_shift), lane(self.green_shift), lane(self.blue_shift)))
     }
@@ -231,9 +234,9 @@ impl PixelFormat {
             let s = shift >> 3;
             match (fits_low, self.big_endian) {
                 (true, false) if s <= 2 => Some(s),
-                (true, true) if s <= 2 => Some(2 - s),
-                (false, false) if (1..=3).contains(&s) => Some(s - 1),
-                (false, true) if (1..=3).contains(&s) => Some(3 - s),
+                (true, true) if s <= 2 => Some(2u8.saturating_sub(s)),
+                (false, false) if (1..=3).contains(&s) => Some(s.saturating_sub(1)),
+                (false, true) if (1..=3).contains(&s) => Some(3u8.saturating_sub(s)),
                 _ => None,
             }
         };
@@ -257,43 +260,13 @@ impl PixelFormat {
     }
 
     fn to_rgba_row_32(self, src: &[[u8; 4]], dst: &mut [[u8; 4]]) {
-        if let Some(offsets) = self.byte_offsets_32() {
-            match offsets {
-                (0, 1, 2) => {
-                    for (&s, d) in src.iter().zip(dst.iter_mut()) {
-                        *d = (u32::from_ne_bytes(s) | ALPHA_MASK).to_ne_bytes();
-                    }
-                    return;
-                }
-                (1, 2, 3) => {
-                    for (&[_, r, g, b], d) in src.iter().zip(dst.iter_mut()) {
-                        *d = [r, g, b, 255];
-                    }
-                    return;
-                }
-                (2, 1, 0) => {
-                    for (&[b, g, r, _], d) in src.iter().zip(dst.iter_mut()) {
-                        *d = [r, g, b, 255];
-                    }
-                    return;
-                }
-                (3, 2, 1) => {
-                    for (&[_, b, g, r], d) in src.iter().zip(dst.iter_mut()) {
-                        *d = [r, g, b, 255];
-                    }
-                    return;
-                }
-                (ri, gi, bi) => {
-                    let (ri, gi, bi) = (usize::from(ri), usize::from(gi), usize::from(bi));
-                    for (s, d) in src.iter().zip(dst.iter_mut()) {
-                        let r = s.get(ri).copied().unwrap_or(0);
-                        let g = s.get(gi).copied().unwrap_or(0);
-                        let b = s.get(bi).copied().unwrap_or(0);
-                        *d = [r, g, b, 255];
-                    }
-                    return;
-                }
+        if let Some((ri, gi, bi)) = self.byte_offsets_32() {
+            if (ri, gi, bi) == (0, 1, 2) {
+                pixel_simd::rgbx_to_rgba(src, dst);
+            } else {
+                pixel_simd::shuffle32_to_rgba(src, dst, ri, gi, bi);
             }
+            return;
         }
         let (rs, gs, bs) = (self.red_shift, self.green_shift, self.blue_shift);
         let (rm, gm, bm) =
@@ -332,27 +305,7 @@ impl PixelFormat {
             && self.green_shift == 5
             && self.blue_shift == 0
         {
-            if self.big_endian {
-                for (&s, d) in src.iter().zip(dst.iter_mut()) {
-                    let v = u32::from(u16::from_be_bytes(s));
-                    *d = [
-                        (((v >> 11) * 527 + 23) >> 6) as u8,
-                        ((((v >> 5) & 63) * 259 + 33) >> 6) as u8,
-                        (((v & 31) * 527 + 23) >> 6) as u8,
-                        255,
-                    ];
-                }
-            } else {
-                for (&s, d) in src.iter().zip(dst.iter_mut()) {
-                    let v = u32::from(u16::from_le_bytes(s));
-                    *d = [
-                        (((v >> 11) * 527 + 23) >> 6) as u8,
-                        ((((v >> 5) & 63) * 259 + 33) >> 6) as u8,
-                        (((v & 31) * 527 + 23) >> 6) as u8,
-                        255,
-                    ];
-                }
-            }
+            pixel_simd::rgb565_to_rgba(src, dst, self.big_endian);
             return;
         }
         let (rs, gs, bs) = (self.red_shift, self.green_shift, self.blue_shift);
@@ -389,7 +342,7 @@ impl PixelFormat {
         if count >= 64 {
             let mut lut = [[0u8; 4]; 256];
             for (v, slot) in lut.iter_mut().enumerate() {
-                *slot = self.rgba_of_value(v as u32);
+                *slot = self.rgba_of_value(u32::try_from(v).unwrap_or(0));
             }
             for (&s, d) in src.iter().zip(dst.iter_mut()) {
                 if let Some(&color) = lut.get(usize::from(s)) {
@@ -424,31 +377,9 @@ impl PixelFormat {
         }
         let src = bytes.as_chunks::<3>().0;
         let dst = out.as_chunks_mut::<4>().0;
-        if let Some(offsets) = self.byte_offsets_cpixel3() {
-            match offsets {
-                (0, 1, 2) => {
-                    for (&[r, g, b], d) in src.iter().zip(dst.iter_mut()) {
-                        *d = [r, g, b, 255];
-                    }
-                    return;
-                }
-                (2, 1, 0) => {
-                    for (&[b, g, r], d) in src.iter().zip(dst.iter_mut()) {
-                        *d = [r, g, b, 255];
-                    }
-                    return;
-                }
-                (ri, gi, bi) => {
-                    let (ri, gi, bi) = (usize::from(ri), usize::from(gi), usize::from(bi));
-                    for (s, d) in src.iter().zip(dst.iter_mut()) {
-                        let r = s.get(ri).copied().unwrap_or(0);
-                        let g = s.get(gi).copied().unwrap_or(0);
-                        let b = s.get(bi).copied().unwrap_or(0);
-                        *d = [r, g, b, 255];
-                    }
-                    return;
-                }
-            }
+        if let Some((ri, gi, bi)) = self.byte_offsets_cpixel3() {
+            pixel_simd::rgb24_to_rgba(src, dst, ri, gi, bi);
+            return;
         }
         let fits_low = self.fits_low();
         let big_endian = self.big_endian;
@@ -479,11 +410,13 @@ impl PixelFormat {
     #[cfg(feature = "client")]
     pub(crate) fn tpixel_to_rgba_slice(&self, bytes: &[u8], out: &mut [u8]) {
         if self.tight_rgb() {
-            let src = bytes.as_chunks::<3>().0;
-            let dst = out.as_chunks_mut::<4>().0;
-            for (&[r, g, b], d) in src.iter().zip(dst.iter_mut()) {
-                *d = [r, g, b, 255];
-            }
+            pixel_simd::rgb24_to_rgba(
+                bytes.as_chunks::<3>().0,
+                out.as_chunks_mut::<4>().0,
+                0,
+                1,
+                2,
+            );
         } else {
             self.to_rgba_row(bytes, out);
         }
@@ -558,10 +491,18 @@ impl PixelFormat {
 /// Scales a channel value of `0..=max` to `0..=255`.
 fn scale(value: u32, max: u16) -> u8 {
     match max {
-        255 => value as u8,
-        31 => ((value * 527 + 23) >> 6) as u8,
-        63 => ((value * 259 + 33) >> 6) as u8,
-        _ => ((value * 255 + u32::from(max) / 2) / u32::from(max)) as u8,
+        255 => u8::try_from(value & 0xff).unwrap_or(0),
+        31 => u8::try_from(value.wrapping_mul(527).wrapping_add(23) >> 6).unwrap_or(255),
+        63 => u8::try_from(value.wrapping_mul(259).wrapping_add(33) >> 6).unwrap_or(255),
+        0 => 0,
+        m => u8::try_from(
+            value
+                .saturating_mul(255)
+                .saturating_add(u32::from(m / 2))
+                .checked_div(u32::from(m))
+                .unwrap_or(0),
+        )
+        .unwrap_or(255),
     }
 }
 

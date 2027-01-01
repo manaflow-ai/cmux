@@ -152,8 +152,10 @@ impl Decoders {
             encoding::ZRLE => {
                 reader.compressed_into("ZRLE", &mut self.scratch.compressed)?;
                 // Raw tiles plus one subencoding byte per 64x64 tile is the most a rectangle can need.
-                let tiles = rect.width.div_ceil(64) as usize * rect.height.div_ceil(64) as usize;
-                let limit = pixel_bytes(rect, format.cpixel_len()) + tiles * (1 + 127 * 4);
+                let tiles = usize::from(rect.width.div_ceil(64))
+                    .saturating_mul(usize::from(rect.height.div_ceil(64)));
+                let limit = pixel_bytes(rect, format.cpixel_len())
+                    .saturating_add(tiles.saturating_mul(509));
                 inflate_into(
                     &mut self.zrle,
                     &self.scratch.compressed,
@@ -179,7 +181,7 @@ impl Decoders {
 }
 
 pub(crate) fn pixel_bytes(rect: &Rect, bytes_per_pixel: usize) -> usize {
-    usize::from(rect.width) * usize::from(rect.height) * bytes_per_pixel
+    usize::from(rect.width).saturating_mul(usize::from(rect.height)).saturating_mul(bytes_per_pixel)
 }
 
 /// Writes wire-format pixels (`rect.width * rect.height` of them) directly
@@ -194,11 +196,11 @@ pub(crate) fn put_wire_pixels(
         format.to_rgba_row(bytes, dst);
         return Ok(());
     }
-    let src_stride = usize::from(rect.width) * format.bytes_per_pixel();
+    let src_stride = usize::from(rect.width).saturating_mul(format.bytes_per_pixel());
     fb.write_rows(rect, |row, dst| {
-        let start = row * src_stride;
+        let start = row.saturating_mul(src_stride);
         let src = bytes
-            .get(start..start + src_stride)
+            .get(start..start.saturating_add(src_stride))
             .ok_or_else(|| VncError::protocol("wire pixel row bounds"))?;
         format.to_rgba_row(src, dst);
         Ok(())
@@ -224,7 +226,7 @@ fn raw<R: Read>(
             Ok(())
         });
     }
-    let line_len = usize::from(rect.width) * format.bytes_per_pixel();
+    let line_len = usize::from(rect.width).saturating_mul(format.bytes_per_pixel());
     if line_buf.len() < line_len {
         line_buf.resize(line_len, 0);
     }
@@ -260,12 +262,12 @@ fn rre<R: Read>(
 
 /// A subrectangle relative to `rect`, checked to lie inside it.
 pub(crate) fn sub_rect(rect: &Rect, x: u16, y: u16, w: u16, h: u16) -> Result<Rect> {
-    if u32::from(x) + u32::from(w) > u32::from(rect.width)
-        || u32::from(y) + u32::from(h) > u32::from(rect.height)
+    if u32::from(x).saturating_add(u32::from(w)) > u32::from(rect.width)
+        || u32::from(y).saturating_add(u32::from(h)) > u32::from(rect.height)
     {
         return Err(VncError::protocol("subrectangle outside its rectangle"));
     }
-    Ok(Rect::new(rect.x + x, rect.y + y, w, h))
+    Ok(Rect::new(rect.x.saturating_add(x), rect.y.saturating_add(y), w, h))
 }
 
 /// Reads a Cursor pseudo-encoding rectangle (pixels then a 1-bit mask).
@@ -280,11 +282,11 @@ pub fn cursor<R: Read>(
     let pixels = reader.bytes(pixel_bytes(rect, format.bytes_per_pixel()))?;
     let width = usize::from(rect.width);
     let mask_stride = width.div_ceil(8);
-    let mask = reader.bytes(mask_stride * usize::from(rect.height))?;
+    let mask = reader.bytes(mask_stride.saturating_mul(usize::from(rect.height)))?;
     let mut rgba = vec![0u8; pixel_bytes(rect, 4)];
     format.to_rgba_row(&pixels, &mut rgba);
     if width > 0 {
-        let row_bytes = width * 4;
+        let row_bytes = width.saturating_mul(4);
         for (mask_row, rgba_row) in
             mask.chunks_exact(mask_stride).zip(rgba.chunks_exact_mut(row_bytes))
         {
@@ -335,7 +337,7 @@ pub(crate) fn inflate_into(
     limit: usize,
     out: &mut Vec<u8>,
 ) -> Result<()> {
-    let room = limit + 1;
+    let room = limit.saturating_add(1);
     out.clear();
     let initial = room.min(input.len().saturating_mul(4).max(1024));
     if out.capacity() < initial {
@@ -347,9 +349,10 @@ pub(crate) fn inflate_into(
             if out.len() >= room {
                 return Err(VncError::protocol("compressed rectangle inflates past its size"));
             }
-            out.reserve_exact((room - out.len()).min(out.len().max(4096)));
+            out.reserve_exact(room.saturating_sub(out.len()).min(out.len().max(4096)));
         }
-        let consumed = (stream.total_in() - start) as usize;
+        let consumed =
+            usize::try_from(stream.total_in().saturating_sub(start)).unwrap_or(usize::MAX);
         let (before_in, before_out) = (stream.total_in(), stream.total_out());
         stream
             .decompress_vec(
@@ -361,7 +364,8 @@ pub(crate) fn inflate_into(
         if out.len() > limit {
             return Err(VncError::protocol("compressed rectangle inflates past its size"));
         }
-        let consumed = (stream.total_in() - start) as usize;
+        let consumed =
+            usize::try_from(stream.total_in().saturating_sub(start)).unwrap_or(usize::MAX);
         if consumed >= input.len() && out.len() < out.capacity() {
             return Ok(());
         }
@@ -404,7 +408,7 @@ impl<'a> Cursor8<'a> {
             .get(self.at)
             .copied()
             .ok_or_else(|| VncError::protocol("compressed data ends early"))?;
-        self.at += 1;
+        self.at = self.at.saturating_add(1);
         Ok(byte)
     }
 }

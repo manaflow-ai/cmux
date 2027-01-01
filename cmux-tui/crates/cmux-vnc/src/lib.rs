@@ -36,6 +36,7 @@ pub mod message;
 #[cfg(feature = "client")]
 mod paste;
 pub mod pixel;
+mod pixel_simd;
 pub mod reconnect;
 pub mod rules;
 #[cfg(feature = "client")]

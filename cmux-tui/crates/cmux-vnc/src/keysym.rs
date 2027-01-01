@@ -54,7 +54,7 @@ pub fn keysym(key: Key) -> Option<u32> {
         Key::PageUp => 0xFF55,
         Key::PageDown => 0xFF56,
         Key::End => 0xFF57,
-        Key::F(n @ 1..=35) => 0xFFBE + u32::from(n) - 1,
+        Key::F(n @ 1..=35) => 0xFFBDu32.saturating_add(u32::from(n)),
         Key::F(_) => return None,
         Key::Shift => 0xFFE1,
         Key::Control => 0xFFE3,
@@ -82,7 +82,7 @@ pub fn char_keysym(c: char) -> u32 {
         0x1B => 0xFF1B,
         0x7F => 0xFFFF,
         0x20..=0x7E | 0xA0..=0xFF => code,
-        _ => 0x0100_0000 + code,
+        _ => 0x0100_0000u32.saturating_add(code),
     }
 }
 
