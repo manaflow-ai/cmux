@@ -82,4 +82,21 @@ nonisolated final class CountingGenerator: ThumbnailGenerating, @unchecked Senda
         #expect(await cache.cachedThumbnail(for: Self.item("big-9.png"), side: 100, scale: 2) != nil)
         #expect(await cache.cachedThumbnail(for: Self.item("big-0.png"), side: 100, scale: 2) == nil)
     }
+
+    @Test func durationCacheEvictsOldestFIFOInsteadOfWipingAll() async {
+        let generator = CountingGenerator()
+        // capacity=2 -> duration cap = 8
+        let cache = ThumbnailCache(capacity: 2, generator: generator)
+        for index in 0..<10 {
+            #expect(await cache.duration(for: Self.item("clip-\(index).mov")) == 7.4)
+        }
+        #expect(generator.durationReads == 10)
+        // Recent entries stay cached across the cap boundary instead of being wiped.
+        #expect(await cache.duration(for: Self.item("clip-9.mov")) == 7.4)
+        #expect(await cache.duration(for: Self.item("clip-2.mov")) == 7.4)
+        #expect(generator.durationReads == 10)
+        // Oldest entry was evicted FIFO.
+        #expect(await cache.duration(for: Self.item("clip-0.mov")) == 7.4)
+        #expect(generator.durationReads == 11)
+    }
 }

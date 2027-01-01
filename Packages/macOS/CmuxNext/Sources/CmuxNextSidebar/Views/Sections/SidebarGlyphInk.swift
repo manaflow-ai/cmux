@@ -18,7 +18,10 @@ import AppKit
     /// Alpha (of 255) a pixel needs to count as ink, so the antialiased
     /// fringe does not grow the box.
     private let threshold: UInt8 = 64
+    private static let limit = 256
     private var boxes: [Key: CGRect] = [:]
+    private var boxOrder: [Key] = []
+    private var boxHead = 0
 
     private struct Key: Hashable {
         var glyph: String
@@ -32,8 +35,16 @@ import AppKit
         let key = Key(glyph: glyph, side: image.size.width)
         if let cached = boxes[key] { return cached.isNull ? nil : cached }
         let box = measure(image)
-        if boxes.count > 256 { boxes.removeAll() }
+        while boxes.count >= Self.limit, boxHead < boxOrder.count {
+            boxes.removeValue(forKey: boxOrder[boxHead])
+            boxHead += 1
+        }
+        if boxHead >= Self.limit {
+            boxOrder.removeFirst(boxHead)
+            boxHead = 0
+        }
         boxes[key] = box ?? .null
+        boxOrder.append(key)
         return box
     }
 

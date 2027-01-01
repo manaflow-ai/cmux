@@ -18,6 +18,8 @@ final class SidebarAgentSignatureImage {
     }
 
     private var images: [Key: NSImage] = [:]
+    private var imageOrder: [Key] = []
+    private var imageHead = 0
     /// Bitmaps drawn so far (tests: each key draws once).
     private(set) var drawCount = 0
 
@@ -28,8 +30,16 @@ final class SidebarAgentSignatureImage {
         if let image = images[key] { return image }
         guard let image = Self.draw(glyph, side: side, scale: scale) else { return nil }
         drawCount += 1
-        if images.count >= Self.limit { images.removeAll(keepingCapacity: true) }
+        while images.count >= Self.limit, imageHead < imageOrder.count {
+            images.removeValue(forKey: imageOrder[imageHead])
+            imageHead += 1
+        }
+        if imageHead >= Self.limit {
+            imageOrder.removeFirst(imageHead)
+            imageHead = 0
+        }
         images[key] = image
+        imageOrder.append(key)
         return image
     }
 

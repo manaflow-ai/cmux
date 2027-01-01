@@ -9,7 +9,7 @@ import AppKit
 @MainActor
 enum NativeSpinnerImage {
     private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
-    private static var cache: [Int: CGImage] = [:]
+    private static var cache: (entries: [Int: CGImage], order: [Int], head: Int) = ([:], [], 0)
     /// Cache key: pixel side and backing scale (AppKit draws different
     /// spokes for 16 pt at 2x than for 32 pt at 1x).
     private static func key(_ pixels: Int, _ scale: CGFloat) -> Int { pixels * 8 + Int(scale.rounded()) }
@@ -21,7 +21,7 @@ enum NativeSpinnerImage {
         let pixels = Int((side * scale).rounded())
         guard pixels > 0 else { return nil }
         let key = key(pixels, scale)
-        if let cached = cache[key] { return cached }
+        if let cached = cache.entries[key] { return cached }
         if failed.contains(key) { return nil }
         let points = CGFloat(pixels) / scale
         let indicator = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: points, height: points))
@@ -41,8 +41,16 @@ enum NativeSpinnerImage {
             failed.insert(key)
             return nil
         }
-        if cache.count > 16 { cache.removeAll() }
-        cache[key] = image
+        while cache.entries.count >= 16, cache.head < cache.order.count {
+            cache.entries.removeValue(forKey: cache.order[cache.head])
+            cache.head += 1
+        }
+        if cache.head >= 16 {
+            cache.order.removeFirst(cache.head)
+            cache.head = 0
+        }
+        cache.entries[key] = image
+        cache.order.append(key)
         return image
     }
 

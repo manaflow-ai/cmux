@@ -35,6 +35,8 @@ public actor ThumbnailCache {
     private(set) var bytes = 0
     private var renders: [Key: Task<CGImage?, Never>] = [:]
     private var durations: [String: TimeInterval?] = [:]
+    private var durationOrder: [String] = []
+    private var durationHead = 0
     private var clock: UInt64 = 0
     /// How many renders the generator ran (tests read it; a cache hit adds nothing).
     public private(set) var renderCount = 0
@@ -101,8 +103,19 @@ public actor ThumbnailCache {
         let key = "\(item.id)\u{0}\(item.modified.timeIntervalSinceReferenceDate)"
         if let known = durations[key] { return known }
         let seconds = await generator.duration(for: item.url)
+        let durationCap = max(1, capacity * 4)
+        if durations[key] == nil {
+            while durations.count >= durationCap, durationHead < durationOrder.count {
+                durations.removeValue(forKey: durationOrder[durationHead])
+                durationHead += 1
+            }
+            if durationHead >= durationCap {
+                durationOrder.removeFirst(durationHead)
+                durationHead = 0
+            }
+            durationOrder.append(key)
+        }
         durations[key] = seconds
-        if durations.count > capacity * 4 { durations.removeAll(keepingCapacity: true) }
         return seconds
     }
 
@@ -111,6 +124,8 @@ public actor ThumbnailCache {
         images.removeAll()
         bytes = 0
         durations.removeAll()
+        durationOrder.removeAll()
+        durationHead = 0
     }
 
     /// The number of thumbnails held.

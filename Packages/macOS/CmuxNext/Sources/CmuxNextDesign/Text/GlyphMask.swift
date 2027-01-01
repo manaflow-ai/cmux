@@ -35,11 +35,21 @@ nonisolated enum GlyphMask {
             | (UInt32((rgb.r * 255).rounded()) << 16)
             | (UInt32((rgb.g * 255).rounded()) << 8)
             | UInt32((rgb.b * 255).rounded())
-        if let known = weights.withLock({ $0[key] }) { return known }
+        if let known = weights.withLock({ $0.entries[key] }) { return known }
         let measured = measure(rgb, smoothing: smoothing) * 2 + (smooths ? 1 : 0)
         weights.withLock { cache in
-            if cache.count >= 512 { cache.removeAll() }
-            cache[key] = measured
+            if cache.entries[key] == nil {
+                while cache.entries.count >= 512, cache.head < cache.order.count {
+                    cache.entries.removeValue(forKey: cache.order[cache.head])
+                    cache.head += 1
+                }
+                if cache.head >= 512 {
+                    cache.order.removeFirst(cache.head)
+                    cache.head = 0
+                }
+                cache.order.append(key)
+            }
+            cache.entries[key] = measured
         }
         return measured
     }
@@ -87,7 +97,7 @@ nonisolated enum GlyphMask {
     }
 
     private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    private static let weights = Mutex<[UInt32: Int]>([:])
+    private static let weights = Mutex<(entries: [UInt32: Int], order: [UInt32], head: Int)>(([:], [], 0))
 
     /// True when `layer`'s space runs top-down on screen (the flags of the layer and its
     /// ancestors combine; the root's space is bottom-up), as `ScrollEdgeFadeView.rendersTopDown`.
