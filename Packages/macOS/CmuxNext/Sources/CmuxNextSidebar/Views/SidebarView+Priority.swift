@@ -47,6 +47,7 @@ extension SidebarViewComponents {
         priorityButton.wantsLayer = true
         priorityBellDot.isHidden = true
         priorityBellDot.backgroundColor = Palette.notificationBlue.cgColor
+        priorityBellDot.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
         priorityButton.layer?.addSublayer(priorityBellDot)
         addSubview(priorityButton)
         priorityPanelView.isHidden = true
@@ -83,8 +84,11 @@ extension SidebarViewComponents {
         guard !priorityButton.isHidden else { return next.minX }
         priorityButton.frame = NSRect(x: next.minX - Metrics.space1 - next.width, y: next.minY, width: next.width, height: next.height)
         let dot = SidebarStyle.dotSize
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         priorityBellDot.frame = CGRect(x: next.width * 0.62, y: next.height * 0.62 - dot, width: dot, height: dot)
         priorityBellDot.cornerRadius = dot / 2
+        CATransaction.commit()
         return priorityButton.frame.minX
     }
 

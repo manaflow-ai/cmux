@@ -62,9 +62,11 @@ final class SidebarNowPlayingLevels: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        let noActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
         for bar in bars {
             // Centered, so a bar grows up and down from the controls' center line.
             bar.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            bar.actions = noActions
             layer?.addSublayer(bar)
         }
         setAccessibilityElement(false)
@@ -113,7 +115,10 @@ final class SidebarNowPlayingLevels: NSView {
             let key = ColorKey(color).map { ThemeKey(color: $0, scale: scale) }
             if let key, appliedThemeKey == key { return }
             let cgColor = color.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             for bar in bars { bar.backgroundColor = cgColor }
+            CATransaction.commit()
             appliedThemeKey = key
             onApplyColors?()
         }

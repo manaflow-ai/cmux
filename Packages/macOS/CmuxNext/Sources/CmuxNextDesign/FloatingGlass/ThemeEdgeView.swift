@@ -38,7 +38,10 @@ public final class ThemeEdgeView: NSView {
         let effectiveColor = Borders.color(color)
         let key = ColorKey(effectiveColor)
         if let key, appliedStrokeColorKey == key, stroke.strokeColor != nil { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         stroke.strokeColor = effectiveColor.cgColor
+        CATransaction.commit()
         appliedStrokeColorKey = key
         onApplyStrokeColor?()
     }
@@ -49,6 +52,7 @@ public final class ThemeEdgeView: NSView {
         wantsLayer = true
         stroke.fillColor = nil
         stroke.strokeColor = nil
+        stroke.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "lineWidth": NSNull(), "strokeColor": NSNull()]
         layer?.addSublayer(stroke)
         setAccessibilityElement(false)
     }
