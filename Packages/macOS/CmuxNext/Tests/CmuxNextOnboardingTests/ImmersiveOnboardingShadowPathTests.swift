@@ -41,7 +41,7 @@ import Testing
         card.layoutSubtreeIfNeeded()
 
         let first = try #require(card.bubbleLayer.shadowPath)
-        #expect(first === card.bubbleLayer.path)
+        #expect(first == card.bubbleLayer.path, "the layer copies each path it is given: the shapes are equal, not one object")
         #expect(card.bubbleLayer.shadowOpacity > 0)
 
         card.needsLayout = true
@@ -52,6 +52,6 @@ import Testing
         card.layoutSubtreeIfNeeded()
         let resized = try #require(card.bubbleLayer.shadowPath)
         #expect(resized !== first)
-        #expect(resized === card.bubbleLayer.path)
+        #expect(resized == card.bubbleLayer.path)
     }
 }
