@@ -324,11 +324,30 @@ impl Peer {
         self.supports_peer_account_switch().then_some(epoch)
     }
 
+    /// Whether the peer said at its last handshake that it accepts owner-forwarded isolated
+    /// subscription route creation (`capabilities::PEER_ACCOUNT_ADD`).
+    pub fn supports_peer_account_add(&self) -> bool {
+        self.caps.peer_account_add.load(Ordering::SeqCst)
+    }
+
+    /// The link epoch that advertised `capabilities::PEER_ACCOUNT_ADD`: pinned so a reconnect
+    /// cannot forward `_acpmux/route/add` to an older peer daemon.
+    pub fn supports_peer_account_add_on(&self) -> Option<u64> {
+        let epoch = self.link_epoch();
+        self.supports_peer_account_add().then_some(epoch)
+    }
+
     /// Integration-test stand-in for a peer from before `peer-account-switch-v1`: until the next
     /// handshake, as though it had not listed it.
     #[doc(hidden)]
     pub fn forget_peer_account_switch_for_tests(&self) {
         self.caps.peer_account_switch.store(false, Ordering::SeqCst);
+    }
+
+    /// Integration-test stand-in for a peer from before `peer-account-add-v1`.
+    #[doc(hidden)]
+    pub fn forget_peer_account_add_for_tests(&self) {
+        self.caps.peer_account_add.store(false, Ordering::SeqCst);
     }
 
     /// Integration-test stand-in for a peer from before `agent-channels-v1`: until the next
@@ -359,6 +378,9 @@ impl Peer {
         self.caps
             .peer_account_switch
             .store(has(crate::capabilities::PEER_ACCOUNT_SWITCH), Ordering::SeqCst);
+        self.caps
+            .peer_account_add
+            .store(has(crate::capabilities::PEER_ACCOUNT_ADD), Ordering::SeqCst);
         self.list_follow.store(has(crate::hub::row_log::CAPABILITY), Ordering::SeqCst);
     }
 
@@ -412,10 +434,12 @@ pub(super) struct PeerCapabilities {
     pub(super) session_messages: std::sync::atomic::AtomicBool,
     pub(super) agent_channels: std::sync::atomic::AtomicBool,
     pub(super) peer_account_switch: std::sync::atomic::AtomicBool,
+    pub(super) peer_account_add: std::sync::atomic::AtomicBool,
 }
 
 impl PeerCapabilities {
     pub(super) fn reset(&self) {
         self.peer_account_switch.store(false, Ordering::SeqCst);
+        self.peer_account_add.store(false, Ordering::SeqCst);
     }
 }

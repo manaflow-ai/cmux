@@ -84,13 +84,72 @@ impl Runs {
         true
     }
 
+    /// Transfers any active run slot or wait count for `child` from `old_parent` to `new_parent`
+    /// when `child` is reparented onto an account-switch successor session.
+    pub(in crate::hub) fn reparent(&self, old_parent: &str, new_parent: &str, child: &str) {
+        if old_parent == new_parent {
+            return;
+        }
+        let mut changed = false;
+        {
+            let mut s = self.lock();
+            let moved_run = if let Some(set) = s.running.get_mut(old_parent) {
+                let had = set.remove(child);
+                if set.is_empty() {
+                    s.running.remove(old_parent);
+                }
+                had
+            } else {
+                false
+            };
+            if moved_run {
+                s.running.entry(new_parent.to_owned()).or_default().insert(child.to_owned());
+                changed = true;
+            }
+            let moved_wait = if let Some(map) = s.waiting.get_mut(old_parent) {
+                let count = map.remove(child);
+                if map.is_empty() {
+                    s.waiting.remove(old_parent);
+                }
+                count
+            } else {
+                None
+            };
+            if let Some(count) = moved_wait {
+                *s.waiting
+                    .entry(new_parent.to_owned())
+                    .or_default()
+                    .entry(child.to_owned())
+                    .or_default() += count;
+                changed = true;
+            }
+        }
+        if changed {
+            self.wake();
+        }
+    }
+
     fn release(&self, parent: &str, child: &str) {
         {
             let mut s = self.lock();
+            let mut removed = false;
             if let Some(set) = s.running.get_mut(parent) {
-                set.remove(child);
+                removed = set.remove(child);
                 if set.is_empty() {
                     s.running.remove(parent);
+                }
+            }
+            // If `child` was reparented while its turn held a slot, release it from its new parent.
+            if !removed {
+                let moved_parent =
+                    s.running.iter().find_map(|(p, set)| set.contains(child).then(|| p.clone()));
+                if let Some(p) = moved_parent
+                    && let Some(set) = s.running.get_mut(&p)
+                {
+                    set.remove(child);
+                    if set.is_empty() {
+                        s.running.remove(&p);
+                    }
                 }
             }
         }
@@ -115,8 +174,15 @@ impl Runs {
     /// before a caller marks the v1 row.
     fn unmark(&self, parent: &str, child: &str) -> bool {
         let mut state = self.lock();
+        let key = if state.waiting.get(parent).is_some_and(|m| m.contains_key(child)) {
+            Some(parent.to_owned())
+        } else {
+            state.waiting.iter().find_map(|(p, m)| m.contains_key(child).then(|| p.clone()))
+        };
         let mut edge = false;
-        if let Some(map) = state.waiting.get_mut(parent) {
+        if let Some(key) = key
+            && let Some(map) = state.waiting.get_mut(&key)
+        {
             if let Some(count) = map.get_mut(child) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
@@ -125,7 +191,7 @@ impl Runs {
                 }
             }
             if map.is_empty() {
-                state.waiting.remove(parent);
+                state.waiting.remove(&key);
             }
         }
         edge

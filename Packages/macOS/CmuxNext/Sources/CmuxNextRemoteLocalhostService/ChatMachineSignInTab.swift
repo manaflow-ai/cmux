@@ -39,15 +39,20 @@ package final class ChatMachineSignInTab {
     /// The caller can offer manual sign-in when machine approval is unavailable.
     package func opener(for url: URL, callbackPort: @autoclosure () -> UInt16?, agentTab chat: String,
                         from host: any ChatMachineSignInHost) -> (@MainActor () -> Bool)? {
-        guard let daemon = host.signInDaemon(for: chat), let port = callbackPort(), isAvailable(on: daemon) else { return nil }
+        opener(for: url, callback: callbackPort().map { ("localhost", $0, "/callback") }, agentTab: chat, from: host)
+    }
+
+    package func opener(for url: URL, callback: @autoclosure () -> (host: String, port: UInt16, path: String)?,
+                        agentTab chat: String, from host: any ChatMachineSignInHost) -> (@MainActor () -> Bool)? {
+        guard let daemon = host.signInDaemon(for: chat), let target = callback(), isAvailable(on: daemon) else { return nil }
         let current = host.signInLifetime(for: chat, onMachine: daemon.machineID)
         return { [weak self, weak host] in
             guard self != nil, host != nil, current() else { return false }
             // task-owner: one page made and one tab asked for; ends once the tab is asked for.
             Task { [weak self, weak host] in
                 guard let self, let host else { return }
-                _ = await open(url, daemon: daemon, from: host, callbackPort: port, owner: Self.chatOwner(chat),
-                               checking: current)
+                _ = await open(url, daemon: daemon, from: host, callbackPort: target.port, callbackHost: target.host,
+                               callbackPath: target.path, owner: Self.chatOwner(chat), checking: current)
             }
             return true
         }
@@ -60,7 +65,8 @@ package final class ChatMachineSignInTab {
 
     /// Opens the approval page and gives Settings a return action when requested.
     package func open(_ url: URL, daemon: (any RemoteLocalhostDaemon)?, from host: any ChatMachineSignInHost,
-                      callbackPort: UInt16, owner: String, checking current: @escaping @MainActor () -> Bool,
+                      callbackPort: UInt16, callbackHost: String = "localhost", callbackPath: String = "/callback",
+                      owner: String, checking current: @escaping @MainActor () -> Bool,
                       onOpened: (@MainActor (@escaping @MainActor () -> Void) -> Void)? = nil) async -> Bool {
         guard current(), daemon.map({ isAvailable(on: $0) }) ?? chromiumAvailable() else { return false }
         let profile: (wire: String?, engine: BrowserProfileID)
@@ -75,7 +81,8 @@ package final class ChatMachineSignInTab {
         guard !Task.isCancelled, current() else { page.close(); return false }
         let prepare: @MainActor () -> Bool = { [weak self, weak page] in
             guard let self, let page, current() else { return false }
-            localhost.expectCallbackPage(page, machine: daemon?.machineID, port: callbackPort, owner: owner,
+            localhost.expectCallbackPage(page, machine: daemon?.machineID, port: callbackPort, host: callbackHost,
+                                         path: callbackPath, owner: owner,
                                          current: current, closePending: { [requestClose, weak page] in
                 guard let page else { return }
                 requestClose(page)
@@ -101,10 +108,12 @@ package final class ChatMachineSignInTab {
     }
 
     package func openSettings(_ url: URL, daemon: (any RemoteLocalhostDaemon)?, from host: (any ChatMachineSignInHost)?,
-                              callbackPort: UInt16?, owner: String, checking current: @escaping @MainActor () -> Bool,
+                              callbackPort: UInt16?, callbackHost: String = "localhost", callbackPath: String = "/callback",
+                              owner: String, checking current: @escaping @MainActor () -> Bool,
                               onOpened: @escaping @MainActor (String, @escaping @MainActor () -> Void) -> Void) async -> Bool {
         guard let host, let callbackPort else { return false }
-        return await open(url, daemon: daemon, from: host, callbackPort: callbackPort, owner: owner,
+        return await open(url, daemon: daemon, from: host, callbackPort: callbackPort, callbackHost: callbackHost,
+                          callbackPath: callbackPath, owner: owner,
                           checking: current, onOpened: { onOpened(owner, $0) })
     }
 

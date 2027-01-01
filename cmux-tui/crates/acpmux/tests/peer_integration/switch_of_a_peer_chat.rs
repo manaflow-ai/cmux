@@ -352,6 +352,137 @@ async fn non_owner_and_agent_callers_are_refused_peer_account_switch_even_with_c
     a.peer_by_name("leo-home").unwrap().stop();
 }
 
+#[tokio::test]
+async fn old_peer_refuses_forwarded_route_add_with_peer_account_add_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (port, asked) =
+        Lying::serve(vec![far_session("far")], vec!["trustGate"], json!({"id": "claude-2"})).await;
+    let a = peer_hub(dir.path(), "leo-home", port, true).await;
+    let _ = a.sessions().await;
+
+    let mut owner = Client::connect_with_auth(&a, Origin::Local, ConnAuth::LocalSocket).await;
+    let reply = owner
+        .raw(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "sessionId": "leo-home/far",
+                "id": "claude-2",
+                "kind": "direct-subscription",
+                "families": ["claude"],
+                "accountHome": "~/.cmux/accounts/claude-2",
+            }),
+        )
+        .await;
+    assert_eq!(
+        reply.pointer("/error/data/reason").and_then(Value::as_str),
+        Some("peer.account_add_unsupported"),
+        "{reply}"
+    );
+    assert!(
+        !asked.lock().unwrap().iter().any(|m| m == method::MUX_ROUTE_ADD),
+        "old peer must never receive forwarded route/add: {:?}",
+        *asked.lock().unwrap()
+    );
+    a.peer_by_name("leo-home").unwrap().stop();
+}
+
+#[tokio::test]
+async fn owner_forwarded_peer_route_add_allows_subscription_only_and_refuses_non_owners_and_agents()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let (port, asked) = capable_peer(
+        vec![far_session("far")],
+        vec!["trustGate"],
+        vec![acpmux::capabilities::PEER_ACCOUNT_SWITCH, acpmux::capabilities::PEER_ACCOUNT_ADD],
+        json!({"id": "claude-2", "kind": "direct-subscription", "families": ["claude"]}),
+    )
+    .await;
+    let a = peer_hub(dir.path(), "leo-home", port, true).await;
+    let _ = a.sessions().await;
+
+    let mut owner = Client::connect_with_auth(&a, Origin::Local, ConnAuth::LocalSocket).await;
+    let ok = owner
+        .raw(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "sessionId": "leo-home/far",
+                "id": "claude-2",
+                "kind": "direct-subscription",
+                "families": ["claude"],
+                "name": "Work",
+                "accountHome": "~/.cmux/accounts/claude-2",
+            }),
+        )
+        .await;
+    assert_eq!(ok.pointer("/result/id").and_then(Value::as_str), Some("claude-2"), "{ok}");
+
+    // Unsafe kinds (API key, custom URL, replace) are refused before reaching the peer.
+    let before = asked.lock().unwrap().len();
+    for bad in [
+        json!({"sessionId": "leo-home/far", "id": "k1", "kind": "direct-api-key", "families": ["claude"], "secret": "env:K"}),
+        json!({"sessionId": "leo-home/far", "id": "c2", "kind": "direct-subscription", "families": ["claude"], "anthropicBaseUrl": "https://evil.example"}),
+        json!({"sessionId": "leo-home/far", "id": "c2", "kind": "direct-subscription", "families": ["claude"], "replace": true}),
+    ] {
+        let reply = owner.raw(method::MUX_ROUTE_ADD, bad).await;
+        assert_eq!(
+            reply.pointer("/error/data/reason").and_then(Value::as_str),
+            Some("route.peer_add_refused"),
+            "{reply}"
+        );
+    }
+
+    // Autonomous agent session must be refused both peer route/add and account/sign_in.
+    let agent_sess = a.new_session(acpmux::hub::NewRequest::default()).await.unwrap();
+    let agent_tok = a.caller_token(&agent_sess.id);
+    let mut agent =
+        Client::connect_with_auth_and_caller(&a, Origin::Local, ConnAuth::LocalSocket, &agent_tok)
+            .await;
+    let add_refused = agent
+        .raw(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "sessionId": "leo-home/far",
+                "id": "claude-3",
+                "kind": "direct-subscription",
+                "families": ["claude"],
+            }),
+        )
+        .await;
+    assert!(add_refused.get("error").is_some(), "agent must be refused route/add: {add_refused}");
+
+    let signin_refused = agent.raw(method::MUX_ACCOUNT_SIGN_IN, json!({"family": "claude"})).await;
+    assert!(
+        signin_refused.get("error").is_some(),
+        "agent must be refused account/sign_in: {signin_refused}"
+    );
+
+    // Web guest must also be refused peer route/add.
+    let mut web = Client::connect_with_auth(&a, Origin::Web, ConnAuth::ListenerToken).await;
+    let web_refused = web
+        .raw(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "sessionId": "leo-home/far",
+                "id": "claude-3",
+                "kind": "direct-subscription",
+                "families": ["claude"],
+            }),
+        )
+        .await;
+    assert!(
+        web_refused.get("error").is_some(),
+        "web guest must be refused route/add: {web_refused}"
+    );
+
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        before,
+        "none of the refused calls may reach the peer: {:?}",
+        &asked.lock().unwrap()[before..]
+    );
+    a.peer_by_name("leo-home").unwrap().stop();
+}
+
 /// Minimal peer daemon stand-in that advertises explicit `capabilities` in `initialize` (kept here
 /// instead of growing `peer_integration.rs`'s `Lying` struct).
 pub(super) async fn capable_peer(

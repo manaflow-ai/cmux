@@ -109,6 +109,30 @@ struct AgentPaneSignInPageTests {
         #expect(AgentPaneSignInPage.callbackPort(elsewhere) == nil)
     }
 
+    @Test func callbackTargetMatchesClaudeGoogleAndCodexStrictlyPerProvider() {
+        let claude = URL(string: "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback")!
+        #expect(AgentPaneSignInPage.callbackTarget(claude) == .init(host: "localhost", port: 54545, path: "/callback"))
+
+        let google = URL(string: "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A43210%2Foauth2callback")!
+        #expect(AgentPaneSignInPage.callbackTarget(google) == .init(host: "localhost", port: 43210, path: "/oauth2callback"))
+        #expect(AgentPaneSignInPage.callbackPort(google) == 43210)
+
+        let codex = URL(string: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback")!
+        #expect(AgentPaneSignInPage.callbackTarget(codex) == .init(host: "127.0.0.1", port: 1455, path: "/auth/callback"))
+        #expect(AgentPaneSignInPage.callbackPort(codex) == 1455)
+
+        // Cross-provider mismatches must be rejected.
+        for bad in [
+            "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+            "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43210%2Foauth2callback",
+            "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A43210%2Fcallback",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fcallback",
+        ] {
+            #expect(AgentPaneSignInPage.callbackTarget(URL(string: bad)!) == nil, "\(bad)")
+        }
+    }
+
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }

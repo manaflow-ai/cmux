@@ -65,6 +65,8 @@ export type ChatAccounts = {
   listFamily?(family: string): Promise<ChatAccountList>;
   /** A local native gesture adds a route; it never changes the chat or default bindings. */
   add?(account: NewChatAccount): Promise<void>;
+  /** True when `add` only allows official `direct-subscription` isolated homes (peer/Cloud V3). */
+  addSubscriptionOnly?: true;
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
   /// the harness login). acpmux restarts the harness on it and resumes the same session.
   set(sessionId: string, routeId: string | null): Promise<void>;

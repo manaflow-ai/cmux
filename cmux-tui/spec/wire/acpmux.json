@@ -312,7 +312,6 @@
     "method:_acpmux/review_queue",
     "method:_acpmux/review_verdict",
     "method:_acpmux/role",
-    "method:_acpmux/route/add",
     "method:_acpmux/route/default.set",
     "method:_acpmux/route/edit",
     "method:_acpmux/route/remove",
@@ -1219,6 +1218,9 @@
     ],
     "paused-reads-v1": [
       "method:_acpmux/paused_files"
+    ],
+    "peer-account-add-v1": [
+      "method:_acpmux/route/add"
     ],
     "peer-account-switch-v1": [
       "method:_acpmux/chat/route.set",

@@ -2551,8 +2551,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       openLogIn,
     ],
   );
-  // The composer's Account menu: local chats use this Mac's acpmux routes; owner-connected peer /
-  // Cloud V3 chats use a scoped handle that only lists and switches routes on that peer machine.
   const peerAccountsAllowed = canSwitchPeerChatAccounts({
     connected,
     healthLocal,
@@ -2562,6 +2560,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     peerConnected: snapshot.peerConnected,
     daemonSupportsPeerAccountSwitch: snapshot.canSwitchPeerAccount === true,
   });
+  const peerAccountAddAllowed = snapshot.canAddPeerAccount === true;
   const chatAccounts = useMemo<ChatAccounts | undefined>(
     () =>
       connected && healthLocal
@@ -2615,15 +2614,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           }
         : peerAccountsAllowed
           ? buildPeerChatAccounts({
-              routes: (sessionId) => {
-                const client = directClient.current;
-                if (!client) throw new Error("acpmux.notConnected");
-                return client.routes(sessionId);
+              sessionId: () => sessionIdRef.current,
+              routes: (sid) => {
+                const c = directClient.current;
+                if (!c) throw new Error("acpmux.notConnected");
+                return c.routes(sid);
               },
               set: switchRoute,
+              client: () => directClient.current ?? undefined,
+              openOnMachine: (url) =>
+                postNative("browser.openIn", { url, browserId: SIGN_IN_ON_MACHINE }).then(
+                  () => true,
+                  () => false,
+                ),
+              openURL: (url) => {
+                void tryChipHost("browser.openIn", { url, browserId: "default" }).then((ok) => {
+                  if (!ok) void callChipHost("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined);
+                });
+              },
+              onSignedIn: recheckAuth,
+              canAdd: peerAccountAddAllowed,
+              addOnPeer: (account) => postNative("account.add", account).then(() => undefined),
             })
           : undefined,
-    [connected, healthLocal, peerAccountsAllowed, switchRoute, recheckAuth, followLogin],
+    [connected, healthLocal, peerAccountsAllowed, peerAccountAddAllowed, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.

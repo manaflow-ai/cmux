@@ -88,6 +88,15 @@ pub(super) fn asks_start(params: &Value) -> bool {
     set("subagentId") || set("mode") || (set("model") && !set("harness"))
 }
 
+/// Why `_acpmux/route/add` for a peer's chat cannot go to that peer: it did not list
+/// `capabilities::PEER_ACCOUNT_ADD`.
+pub(super) fn account_add_unsupported(peer: &str) -> RpcError {
+    RpcError::invalid_params(format!(
+        "{peer} runs an acpmux that cannot add isolated subscription accounts on a peer chat: update it, then try again"
+    ))
+    .with_data(serde_json::json!({"reason": "peer.account_add_unsupported", "peer": peer}))
+}
+
 /// Why a subagent's fork (or a start mode) of a peer's chat cannot go to that peer: it did not
 /// list `fork_subagent::FEATURE`.
 pub(super) fn start_unsupported(peer: &str) -> RpcError {
@@ -118,6 +127,19 @@ pub(super) fn check_peer_forward(
         }
         let Some(epoch) = peer.supports_peer_account_switch_on() else {
             return Err(account_switch_unsupported(&peer.name));
+        };
+        return Ok(Some(epoch));
+    }
+    if m == method::MUX_ROUTE_ADD {
+        if !super::routes::peer_switch_allowed(conn, params) {
+            return Err(super::routes::route_origin_refused());
+        }
+        super::routes::validate_peer_add_params(params)?;
+        if !peer.ready() {
+            return Err(peer.unreachable_error());
+        }
+        let Some(epoch) = peer.supports_peer_account_add_on() else {
+            return Err(account_add_unsupported(&peer.name));
         };
         return Ok(Some(epoch));
     }

@@ -1683,6 +1683,7 @@ export type AcpmuxSnapshot = {
   /// subagent chips offer Fork with <model>… / <mode>… (SubagentForkChips.tsx).
   canForkSubagent?: true;
   canSwitchPeerAccount?: true;
+  canAddPeerAccount?: true;
   /// Chat's own machine (Cloud or SSH) opens its side chats there: New side chat and `/side`
   /// (direct.ts `sideChatOnMachine`).
   sideChatOnMachine?: true;

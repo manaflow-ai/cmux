@@ -258,6 +258,17 @@ pub(super) fn check_access(m: &str, conn: &super::Conn, params: &Value) -> Resul
     if conn.is_person() {
         return Ok(());
     }
+    // Owner-forwarded `direct-subscription` isolated account home creation on a peer/Cloud V3 home
+    // (`capabilities::PEER_ACCOUNT_ADD`). Non-owners, agents, Web guests, and non-subscription
+    // route kinds remain strictly refused.
+    if m == method::MUX_ROUTE_ADD
+        && conn.origin == Origin::Peer
+        && peer_switch_allowed(conn, params)
+        && has_session_id(params)
+        && peer_direct_subscription_add(params)
+    {
+        return Ok(());
+    }
     let what = match m {
         method::MUX_ROUTE_ADD => "adding a route",
         method::MUX_ROUTE_EDIT => "editing a route",
@@ -295,6 +306,147 @@ pub(super) fn route_origin_refused() -> RpcError {
     .with_data(json!({"reason": "route.origin_refused"}))
 }
 
+pub(super) fn route_peer_add_refused(detail: &str) -> RpcError {
+    RpcError::invalid_params(format!(
+        "peer route/add supports only direct-subscription isolated homes for official subscription CLIs: {detail}"
+    ))
+    .with_data(json!({"reason": "route.peer_add_refused"}))
+}
+
+fn has_session_id(params: &Value) -> bool {
+    params.get("sessionId").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
+}
+
+const PEER_SUBSCRIPTION_FAMILIES: &[&str] = &["claude", "codex", "antigravity", "gemini"];
+const PEER_ADD_FORBIDDEN_KEYS: &[&str] = &[
+    "secret",
+    "anthropicBaseUrl",
+    "openaiBaseUrl",
+    "healthUrl",
+    "headers",
+    "provider",
+    "fallback",
+    "autoFallback",
+    "servesCloud",
+    "shadowOf",
+    "auth",
+];
+
+fn safe_account_leaf(leaf: &str) -> bool {
+    !leaf.is_empty()
+        && leaf.len() <= 128
+        && leaf != "."
+        && leaf != ".."
+        && !leaf.contains('/')
+        && !leaf.contains('\\')
+        && leaf.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !leaf.starts_with('.')
+}
+
+/// Validates that a peer-forwarded `_acpmux/route/add` payload is strictly a `direct-subscription`
+/// isolated home for a single official subscription CLI, with zero custom endpoints/secrets/keys.
+pub(super) fn peer_direct_subscription_add(params: &Value) -> bool {
+    validate_peer_add_params(params).is_ok()
+}
+
+pub(super) fn validate_peer_add_params(params: &Value) -> Result<(), RpcError> {
+    let Some(obj) = params.as_object() else {
+        return Err(route_peer_add_refused("params must be an object"));
+    };
+    if obj.get("kind").and_then(Value::as_str) != Some("direct-subscription") {
+        return Err(route_peer_add_refused("kind must be direct-subscription"));
+    }
+    if obj.get("replace").and_then(Value::as_bool) == Some(true) {
+        return Err(route_peer_add_refused("replace is not permitted over peer forwarding"));
+    }
+    for key in PEER_ADD_FORBIDDEN_KEYS {
+        if obj.get(*key).is_some_and(|v| !v.is_null()) {
+            return Err(route_peer_add_refused(&format!("{key} is not permitted")));
+        }
+    }
+    let Some(families) = obj.get("families").and_then(Value::as_array) else {
+        return Err(route_peer_add_refused("families must name one subscription CLI"));
+    };
+    let [family] = families.as_slice() else {
+        return Err(route_peer_add_refused("families must contain exactly one family"));
+    };
+    let Some(family) = family.as_str() else {
+        return Err(route_peer_add_refused("family must be a string"));
+    };
+    if !PEER_SUBSCRIPTION_FAMILIES.contains(&family) {
+        return Err(route_peer_add_refused(&format!("unsupported family {family:?}")));
+    }
+    if obj.get("shadow").and_then(Value::as_bool) == Some(true) && family != "codex" {
+        return Err(route_peer_add_refused("shadow is only supported for codex"));
+    }
+    if let Some(id) = obj.get("id").and_then(Value::as_str)
+        && !safe_account_leaf(id)
+    {
+        return Err(route_peer_add_refused("invalid route id"));
+    }
+    Ok(())
+}
+
+/// Resolves a peer-forwarded `direct-subscription` route strictly under `<peer_home>/.cmux/accounts/`.
+fn resolve_peer_direct_subscription_file(
+    id: &str,
+    params: &Value,
+    user_home: &Path,
+) -> Result<routes::RouteFile, RpcError> {
+    validate_peer_add_params(params)?;
+    if !safe_account_leaf(id) {
+        return Err(route_peer_add_refused("invalid route id"));
+    }
+    let accounts_root = user_home.join(".cmux").join("accounts");
+    let target_home = match params.get("accountHome") {
+        None | Some(Value::Null) => accounts_root.join(id),
+        Some(Value::String(raw)) => {
+            if let Some(leaf) = raw.strip_prefix("~/.cmux/accounts/") {
+                if !safe_account_leaf(leaf) {
+                    return Err(route_peer_add_refused(
+                        "accountHome must stay directly under ~/.cmux/accounts/",
+                    ));
+                }
+                accounts_root.join(leaf)
+            } else {
+                let candidate = Path::new(raw);
+                let leaf = candidate.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if !candidate.is_absolute()
+                    || candidate.parent() != Some(accounts_root.as_path())
+                    || !safe_account_leaf(leaf)
+                {
+                    return Err(route_peer_add_refused(
+                        "accountHome must stay directly under ~/.cmux/accounts/",
+                    ));
+                }
+                accounts_root.join(leaf)
+            }
+        }
+        Some(_) => return Err(route_peer_add_refused("accountHome must be a string")),
+    };
+    for check in [&accounts_root, &target_home] {
+        if let Ok(meta) = std::fs::symlink_metadata(check)
+            && meta.file_type().is_symlink()
+        {
+            return Err(route_peer_add_refused("accountHome cannot traverse a symlink"));
+        }
+    }
+    let mut sanitized = json!({
+        "kind": "direct-subscription",
+        "families": params["families"].clone(),
+        "accountHome": target_home.display().to_string(),
+    });
+    if let Some(obj) = sanitized.as_object_mut() {
+        if let Some(name) = params.get("name").and_then(Value::as_str).filter(|v| !v.is_empty()) {
+            obj.insert("name".into(), json!(name));
+        }
+        if params.get("shadow").and_then(Value::as_bool) == Some(true) {
+            obj.insert("shadow".into(), json!(true));
+        }
+    }
+    routes::file_from_json(&sanitized).map_err(|e| route_error(&e))
+}
+
 pub(super) async fn handle(
     hub: &Arc<Hub>,
     conn: &super::Conn,
@@ -305,12 +457,17 @@ pub(super) async fn handle(
     if origin == Origin::Web {
         return Err(route_origin_refused());
     }
+    let peer_subscription_add =
+        origin == Origin::Peer && m == method::MUX_ROUTE_ADD && has_session_id(params);
     if origin == Origin::Peer {
-        let session_list = m == method::MUX_ROUTE_LIST
-            && params.get("sessionId").and_then(Value::as_str).is_some_and(|v| !v.is_empty());
-        let allowed_method = session_list || m == method::MUX_CHAT_ROUTE_SET;
+        let session_list = m == method::MUX_ROUTE_LIST && has_session_id(params);
+        let allowed_method =
+            session_list || m == method::MUX_CHAT_ROUTE_SET || peer_subscription_add;
         if !allowed_method || !peer_switch_allowed(conn, params) {
             return Err(route_origin_refused());
+        }
+        if peer_subscription_add {
+            validate_peer_add_params(params)?;
         }
     }
     let writes = matches!(
@@ -320,7 +477,7 @@ pub(super) async fn handle(
             | method::MUX_ROUTE_REMOVE
             | method::MUX_ROUTE_RESTORE
     );
-    if writes && origin != Origin::Local {
+    if writes && origin != Origin::Local && !peer_subscription_add {
         return Err(RpcError::invalid_params(
             "adding or changing a route changes where prompts and secrets go: only the unix socket may ask for it",
         ));
@@ -394,6 +551,20 @@ pub(super) async fn handle(
         method::MUX_ROUTE_ADD | method::MUX_ROUTE_EDIT => {
             let id = need("id")?;
             let editing = m == method::MUX_ROUTE_EDIT;
+            if peer_subscription_add {
+                let session_id = need("sessionId")?;
+                hub.resolve(&session_id)?;
+                let user_home = dirs::home_dir()
+                    .ok_or_else(|| RpcError::internal("no home folder for a new account"))?;
+                let file = resolve_peer_direct_subscription_file(&id, params, &user_home)?;
+                let route = tokio::task::spawn_blocking(move || {
+                    routes::add(dir.as_deref(), &id, &file, false)
+                })
+                .await
+                .map_err(joined)?
+                .map_err(|e| route_error(&e))?;
+                return Ok(route.view());
+            }
             let params = params.clone();
             let route = tokio::task::spawn_blocking(move || {
                 if !editing {
@@ -572,5 +743,62 @@ mod tests {
         assert_eq!(agy["email"], "agy-work@cmux.dev");
         assert_eq!(reply["builtins"]["codex"]["enabled"], false);
         assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
+    }
+
+    #[test]
+    fn peer_direct_subscription_add_confines_home_and_rejects_unsafe_payloads() {
+        let root = tempfile::tempdir().unwrap();
+        let user_home = root.path();
+        let expected_claude = user_home.join(".cmux/accounts/claude-work");
+
+        // Auto-derives under <peer_home>/.cmux/accounts/<id> when omitted.
+        let derived = resolve_peer_direct_subscription_file(
+            "claude-work",
+            &json!({"kind": "direct-subscription", "families": ["claude"], "name": "Work"}),
+            user_home,
+        )
+        .expect("omitted accountHome derives cleanly");
+        assert_eq!(derived.account_home.as_deref(), Some(expected_claude.to_str().unwrap()));
+
+        // Resolves ~/.cmux/accounts/<leaf> against the peer's own home.
+        let tilde = resolve_peer_direct_subscription_file(
+            "codex-2",
+            &json!({
+                "kind": "direct-subscription",
+                "families": ["codex"],
+                "accountHome": "~/.cmux/accounts/codex-2",
+                "shadow": true
+            }),
+            user_home,
+        )
+        .expect("tilde accountHome resolves on peer");
+        assert_eq!(
+            tilde.account_home.as_deref(),
+            Some(user_home.join(".cmux/accounts/codex-2").to_str().unwrap())
+        );
+
+        // Rejects non-subscription kinds, secrets, custom base URLs, replace, path traversal,
+        // non-codex shadow, and foreign paths (like a Mac /Users/... home).
+        for bad in [
+            json!({"kind": "direct-api-key", "families": ["claude"], "secret": "env:ANTHROPIC_API_KEY"}),
+            json!({"kind": "claude-token", "families": ["claude"], "secret": "keychain:x"}),
+            json!({"kind": "direct-subscription", "families": ["claude"], "anthropicBaseUrl": "https://evil.example"}),
+            json!({"kind": "direct-subscription", "families": ["claude"], "secret": "sk-123"}),
+            json!({"kind": "direct-subscription", "families": ["claude"], "replace": true}),
+            json!({"kind": "direct-subscription", "families": ["claude"], "shadow": true}),
+            json!({"kind": "direct-subscription", "families": ["opencode"]}),
+            json!({"kind": "direct-subscription", "families": ["claude", "codex"]}),
+            json!({"kind": "direct-subscription", "families": ["claude"], "accountHome": "~/.cmux/accounts/../.ssh"}),
+            json!({"kind": "direct-subscription", "families": ["claude"], "accountHome": "/Users/leoli/.cmux/accounts/claude-work"}),
+            json!({"kind": "direct-subscription", "families": ["claude"], "accountHome": "/etc/passwd"}),
+        ] {
+            let err = resolve_peer_direct_subscription_file("claude-work", &bad, user_home)
+                .expect_err(&format!("must refuse {bad}"));
+            assert_eq!(
+                err.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+                Some("route.peer_add_refused"),
+                "unexpected error for {bad}: {err:?}"
+            );
+        }
     }
 }
