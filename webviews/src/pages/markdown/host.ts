@@ -152,8 +152,9 @@ export function isMarkdownConfig(value: unknown): value is MarkdownConfig {
 const DATA_OR_BLOB_RE = /^(?:data:image\/|blob:)/i;
 const HTTP_URL_RE = /^https?:\/\//i;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
-const QUERY_OR_HASH_RE = /[?#].*$/;
-const LEADING_DOT_SLASH_RE = /^\.\//;
+const CANONICAL_HTTP_URL_RE =
+  /^https?:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*)(?::([1-9]\d{0,4}))?(\/[A-Za-z0-9._~:/?#=&%+-]*)$/;
+const ENCODED_DOT_RE = /%2e/i;
 
 /** Image URL for `src`: relative paths via the asset base, http(s) via the remote image base; empty before the reader approves the document, since returning the original URL would make privacy depend on CSP. */
 export function resolveImageURL(src: string, assetBase: string | undefined, remoteImageBase?: string): string {
@@ -164,8 +165,14 @@ export function resolveImageURL(src: string, assetBase: string | undefined, remo
   if (SCHEME_RE.test(value) || value.startsWith("//")) return "";
   if (!assetBase) return "";
   // Segments stay as written (encoded or not); `..` escapes are rejected.
-  const path = value.replace(QUERY_OR_HASH_RE, "").replace(LEADING_DOT_SLASH_RE, "");
+  const q = value.indexOf("?");
+  const h = value.indexOf("#");
+  const cut = q < 0 ? h : h < 0 ? q : q < h ? q : h;
+  let path = cut < 0 ? value : value.slice(0, cut);
+  if (path.startsWith("./")) path = path.slice(2);
   if (path.startsWith("/")) return "";
+  if (path === "..") return "";
+  if (!path.includes("/")) return assetBase + encodeURIComponent(safeDecode(path));
   const segments = path.split("/");
   for (let i = 0; i < segments.length; i += 1) {
     const segment = segments[i]!;
@@ -176,6 +183,7 @@ export function resolveImageURL(src: string, assetBase: string | undefined, remo
 }
 
 function safeDecode(segment: string): string {
+  if (!segment.includes("%")) return segment;
   try {
     return decodeURIComponent(segment);
   } catch {
@@ -183,11 +191,38 @@ function safeDecode(segment: string): string {
   }
 }
 
+function fastCanonicalHttpHref(src: string): string | undefined {
+  const match = CANONICAL_HTTP_URL_RE.exec(src);
+  if (!match) return undefined;
+  const host = match[1]!;
+  if (host.includes("xn--")) return undefined;
+  const lastDot = host.lastIndexOf(".");
+  const lastLabelFirst = host.charCodeAt(lastDot + 1);
+  // Reject numeric-leading final labels (IPv4 / numeric hosts normalize differently in WHATWG URL).
+  if (lastLabelFirst >= 48 && lastLabelFirst <= 57) return undefined;
+  const port = match[2];
+  if (port !== undefined) {
+    const portNum = Number(port);
+    if (portNum > 65_535) return undefined;
+    const isHttps = src.charCodeAt(4) === 115;
+    if ((isHttps && portNum === 443) || (!isHttps && portNum === 80)) return undefined;
+  }
+  const rest = match[3]!;
+  if (rest.includes("/.") || ENCODED_DOT_RE.test(rest)) return undefined;
+  return src;
+}
+
 const hostUtf8 = new TextEncoder();
 const TRAILING_EQ_RE = /=+$/;
 
+function base64UrlEncodeBinary(binary: string): string {
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(TRAILING_EQ_RE, "");
+}
+
 /** `<base><base64url of normalized URL>`; the host decodes alike (RemoteImagePolicy). */
 export function remoteImageURL(src: string, base: string): string {
+  const fast = fastCanonicalHttpHref(src);
+  if (fast !== undefined) return base + base64UrlEncodeBinary(fast);
   let href: string;
   try {
     href = new URL(src).href;
@@ -197,5 +232,5 @@ export function remoteImageURL(src: string, base: string): string {
   const bytes = hostUtf8.encode(href);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return base + btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(TRAILING_EQ_RE, "");
+  return base + base64UrlEncodeBinary(binary);
 }

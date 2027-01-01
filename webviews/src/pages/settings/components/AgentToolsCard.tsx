@@ -10,12 +10,17 @@ import { useCardMemory, useStore } from "../context";
 import type { AgentToolsCardRow, AgentToolsCardRun, AgentToolsCardState } from "../ops";
 import { t } from "../strings";
 
+const MANUAL_CLAUDE_RE = /^claude\b/i;
+const MANUAL_CODEX_RE = /^codex\b/i;
+const MANUAL_CURSOR_RE = /^cursor\b/i;
+const MANUAL_GEMINI_RE = /^gemini\b/i;
+
 function parseManualAgent(line: string): { id: string | null; label: string } {
   const trimmed = line.trim();
-  if (/^claude\b/i.test(trimmed)) return { id: "claude", label: "Claude Code" };
-  if (/^codex\b/i.test(trimmed)) return { id: "codex", label: "Codex" };
-  if (/^cursor\b/i.test(trimmed)) return { id: "cursor", label: "Cursor" };
-  if (/^gemini\b/i.test(trimmed)) return { id: "gemini", label: "Gemini CLI" };
+  if (MANUAL_CLAUDE_RE.test(trimmed)) return { id: "claude", label: "Claude Code" };
+  if (MANUAL_CODEX_RE.test(trimmed)) return { id: "codex", label: "Codex" };
+  if (MANUAL_CURSOR_RE.test(trimmed)) return { id: "cursor", label: "Cursor" };
+  if (MANUAL_GEMINI_RE.test(trimmed)) return { id: "gemini", label: "Gemini CLI" };
   let end = trimmed.length;
   for (let i = 0; i < trimmed.length; i += 1) {
     const code = trimmed.charCodeAt(i);

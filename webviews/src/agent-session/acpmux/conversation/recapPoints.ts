@@ -6,14 +6,20 @@ const RECAP_CACHE_LIMIT = 128;
 const recapPointsCache = new Map<string, readonly string[]>();
 
 function computeRecapPoints(text: string, language: string): readonly string[] {
-  const rawLines = text.split(/\n+/);
   const lines: string[] = [];
   let hasBullet = false;
-  for (let i = 0; i < rawLines.length; i += 1) {
-    const trimmed = rawLines[i]!.trim();
-    if (!trimmed) continue;
-    if (!hasBullet && BULLET.test(trimmed)) hasBullet = true;
-    lines.push(trimmed);
+  let start = 0;
+  const len = text.length;
+  while (start < len) {
+    const end = text.indexOf("\n", start);
+    const raw = end < 0 ? text.slice(start) : text.slice(start, end);
+    const trimmed = raw.trim();
+    if (trimmed) {
+      if (!hasBullet && BULLET.test(trimmed)) hasBullet = true;
+      lines.push(trimmed);
+    }
+    if (end < 0) break;
+    start = end + 1;
   }
   if (lines.length === 0) return [];
   const out: string[] = [];

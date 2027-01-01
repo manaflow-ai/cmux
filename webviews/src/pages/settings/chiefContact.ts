@@ -22,11 +22,15 @@ export interface ChiefContactClient {
 }
 
 /** A permissive input check; identity, ownership and confirmation belong to the link owner. */
+const CONTACT_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_PUNCT_RE = /[\s().-]/g;
+const E164_PHONE_RE = /^\+[1-9]\d{7,14}$/;
+
 export function contactHandle(value: string): string | null {
   const input = value.trim();
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input)) return input;
-  const phone = input.replace(/[\s().-]/g, "");
-  return /^\+[1-9]\d{7,14}$/.test(phone) ? phone : null;
+  if (CONTACT_EMAIL_RE.test(input)) return input;
+  const phone = input.replace(PHONE_PUNCT_RE, "");
+  return E164_PHONE_RE.test(phone) ? phone : null;
 }
 
 export function contactError(error: unknown): string {

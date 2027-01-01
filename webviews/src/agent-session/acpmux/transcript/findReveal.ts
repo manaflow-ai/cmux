@@ -26,10 +26,12 @@ export function scrollRangeIn(
 
 /// Scrolls `range` into view in the scrollers between it and `transcript` (a command's capped
 /// output scrolls on its own), innermost first; the transcript itself is left to the caller.
+const SCROLLABLE_OVERFLOW_RE = /auto|scroll/;
+
 export function scrollRangeInBoxes(transcript: HTMLElement, range: Range) {
   if (isPageHidden(transcript.ownerDocument)) return;
   for (let box = range.startContainer.parentElement; box && box !== transcript; box = box.parentElement)
-    if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
+    if (box.scrollHeight > box.clientHeight && SCROLLABLE_OVERFLOW_RE.test(getComputedStyle(box).overflowY))
       scrollRangeIn(box, range, 0, 0, (delta) => writeBoxScrollTop(box, box.scrollTop + delta));
 }
 
@@ -51,7 +53,10 @@ export const FIND_REVEAL_MAX_FRAMES = 600;
 /// The current Find match's range, if it is drawn.
 export function findActiveRange(): Range | undefined {
   const highlights = (globalThis.CSS as unknown as { highlights?: Map<string, Set<Range>> } | undefined)?.highlights;
-  return [...(highlights?.get(FIND_ACTIVE_HIGHLIGHT) ?? [])][0];
+  const active = highlights?.get(FIND_ACTIVE_HIGHLIGHT);
+  if (!active) return undefined;
+  const first = active.values().next();
+  return first.done ? undefined : first.value;
 }
 
 /// Where the current Find match sits in `scroller`'s content, if it is drawn.
