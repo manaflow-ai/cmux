@@ -382,7 +382,7 @@ struct NewTabOwedFrameTests {
         let daemons = Pane(frame: NSRect(origin: .zero, size: Self.size))
         view.adoptNewTab(Self.there)
         try #require(view.owesNewTabFrame)
-        view.shownTabTookDaemonID()
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         #expect(view.owesNewTabFrame, "a page in no window lost its debt: its pane shows the screen before")
 
         let window = makeWindow(Self.size)
@@ -396,11 +396,11 @@ struct NewTabOwedFrameTests {
         #expect(view.arrivesByMove(into: daemons), "fixture: the debt does not hold the page out of the next pane")
 
         standIn.isHidden = true
-        view.shownTabTookDaemonID()
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         #expect(view.owesNewTabFrame, "a page in a hidden pane lost its debt")
         standIn.isHidden = false
 
-        view.shownTabTookDaemonID()
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         #expect(!view.owesNewTabFrame)
         #expect(!view.arrivesByMove(into: daemons), "the daemon's pane takes the composer off the screen until the page's read answers")
         daemons.addSubview(view)

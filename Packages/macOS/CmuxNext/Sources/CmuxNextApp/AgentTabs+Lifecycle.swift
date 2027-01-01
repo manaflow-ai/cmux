@@ -215,7 +215,7 @@ extension AgentTabStore {
         if let view = views.removeValue(forKey: scoped) {
             // A page made under the store's id meanwhile (another window) gives way to the one shown.
             if let other = views[realKey], other !== view { retirer.retire(other) }
-            views[realKey] = view; view.shownTabTookDaemonID()
+            views[realKey] = view; AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         }
         if let value = sessions.removeValue(forKey: scoped) { sessions[realKey] = value }
         unsentDrafts.move(key, to: real, machine: scoped.machine); newTabOmnibars.rekey(from: scoped, to: realKey, oldTabKey: scoped.key, newTabKey: realKey.key, row: views[realKey]?.topBar.view as? NewTabOmnibarRow)

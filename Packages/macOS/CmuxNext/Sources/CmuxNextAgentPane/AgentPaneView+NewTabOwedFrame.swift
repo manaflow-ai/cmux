@@ -4,7 +4,7 @@ import CmuxNextWakeups
 import Foundation
 
 /// The frame a painted New Tab page owes its pane (``AgentPaneView/oweNewTabFrame()``).
-struct AgentPaneNewTabOwedFrame {
+public struct AgentPaneNewTabOwedFrame {
     /// Counts the contexts owed for, so the frame of an earlier one does not pay for a later one.
     var serial: UInt64 = 0
     var owed = false
@@ -61,6 +61,17 @@ struct AgentPaneNewTabOwedFrame {
             if view?.model.newTabOwedFrame.serial == serial { view?.model.newTabOwedFrame.awaitsTrust = false }
             next()
         }
+    }
+
+    /// The tab `view` shows in takes the daemon's id (Cmd-N's stand-in becomes the daemon's tab), and the daemon's
+    /// pane takes the page from the stand-in's. A page the person sees already owes that pane no frame: held out of it
+    /// for the debt, the composer showed for 0.3 s, went for up to the debt's limit, then came back (the recording of
+    /// 2027-01-01). A page that is not on screen yet keeps its debt, and its move its cover.
+    @MainActor
+    public static func shownTabTookDaemonID(_ view: AgentPaneView) {
+        guard view.owesNewTabFrame, view.isShownToPerson, !view.holdsPageAway, view.pageContent.alphaValue > 0,
+              view.isOpaqueUpToItsWindow, !(view.superview is PageOffscreenParking) else { return }
+        view.payNewTabFrame(view.model.newTabOwedFrame.serial, by: "shown", since: .now)
     }
 
     /// Keeps `view`'s page clear until its next presentation frame (or owed screen frame + presentation frame),
@@ -134,16 +145,6 @@ extension AgentPaneView {
     /// Not covered: a page that changes what it draws by itself later (a trust answer made in another window, a clock).
     func oweNewTabFrame(folderChanged: Bool = true, keepsRememberedFrame: Bool = false) {
         AgentPaneNewTabOwedFrame.owe(on: self, folderChanged: folderChanged, keepsRememberedFrame: keepsRememberedFrame)
-    }
-
-    /// The tab this page shows in takes the daemon's id (Cmd-N's stand-in becomes the daemon's tab), and the daemon's
-    /// pane takes the page from the stand-in's. A page the person sees already owes that pane no frame: held out of it
-    /// for the debt, the composer showed for 0.3 s, went for up to the debt's limit, then came back (the recording of
-    /// 2027-01-01). A page that is not on screen yet keeps its debt, and its move its cover.
-    public func shownTabTookDaemonID() {
-        guard owesNewTabFrame, isShownToPerson, !holdsPageAway, pageContent.alphaValue > 0, isOpaqueUpToItsWindow,
-              !(superview is PageOffscreenParking) else { return }
-        payNewTabFrame(model.newTabOwedFrame.serial, by: "shown", since: .now)
     }
 
     /// The debt of context `serial` is paid: a move that kept the page out of its pane for it goes on
