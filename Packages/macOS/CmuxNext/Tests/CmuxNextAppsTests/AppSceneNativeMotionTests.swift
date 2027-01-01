@@ -152,6 +152,36 @@ import Testing
         #expect(stack.hitTest(NSPoint(x: 50, y: 20)) == nil, "the old untransformed area does not")
     }
 
+    /// The clock widget's minute hand at a quarter past: 6 degrees for every minute since 1970.
+    @Test(.enabled("a window with no screen applies its changes at once") { await Self.hasDisplay() })
+    func anAngleOfAnyNumberOfTurnsPointsWhereItSays() throws {
+        try Self.withReduceMotion(false) {
+            let quarterPast = 29_760_015.0 * 6
+            let model = Self.scene([
+                .create(id: "hand", type: "Rectangle", props: ["frame": ["width": 40, "height": 40], "animation": "smooth",
+                                                               "rotation": .number(quarterPast)]),
+                .root(id: "hand"),
+            ])
+            let (window, root) = Self.host(model, shown: true)
+            defer { window.contentView = nil; window.close() }
+            let layer = try #require(Self.node("hand", in: root)?.layer)
+            @MainActor func turns() -> Int { Self.keys(layer).filter { $0.hasPrefix("scene.transform.") }.count }
+            /// The sine and cosine the layer is turned by, clockwise on screen.
+            @MainActor func pointing() -> [CGFloat] {
+                [SceneTransformSpace(layer: layer).yDown ? layer.transform.m12 : -layer.transform.m12, layer.transform.m11].map { ($0 * 1000).rounded() / 1000 }
+            }
+            #expect(pointing() == [1, 0], "a quarter of a turn from 12")
+            model.apply([.update(id: "hand", props: ["rotation": .number(quarterPast + 15 * 6)])])
+            root.layoutSubtreeIfNeeded()
+            #expect(pointing() == [0, -1], "half past")
+            #expect(turns() == 1, "a quarter turn is one piece")
+            model.apply([.update(id: "hand", props: ["rotation": 0])])
+            root.layoutSubtreeIfNeeded()
+            #expect(pointing() == [0, 1])
+            #expect(turns() <= 3, "half a turn more, not half a million")
+        }
+    }
+
     @Test func trimDrawsPartOfAStrokedCircleFromTwelveOClock() throws {
         let model = Self.scene([
             .create(id: "ring", type: "Circle", props: ["size": 40, "stroke": "primary", "strokeWidth": 4, "trim": ["to": 0.25]]),
