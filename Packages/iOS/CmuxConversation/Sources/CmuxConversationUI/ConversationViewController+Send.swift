@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import CmuxConversationCore
+import CmuxConversationGeometry
 import UIKit
 
 extension ConversationViewController: ConversationComposerViewDelegate {
@@ -107,6 +108,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         let cellOrigin = CGPoint(x: cellFrame.minX, y: cellFrame.minY - collectionView.bounds.minY + collectionView.frame.minY)
         let container = UIView(frame: view.bounds)
         container.isUserInteractionEnabled = false
+        container.accessibilityElementsHidden = false
         // Over the composer: Messages' bubble leaves from behind a clear
         // send-animation glass (private) that only lenses its rim; under our
         // public glass it would turn frosted, so it flies on top.
@@ -271,7 +273,8 @@ extension ConversationViewController {
     func moveFlights(from tops: [String: CGFloat]) {
         for (id, top) in tops {
             guard let container = activeFlights[id], let index = rowIndex[id], let frame = layout.frame(at: index) else { continue }
-            container.center.y += frame.minY - collectionView.contentOffset.y - top
+            let currentTop = frame.minY - collectionView.contentOffset.y
+            container.center.y += ConversationSendFlightAnchor.screenDelta(previousRowTop: top, currentRowTop: currentTop)
         }
     }
 
