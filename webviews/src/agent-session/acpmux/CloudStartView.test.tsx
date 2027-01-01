@@ -7,6 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
+import { setExperimentSwitches } from "../../experiments/switches";
 import { CloudStartView } from "./CloudStartView";
 import { startupChecklist } from "./cloudStartViewModel";
 import cloudStartGallery from "./CloudStartView.gallery";
@@ -340,6 +341,32 @@ test("a plan refusal opens the pricing dialog over the message, with no startup 
   expect(generic).not.toContain('data-action="subscribe"');
   // Its way on is the start's own (cloudStartWayOn): Run on This Mac, filled where App passes no Retry.
   expect(generic).toContain('data-action="run-here" data-role="default">Run on This Mac</button>');
+});
+
+test("a refusal about the person's own plan says a team's does not cover the chat, in the dialog and with pricing off", async () => {
+  const refusal = { ...start, state: "failed" as const, code: "cloud_plan_required", ownPlan: true as const };
+  root = createRoot(installDom());
+  await act(async () => root?.render(<CloudStartView start={refusal} onRunHere={() => undefined} />));
+  const pricing = document.querySelector('[role="dialog"]')!;
+  expect(document.getElementById(pricing.getAttribute("aria-describedby")!)?.textContent).toBe(
+    "Cloud chats run on your own plan, not a team's. Your message sends as soon as your plan is active.",
+  );
+  expect(pricing.querySelector('[data-action="subscribe"][data-plan="next_pro"]')).toBeTruthy();
+  // Pricing off: the card in the chat says it, with nothing to buy and no promise that a plan sends the message.
+  setExperimentSwitches({ pricingRelease: false });
+  try {
+    const card = renderToStaticMarkup(<CloudStartView start={refusal} onRunHere={() => undefined} />);
+    expect(card).toContain("Cloud needs a plan");
+    expect(card.replaceAll("&#x27;", "'")).toContain(">Cloud chats run on your own plan, not a team's.</span>");
+    expect(card).not.toContain("Your message sends");
+    expect(card).not.toContain('data-action="subscribe"');
+    expect(card).toContain('data-action="run-here"');
+    // A refusal that is not about the own plan keeps the title alone.
+    const { ownPlan: _own, ...plain } = refusal;
+    expect(renderToStaticMarkup(<CloudStartView start={plain} />)).not.toContain("your own plan");
+  } finally {
+    setExperimentSwitches({});
+  }
 });
 
 test("a plan refusal in a team says so, names the team and switches to the person's own; no Retry, no wait", async () => {

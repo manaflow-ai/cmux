@@ -107,6 +107,23 @@ test("no plan: the pricing card, with the plans Cloud named, and nothing more sa
   expect(cloudStartWayOn(card)).toEqual([]);
 });
 
+test("a team's plan does not cover a Cloud chat: the card says whose plan it needs, and a later failure drops that", async () => {
+  const refused = start({
+    code: "cloud_plan_required",
+    message: "Cloud chats run on your own plan, and a team's plan does not cover them.",
+    details: { upgrade_plan: null, own_plan: true },
+  });
+  const answer = (await refused.run({ task: "fix it", home: true }))!;
+  const card = cloudStartEnded(cloudStartBegun("k", "fix it", undefined), "k", answer)!;
+  expect(card).toMatchObject({ state: "failed", code: "cloud_plan_required", ownPlan: true });
+  expect(card.planTeam).toBeUndefined();
+  // Only the refusal that says so: another code, or the word on no plan at all, is not about the own plan.
+  const failed = cloudStartEnded(card, "k", { ok: false, code: "cloud_start_failed", message: "gone" })!;
+  expect(failed.ownPlan).toBeUndefined();
+  const plain = { ok: false as const, code: "cloud_plan_required", message: "no plan", details: { own_plan: "yes" } };
+  expect(cloudStartEnded(cloudStartBegun("k", "fix it", undefined), "k", plain)!.ownPlan).toBeUndefined();
+});
+
 test("a size the plan lacks: the card names the size and the plan with it, and Retry stays", async () => {
   const refused = start({
     code: "cloud_size_locked",

@@ -74,7 +74,7 @@
   font-size: 13.5px;
   line-height: 19px;
   color: var(--ds-color-muted);
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 .acpmux-pricing-studio__close {

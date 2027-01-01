@@ -525,3 +525,10 @@ test("a folder that needs a larger machine names its size, offers the plan that 
     upgradePlan: null,
   });
 });
+
+test("the page's own hold says whose plan it is only with a shared team picked on Cloud v2", () => {
+  const held = (team?: { personal: boolean }) => cloudStartPlanHeld("plan-held-1", "fix the build", undefined, team);
+  expect(held({ personal: false }).ownPlan).toBe(true);
+  expect(held({ personal: true }).ownPlan).toBeUndefined();
+  expect(held().ownPlan).toBeUndefined();
+});

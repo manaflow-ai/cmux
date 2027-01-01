@@ -3,7 +3,7 @@ import { type ComposerAttachment } from "../attachments";
 import { callNative } from "../callNative";
 import { type useChatCloudEnvironment } from "../chatCloudEnvironment";
 import { type useChatCloudOptions } from "../cloudOptions/chatCloudOptions";
-import { currentCloudPlan, readCloudPlanFresh } from "../cloudMachines";
+import { currentCloudPlan, currentCloudTeam, readCloudPlanFresh } from "../cloudMachines";
 import { cloudPlanHoldsSend } from "../cloudPlans";
 import {
   cloudPageRefusal,
@@ -20,6 +20,7 @@ import {
 } from "../cloudRun";
 import { type CloudSetupAction, type CloudSetupNeed, waitForCloudSetUp } from "../cloudSetup";
 import { startAfterSignIn, waitForCloudSignIn, type CloudSignInWait } from "../cloudSignIn";
+import { cloudV2On } from "../cloudV2";
 import { holdsDraft, promptBeforeTyped, type CloudStartDraft } from "../cloudStartCarry";
 import { cloudStartOpened } from "../cloudStartOpened";
 import {
@@ -77,7 +78,7 @@ export type BeginCloudSend = (
 export interface CloudSendDeps {
   cloudOfferable: boolean;
   emptyLocalChat: boolean;
-  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "summary">;
+  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "summary" | "catalog">;
   newTabGeneration: number;
   sandbox: SandboxTab;
   composerHandle: RefObject<ComposerHandle | null>;
@@ -224,8 +225,9 @@ export function sendToCloudWith(
     void readCloudPlanFresh().then((plan) => {
       // The card went, another chat shows, or a newer Send replaced this one: nothing to do.
       if (cloudPlanHeld.current !== held) return;
-      if (cloudPlanHoldsSend(plan)) setCloudStart(cloudStartPlanHeld(`plan-held-${turn}`, text, start.cwd));
-      else sendHeldForPlan(held);
+      if (!cloudPlanHoldsSend(plan)) return sendHeldForPlan(held);
+      const v2Team = cloudV2On(snapshot.catalog) ? currentCloudTeam() : undefined;
+      setCloudStart(cloudStartPlanHeld(`plan-held-${turn}`, text, start.cwd, v2Team));
     });
     return false;
   }
