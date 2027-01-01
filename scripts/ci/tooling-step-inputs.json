@@ -52,9 +52,10 @@
           "scripts/ci/swift-linux-packages.txt",
           "scripts/ci/package-test-lane.sh",
           "scripts/cmux-next/fast-tier.json",
+          "ci/steps.d/**",
           "AGENTS.md"
         ],
-        "why": "its run text names a checker, not a test, so the walker resolves no test for it; traced, swift_test_coverage.py reads every Packages/*/*/Package.swift, CmuxNext's ci-target-graph.json and test folders, the workflows its registry names, its registry, the Linux package list, package-test-lane.sh and fast-tier.json; its git reads are CmuxNext's Package.swift at the base and the files added under CmuxNext/Tests"
+        "why": "its run text names a checker, not a test, so the walker resolves no test for it; traced, swift_test_coverage.py reads every Packages/*/*/Package.swift, CmuxNext's ci-target-graph.json and test folders, the workflows and ci/steps.d files its registry names, its registry, the Linux package list, package-test-lane.sh and fast-tier.json; its git reads are CmuxNext's Package.swift at the base and the files added under CmuxNext/Tests"
       },
       "tt-pr-red-checks-comment": {
         "inputs": [
