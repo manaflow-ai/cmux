@@ -1,0 +1,19 @@
+{
+  "id": "codex-background-question-replay",
+  "title": "Background Codex questions stay open after a completed turn. Replay preserves an explicit skip and keeps closed cards inactive.",
+  "source": [
+    "pr:91939"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/CodexQuestionReplayTests"
+  ],
+  "ui": [],
+  "paths": [
+    "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/*.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxRecords.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/CardViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/CodexQuestionReplayTests.swift"
+  ]
+}
