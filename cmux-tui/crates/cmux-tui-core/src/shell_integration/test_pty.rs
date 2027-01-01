@@ -109,16 +109,21 @@ pub(super) fn shell_path(shell: Shell) -> Option<PathBuf> {
 }
 
 /// The shell a shell-integration test runs, or `None` where it is not
-/// installed (Linux CI has bash 5.2 and no zsh or fish); the test then
-/// calls `skip`.
+/// installed; the test then calls `skip`. With `CMUX_REQUIRE_SHELLS` set, as
+/// `cmux-tui.yml` does after it installs them, a missing shell fails the test.
 #[cfg(not(target_os = "macos"))]
 pub(super) fn shell_path(shell: Shell) -> Option<PathBuf> {
     let find = |candidates: &[&str]| candidates.iter().map(PathBuf::from).find(|p| p.is_file());
-    match shell {
+    let found = match shell {
         Shell::Zsh => find(&["/bin/zsh", "/usr/bin/zsh"]),
         Shell::Bash => find(&["/usr/local/bin/bash", "/usr/bin/bash", "/bin/bash"]),
         Shell::Fish => find(&["/usr/local/bin/fish", "/usr/bin/fish"]),
-    }
+    };
+    assert!(
+        found.is_some() || std::env::var_os("CMUX_REQUIRE_SHELLS").is_none(),
+        "a shell this host must have for its test is not installed (CMUX_REQUIRE_SHELLS)"
+    );
+    found
 }
 
 /// A pinned shell build (`scripts/ci/pinned-shell.sh`, cached per host).

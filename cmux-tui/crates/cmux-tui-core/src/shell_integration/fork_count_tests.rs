@@ -51,9 +51,10 @@
 //! ~/Library/Caches/cmux/pinned-shells, which needs the network and a C
 //! compiler on the first run). A shell it cannot get fails the test: the
 //! guard never passes without the shell it checks. Elsewhere a shell that is
-//! not installed skips its test with a `FORK-COUNT-SKIP` line (Linux CI has
-//! bash 5.2 and no zsh or fish), and so does bash older than 4.4 (Ghostty
-//! uses bash-preexec there). On the fleet:
+//! not installed skips its test with a `FORK-COUNT-SKIP` line, or fails it
+//! under `CMUX_REQUIRE_SHELLS` (`cmux-tui.yml` installs zsh and fish), and
+//! bash older than 4.4 skips it (Ghostty uses bash-preexec there). On the
+//! fleet:
 //!
 //! ```text
 //! cmux-ci run --class isolated --script scripts/ci/cmux-tui-rust-check.sh \
