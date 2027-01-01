@@ -43,6 +43,8 @@ pub mod wire;
 #[cfg(all(test, acpmux_tests_rest))]
 mod kept_tests;
 #[cfg(all(test, acpmux_tests_rest))]
+mod log_tests;
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -516,7 +518,8 @@ pub async fn start_worker() {
     // A machine that is not joined never touches the store.
     let joined = matches!(crate::machine_record::machine_credential(), Ok(Some(_)));
     let mut failures = 0u32;
-    // The refusal last explained in the log: a standing one is said once, with its next step.
+    // The standing state or refusal last explained in the log: steady states are said once on
+    // transition (with their next step when known), then logged at debug while unchanged.
     let mut said: Option<String> = None;
     let mut first_delay = Duration::ZERO;
     let started = tokio::time::Instant::now();
@@ -542,8 +545,8 @@ pub async fn start_worker() {
     if usable.is_some() && needs_initial_pull(saved, joined) {
         let left = INITIAL_WAIT.saturating_sub(started.elapsed());
         match bounded(left, run_once()).await {
-            Some(Ok(result)) => {
-                tracing::info!(result, "vault pull");
+            Some(Ok((result, changed))) => {
+                log_pull_ok(result, changed, &mut said);
                 first_delay = EVERY;
             }
             Some(Err(code)) => {
@@ -559,12 +562,9 @@ pub async fn start_worker() {
         tokio::time::sleep(first_delay).await;
         loop {
             let delay = match run_once().await {
-                Ok(result) => {
+                Ok((result, changed)) => {
                     failures = 0;
-                    said = None;
-                    if result != "not_joined" {
-                        tracing::info!(result, "vault pull");
-                    }
+                    log_pull_ok(result, changed, &mut said);
                     EVERY
                 }
                 Err(code) => {
@@ -599,6 +599,45 @@ pub fn standing_refusal(code: &str) -> Option<&'static str> {
     }
 }
 
+/// A completed pull in the log: steady states (`not_granted`, `off`, and an unchanged `ok`)
+/// are logged once at `info` on transition (with [`standing_refusal`]'s next step for
+/// `not_granted`) or when entries changed, then `debug` while they stay unchanged.
+fn log_pull_ok(result: &str, changed: bool, said: &mut Option<String>) {
+    match result {
+        "not_joined" => {
+            *said = None;
+        }
+        "busy" => {
+            tracing::debug!(result, "vault pull");
+        }
+        "not_granted" => {
+            let key = wire::NOT_GRANTED;
+            if !changed && said.as_deref() == Some(key) {
+                tracing::debug!(result, "vault pull");
+            } else {
+                *said = Some(key.to_owned());
+                if let Some(why) = standing_refusal(key) {
+                    tracing::info!(result, next = why, "vault pull");
+                } else {
+                    tracing::info!(result, "vault pull");
+                }
+            }
+        }
+        "off" | "ok" => {
+            if !changed && said.as_deref() == Some(result) {
+                tracing::debug!(result, "vault pull");
+            } else {
+                *said = Some(result.to_owned());
+                tracing::info!(result, "vault pull");
+            }
+        }
+        _ => {
+            *said = None;
+            tracing::info!(result, "vault pull");
+        }
+    }
+}
+
 /// A failed pull in the log: a standing refusal ([`standing_refusal`]) is a warning with its
 /// cause and next step the first time, then debug while it stays; any other failure warns.
 fn log_pull_failure(code: &str, failures: u32, said: &mut Option<String>) {
@@ -623,10 +662,10 @@ pub fn backoff(failures: u32) -> Duration {
     FIRST_RETRY.saturating_mul(1u32 << shift).min(EVERY)
 }
 
-async fn run_once() -> Result<&'static str, String> {
+async fn run_once() -> Result<(&'static str, bool), String> {
     match crate::machine_record::machine_credential() {
         Ok(Some(_)) => {}
-        Ok(None) => return Ok("not_joined"),
+        Ok(None) => return Ok(("not_joined", false)),
         Err(_) => return Err("vault.credential_unreadable".to_owned()),
     }
     let Ok(store) = tokio::task::spawn_blocking(store::for_daemon).await else {
@@ -637,10 +676,11 @@ async fn run_once() -> Result<&'static str, String> {
             for (name, code) in &outcome.failed {
                 tracing::warn!(name = %name, code = %code, "vault env entry not stored");
             }
-            Ok(outcome.state)
+            let changed = !outcome.stored.is_empty() || !outcome.deleted.is_empty();
+            Ok((outcome.state, changed))
         }
         // A pull by `machine vault pull` holds the lock: it does this round's work.
-        Err(failure) if failure.code == "vault.busy" => Ok("busy"),
+        Err(failure) if failure.code == "vault.busy" => Ok(("busy", false)),
         Err(failure) => Err(failure.code),
     };
     // Load what the pull stored before the next spawn needs it.

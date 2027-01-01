@@ -51,3 +51,7 @@ pub(super) fn full_access_allow(
     })?;
     Some((mode, crate::hub::permission_groups::option(request, "allow_once")?))
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "unasked_tests.rs"]
+mod tests;
