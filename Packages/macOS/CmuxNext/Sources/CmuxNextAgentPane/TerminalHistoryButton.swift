@@ -5,11 +5,22 @@ import CmuxNextDesign
 /// space the presence tag and Exit Zoom already occupy, including when the tab strip is hidden.
 @MainActor
 package final class TerminalHistoryButton: NSButton {
+    private struct PlacementKey: Equatable {
+        let host: NSRect
+        let top: CGFloat
+        let trailing: CGFloat
+        let title: String
+        let font: NSFont
+        let inset: CGFloat
+    }
+
     package let source: TerminalHistorySource
     private let open: () -> Void
     private var metadata: Task<Void, Never>?
     private var fullTitle = String(localized: "terminalHistory.open", defaultValue: "Earlier history — open as chat", bundle: .localizedModule)
     private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
+    private var cachedPlacement: (key: PlacementKey, frame: NSRect, nextTrailing: CGFloat)?
+    var onMeasurePlacement: (@MainActor () -> Void)?
 
     package init(source: TerminalHistorySource, environment: AcpmuxEnvironment?, open: @escaping () -> Void) {
         self.source = source
@@ -53,9 +64,13 @@ package final class TerminalHistoryButton: NSButton {
 
     package func place(in host: NSRect, top: CGFloat, trailing: CGFloat) -> CGFloat {
         let inset = Metrics.space2
+        let currentFont = font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let key = PlacementKey(host: host, top: top, trailing: trailing, title: fullTitle, font: currentFont, inset: inset)
+        if let cachedPlacement, cachedPlacement.key == key, frame == cachedPlacement.frame, title == fullTitle {
+            return cachedPlacement.nextTrailing
+        }
         let room = max(0, host.width - trailing - 2 * inset)
         // In a narrow split use the same action's glyph and accessibility label.
-        let currentFont = font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         let labelWidth: CGFloat
         if let cached = cachedTitleWidth, cached.title == fullTitle, cached.font == currentFont {
             labelWidth = cached.width
@@ -68,8 +83,12 @@ package final class TerminalHistoryButton: NSButton {
         if title != fullTitle { title = fullTitle }
         let size = intrinsicContentSize
         let width = min(room, size.width)
-        frame = NSRect(x: host.maxX - trailing - inset - width, y: top + inset, width: width, height: size.height)
-        return trailing + width + inset
+        let nextFrame = NSRect(x: host.maxX - trailing - inset - width, y: top + inset, width: width, height: size.height)
+        if frame != nextFrame { frame = nextFrame }
+        let nextTrailing = trailing + width + inset
+        cachedPlacement = (key, nextFrame, nextTrailing)
+        onMeasurePlacement?()
+        return nextTrailing
     }
 
     @objc private func openHistory() {

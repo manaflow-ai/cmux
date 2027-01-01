@@ -105,7 +105,19 @@ final class AppSidebarListContent: SidebarCustomContent {
 
 /// A scene taller than its frame scrolls, with the sidebar's thin scroller.
 final class AppSceneScrollView: NSScrollView {
+    private struct LayoutKey: Equatable {
+        let contentSize: CGSize
+        let contentVersion: Int
+        let modelRevision: Int?
+        let modelStatus: AppSceneModel.Status?
+        let modelReloadFailure: String?
+    }
+
     private let document: NSView
+    private var contentVersion = 0
+    private var lastLayoutKey: LayoutKey?
+    private var lastDocumentSize: NSSize?
+    var onLayoutMeasure: (@MainActor () -> Void)?
 
     init(document: NSView) {
         self.document = document
@@ -122,13 +134,29 @@ final class AppSceneScrollView: NSScrollView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// The scene's rows changed: its height may have.
-    func contentChanged() { needsLayout = true }
+    func contentChanged() {
+        contentVersion &+= 1
+        needsLayout = true
+    }
 
     override func layout() {
         super.layout()
-        let width = contentView.bounds.width
-        let height = max(contentView.bounds.height, (document as? AppSceneHostingView)?.preferredHeight(width: width) ?? document.fittingSize.height)
+        let contentSize = contentView.bounds.size
+        let model = (document as? AppSceneHostingView)?.model
+        let key = LayoutKey(
+            contentSize: contentSize,
+            contentVersion: contentVersion,
+            modelRevision: model?.revision,
+            modelStatus: model?.status,
+            modelReloadFailure: model?.reloadFailure
+        )
+        if lastLayoutKey == key, let lastDocumentSize, document.frame.size == lastDocumentSize { return }
+        lastLayoutKey = key
+        let width = contentSize.width
+        let height = max(contentSize.height, (document as? AppSceneHostingView)?.preferredHeight(width: width) ?? document.fittingSize.height)
         let size = NSSize(width: width, height: height)
+        lastDocumentSize = size
         if document.frame.size != size { document.setFrameSize(size) }
+        onLayoutMeasure?()
     }
 }
