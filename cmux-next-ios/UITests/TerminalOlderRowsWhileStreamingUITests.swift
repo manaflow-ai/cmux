@@ -268,7 +268,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// `body` runs the waits are skipped (XCTest's own switch, `XCUIApplicationProcess`), so a flick
     /// catches the last one's fling.
     @MainActor
-    private static func withoutIdleWaits(_ body: () -> Void) {
+    static func withoutIdleWaits(_ body: () -> Void) {
         var swapped: [(Method, IMP)] = []
         if let process = NSClassFromString("XCUIApplicationProcess") {
             for name in ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"] {
