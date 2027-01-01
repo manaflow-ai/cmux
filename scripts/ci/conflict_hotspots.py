@@ -88,8 +88,9 @@ def cmd_fetch(a: argparse.Namespace) -> None:
     todo = [n for n in numbers if n not in have]
     owner, name = a.repo.split("/")
     print(f"{len(numbers)} PRs, {len(todo)} to fetch", file=sys.stderr)
-    for i in range(0, len(todo), a.batch):
-        chunk = todo[i:i + a.batch]
+    chunks = [todo[i:i + a.batch] for i in range(0, len(todo), a.batch)]
+
+    def _fetch_chunk(chunk: list[int]) -> tuple[list[int], dict[int, dict], dict]:
         fields = " ".join(
             f"p{n}: pullRequest(number: {n}) {{ number createdAt mergedAt baseRefName "
             f"commits(first: 100) {{ totalCount nodes {{ commit {{ messageHeadline committedDate }} }} }} }}"
@@ -98,24 +99,43 @@ def cmd_fetch(a: argparse.Namespace) -> None:
         q = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} rateLimit {{ cost remaining }} }}'
         r = subprocess.run(["gh", "api", "graphql", "-f", f"query={q}"], text=True, capture_output=True)
         if r.returncode != 0 and not r.stdout:
-            sys.exit(f"graphql failed: {r.stderr[:500]}")
+            raise RuntimeError(f"graphql failed: {r.stderr[:500]}")
         data = json.loads(r.stdout).get("data") or {}
-        repo = data.get("repository") or {}
+        repo_data = data.get("repository") or {}
+        parsed: dict[int, dict] = {}
         for n in chunk:
-            pr = repo.get(f"p{n}")
+            pr = repo_data.get(f"p{n}")
             if not pr:
                 continue
-            have[n] = {
+            parsed[n] = {
                 "createdAt": pr["createdAt"], "mergedAt": pr["mergedAt"], "base": pr["baseRefName"],
                 "commitCount": pr["commits"]["totalCount"],
                 "commits": [[c["commit"]["messageHeadline"], c["commit"]["committedDate"]]
                             for c in pr["commits"]["nodes"]],
             }
-        rl = data.get("rateLimit") or {}
-        print(f"  {i + len(chunk)}/{len(todo)} cost={rl.get('cost')} remaining={rl.get('remaining')}",
-              file=sys.stderr)
-        json.dump(have, open(a.out, "w"))
-    json.dump(have, open(a.out, "w"))
+        return chunk, parsed, data.get("rateLimit") or {}
+
+    fetched_count = 0
+    wave_size = 4
+    for start in range(0, len(chunks), wave_size):
+        wave = chunks[start:start + wave_size]
+        try:
+            if len(wave) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                    wave_results = list(pool.map(_fetch_chunk, wave))
+            else:
+                wave_results = [_fetch_chunk(wave[0])]
+        except RuntimeError as error:
+            sys.exit(str(error))
+        for chunk, parsed, rl in wave_results:
+            have.update(parsed)
+            fetched_count += len(chunk)
+            print(f"  {fetched_count}/{len(todo)} cost={rl.get('cost')} remaining={rl.get('remaining')}",
+                  file=sys.stderr)
+        with open(a.out, "w") as out_fh:
+            json.dump(have, out_fh)
+    with open(a.out, "w") as out_fh:
+        json.dump(have, out_fh)
 
 
 def replay(git_dir: str, parent: str, squash: str, base_then: str) -> list[str]:
@@ -225,19 +245,27 @@ def cmd_split(a: argparse.Namespace) -> None:
     cutoff = dt.datetime.now(dt.timezone.utc).timestamp() - a.days * 86400
     times = [c["time"] for c in history]
     for path in a.file:
-        touched = conflicted = pure = 0
-        for c in history:
-            if c["time"] < cutoff or c["pr"] not in prs or path not in c["files"] or not c["parent"]:
-                continue
-            touched += 1
+        candidates = [
+            c for c in history
+            if c["time"] >= cutoff and c["pr"] in prs and path in c["files"] and c["parent"]
+        ]
+
+        def _check_pr(c: dict) -> tuple[bool, bool]:
             start = parse_time(prs[c["pr"]]["createdAt"])
             b0 = history[max(0, bisect.bisect_right(times, start) - 1)]["sha"]
             if path not in replay(a.git_dir, c["parent"], c["sha"], b0):
-                continue
-            conflicted += 1
+                return False, False
             stat = git(a.git_dir, "diff", "--numstat", "--no-renames", c["parent"], c["sha"], "--", path).stdout.split()
-            if stat and stat[1] == "0":
-                pure += 1
+            return True, bool(stat and stat[1] == "0")
+
+        if len(candidates) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(candidates))) as pool:
+                outcomes = list(pool.map(_check_pr, candidates))
+        else:
+            outcomes = [_check_pr(c) for c in candidates]
+        touched = len(candidates)
+        conflicted = sum(1 for c_hit, _ in outcomes if c_hit)
+        pure = sum(1 for _, is_pure in outcomes if is_pure)
         print(f"{path}: {touched} PRs, {conflicted} conflict in replay; {pure} of those only added lines "
               f"(0 conflicts as entry files), {conflicted - pure} edited existing lines")
 

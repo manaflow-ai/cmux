@@ -400,20 +400,30 @@ def inputs_digest(result: dict, step: ci_steps.Step | None = None, rev: str = "H
     return digest.hexdigest()[:12]
 
 
-def passed_at(repo: str, sha: str, digest: str, token: str) -> bool:
-    """Whether a `cmux/ios-fast` pass at SHA (the PR head) names DIGEST. Any read failure is no."""
-    tag = INPUTS_TAG.format(digest)
+def _fetch_statuses(repo: str, sha: str, token: str) -> list:
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/commits/{sha}/statuses?per_page=100",
                                  headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
                                           "X-GitHub-Api-Version": "2022-11-28"})
     try:
         status, body, _ = gh_http.request(req, 20, budget_s=REUSE_READ_S, rate_budget_s=REUSE_READ_S)
-        rows = json.loads(body) if status == 200 else []
+        return json.loads(body) if status == 200 else []
     except Exception as e:  # noqa: BLE001 - no reuse; the Mac builds as before
         print(f"{STATUS_CONTEXT}: earlier statuses not read ({type(e).__name__}: {e}); building", file=sys.stderr)
-        return False
+        return []
+
+
+def _has_passed_digest(rows: list, digest: str) -> bool:
+    tag = INPUTS_TAG.format(digest)
     return any(r.get("context") == STATUS_CONTEXT and r.get("state") == "success"
                and str(r.get("description") or "").startswith("Passed: " + tag) for r in rows if isinstance(r, dict))
+
+
+def passed_at(repo: str, sha: str, digest: str, token: str) -> bool:
+    """Whether a `cmux/ios-fast` pass at SHA (the PR head) names DIGEST. Any read failure is no."""
+    return _has_passed_digest(_fetch_statuses(repo, sha, token), digest)
+
+
+_ORIG_PASSED_AT = passed_at
 
 
 def head_sha(rev: str = "HEAD") -> str:
@@ -431,19 +441,34 @@ def reuse(result: dict, env: dict | None = None) -> dict:
     if not result["run"]:
         return result
     repo, token = env.get("REPO", ""), env.get("GH_TOKEN", "")
+    prefetched_rows: list | None = None
     if repo and token:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            f_digest = pool.submit(inputs_digest, result)
-            f_sha = pool.submit(head_sha)
-            digest, sha = f_digest.result(), f_sha.result()
+        if passed_at is _ORIG_PASSED_AT:
+            def _sha_and_statuses() -> tuple[str, list]:
+                resolved = head_sha()
+                return (resolved, _fetch_statuses(repo, resolved, token)) if resolved else ("", [])
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                f_digest = pool.submit(inputs_digest, result)
+                f_remote = pool.submit(_sha_and_statuses)
+                digest = f_digest.result()
+                sha, prefetched_rows = f_remote.result()
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                f_digest = pool.submit(inputs_digest, result)
+                f_sha = pool.submit(head_sha)
+                digest, sha = f_digest.result(), f_sha.result()
     else:
         digest, sha = inputs_digest(result), ""
     if not digest:
         return result
     result = {**result, "inputs": digest}
-    if repo and token and sha and passed_at(repo, sha, digest, token):
-        result.update(run=False, proof=False, reused=True,
-                      why=[f"{sha[:12]} passed on the same iOS inputs ({digest}): no Mac"] + result["why"])
+    if repo and token and sha:
+        hit = (_has_passed_digest(prefetched_rows, digest) if prefetched_rows is not None
+               else passed_at(repo, sha, digest, token))
+        if hit:
+            result.update(run=False, proof=False, reused=True,
+                          why=[f"{sha[:12]} passed on the same iOS inputs ({digest}): no Mac"] + result["why"])
     return result
 
 

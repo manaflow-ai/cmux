@@ -59,6 +59,7 @@ Needs GH_TOKEN with actions: write and contents: read.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import os
 import re
@@ -251,71 +252,59 @@ def mac_job_started(api: Api, repo: str, run_id: int) -> bool:
     return mac_state(api, repo, run_id) == "started"
 
 
+def _pmap(fn, items, cap: int):
+    if len(items) <= 1:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(max_workers=min(cap, len(items))) as pool:
+        return list(pool.map(fn, items))
+
+
 def waiting_in_mac_queue(api: Api, repo: str) -> tuple[int, str] | None:
-    """The open base tier run (id, sha) whose Mac jobs wait for a Mac runner with none started, or None.
-    A listing or job list that cannot be read holds nothing back (the dispatch goes ahead, as before)."""
+    """The open base tier run (id, sha) whose Mac jobs wait for a Mac runner with none started, or None."""
     try:
-        listed = api.get(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={BRANCH}"
-                         f"&event=workflow_dispatch&per_page=100")
+        listed = api.get(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={BRANCH}&event=workflow_dispatch&per_page=100")
     except (RuntimeError, TimeoutError):
         return None
-    for run in listed.get("workflow_runs") or []:
-        title = run.get("display_title") or run.get("name") or ""
-        sha = title[len(TITLE):].strip() if title.startswith(TITLE) else ""
-        run_id = run.get("id")
-        if SHA.match(sha) and isinstance(run_id, int) and run.get("status") in OPEN \
-                and mac_state(api, repo, run_id) == "queued":
-            return run_id, sha
-    return None
+    candidates = [
+        (run["id"], sha) for run in listed.get("workflow_runs") or []
+        for title in [run.get("display_title") or run.get("name") or ""]
+        for sha in [title[len(TITLE):].strip() if title.startswith(TITLE) else ""]
+        if SHA.match(sha) and isinstance(run.get("id"), int) and run.get("status") in OPEN
+    ]
+    states = _pmap(lambda item: mac_state(api, repo, item[0]), candidates, 4)
+    return next(((rid, sha) for (rid, sha), st in zip(candidates, states) if st == "queued"), None)
 
 
 def cancel_superseded(api: Api, repo: str, newest: str, log: Callable[[str], None] = print) -> list[int]:
-    """Cancel the open base tier runs that a newer base tier run supersedes and whose Mac jobs have not
-    started; returns their ids. A run is superseded only when it was created before the newest listed
-    base tier run and names another commit than that run and than NEWEST (the tip read before the
-    dispatch): a run the dispatch titled with a commit that landed after that read is the newest listed,
-    so it is kept. First attempts only (a re-run may have finished its Mac jobs in an earlier attempt).
-    Finished runs, runs whose Mac job started and every other workflow's or title's runs are left alone.
-    Each run's jobs are read just before its cancel; a Mac job that starts in the instant between that
-    read and the cancel loses seconds of superseded work, never a verdict anything waits on."""
-    listed = api.get(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={BRANCH}"
-                     f"&event=workflow_dispatch&per_page=100")
-    tier_runs = []
-    for run in listed.get("workflow_runs") or []:
-        title = run.get("display_title") or run.get("name") or ""
-        sha = title[len(TITLE):].strip() if title.startswith(TITLE) else ""
-        if SHA.match(sha) and run.get("created_at"):
-            tier_runs.append((stamp(run["created_at"]), sha, run))
+    """Cancel open superseded base tier runs whose Mac jobs have not started; returns their ids."""
+    listed = api.get(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={BRANCH}&event=workflow_dispatch&per_page=100")
+    tier_runs = [(stamp(run["created_at"]), sha, run) for run in listed.get("workflow_runs") or []
+                 for sha in [((run.get("display_title") or run.get("name") or "")[len(TITLE):].strip()
+                              if (run.get("display_title") or run.get("name") or "").startswith(TITLE) else "")]
+                 if SHA.match(sha) and run.get("created_at")]
     if not tier_runs:
         return []
     latest_at, latest_sha, _ = max(tier_runs, key=lambda item: item[0])
     keep = {newest, latest_sha}
+    eligible = [(run["id"], sha) for at, sha, run in tier_runs
+                if sha not in keep and at < latest_at and isinstance(run.get("id"), int)
+                and run.get("status") in OPEN and run.get("run_attempt", 1) == 1]
+    states = _pmap(lambda item: mac_state(api, repo, item[0]), eligible, 6)
     cancelled: list[int] = []
-    for at, sha, run in tier_runs:
-        run_id = run.get("id")
-        if (sha in keep or at >= latest_at or not isinstance(run_id, int) or run.get("status") not in OPEN
-                or run.get("run_attempt", 1) != 1):
-            continue
-        state = mac_state(api, repo, run_id)
+    for (run_id, sha), state in zip(eligible, states):
         if state == "started":
             log(f"base tier run {run_id} ({sha[:12]}) has a Mac job running or done; left alone")
             continue
         if state == "queued" and KEEP_QUEUED:
-            log(f"base tier run {run_id} ({sha[:12]}) has a Mac job waiting for a Mac runner; it keeps its "
-                f"place in the Mac queue; left alone")
+            log(f"base tier run {run_id} ({sha[:12]}) has a Mac job waiting for a Mac runner; it keeps its place in the Mac queue; left alone")
             continue
-        # Posted right after that fresh job read. The client never retries a write after a wait (a
-        # Mac job may have started by then); a cancel refused on the spent quota is left to the next kick.
         try:
             status = api.post(f"repos/{repo}/actions/runs/{run_id}/cancel", {})
         except QuotaExhausted as error:
             log(f"could not cancel base tier run {run_id} ({sha[:12]}): {error}")
             continue
         except TimeoutError as error:
-            # No full answer within the client's request bound: GitHub may have taken the cancel, or not.
-            # Not counted as cancelled; the next kick reads the run again.
-            log(f"no answer to the cancel of base tier run {run_id} ({sha[:12]}); it may or may not be "
-                f"cancelled: {error}")
+            log(f"no answer to the cancel of base tier run {run_id} ({sha[:12]}); it may or may not be cancelled: {error}")
             continue
         if status in (202, 204):
             cancelled.append(run_id)
@@ -389,14 +378,17 @@ def previous_green(api: Api, repo: str, tip: str, lookback: int = GREEN_LOOKBACK
             runs.append((stamp(run["created_at"]), sha, run["id"]))
     before = min((at for at, sha, _ in runs if sha == tip), default=float("inf"))
     earlier = sorted(((at, sha, run_id) for at, sha, run_id in runs if sha != tip and at < before), reverse=True)
-    for _, sha, run_id in earlier[:lookback]:
+    candidates = earlier[:lookback]
+
+    def _read_jobs(item: tuple[float, str, int]) -> list[dict]:
         try:
-            jobs = api.get(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100").get("jobs") or []
+            return api.get(f"repos/{repo}/actions/runs/{item[2]}/jobs?filter=latest&per_page=100").get("jobs") or []
         except (RuntimeError, TimeoutError):
-            continue
-        if any(job.get("name") == CHECKS_JOB and job.get("conclusion") == "success" for job in jobs):
-            return sha
-    return None
+            return []
+
+    job_lists = _pmap(_read_jobs, candidates, 4)
+    return next((sha for (_, sha, _), jobs in zip(candidates, job_lists)
+                 if any(job.get("name") == CHECKS_JOB and job.get("conclusion") == "success" for job in jobs)), None)
 
 
 def branch_tip(api: Api, repo: str) -> str:

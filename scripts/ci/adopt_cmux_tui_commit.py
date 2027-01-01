@@ -41,6 +41,7 @@ exit 0: PUBLISHED is OURS written by another run; exit 1: it is not (named)
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import json
@@ -57,6 +58,9 @@ from urllib.request import Request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 BASE = "https://files.cmux.com/cmux-tui"
 HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -78,8 +82,12 @@ class AdoptError(Exception):
 
 def fetch_url(url: str) -> bytes:
     # deadline_http sends a User-Agent of its own: files.cmux.com answers urllib's default with 403.
+    req = Request(url, headers={"Cache-Control": "no-cache"})
     try:
-        status, body, _ = deadline_http.request(Request(url, headers={"Cache-Control": "no-cache"}), READ_SECONDS)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            status, body, _ = _HTTP_POOL.request(req, READ_SECONDS)
+        else:
+            status, body, _ = deadline_http.request(req, READ_SECONDS)
     except (URLError, http.client.HTTPException, OSError) as error:
         raise AdoptError(f"could not read {url}: {error}") from error
     if status == 404:
@@ -116,41 +124,53 @@ def adopt(
         raise ValueError("sha and tree key must be 40 lowercase hex")
     tree = f"{BASE}/tree/{tree_key}"
     # completion.json is the tree's last object: the owner wrote every other one first.
-    completion = _json(f"{tree}/completion.json", fetch)
-    if completion.get("key") != tree_key:
-        raise AdoptError(f"{tree}/completion.json names key {completion.get('key')!r}")
-    source = _json(f"{tree}/source.json", fetch)
+    # Overlap completion.json and source.json reads (2 -> 1 RTT), checking completion first
+    # so NotPublished / AdoptError precedence is unchanged.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        completion_fut = pool.submit(_json, f"{tree}/completion.json", fetch)
+        source_fut = pool.submit(_json, f"{tree}/source.json", fetch)
+        completion = completion_fut.result()
+        if completion.get("key") != tree_key:
+            raise AdoptError(f"{tree}/completion.json names key {completion.get('key')!r}")
+        source = source_fut.result()
     publisher = source.get("commit")
     if source.get("key") != tree_key or not isinstance(publisher, str) or not HEX40.fullmatch(publisher):
         raise AdoptError(f"{tree}/source.json does not name key {tree_key} and a publishing commit")
     manifest_url = f"{BASE}/{publisher}/manifest.json"
-    raw_manifest = fetch(manifest_url)
-    try:
-        published = json.loads(raw_manifest)
-    except json.JSONDecodeError as error:
-        raise AdoptError(f"{manifest_url} is not JSON: {error}") from error
-    if not isinstance(published, dict) or published.get("commit") != publisher or published.get("sourceCommit") != publisher:
-        raise AdoptError(f"{manifest_url} is not the manifest of {publisher}")
-    binaries = published.get("binaries")
-    if not isinstance(binaries, dict) or not binaries:
-        raise AdoptError(f"{manifest_url} lists no binaries")
-    for name, digest in binaries.items():
-        if not BINARY_NAME.fullmatch(name) or not isinstance(digest, str) or not HEX64.fullmatch(digest):
-            raise AdoptError(f"{manifest_url} has a malformed entry {name!r}")
-    # The tree's own copies are the publisher's: a tree whose source.json names
-    # other bytes than the publisher's manifest is not this commit's build.
-    for name, digest in (source.get("binaries") or {}).items():
-        if name in binaries and binaries[name] != digest:
-            raise AdoptError(f"{tree}/source.json and {manifest_url} disagree on {name}")
+
+    def _fetch_optional_addon() -> dict:
+        try:
+            return _json(f"{tree}/completion-linux-aarch64.json", fetch)
+        except NotPublished:
+            return {}
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        manifest_fut = pool.submit(fetch, manifest_url)
+        addon_fut = pool.submit(_fetch_optional_addon)
+        raw_manifest = manifest_fut.result()
+        try:
+            published = json.loads(raw_manifest)
+        except json.JSONDecodeError as error:
+            raise AdoptError(f"{manifest_url} is not JSON: {error}") from error
+        if not isinstance(published, dict) or published.get("commit") != publisher or published.get("sourceCommit") != publisher:
+            raise AdoptError(f"{manifest_url} is not the manifest of {publisher}")
+        binaries = published.get("binaries")
+        if not isinstance(binaries, dict) or not binaries:
+            raise AdoptError(f"{manifest_url} lists no binaries")
+        for name, digest in binaries.items():
+            if not BINARY_NAME.fullmatch(name) or not isinstance(digest, str) or not HEX64.fullmatch(digest):
+                raise AdoptError(f"{manifest_url} has a malformed entry {name!r}")
+        # The tree's own copies are the publisher's: a tree whose source.json names
+        # other bytes than the publisher's manifest is not this commit's build.
+        for name, digest in (source.get("binaries") or {}).items():
+            if name in binaries and binaries[name] != digest:
+                raise AdoptError(f"{tree}/source.json and {manifest_url} disagree on {name}")
+        marker = addon_fut.result()
 
     # RFD 0200: a tree a lane published holds x86_64 Linux only; the trunk run that adopted it built aarch64 Linux
     # and attested it in completion-linux-aarch64.json (completion.json and completion-linux.json are write-once).
     # Those binaries live under the tree, not under the publisher's commit prefix, and join the manifest here.
     addon: dict[str, str] = {}
-    try:
-        marker = _json(f"{tree}/completion-linux-aarch64.json", fetch)
-    except NotPublished:
-        marker = {}
     if marker:
         if marker.get("key") != tree_key or not isinstance(marker.get("binaries"), dict):
             raise AdoptError(f"{tree}/completion-linux-aarch64.json names key {marker.get('key')!r}")
@@ -166,7 +186,10 @@ def adopt(
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=f".{out.name}.") as staging_name:
         staging = Path(staging_name)
-        for name, digest in sorted(binaries.items()):
+        ordered_items = sorted(binaries.items())
+
+        def _stage_binary(item: tuple[str, str]) -> None:
+            name, digest = item
             url = f"{tree}/{name}" if name in addon else f"{BASE}/{publisher}/{name}"
             data = fetch(url)
             actual = hashlib.sha256(data).hexdigest()
@@ -175,6 +198,13 @@ def adopt(
             path = staging / name
             path.write_bytes(data)
             path.chmod(0o755)
+
+        if len(ordered_items) <= 1:
+            for item in ordered_items:
+                _stage_binary(item)
+        else:
+            with ThreadPoolExecutor(max_workers=min(6, len(ordered_items))) as pool:
+                list(pool.map(_stage_binary, ordered_items))
         manifest = {
             "commit": sha,
             # As the publish job writes it: the commit time keeps a re-run's upload byte-identical.
@@ -188,12 +218,27 @@ def adopt(
             "binaries": dict(sorted(binaries.items())),
             "adoptedFrom": {"commit": publisher, "treeKey": tree_key, "manifest": manifest_url},
         }
-        (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        (staging / "manifest.json").write_text(manifest_text(manifest))
         # The publisher's manifest bytes, for the caller's attestation check of the source.
         (staging / "source-manifest.json").write_bytes(raw_manifest)
         for path in staging.iterdir():
             shutil.move(str(path), out / path.name)
     return manifest
+
+
+def manifest_text(manifest: dict) -> str:
+    """The manifest as JSON whose text has one "commit" key: this commit's.
+
+    cmux.com serves install-static.sh by its sha256 forever, and that script finds the commit with sed, line by line.
+    A second one (adoptedFrom's) makes it stop with "manifest has no commit" on every Mac. The inner key is written
+    with a JSON escape, so it is the same key to every JSON reader and no match for that sed.
+    """
+    text = json.dumps(manifest, indent=2)
+    head, mark, tail = text.partition('"adoptedFrom"')
+    text = head + mark + tail.replace('"commit"', '"\\u0063ommit"', 1)
+    if json.loads(text) != manifest:
+        raise AdoptError("the manifest's text does not read back as the manifest")
+    return text + "\n"
 
 
 def same_publication(ours: dict, published: dict) -> str | None:

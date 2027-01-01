@@ -26,6 +26,7 @@ each one names, with the same comment. A pull request a later commit reverted (R
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -33,6 +34,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 BASE = "feat-cmux-next"
 
@@ -105,7 +108,7 @@ class GitHub:
         self.repo = repo
 
     def _gh(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+        return run_bounded(["gh", "api", *args], capture_output=True, text=True, timeout=60)
 
     def issue(self, number: int) -> Optional[dict]:
         done = self._gh(f"repos/{self.repo}/issues/{number}")
@@ -152,7 +155,7 @@ def plans_from_log(log: str, repo: str) -> List[Plan]:
 
 
 def read_log(ref: str, since: str) -> str:
-    done = subprocess.run(
+    done = run_bounded(
         ["git", "log", "--first-parent", f"--since={since}", "--format=%H%x00%B%x1e", ref],
         capture_output=True, text=True, timeout=300,
     )
@@ -164,8 +167,12 @@ def read_log(ref: str, since: str) -> str:
 def run(the_plan: Plan, github: Any, dry_run: bool) -> List[int]:
     """Close each open issue in the plan; return the numbers closed (or that would be, on a dry run)."""
     closed: List[int] = []
-    for number in the_plan.issues:
-        item = github.issue(number)
+    if len(the_plan.issues) <= 1:
+        items = [github.issue(number) for number in the_plan.issues]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(the_plan.issues))) as pool:
+            items = list(pool.map(github.issue, the_plan.issues))
+    for number, item in zip(the_plan.issues, items):
         if item is None:
             print(f"#{number}: no such issue, skipped")
             continue

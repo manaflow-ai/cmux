@@ -19,11 +19,15 @@ cmux-infra#1777 (2026-12-08) put the appcast proof at that name. Its CLI took on
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
 import subprocess
 import urllib.parse
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 APPCAST = "Upload nightly-next appcasts to R2"
 LEAVE = "Leave the push slot to a newer nightly-next push"
@@ -32,7 +36,7 @@ API_TIMEOUT_SECONDS = 10
 
 
 def api(path):
-    output = subprocess.run(
+    output = run_bounded(
         ["gh", "api", path],
         env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
         check=True, capture_output=True, text=True, timeout=API_TIMEOUT_SECONDS,
@@ -69,12 +73,24 @@ def building(job):
 def find(repo, sha, own_run, want_building):
     query = urllib.parse.urlencode({"branch": "nightly-next", "head_sha": sha, "per_page": MAX_RUNS})
     runs = api(f"repos/{repo}/actions/workflows/nightly.yml/runs?{query}")["workflow_runs"]
-    for run in runs[:MAX_RUNS]:
-        run_id = run.get("id")
-        if (not isinstance(run_id, int) or str(run_id) == str(own_run) or run.get("head_sha") != sha
-                or run.get("head_branch") != "nightly-next"):
-            continue
-        jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
+    candidates = [
+        run["id"] for run in runs[:MAX_RUNS]
+        if isinstance(run.get("id"), int) and str(run["id"]) != str(own_run)
+        and run.get("head_sha") == sha and run.get("head_branch") == "nightly-next"
+    ]
+    if not candidates:
+        return None
+
+    def _jobs(run_id):
+        return api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
+
+    if len(candidates) == 1:
+        job_lists = [_jobs(candidates[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+            job_lists = list(pool.map(_jobs, candidates))
+
+    for run_id, jobs in zip(candidates, job_lists):
         for job in jobs:
             if job.get("name") != "nightly-next-one":
                 continue

@@ -16,6 +16,7 @@ an upload racing the rewrite wins and the next run retries.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 import os
@@ -69,11 +70,22 @@ def _graphql(repository: str, fields: str) -> dict:
 
 def pull_states(repository: str, numbers: list[int]) -> dict[int, dict]:
     """Return pull-request state and closure time through batched GraphQL."""
-    found: dict[int, dict] = {}
-    for start in range(0, len(numbers), GRAPHQL_BATCH):
-        batch = numbers[start:start + GRAPHQL_BATCH]
+    batches = [numbers[start:start + GRAPHQL_BATCH] for start in range(0, len(numbers), GRAPHQL_BATCH)]
+    if not batches:
+        return {}
+
+    def _fetch_batch(batch: list[int]) -> dict:
         fields = " ".join(f"p{n}: pullRequest(number: {n}) {{ state closedAt }}" for n in batch)
-        for key, value in _graphql(repository, fields).items():
+        return _graphql(repository, fields)
+
+    if len(batches) == 1:
+        pages = [_fetch_batch(batches[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+            pages = list(pool.map(_fetch_batch, batches))
+    found: dict[int, dict] = {}
+    for page in pages:
+        for key, value in page.items():
             if isinstance(value, dict):
                 found[int(key[1:])] = value
     return found
@@ -81,15 +93,26 @@ def pull_states(repository: str, numbers: list[int]) -> dict[int, dict]:
 
 def pull_details(repository: str, numbers: list[int]) -> dict[int, dict]:
     """Read bounded state, head, body, and comment metadata for each PR."""
-    found: dict[int, dict] = {}
-    for start in range(0, len(numbers), DETAILS_GRAPHQL_BATCH):
-        batch = numbers[start:start + DETAILS_GRAPHQL_BATCH]
+    batches = [numbers[start:start + DETAILS_GRAPHQL_BATCH] for start in range(0, len(numbers), DETAILS_GRAPHQL_BATCH)]
+    if not batches:
+        return {}
+
+    def _fetch_batch(batch: list[int]) -> dict:
         fields = " ".join(
             f"p{n}: pullRequest(number: {n}) {{ state closedAt headRefOid body "
             f"comments(first: {COMMENT_PAGE_SIZE}) {{ nodes {{ body }} pageInfo {{ hasNextPage }} }} }}"
             for n in batch
         )
-        for key, value in _graphql(repository, fields).items():
+        return _graphql(repository, fields)
+
+    if len(batches) == 1:
+        pages = [_fetch_batch(batches[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+            pages = list(pool.map(_fetch_batch, batches))
+    found: dict[int, dict] = {}
+    for page in pages:
+        for key, value in page.items():
             if not isinstance(value, dict):
                 continue
             connection = value.get("comments")
@@ -97,8 +120,8 @@ def pull_details(repository: str, numbers: list[int]) -> dict[int, dict]:
                 value["commentsComplete"] = False
                 value["commentBodies"] = []
             else:
-                page = connection.get("pageInfo") or {}
-                value["commentsComplete"] = page.get("hasNextPage") is False and \
+                page_info = connection.get("pageInfo") or {}
+                value["commentsComplete"] = page_info.get("hasNextPage") is False and \
                     isinstance(connection.get("nodes"), list)
                 value["commentBodies"] = [
                     node.get("body") or "" for node in connection.get("nodes") or []
@@ -297,8 +320,11 @@ def prune(repository: str, checkout: Path, apply: bool, now: dt.datetime) -> int
     entries = {record.split("\t", 1)[1]: record for record in listing if "\t" in record}
     numbers = sorted({int(path.split("/", 1)[0]) for path in entries
                       if PR_FOLDER.fullmatch(path.split("/", 1)[0])})
-    details = pull_details(repository, numbers)
-    recent = recent_revision_groups(checkout, tip, now)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        details_fut = pool.submit(pull_details, repository, numbers)
+        recent_fut = pool.submit(recent_revision_groups, checkout, tip, now)
+        details = details_fut.result()
+        recent = recent_fut.result()
     keep, drop = plan_media(repository, list(entries), details, now, recent)
     protected = sorted({path for number, info in details.items()
                         for path in protected_media(repository, number, info, set(entries))[0]})

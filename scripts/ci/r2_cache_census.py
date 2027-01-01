@@ -23,6 +23,7 @@ import datetime as dt
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import os
 import sys
@@ -31,6 +32,24 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+
+_STDLIB_BUILD_OPENER = urllib.request.build_opener
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 
 S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 # r2-cache.sh layout: v1/<os>-<arch>/objects/<key>.tar.zst and v1/<os>-<arch>/latest/<prefix>
@@ -111,6 +130,17 @@ def list_page(endpoint_url: str, bucket: str, token: str | None, *, timeout: int
         "SignedHeaders=host;x-amz-content-sha256;x-amz-date, "
         f"Signature={signature}",
     )
+    pool = (
+        _http_pool()
+        if urllib.request.build_opener is _STDLIB_BUILD_OPENER and urllib.request.urlopen is _STDLIB_URLOPEN
+        else None
+    )
+    if pool is not None:
+        # Never follow redirects: SigV4 is bound to its original host and path.
+        status, raw, headers = pool.request(request, timeout, follow_redirects=False)
+        if status >= 300:
+            raise urllib.error.HTTPError(url, status, f"HTTP {status}", headers, io.BytesIO(raw))
+        return raw.decode("utf-8")
     with urllib.request.build_opener(_RejectRedirects()).open(request, timeout=timeout) as response:
         return response.read().decode("utf-8")
 

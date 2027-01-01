@@ -21,17 +21,21 @@ Test: tests/test_ci_pr_context_shadow.py.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 import sys
 from collections import Counter, defaultdict
 from typing import Iterable
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SKIPPED = "skipped"
 
 
 def gh_json(args: list[str]) -> object:
-    out = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120).stdout
+    out = run_bounded(["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120).stdout
     return json.loads(out) if out.strip() else None
 
 
@@ -80,21 +84,32 @@ def classify(runs: list[dict], check_runs: list[dict]) -> dict:
 
 
 def head(repo: str, sha: str) -> dict:
-    runs = []
-    for page in range(1, 4):
-        data = gh_json([f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100&page={page}"]) or {}
-        batch = data.get("workflow_runs") or []
-        runs += [{"check_suite_id": r["check_suite_id"], "path": r["path"]} for r in batch]
-        if len(batch) < 100:
-            break
-    check_runs = []
-    for page in range(1, 11):
-        data = gh_json([f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest&page={page}"]) or {}
-        batch = data.get("check_runs") or []
-        check_runs += [{"name": c["name"], "conclusion": c.get("conclusion"),
-                        "check_suite": {"id": (c.get("check_suite") or {}).get("id")}} for c in batch]
-        if len(batch) < 100:
-            break
+    def _read_runs() -> list[dict]:
+        runs: list[dict] = []
+        for page in range(1, 4):
+            data = gh_json([f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100&page={page}"]) or {}
+            batch = data.get("workflow_runs") or []
+            runs += [{"check_suite_id": r["check_suite_id"], "path": r["path"]} for r in batch]
+            if len(batch) < 100:
+                break
+        return runs
+
+    def _read_check_runs() -> list[dict]:
+        check_runs: list[dict] = []
+        for page in range(1, 11):
+            data = gh_json([f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest&page={page}"]) or {}
+            batch = data.get("check_runs") or []
+            check_runs += [{"name": c["name"], "conclusion": c.get("conclusion"),
+                            "check_suite": {"id": (c.get("check_suite") or {}).get("id")}} for c in batch]
+            if len(batch) < 100:
+                break
+        return check_runs
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs_fut = pool.submit(_read_runs)
+        checks_fut = pool.submit(_read_check_runs)
+        runs = runs_fut.result()
+        check_runs = checks_fut.result()
     return {"sha": sha, **classify(runs, check_runs)}
 
 
@@ -123,14 +138,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "heads":
         shas = args.shas
     else:
-        out = subprocess.run(["gh", "pr", "list", "-R", args.repo, "--state", "merged", "--base", args.base,
+        out = run_bounded(["gh", "pr", "list", "-R", args.repo, "--state", "merged", "--base", args.base,
                               "--limit", str(args.last), "--json", "headRefOid", "--jq", ".[].headRefOid"],
                              check=True, capture_output=True, text=True, timeout=120).stdout
         shas = out.split()
-    rows = []
-    for sha in shas:
-        row = head(args.repo, sha)
-        rows.append(row)
+    if len(shas) <= 1:
+        rows = [head(args.repo, sha) for sha in shas]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(shas))) as pool:
+            rows = list(pool.map(lambda sha: head(args.repo, sha), shas))
+    for row in rows:
         print(json.dumps(row), flush=True)
     print(json.dumps({"total": total(rows)}))
     return 0

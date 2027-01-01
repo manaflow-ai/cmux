@@ -32,12 +32,15 @@ last park before the next dispatch: ~7 dispatches in 12 h in place of ~40. Leo, 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 import os
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PARKED_PREFIX = "ios-verify-parked-"
 # `none`: a request job parked a head no fleet step holds yet (it got no dispatch through a spent rate limit).
@@ -60,7 +63,7 @@ def backoff_s(n: int) -> int:
 
 
 def run(*cmd: str, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout)
+    return run_bounded(list(cmd), capture_output=True, text=True, timeout=timeout)
 
 
 def parse(key: str) -> tuple[int, str, list[str]] | None:
@@ -124,7 +127,12 @@ def decide(entry: dict, repo: str, now: dt.datetime, gh=run, ci=run) -> tuple[st
         return "drop", f"#{pr} is {state}"
     if head != sha:
         return "drop", f"#{pr} moved to {head[:12]}; that head has its own run"
-    live = [(i, s) for i in ids if (s := step_state(i, ci)) in LIVE]
+    if len(ids) <= 1:
+        states = [step_state(i, ci) for i in ids]
+    else:
+        with ThreadPoolExecutor(max_workers=min(6, len(ids))) as pool:
+            states = list(pool.map(lambda step_id: step_state(step_id, ci), ids))
+    live = [(i, s) for i, s in zip(ids, states) if s in LIVE]
     if live:
         return "wait", ", ".join(f"{i} {s}" for i, s in live)
     return "dispatch", f"#{pr} at {sha[:12]}: steps {', '.join(ids) or 'none'} ended"
@@ -133,11 +141,17 @@ def decide(entry: dict, repo: str, now: dt.datetime, gh=run, ci=run) -> tuple[st
 def live_heads(repo: str, gh=None) -> set[str] | None:
     """Head SHAs with a verify run queued or in progress (two list reads); None when a read failed (dispatch as before)."""
     gh = gh or run
+    statuses = ("queued", "in_progress")
+
+    def _fetch(status: str) -> subprocess.CompletedProcess:
+        return gh("gh", "api", "-X", "GET", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs",
+                  "-f", "event=workflow_dispatch", "-f", f"status={status}", "-f", "per_page=100",
+                  "--jq", '.workflow_runs[].display_title')
+
+    with ThreadPoolExecutor(max_workers=len(statuses)) as pool:
+        results = list(pool.map(_fetch, statuses))
     shas: set[str] = set()
-    for status in ("queued", "in_progress"):
-        p = gh("gh", "api", "-X", "GET", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs",
-               "-f", "event=workflow_dispatch", "-f", f"status={status}", "-f", "per_page=100",
-               "--jq", '.workflow_runs[].display_title')
+    for p in results:
         if p.returncode != 0:
             return None
         shas.update(m.group(1) for m in re.finditer(r" at ([0-9a-f]{40})$", p.stdout, re.M))

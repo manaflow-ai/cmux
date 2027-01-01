@@ -10,6 +10,7 @@ annotation scanned nothing (no project selected) or predates the shadow step, an
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 import re
@@ -20,7 +21,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 FEED = fleet_config.controller() + "/v1/github/timing/records"  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 WORKFLOW = "cmux-next React Doctor"
 JOB = "React Doctor (changed React projects)"
@@ -34,7 +39,11 @@ def epoch(stamp: str) -> int:
 def jobs(repo: str, since: int) -> list[dict]:
     found, cursor = {}, since
     while True:
-        status, body, _ = deadline_http.request(f"{FEED}?repo={repo}&since={cursor}&limit=20000", 120)
+        url = f"{FEED}?repo={repo}&since={cursor}&limit=20000"
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            status, body, _ = _HTTP_POOL.request(url, 120)
+        else:
+            status, body, _ = deadline_http.request(url, 120)
         if status != 200:
             raise SystemExit(f"timing feed answered {status}")
         page = json.loads(body)
@@ -48,7 +57,7 @@ def jobs(repo: str, since: int) -> list[dict]:
 
 
 def verdict(repo: str, job_id: int) -> str | None:
-    out = subprocess.run(["gh", "api", f"repos/{repo}/check-runs/{job_id}/annotations"], capture_output=True,
+    out = run_bounded(["gh", "api", f"repos/{repo}/check-runs/{job_id}/annotations"], capture_output=True,
                          text=True, timeout=60)
     if out.returncode != 0:
         return None
@@ -68,10 +77,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rows = jobs(args.repo, epoch(args.since))
     counts = {"true": [0, 0], "false": [0, 0]}
-    read = 0
-    for r in rows[: args.limit]:
-        v = verdict(args.repo, r["id"])
-        read += 1
+    selected = rows[: args.limit]
+    if len(selected) <= 1:
+        verdicts = [verdict(args.repo, r["id"]) for r in selected]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
+            verdicts = list(pool.map(lambda row: verdict(args.repo, row["id"]), selected))
+    read = len(selected)
+    for r, v in zip(selected, verdicts):
         if v:
             counts[v][0] += 1
             counts[v][1] += r.get("seconds") or 0

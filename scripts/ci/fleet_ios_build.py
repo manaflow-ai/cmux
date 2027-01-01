@@ -32,6 +32,9 @@ import http.client
 import json
 import os
 import re
+import shutil
+import signal
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -39,6 +42,34 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+try:
+    import deadline_http as _deadline_http
+    _HTTP_POOL = _deadline_http.ConnectionPool(max_per_host=4)
+except ImportError:
+    _deadline_http = None
+    _HTTP_POOL = None
+try:
+    from ci_process_tree import terminate as _terminate_proc
+except ImportError:
+    def _terminate_proc(proc):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_DEFAULT_TARFILE_OPEN = tarfile.open
 
 ROUTE = "https://gh-events.cmux.com/github/ios-build"
 AUDIENCE = "cmux-ios-build"
@@ -92,6 +123,9 @@ def oidc_token(env=os.environ, opener=urllib.request.urlopen):
         return None
     req = urllib.request.Request(f"{url}&audience={AUDIENCE}", headers={"Authorization": f"Bearer {bearer}"})
     try:
+        if opener is _STDLIB_URLOPEN and _HTTP_POOL is not None:
+            _, body, _ = _HTTP_POOL.request(req, CALL_TIMEOUT, raise_errors=True)
+            return json.loads(body.decode("utf-8")).get("value") or None
         with opener(req, timeout=CALL_TIMEOUT) as resp:
             return json.load(resp).get("value") or None
     except (urllib.error.URLError, OSError, ValueError) as exc:
@@ -105,6 +139,12 @@ def call(token, body, opener=urllib.request.urlopen):
         ROUTE, data=json.dumps(body).encode(), method="POST",
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": USER_AGENT})
     try:
+        if opener is _STDLIB_URLOPEN and _HTTP_POOL is not None:
+            status, raw, headers = _HTTP_POOL.request(req, CALL_TIMEOUT, raise_errors=False)
+            if 200 <= status < 300:
+                return status, json.loads(raw.decode("utf-8")), None
+            retry = headers.get("Retry-After") if headers else None
+            return status, {"error": raw[:300].decode(errors="replace").strip()}, retry
         with opener(req, timeout=CALL_TIMEOUT) as resp:
             return resp.status, json.load(resp), None
     except urllib.error.HTTPError as exc:
@@ -114,10 +154,73 @@ def call(token, body, opener=urllib.request.urlopen):
         return 0, {"error": str(exc)}, None
 
 
+def _decompress_binary():
+    if os.environ.get("CMUX_DISABLE_PIGZ") == "1":
+        return None
+    return shutil.which("pigz") or shutil.which("gzip")
+
+
+def _validate_and_extract_stream(tar, stage_dir):
+    for m in tar:
+        if m.name.startswith("/") or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
+            raise ValueError(f"out.tgz member {m.name!r} is not a plain file or directory inside it")
+        tar.extract(m, path=stage_dir)
+
+
 def extract(archive, out_dir, what):
     """Unpack out.tgz into out_dir (plain files and directories inside it only); True when every output is there."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    decompressor = _decompress_binary() if tarfile.open is _DEFAULT_TARFILE_OPEN else None
+    if decompressor:
+        stage = Path(tempfile.mkdtemp(prefix=".fleet-ios-stage-", dir=str(out_dir)))
+        try:
+            proc = subprocess.Popen(
+                [decompressor, "-dc", str(archive)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            assert proc.stdout is not None
+            try:
+                with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+                    _validate_and_extract_stream(tar, stage)
+            except BaseException:
+                _terminate_proc(proc)
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+                if proc.stderr:
+                    try:
+                        proc.stderr.close()
+                    except OSError:
+                        pass
+                raise
+            try:
+                while proc.stdout.read(65536):
+                    pass
+            except OSError:
+                pass
+            finally:
+                proc.stdout.close()
+            stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
+            if proc.stderr:
+                proc.stderr.close()
+            if proc.wait() != 0:
+                raise tarfile.ReadError(f"{decompressor} failed: {stderr}")
+            for entry in stage.iterdir():
+                target = out_dir / entry.name
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                elif target.exists() or target.is_symlink():
+                    target.unlink()
+                shutil.move(str(entry), str(target))
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+        return all((out_dir / name).exists() for name in OUTPUTS[what])
+
     with tarfile.open(archive, "r:gz") as tar:
         members = tar.getmembers()
         for m in members:
@@ -228,8 +331,17 @@ def run(what, out, timeout, queue_timeout, token, opener=urllib.request.urlopen,
             for attempt in range(2):
                 try:
                     with opener(get, timeout=600) as resp, open(archive, "wb") as f:
-                        while chunk := resp.read(1 << 20):
-                            f.write(chunk)
+                        if isinstance(resp, http.client.HTTPResponse):
+                            buf = bytearray(1 << 20)
+                            view = memoryview(buf)
+                            while True:
+                                n = resp.readinto(buf)
+                                if not n:
+                                    break
+                                f.write(view[:n])
+                        else:
+                            while chunk := resp.read(1 << 20):
+                                f.write(chunk)
                         # HTTPResponse.read(size) can reach EOF without raising IncompleteRead.
                         if getattr(resp, "length", None):
                             raise http.client.IncompleteRead(b"")

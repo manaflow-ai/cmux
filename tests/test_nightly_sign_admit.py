@@ -29,11 +29,13 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +45,9 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts" / "ci" / "nightly_sign_admit.py"
+if str(ROOT / "scripts" / "ci") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_sign_admit  # noqa: E402
 REPO = "manaflow-ai/cmux"
 RUN_ID = 38867835181
 ATTEMPT = 2
@@ -151,7 +156,7 @@ class FakeGitHub:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     def close(self) -> None:
         self.server.shutdown()
@@ -215,6 +220,7 @@ class AdmitCase(unittest.TestCase):
         fake = FakeGitHub(data)
         self.addCleanup(fake.close)
         tmp = Path(tempfile.mkdtemp(prefix="nightly-sign-admit-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
         output = tmp / "github-output"
         output.write_text("", encoding="utf-8")
         env = {
@@ -224,13 +230,19 @@ class AdmitCase(unittest.TestCase):
             "GITHUB_OUTPUT": str(output),
             "GITHUB_STEP_SUMMARY": str(tmp / "summary.md"),
         }
-        proc = subprocess.run(
-            [sys.executable, "-I", str(TOOL), "--repo", REPO, "--source-run-id", run_id,
-             "--source-run-attempt", attempt, "--out", str(tmp / "out")],
-            env=env, capture_output=True, text=True, timeout=120, check=False,
-        )
+        argv = ["--repo", REPO, "--source-run-id", run_id,
+                "--source-run-attempt", attempt, "--out", str(tmp / "out")]
+        stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(nightly_sign_admit, "API", fake.base.rstrip("/")), \
+                mock.patch("sys.stdout", stdout_buf), \
+                mock.patch("sys.stderr", stderr_buf):
+            try:
+                code = nightly_sign_admit.main(argv)
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
         outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines() if "=" in line)
-        return {"code": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr, "outputs": outputs,
+        return {"code": code, "stdout": stdout_buf.getvalue(), "stderr": stderr_buf.getvalue(), "outputs": outputs,
                 "out": tmp / "out", "requests": fake.requests}
 
     def assert_refused(self, result: dict, reason: str) -> None:
@@ -499,6 +511,205 @@ class AdmitCase(unittest.TestCase):
         data = scenario("main", ())
         self.assert_skipped(self.run_tool(data), "prepared no app")
 
+    def test_admit_overlaps_identity_ref_digests_and_variant_downloads(self) -> None:
+        data = scenario("main", ("universal", "arm64"))
+        identity_barrier = threading.Barrier(3, timeout=5.0)
+        ref_jobs_barrier = threading.Barrier(2, timeout=5.0)
+        digest_barrier = threading.Barrier(2, timeout=5.0)
+        blob_barrier = threading.Barrier(2, timeout=5.0)
+
+        fake = FakeGitHub(data)
+        self.addCleanup(fake.close)
+        orig_route = fake.route
+
+        def gated_route(path: str, query: dict) -> tuple[int, object, dict]:
+            repo_prefix = f"/repos/{REPO}"
+            rest = path[len(repo_prefix):] if path.startswith(f"{repo_prefix}/") else ""
+            if rest in (
+                f"/actions/runs/{RUN_ID}/attempts/{ATTEMPT}",
+                "/actions/workflows/nightly.yml",
+                f"/actions/runs/{RUN_ID}",
+            ) and data.get("run_reads", 0) == 0:
+                identity_barrier.wait()
+            elif rest.startswith("/compare/") or rest == f"/actions/runs/{RUN_ID}/jobs":
+                ref_jobs_barrier.wait()
+            elif rest.startswith("/check-runs/") and rest.endswith("/annotations"):
+                digest_barrier.wait()
+            elif path.startswith("/blob/"):
+                blob_barrier.wait()
+            return orig_route(path, query)
+
+        fake.route = gated_route
+        tmp = Path(tempfile.mkdtemp(prefix="nightly-sign-admit-parallel-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with mock.patch.object(nightly_sign_admit, "API", fake.base.rstrip("/")):
+            result = nightly_sign_admit.admit(
+                nightly_sign_admit.GitHub("fake-token"), REPO, str(RUN_ID), str(ATTEMPT), tmp / "out"
+            )
+        self.assertTrue(result["admitted"])
+        self.assertEqual([v["variant"] for v in result["variants"]], ["universal", "arm64"])
+        for variant, tarball in data["tarballs"].items():
+            self.assertEqual((tmp / "out" / variant / "cmux-prepared-app.tar.gz").read_bytes(), tarball)
+
+    def test_github_get_and_blob_url_reuse_keepalive_socket(self) -> None:
+        accepts = 0
+        requests = 0
+        lock = threading.Lock()
+
+        class KeepAliveHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args) -> None:  # noqa: D102
+                pass
+
+            def do_GET(self) -> None:  # noqa: N802
+                nonlocal requests
+                with lock:
+                    requests += 1
+                if self.path == "/blob-redir":
+                    self.send_response(302)
+                    self.send_header("Location", "https://blob.example/file.zip")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = json.dumps({"ok": True, "path": self.path}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class CountingServer(ThreadingHTTPServer):
+            def get_request(self):  # noqa: D102
+                nonlocal accepts
+                with lock:
+                    accepts += 1
+                return super().get_request()
+
+        server = CountingServer(("127.0.0.1", 0), KeepAliveHandler)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        gh = nightly_sign_admit.GitHub("fake-token")
+        self.addCleanup(gh._pool.close)
+        with mock.patch.object(nightly_sign_admit, "API", base):
+            for i in range(4):
+                self.assertEqual(gh.get(f"/item/{i}"), {"ok": True, "path": f"/item/{i}"})
+            self.assertEqual(gh.blob_url(f"{base}/blob-redir"), "https://blob.example/file.zip")
+        self.assertEqual(requests, 5)
+        self.assertEqual(accepts, 1)
+
+
+
+
+def _run_one_parallel_case(item):
+    cls_name, method_name = item
+    case = globals()[cls_name](method_name)
+    result = unittest.TestResult()
+    case.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _maybe_run_parallel() -> None:
+    import concurrent.futures as _cf
+    import multiprocessing as _mp
+    import os as _os
+    import sys as _sys
+    import threading as _th
+    import time as _time
+
+    if (
+        len(_sys.argv) != 1
+        or _os.environ.get("CMUX_TEST_NIGHTLY_SIGN_ADMIT_SERIAL") == "1"
+        or _th.active_count() != 1
+        or _mp.current_process().daemon
+        or not hasattr(_os, "fork")
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    classes = []
+    work = []
+    for name, obj in list(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            if obj.__module__ != __name__:
+                continue
+            methods = loader.getTestCaseNames(obj)
+            if methods:
+                classes.append(obj)
+                for method in methods:
+                    work.append((name, method))
+    workers = min(_os.cpu_count() or 1, 8, len(work))
+    if workers <= 1 or len(work) < 4:
+        return
+    started = _time.monotonic()
+    setup_mod = globals().get("setUpModule")
+    teardown_mod = globals().get("tearDownModule")
+    setup_classes = []
+    if callable(setup_mod):
+        setup_mod()
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = total_xfail = total_xpass = 0
+    try:
+        for cls in classes:
+            cls.setUpClass()
+            setup_classes.append(cls)
+        ctx = _mp.get_context("fork")
+        with _cf.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            for ran, fails, errs, sk, xf, xp in pool.map(_run_one_parallel_case, work):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+    finally:
+        for cls in reversed(setup_classes):
+            try:
+                cls.tearDownClass()
+            finally:
+                cls.doClassCleanups()
+        if callable(teardown_mod):
+            teardown_mod()
+    elapsed = _time.monotonic() - started
+    out = _sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nERROR: " + desc + "\n" + "-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nFAIL: " + desc + "\n" + "-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    _sys.exit(0 if ok else 1)
+
 
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main(verbosity=2)
