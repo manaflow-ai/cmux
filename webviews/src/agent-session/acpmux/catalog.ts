@@ -375,8 +375,12 @@ export function useHarnessesListed(): boolean {
 /// Whether `active` has stayed true for `boundMs` since it last turned true; false again once it ends.
 function useOutlasted(active: boolean, boundMs: number): boolean {
   const [outlasted, setOutlasted] = useState(false);
+  const [tracked, setTracked] = useState(() => ({ active, boundMs }));
+  if (tracked.active !== active || tracked.boundMs !== boundMs) {
+    setTracked({ active, boundMs });
+    if (outlasted) setOutlasted(false);
+  }
   useEffect(() => {
-    setOutlasted(false);
     if (!active) return;
     return scheduleVisibleTimeout(boundMs, () => setOutlasted(true));
   }, [active, boundMs]);

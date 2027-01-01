@@ -176,11 +176,11 @@ export function liveLinkShows(line: LiveLinkLine | undefined, said: boolean): bo
 /// acpmux's `since`, kept until the link is up again. Undefined while up.
 function useDownSince(down: boolean, since: number | undefined): number | undefined {
   const [start, setStart] = useState<number | undefined>(undefined);
+  if (!down && start !== undefined) setStart(undefined);
   const startRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!down) {
       startRef.current = undefined;
-      setStart(undefined);
       return;
     }
     const now = Date.now();
@@ -194,11 +194,9 @@ function useDownSince(down: boolean, since: number | undefined): number | undefi
 /// True once `start` is `ms` in the past: one timer per stretch, nothing at idle.
 function usePast(start: number | undefined, ms: number): boolean {
   const [past, setPast] = useState(false);
+  if (start === undefined && past) setPast(false);
   useEffect(() => {
-    if (start === undefined) {
-      setPast(false);
-      return;
-    }
+    if (start === undefined) return;
     const now = Date.now();
     const dueAt = start + ms;
     if (dueAt <= now) {

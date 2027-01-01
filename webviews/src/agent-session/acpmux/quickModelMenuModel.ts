@@ -1,7 +1,7 @@
 import { lastHarnessOf } from "./lastPick";
 import { type SessionAuth } from "./sessionAuth";
 import type { HarnessUpdates } from "./harnessUpdateList";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSessionScopedState } from "./useSessionScopedState";
 import { agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { AGENT_BRANDS } from "../shared/agentBrands.generated";
@@ -839,7 +839,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   // The chat/family the latest pick was for: a late answer for another chat changes nothing here.
   const pickFor = useRef(scopeKey);
   // Another chat's or family's accounts never show for this one (state above is scoped to scopeKey).
-  useEffect(() => {
+  useLayoutEffect(() => {
     pickFor.current = scopeKey;
   }, [scopeKey]);
   const pick = async (routeId: string | null): Promise<boolean> => {

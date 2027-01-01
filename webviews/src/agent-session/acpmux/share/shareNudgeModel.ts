@@ -219,9 +219,7 @@ export function useShareNudge(
       chat.sessionId !== shownIn ||
       !context.tipsOn ||
       (chat.listedSessions === true && hasMultipleOwnChats(chat.sessions)));
-  useEffect(() => {
-    if (stale) setPhase("done");
-  }, [stale]);
+  if (stale) setPhase("done");
   return {
     shown: phase === "shown" && !stale,
     close: () => setPhase("done"),
