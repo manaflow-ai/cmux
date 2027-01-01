@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -87,13 +88,11 @@ export function useSessionHover(
       dismiss();
     });
   }, [dismiss]);
-  useEffect(() => {
+  if (!intent.shown && swapped !== null) setSwapped(null);
+  useLayoutEffect(() => {
     const anchor = intent.shown;
     shown.current = anchor !== null;
-    if (!anchor) {
-      setSwapped(null);
-      return;
-    }
+    if (!anchor) return;
     const doc = anchor.ownerDocument;
     if (!isPageHidden(doc)) {
       setPlaced({ anchor, side: hoverCardSide(anchor) });

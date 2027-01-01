@@ -30,14 +30,18 @@ export function ChiefContactSheet({
     generation.current += 1;
     return generation.current;
   };
+  const [trackedLoad, setTrackedLoad] = useState(() => ({ service, refresh }));
+  if (trackedLoad.service !== service || trackedLoad.refresh !== refresh) {
+    setTrackedLoad({ service, refresh });
+    if (busy) setBusy(false);
+    if (loaded) setLoaded(false);
+    if (status.state !== "idle") setStatus({ state: "idle" });
+    if (error !== undefined) setError(undefined);
+  }
   useEffect(() => {
     const current = advanceGeneration();
     let stop: (() => void) | undefined;
     inFlight.current = false;
-    setBusy(false);
-    setLoaded(false);
-    setStatus({ state: "idle" });
-    setError(undefined);
     const live = () => generation.current === current;
     const changed = (next: ChiefContactStatus) => {
       if (!live()) return;

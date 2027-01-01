@@ -89,6 +89,16 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   // size its spec does not give) is not at its height: an opening chat waits for it
   // (unsettledHeights.ts), while it is near enough to draw. One a screen or more away (or in a hidden
   // pane) draws only once the reader comes near it, so nothing waits on it.
+  const [trackedDiagram, setTrackedDiagram] = useState(() => ({ near, mode, spec }));
+  if (trackedDiagram.near !== near || trackedDiagram.mode !== mode || trackedDiagram.spec !== spec) {
+    setTrackedDiagram({ near, mode, spec });
+    if (near) {
+      if (failure !== undefined) setFailure(undefined);
+      if (drawn) setDrawn(false);
+      if (saved) setSaved(false);
+      if (viewerSvg !== null) setViewerSvg(null);
+    }
+  }
   useUnsettledHeight(!reserve && reach !== "far" && !drawn && !failure && !showCode);
 
   useEffect(() => {
@@ -99,10 +109,6 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
     savingRef.current = false;
     saveCleanup.current?.();
     saveCleanup.current = undefined;
-    setFailure(undefined);
-    setDrawn(false);
-    setSaved(false);
-    setViewerSvg(null);
     const drawing =
       mode === "mermaid" ? renderMermaid(libraries, spec, target) : renderVega(libraries, mode, spec, target);
     drawing.then(
