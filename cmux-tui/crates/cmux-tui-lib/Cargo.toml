@@ -135,6 +135,7 @@ cmux-embed.workspace = true
 # `cmux pack`: theme packs read, checked, compiled and swapped.
 cmux-theme-pack.workspace = true
 cmux-tui-customize-cli.workspace = true
+cmux-tui-cloud-chat-cli.workspace = true
 cmux-customize.workspace = true
 cmux-customize-recipes.workspace = true
 # `cmux customize docs keybindings`: every action a key can run, with no app open.

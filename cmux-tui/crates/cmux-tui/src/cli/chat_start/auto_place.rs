@@ -16,13 +16,7 @@ use serde_json::Value;
 use super::super::cloud_start_chat::Machine;
 use super::super::{GlobalArgs, OutputMode};
 use super::{Route, Start, hybrid_start};
-use agent_vm::AgentVm;
-
-#[path = "agent_vm.rs"]
-mod agent_vm;
-
-/// The `--on` word that asks for Auto by name.
-pub(super) const AUTO: &str = "auto";
+use cmux_tui_cloud_chat_cli::chat_start::agent_vm::{self, AgentVm};
 
 /// Whether Auto weighs this start: it names no target, and nothing in it is this Mac's own (a
 /// clone, a folder here, an environment, files to attach), so a Cloud VM would run it the same.

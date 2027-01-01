@@ -299,44 +299,7 @@ impl Flags {
 /// `ACPMUX_SESSION_TOKEN` with `ACPMUX_SESSION_TOKEN_SOCKET` (an agent's proof of its own
 /// session, which `cmux acp send` shows only to the daemon that issued it; that daemon never
 /// passes it on, acpmux client.rs). `credential_env_tests.rs` holds every other name.
-pub(crate) const CREDENTIAL_ENV: &[&str] = &[
-    // A join token (`cmux machine add`): one machine's enrollment.
-    "CMUX_JOIN",
-    // The account's bearer token.
-    "CMUX_CLOUD_ACCESS_TOKEN",
-    // Names a person's shell may export for the account's token (`cmux auth token`).
-    "CMUX_ACCESS_TOKEN",
-    "CMUX_API_TOKEN",
-    "CMUX_TOKEN",
-    // `cmux vm`'s API key: the VM commands read it, not acpmux.
-    "CMUX_VM_API_KEY",
-    // The machine provider's token: the app's own transport reads it and drops it at start.
-    "CMUX_MACHINE_PROVIDER_TOKEN",
-    // The debug sign-in's credentials file: the app's sign-in reads it, never a child.
-    "CMUX_AUTH_CREDENTIALS_FILE",
-    // The relay Worker's ticket key: a Worker secret, never a process's.
-    "CMUX_RELAY_TICKET_KEY",
-    // A workflow run's token: acpmux mints it for its runner, which needs no inherited one.
-    "CMUX_WORKFLOW_RUNNER_TOKEN",
-    // The machine provider's workspace grant, dropped with its token (config/ghostty_helper.rs).
-    "CMUX_PROVIDER_WORKSPACE_AUTHORITY",
-    // Other programs' secrets (the relay, a pane provider, weft): no cmux child reads them.
-    "CMUX_RELAY_HMAC_SECRET",
-    "CMUX_PANE_APP_CREDENTIAL",
-    "WEFT_ADMIN_TOKEN",
-    "WEFT_TICKET_SEED",
-    // Cloud VM providers' credentials (the private pool tool's): `cmux vm` reads them in
-    // its own process; no child this module starts makes a VM.
-    "CLOUDSDK_AUTH_ACCESS_TOKEN",
-    "GOOGLE_OAUTH_ACCESS_TOKEN",
-    "FREESTYLE_API_KEY",
-    // This machine's hub credential: acpmux reads it from its own store, never from the environment
-    // (joined_model_plane.rs), so an inherited copy is only a leak.
-    "CMUX_MACHINE_CREDENTIAL",
-    // Automation secrets' example names (cli/automation_secret.rs): a value under them is a secret.
-    "CMUX_PRO_KEY",
-    "MODELS_CATALOG_TOKEN",
-];
+pub(crate) use cmux_tui_cloud_chat_cli::CREDENTIAL_ENV;
 
 /// This program as `cmux` (argv[0]), so the `host` verbs, which exist only on the `cmux`
 /// surface, run too when this is `cmux-tui` (the app runs its bundled `cmux-tui device …`).

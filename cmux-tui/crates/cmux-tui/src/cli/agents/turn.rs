@@ -32,10 +32,6 @@ use super::super::{GlobalArgs, OutputMode};
 use super::{AgentFailure, chat, wait};
 use cmux_json::JsonSet as _;
 
-/// How long `--wait` waits when `--timeout` is absent: Cloud's default.
-pub(in crate::cli) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
-/// The longest `--timeout`: Cloud's.
-pub(in crate::cli) const MAX_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
 /// One idle wait: the MCP tool's cap, so each slice is the wait an MCP call makes.
 const SLICE: Duration = Duration::from_secs(wait::MAX_TIMEOUT_SECONDS);
 /// The pause when the chat is idle but the prompt's turn has not started yet.
