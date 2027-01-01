@@ -162,6 +162,24 @@ impl Hub {
             }));
             return self.prompt_unless_held(session, blocks, client, steer, opts).await;
         };
+        // A reconnect reuses an ID that the source may have run. Until the older segment
+        // arrives, absence from the tail proves nothing. Check before begin_outcome inserts
+        // this ID, so a second retry cannot mistake a temporary refusal for acceptance.
+        if opts.resend
+            && session.ownership_epoch() > 0
+            && crate::qos::off_worker(|| self.history_following(&session.id).is_some())
+        {
+            if self.prompt_dedupe_may_scan_disk(session, &prompt_id) {
+                park_admission(session, &mut opts);
+            }
+            if !crate::qos::off_worker(|| self.knows_prompt(session, &prompt_id, true)) {
+                return Err(RpcError::new(
+                    -32000,
+                    "retry.history_loading: the chat is still loading its earlier messages",
+                )
+                .with_data(json!({"reason": "retry.history_loading", "retryable": true})));
+            }
+        }
         let duplicate = |v: Value| {
             let mut answer = json!({"sessionId": session.id, "promptId": prompt_id, "duplicate": true, "queued": false, "turnId": v.pointer("/_meta/acpmux/turnId")});
             if v.pointer("/_meta/acpmux/surgeHeld").and_then(Value::as_bool) == Some(true) {
