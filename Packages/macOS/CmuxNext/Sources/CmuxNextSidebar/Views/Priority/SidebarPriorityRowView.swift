@@ -100,7 +100,7 @@ final class SidebarPriorityRowView: NSView {
         let local = superview.map { convert(point, from: $0) } ?? point
         guard bounds.contains(local) else { return nil }
         for button in actionButtons where !button.isHidden && button.frame.contains(local) {
-            return button.hitTest(convert(local, to: button)) ?? button
+            return button.hitTest(local) ?? button
         }
         if !answers.isHidden {
             let inAnswers = answers.convert(local, from: self)
