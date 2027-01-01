@@ -35,3 +35,13 @@ extends when the package declares it, and then, one hop, the suites that name a 
 shared harness). Direct users that name more changed types come first. The shard keeps at most 40 suites and 1000
 bytes of filter, the changed suites first, and the route's reasons name the suites left out. The tip suite still
 runs everything. Test: tests/test_cmux_next_route.py DependentSuites.
+
+## 2026-12-25: the job had never run
+
+The job's `if:` read `swift`, and the router's last blocks (the cheap tier, and the PR fast tier of cmux#54763) write
+`swift=false` on every pull request into feat-cmux-next without `full-ci`, so it was skipped every time from the day it
+landed. The router's log still printed `swift=true` and the suites, and the test gave the job `swift: "true"` itself.
+Now the router writes `swift_suites=true` at the head handed to land (`ready-to-land`) when its own route said Swift,
+and the job reads that as well. `swift` stays false for the Mac jobs. Other heads keep skipping the suites: a build of
+the package's tests per push is more than the fleet has. The switch is unchanged (`CI_PR_SWIFT_SUITES=0`).
+Test: tests/test_cmux_next_pr_swift_suites.py test_the_routers_own_outputs_schedule_the_land_heads_suites.
