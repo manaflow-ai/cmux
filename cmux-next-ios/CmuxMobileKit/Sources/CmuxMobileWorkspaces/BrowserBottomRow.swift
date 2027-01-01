@@ -28,6 +28,11 @@ import UIKit
 /// Keyboard shows only for a streamed page. While the streamed page's keyboard shows, the
 /// row steps aside: the key bar above the keyboard is the only row there, its Hide Keyboard
 /// on the toggle's spot.
+///
+/// On a wide window (iPhone Duo's inner display, iPad) the Workspaces list beside the page has
+/// its compose button and New task bar at the bottom: the row rides on their center line
+/// (`Metrics.wideBottom`), not on the safe area's edge, where it sat against the floating tab
+/// bar upright (Aziz, 2026-12-21: the same y as the + button and the task composer bar).
 struct BrowserBottomRow: View {
     let tab: TabsKitTab
     /// The streamed page whose keyboard the trailing toggle shows (nil: a local web view).
@@ -42,6 +47,8 @@ struct BrowserBottomRow: View {
     var menuOpen = false
     /// The home indicator's inset (the accessory row already rests on it).
     var safeBottom: CGFloat = 0
+    /// The page is beside the Workspaces list (a wide window): the row lines up with its bottom bar.
+    var wide = false
     @Environment(\.tabsKitTheme) private var theme
     /// The address capsule in the tabs screen's space: where the page menu grows from.
     @State private var addressFrame: CGRect = .zero
@@ -56,12 +63,19 @@ struct BrowserBottomRow: View {
         /// `max(safeBottom, 20)` above the screen's.
         var bottom: CGFloat
 
-        init(_ m: TabsKitTheme.Metrics, safeBottom: CGFloat = 0) {
+        init(_ m: TabsKitTheme.Metrics, safeBottom: CGFloat = 0, wide: Bool = false) {
             control = m.control
             side = m.sideInset
             gap = m.gap
             forwardExtra = m.forwardExtra
-            bottom = max(0, 20 - safeBottom)
+            bottom = wide ? Self.wideBottom(control: m.control) : max(0, 20 - safeBottom)
+        }
+
+        /// Room under the row beside the Workspaces list: the compose button (56 pt) rests 12 pt
+        /// over the safe area's edge, so its center is 40 pt up; a 48 pt row centered there has
+        /// 16 pt under it. The New task bar shares that center line.
+        static func wideBottom(control: CGFloat) -> CGFloat {
+            WorkspaceComposeButton.gap + (WorkspaceComposeButton.size - control) / 2
         }
 
         /// ‹ › as one capsule: the old bar's back | forward capsule.
@@ -92,9 +106,10 @@ struct BrowserBottomRow: View {
     /// A browser page's insets under this row: the bottom is the old bottom bar's
     /// (`ToolbarLayout.barInset`), the row's top less 8 pt, so the page ends 8 pt above the row as
     /// it ended above that bar, and a streamed page's picture is never under the row.
-    static func pageInsets(_ insets: EdgeInsets, metrics m: TabsKitTheme.Metrics) -> EdgeInsets {
+    static func pageInsets(_ insets: EdgeInsets, metrics m: TabsKitTheme.Metrics, wide: Bool = false) -> EdgeInsets {
         var insets = insets
-        insets.bottom = max(insets.bottom, 20) + m.control + 8
+        insets.bottom = wide ? insets.bottom + Metrics.wideBottom(control: m.control) + m.control + 8
+            : max(insets.bottom, 20) + m.control + 8
         return insets
     }
 
@@ -105,7 +120,7 @@ struct BrowserBottomRow: View {
     }
 
     var body: some View {
-        let m = Metrics(theme.metrics, safeBottom: safeBottom)
+        let m = Metrics(theme.metrics, safeBottom: safeBottom, wide: wide)
         let showsHistory = tab.features.contains(.history)
         let typing = streamed?.keyboard == true
         HStack(spacing: m.gap) {

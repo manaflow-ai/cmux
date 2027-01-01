@@ -21,6 +21,7 @@ struct WorkspaceTabPage: View {
     /// terminal its size claim back (`coversTerminal` reads the same key, `TerminalChatPage`).
     @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
     private var chatToggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
 
     var body: some View {
         let _ = chatToggleOn
@@ -85,7 +86,7 @@ struct WorkspaceTabPage: View {
             // With the horizontal tabs the bottom row is the old bottom bar, and the page ends where
             // it ended above that bar: nothing of it hides under the row (I30).
             let row = context.showsTabStrip
-            let insets = row ? BrowserBottomRow.pageInsets(insets, metrics: TabsKitTheme.mobile.metrics) : insets
+            let insets = row ? BrowserBottomRow.pageInsets(insets, metrics: TabsKitTheme.mobile.metrics, wide: layoutClass == .wide) : insets
             if let model = source.nativeBrowser(tab) {
                 NativeBrowserPage(model: model, macName: source.macName, insets: insets,
                                   isZoomGestureActive: context.isZoomGestureActive,
