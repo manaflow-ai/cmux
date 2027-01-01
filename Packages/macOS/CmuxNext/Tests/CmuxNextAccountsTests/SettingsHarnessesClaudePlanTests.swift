@@ -103,4 +103,92 @@ import Testing
         #expect(ClaudeAuthStatus.plan(Data(#"{"loggedIn":true,"subscriptionType":null}"#.utf8)) == nil)
         #expect(ClaudeAuthStatus.plan(Data("not json".utf8)) == nil)
     }
+
+    /// Overlapping Settings refreshes coalesce onto one in-flight `claude auth status` run instead
+    /// of spawning duplicate CLI processes per login.
+    @Test func overlappingRefreshesCoalesceClaudePlanReads() async throws {
+        actor Gate {
+            private var started = 0
+            private var startWaiters: [CheckedContinuation<Void, Never>] = []
+            private var accountsReads = 0
+            private var accountsWaiters: [CheckedContinuation<Void, Never>] = []
+            private var open = false
+            private var passWaiters: [CheckedContinuation<Void, Never>] = []
+
+            func recordAccounts() {
+                accountsReads += 1
+                if accountsReads >= 2 {
+                    accountsWaiters.forEach { $0.resume() }
+                    accountsWaiters.removeAll()
+                }
+            }
+
+            func untilSecondAccounts() async {
+                if accountsReads >= 2 { return }
+                await withCheckedContinuation { accountsWaiters.append($0) }
+            }
+
+            func pass() async {
+                started += 1
+                if started >= 2 {
+                    startWaiters.forEach { $0.resume() }
+                    startWaiters.removeAll()
+                }
+                if open { return }
+                await withCheckedContinuation { passWaiters.append($0) }
+            }
+
+            func untilBothStarted() async {
+                if started >= 2 { return }
+                await withCheckedContinuation { startWaiters.append($0) }
+            }
+
+            func release() {
+                open = true
+                passWaiters.forEach { $0.resume() }
+                passWaiters.removeAll()
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-claude-plan-coal-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let gate = Gate()
+        let asked = OSAllocatedUnfairLock<[Asked]>(initialState: [])
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "claude", kind: "claude-stdio", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"claude","path":"/opt/homebrew/bin/claude"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, _ in
+                if method == .accounts {
+                    await gate.recordAccounts()
+                    return Self.accountsReply
+                }
+                return Data("{}".utf8)
+            },
+            claudeStatus: { program, home in
+                asked.withLock { $0.append(Asked(program: program, home: home)) }
+                await gate.pass()
+                let plan = home == nil ? "max" : "pro"
+                return Data(#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"\(plan)"}"#.utf8)
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+
+        let first = Task { await harnesses.refresh() }
+        await gate.untilBothStarted()
+        let firstToken = try #require(harnesses.claudePlansInFlight?.id)
+        let second = Task { await harnesses.refresh() }
+        await gate.untilSecondAccounts()
+        await Task.yield()
+        #expect(harnesses.claudePlansInFlight?.id == firstToken)
+        await gate.release()
+        await first.value
+        await second.value
+
+        let allAsked = asked.withLock { $0 }
+        #expect(allAsked.count == 2, "overlapping refreshes must share one claude auth status call per login")
+        #expect(harnesses.claudePlans["claude-login"] == "max")
+        #expect(harnesses.claudePlans["claude-2"] == "pro")
+        #expect(harnesses.claudePlansInFlight == nil)
+    }
 }

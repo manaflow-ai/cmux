@@ -3,6 +3,7 @@
 import CmuxNextPages
 import CmuxNextPageContract
 import Foundation
+import Observation
 import os
 import Testing
 
@@ -231,5 +232,265 @@ import Testing
         #expect(h.terminal.lines.isEmpty)
         // Only the refresh's reads: the list and the usage of each signed-in Codex account.
         #expect(h.calls.withLock { $0 }.allSatisfy { ["_acpmux/accounts", "_acpmux/account/usage"].contains($0.method) })
+    }
+
+    /// Daemon-authoritative freshness: while `keptOnly` reports `fresh: true`, both the first open
+    /// and subsequent revisits skip live/Keychain reads; once the daemon reports `fresh: false`,
+    /// revisit proceeds to the live read; explicit `recheck: true` always bypasses `keptOnly`
+    /// without starting a client-side freshness window.
+    @Test func freshKeptUsageSkipsRedundantLiveRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-fresh-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
+        let daemonFresh = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let freshReply = Data(#"{"id":"codex-login","kept":true,"fresh":true,"usageLimits":{"windows":[{"id":"session","usedPercent":12,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let expiredKept = Data(#"{"id":"codex-login","kept":true,"fresh":false,"usageLimits":{"windows":[{"id":"session","usedPercent":12,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let liveReply = Data(#"{"id":"codex-login","usageLimits":{"windows":[{"id":"session","usedPercent":25,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                let flat = params.compactMapValues { value -> String? in
+                    if let text = value as? String { return text }
+                    if let flag = value as? Bool { return flag ? "true" : "false" }
+                    return nil
+                }
+                calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage:
+                    if (params["keptOnly"] as? Bool) == true {
+                        return daemonFresh.withLock { $0 } ? freshReply : expiredKept
+                    }
+                    return liveReply
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+        await harnesses.refresh()
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login", "keptOnly": "true"],
+            ["id": "codex-login", "keptOnly": "true"],
+        ])
+        #expect(harnesses.state["usagePending"] == .array([]))
+        let accounts = try #require(harnesses.state["accounts"]?.arrayValue)
+        #expect(accounts[0]["usage"]?["plan"] == .string("pro"))
+
+        // Revisit while daemon's TTL is still fresh: checks keptOnly, skips live/Keychain.
+        calls.withLock { $0.removeAll() }
+        await harnesses.refresh(recheck: false)
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login", "keptOnly": "true"],
+            ["id": "codex-login", "keptOnly": "true"],
+        ])
+
+        // Explicit recheck bypasses keptOnly and runs live reads, without creating a client TTL.
+        calls.withLock { $0.removeAll() }
+        await harnesses.refresh(recheck: true)
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login"],
+            ["id": "codex-login"],
+        ])
+        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(25))
+
+        // Once daemon's TTL expires (`fresh: false`), revisit proceeds to live read even right after recheck.
+        daemonFresh.withLock { $0 = false }
+        calls.withLock { $0.removeAll() }
+        await harnesses.refresh(recheck: false)
+        #expect(Self.usageAsks(calls) == Self.keptThenFresh)
+    }
+
+    /// A fresh empty `keptOnly` reply (`usageLimits: null`, `fresh: true`) skips the Keychain and
+    /// live read and clears `usagePending` without leaving stale limits behind.
+    @Test func freshEmptyKeptReplySkipsLiveRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-empty-fresh-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
+        let emptyFresh = Data(#"{"id":"codex-login","kept":true,"fresh":true,"stale":false,"usageLimits":null}"#.utf8)
+        let parsed = SettingsAccountUsage.usageReply(emptyFresh)
+        #expect(parsed.limits == .null)
+        #expect(parsed.fresh == true)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                let flat = params.compactMapValues { value -> String? in
+                    if let text = value as? String { return text }
+                    if let flag = value as? Bool { return flag ? "true" : "false" }
+                    return nil
+                }
+                calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage: return emptyFresh
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+        await harnesses.refresh()
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login", "keptOnly": "true"],
+            ["id": "codex-login", "keptOnly": "true"],
+        ])
+        #expect(harnesses.accountUsage["codex-login"] == nil)
+        #expect(harnesses.usagePending.isEmpty)
+        #expect(harnesses.usageReading.isEmpty)
+    }
+
+    /// An explicit `recheck: true` on an unopened account hydrates saved meters immediately via
+    /// `keptOnly` while the live read is in flight, and still runs the live read even if kept is fresh.
+    @Test func recheckHydratesUnshownAccountBeforeLiveRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-recheck-kept-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let liveGate = UsageGate()
+        let keptFresh = Data(#"{"id":"codex-login","kept":true,"fresh":true,"usageLimits":{"windows":[{"id":"session","usedPercent":14,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let liveReply = Data(#"{"id":"codex-login","usageLimits":{"windows":[{"id":"session","usedPercent":44,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage:
+                    if (params["keptOnly"] as? Bool) == true { return keptFresh }
+                    await liveGate.pass()
+                    return liveReply
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+
+        let task = Task { await harnesses.refresh(recheck: true) }
+        await liveGate.untilStarted()
+        // Saved meters are already visible before the live read finishes.
+        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(14))
+        #expect(!harnesses.usagePending.contains("codex-login"))
+        await liveGate.release()
+        await task.value
+        // Live read still ran despite kept reporting fresh: true.
+        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(44))
+    }
+
+    /// A `stale: true` fallback displays its limits without blocking future revalidation when the
+    /// daemon reports `fresh: false` on the next visit.
+    @Test func staleLiveFallbackRevalidatesOnNextVisit() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-stale-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
+        let staleLive = Data(#"{"id":"codex-login","stale":true,"fresh":true,"error":"offline","usageLimits":{"windows":[{"id":"session","usedPercent":33,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                let flat = params.compactMapValues { value -> String? in
+                    if let text = value as? String { return text }
+                    if let flag = value as? Bool { return flag ? "true" : "false" }
+                    return nil
+                }
+                calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage:
+                    if (params["keptOnly"] as? Bool) == true {
+                        return Data(#"{"id":"codex-login","kept":true,"fresh":false,"usageLimits":null}"#.utf8)
+                    }
+                    return staleLive
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+        await harnesses.refresh()
+        #expect(harnesses.accountUsage["codex-login"]?["plan"] == .string("pro"))
+        #expect(SettingsAccountUsage.usageReply(staleLive).fresh == false)
+        calls.withLock { $0.removeAll() }
+        await harnesses.refresh(recheck: false)
+        #expect(Self.usageAsks(calls) == Self.keptThenFresh)
+    }
+
+    /// While an initial unshown read is in flight, `usagePending` names that account so Settings
+    /// reserves fixed-geometry slots; once it lands, `usagePending` clears.
+    @Test func usagePendingTracksUnshownReadsUntilSettled() async throws {
+        let gate = UsageGate()
+        let h = await make(usageGate: gate, refresh: false)
+        let first = Task { await h.harnesses.refresh() }
+        await gate.untilStarted()
+        let pending = h.harnesses.state["usagePending"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        #expect(pending.contains("codex-login"))
+        await gate.release()
+        await first.value
+        #expect(h.harnesses.state["usagePending"] == .array([]))
+    }
+
+    /// A fast account completes BOTH its kept snapshot and its live refresh immediately while a
+    /// slow sibling account is still blocked inside `keptOnly`.
+    @Test func fastAccountPublishesImmediatelyWithoutWaitingForSlowAccount() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-stream-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let slowKeptGate = UsageGate()
+        let slowLiveGate = UsageGate()
+        let twoAccounts = try JSONSerialization.data(withJSONObject: ["accounts": [
+            ["id": "antigravity-login", "family": "antigravity", "name": "Antigravity", "signedIn": true, "enabled": true, "builtin": true],
+            ["id": "antigravity-3", "family": "antigravity", "name": "Antigravity 3", "signedIn": true, "enabled": true],
+        ]])
+        let fastKept = Data(#"{"id":"antigravity-login","kept":true,"fresh":false,"usageLimits":{"windows":[{"id":"session","usedPercent":10,"windowMins":300}]}}"#.utf8)
+        let fastLive = Data(#"{"id":"antigravity-login","usageLimits":{"windows":[{"id":"session","usedPercent":55,"windowMins":300}]}}"#.utf8)
+        let slowLive = Data(#"{"id":"antigravity-3","usageLimits":{"windows":[{"id":"session","usedPercent":80,"windowMins":300}]}}"#.utf8)
+
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "antigravity", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"antigravity"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                switch method {
+                case .accounts: return twoAccounts
+                case .accountUsage:
+                    let id = params["id"] as? String ?? ""
+                    let keptOnly = (params["keptOnly"] as? Bool) == true
+                    if id == "antigravity-login" {
+                        return keptOnly ? fastKept : fastLive
+                    }
+                    if keptOnly {
+                        await slowKeptGate.pass()
+                        return Data(#"{"id":"antigravity-3","kept":true,"fresh":false,"usageLimits":null}"#.utf8)
+                    }
+                    await slowLiveGate.pass()
+                    return slowLive
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+
+        let task = Task { await harnesses.refresh() }
+        // While slow account is STILL blocked inside keptOnly, fast account finishes BOTH its
+        // keptOnly snapshot AND its live refresh without waiting on the slow sibling.
+        await slowKeptGate.untilStarted()
+        while harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] != .number(55) {
+            await withCheckedContinuation { cont in
+                withObservationTracking {
+                    _ = harnesses.accountUsage["antigravity-login"]
+                } onChange: {
+                    cont.resume()
+                }
+            }
+        }
+        #expect(harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(55))
+        #expect(!harnesses.usagePending.contains("antigravity-login"))
+        #expect(harnesses.usagePending.contains("antigravity-3"))
+
+        await slowKeptGate.release()
+        await slowLiveGate.untilStarted()
+        await slowLiveGate.release()
+        await task.value
+        #expect(harnesses.accountUsage["antigravity-3"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(80))
+        #expect(harnesses.usagePending.isEmpty)
     }
 }

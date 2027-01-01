@@ -106,8 +106,7 @@ impl Hub {
         now_secs: i64,
     ) -> Option<Value> {
         let want = claude_home(home)?;
-        let mut saved = Vec::new();
-        let mut misses = Vec::new();
+        let mut candidates = Vec::new();
         for session in self.session_handles() {
             // Cheap first: only chats that saved limits or a miss are read further.
             let (limits, miss) = session.read_meta(|m| {
@@ -121,17 +120,28 @@ impl Hub {
             if limits.is_none() && miss.is_none() {
                 continue;
             }
-            let meta = session.meta();
-            let family = {
-                let cfg = self.config.read().await;
-                match cfg.profile(&meta.harness) {
-                    Some(profile) => crate::config::derive_family(&meta.harness, profile),
-                    None => meta.family.clone().unwrap_or_default(),
-                }
-            };
-            if family != "claude" {
-                continue;
-            }
+            candidates.push((session.meta(), limits, miss));
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        // Acquire the config read lock once across all candidate sessions.
+        let claude_candidates: Vec<_> = {
+            let cfg = self.config.read().await;
+            candidates
+                .into_iter()
+                .filter(|(meta, _, _)| {
+                    let family = match cfg.profile(&meta.harness) {
+                        Some(profile) => crate::config::derive_family(&meta.harness, profile),
+                        None => meta.family.clone().unwrap_or_default(),
+                    };
+                    family == "claude"
+                })
+                .collect()
+        };
+        let mut saved = Vec::new();
+        let mut misses = Vec::new();
+        for (meta, limits, miss) in claude_candidates {
             let (_, env) = self.harness_env(&meta).await;
             let runs_in = crate::route_account::current_home(&meta, "claude", &env);
             if claude_home(runs_in.as_deref()).as_ref() != Some(&want) {

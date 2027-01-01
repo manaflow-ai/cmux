@@ -489,7 +489,14 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     ? focus.slice("models.connection.".length)
     : focus;
   const picker = useModelHarnesses(!cloud);
-  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
+  const stacks = useMemo(() => {
+    if (cloud) return [];
+    const localDisplayed = [
+      ...connections.filter((c) => c.kind !== "native-login"),
+      ...connections.filter((c) => c.kind === "native-login"),
+    ];
+    return buildProviderStacks(localDisplayed, harnesses?.accounts, harnesses?.nativeUsage);
+  }, [cloud, connections, harnesses?.accounts, harnesses?.nativeUsage]);
   // A provider with an account here adds more from its stack's +, so Connect providers leaves it out.
   const connectedProviders = new Set<string>();
   for (let i = 0; i < stacks.length; i += 1) {
@@ -564,6 +571,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 adding={addingStackId === stack.id}
                 initialMethod={addingStackId === stack.id ? addingStack?.method : undefined}
                 models={models}
+                harnesses={harnesses}
                 ids={ids}
                 tools={models.connectionTools === true}
                 busy={locked}

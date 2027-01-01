@@ -1410,6 +1410,8 @@ export type HarnessesState = {
   accounts?: ProviderAccount[] | null;
   /** Plan usage read for sign-ins that are no listed account (Antigravity's own login), by connection id. */
   nativeUsage?: Record<string, AcpmuxUsageLimits | null> | null;
+  /** Signed-in accounts with no shown usage yet whose usage read is currently running. */
+  usagePending?: string[] | null;
   /** Receipts and terminal observations from the captured update owner. */
   jobs?: Array<{
     machine: string;

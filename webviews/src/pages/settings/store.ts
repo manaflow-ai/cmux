@@ -461,8 +461,13 @@ export class SettingsStore {
         }
       }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) => {
-        this.queryClient.setQueryData(settingsKeys.harnesses, harnesses);
-        void this.queryClient.invalidateQueries({ queryKey: settingsKeys.modelHarnesses });
+        const prev = this.queryClient.getQueryData<HarnessesState>(settingsKeys.harnesses);
+        const next = this.queryClient.setQueryData<HarnessesState>(settingsKeys.harnesses, harnesses);
+        // Only refetch the picker harness catalog when the harness rows themselves changed, not on
+        // account-usage / pending-state updates.
+        if (prev && prev.harnesses !== next?.harnesses) {
+          void this.queryClient.invalidateQueries({ queryKey: settingsKeys.modelHarnesses });
+        }
       }),
       // A helper's badge changed: Helper Apps reads its rows again (the event has the counts by path).
       this.listen("cmux.settings.helpers.changed", () =>

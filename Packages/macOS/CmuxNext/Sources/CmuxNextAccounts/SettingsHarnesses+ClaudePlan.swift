@@ -67,26 +67,54 @@ extension SettingsHarnesses {
         return path.flatMap { $0.hasPrefix("/") ? $0 : nil }
     }
 
+    /// How long cached `claude auth status` plan readings stay fresh before re-running the CLI.
+    nonisolated static let claudePlanFreshWindow: Duration = .seconds(60)
+
     /// Asks each signed-in Claude login (not an API key) for its plan (``ClaudeAuthStatus``), all at once. Only the
     /// newest refresh writes; a login whose answer names no plan keeps none, and with no `claude`
     /// found or no signed-in Claude login no plan is kept (a signed-out login shows none).
-    func readClaudePlans(generation mine: Int) async {
+    func readClaudePlans(generation mine: Int, recheck: Bool = false) async {
         // An API-key route is signed in but is no claude.ai login: it has no plan and no folder to ask in.
         let logins = (accounts ?? []).filter { $0.family == "claude" && $0.signedIn && !$0.key }.map { ($0.id, $0.home) }
         guard let claude = claudeProgram, !logins.isEmpty else {
-            claudePlans = [:]
+            claudePlansReadAt = nil
+            claudePlanLogins = []
+            claudePlansInFlight = nil
+            if !claudePlans.isEmpty { claudePlans = [:] }
             return
         }
-        let status = claudeStatus ?? { await ClaudeAuthStatus.run(claude: $0, home: $1) }
-        let plans = await withTaskGroup(of: (String, String?).self) { group in
-            for (id, home) in logins {
-                group.addTask { (id, await status(claude, home).flatMap(ClaudeAuthStatus.plan)) }
+        let loginKeys = logins.map { "\($0.0)=\($0.1 ?? "")" }
+        if !recheck, let readAt = claudePlansReadAt,
+           readAt.duration(to: .now) < Self.claudePlanFreshWindow,
+           loginKeys == claudePlanLogins {
+            return
+        }
+        let requestKey = ([claude] + loginKeys).joined(separator: "\0")
+        let plans: [String: String]
+        if !recheck, let inFlight = claudePlansInFlight, inFlight.key == requestKey {
+            plans = await inFlight.task.value
+        } else {
+            let status = claudeStatus ?? { await ClaudeAuthStatus.run(claude: $0, home: $1) }
+            let task = Task<[String: String], Never> {
+                await withTaskGroup(of: (String, String?).self) { group in
+                    for (id, home) in logins {
+                        group.addTask { (id, await status(claude, home).flatMap(ClaudeAuthStatus.plan)) }
+                    }
+                    var found: [String: String] = [:]
+                    for await (id, plan) in group { found[id] = plan }
+                    return found
+                }
             }
-            var found: [String: String] = [:]
-            for await (id, plan) in group { found[id] = plan }
-            return found
+            let token = UUID()
+            claudePlansInFlight = (id: token, key: requestKey, task: task)
+            defer {
+                if claudePlansInFlight?.id == token { claudePlansInFlight = nil }
+            }
+            plans = await task.value
         }
         guard mine == generation else { return }
-        claudePlans = plans
+        claudePlansReadAt = .now
+        claudePlanLogins = loginKeys
+        if claudePlans != plans { claudePlans = plans }
     }
 }

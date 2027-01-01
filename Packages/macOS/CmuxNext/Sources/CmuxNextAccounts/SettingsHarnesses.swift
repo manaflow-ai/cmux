@@ -42,8 +42,16 @@ public final class SettingsHarnesses {
     var signInReadiness: JSONValue?
     /// Each account's plan usage limits read at rest, by id (SettingsHarnesses+AccountUsage.swift).
     var accountUsage: [String: JSONValue] = [:]
+    /// Accounts with no shown usage yet whose usage read is running, so Settings > Models reserves
+    /// fixed-geometry slots without layout shift.
+    var usagePending: Set<String> = []
     /// Accounts whose usage read is running: a refresh meanwhile starts no second Codex for one.
     @ObservationIgnored var usageReading: Set<String> = []
+    /// When Claude plans were last read, for which `(id, home)` logins, and any active in-flight
+    /// read so overlapping refreshes coalesce onto one `claude auth status` run.
+    @ObservationIgnored var claudePlansReadAt: ContinuousClock.Instant?
+    @ObservationIgnored var claudePlanLogins: [String] = []
+    @ObservationIgnored var claudePlansInFlight: (id: UUID, key: String, task: Task<[String: String], Never>)?
     /// Accounts whose sign-in or sign-out was typed into a terminal tab: Settings coming forward reads
     /// them back (`focus`), as Accounts does for its logins.
     @ObservationIgnored var pendingLogins: Set<String> = []
@@ -116,6 +124,8 @@ public final class SettingsHarnesses {
             "nativeUsage": .object(Dictionary(uniqueKeysWithValues: Self.nativeUsageIds.compactMap { id in
                 accountUsage[id].map { (id, $0) }
             })),
+            // Signed-in accounts with no shown usage yet whose usage read is still running.
+            "usagePending": .array(usagePending.sorted().map(JSONValue.string)),
             // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
             "harnesses": .array(rows.filter { !$0.isCloudBridge && !$0.hiddenByReleaseGate(particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) }.map { row -> JSONValue in
                 let health = health[row.id]
@@ -155,7 +165,8 @@ public final class SettingsHarnesses {
     /// Claude login's plan (`claude auth status`) and each account's usage; false for a health-only
     /// read (onboarding).
     func refresh(recheck: Bool = false, plans: Bool = true) async {
-        await refreshUpdates?()
+        // Update-job observation runs beside the list and usage reads instead of delaying Models paint.
+        async let updates: Void = refreshUpdates?() ?? ()
         // Before the guard: a read still running from an earlier refresh may not write over this one.
         generation += 1
         let mine = generation
@@ -164,31 +175,38 @@ public final class SettingsHarnesses {
             listAnswered = false
             loading = false
             problem = "unavailable"
+            await updates
             return
         }
-        loading = true
+        if !listAnswered || recheck || !plans { loading = true }
         let fresh: [AcpmuxHarnessRow]?
         do { fresh = try await fetch(environment) } catch { fresh = nil }
-        guard mine == generation else { return }
-        loading = false
+        guard mine == generation else { await updates; return }
+        if loading { loading = false }
         guard let fresh else {
             problem = "unreachable"
             listAnswered = false
             if recheck { forgetHealth() }
+            await updates
             return
         }
         rows = fresh
         listAnswered = true
-        problem = nil
+        if problem != nil { problem = nil }
         // Accounts first: they answer from the daemon's state, a health check may take a while.
         await readAccounts(environment, generation: mine)
-        guard mine == generation else { return }
+        guard mine == generation else { await updates; return }
         // Usage beside health: each starts a process of its own and either may take a while.
         // A health-only read (onboarding) runs neither usage nor `claude auth status`.
-        guard plans else { return await readHealth(environment, recheck: recheck, plans: false, generation: mine) }
-        async let usage: Void = readAccountUsage(environment, generation: mine)
+        guard plans else {
+            await readHealth(environment, recheck: recheck, plans: false, generation: mine)
+            await updates
+            return
+        }
+        async let usage: Void = readAccountUsage(environment, generation: mine, recheck: recheck)
         await readHealth(environment, recheck: recheck, plans: true, generation: mine)
         await usage
+        await updates
     }
 
     /// The rows show first: a check can take a while. A failed read (an older daemon without the
@@ -204,7 +222,7 @@ public final class SettingsHarnesses {
         health = read
         healthAnswered = true
         // The health check names the `claude` it found; each Claude login's plan comes from it.
-        if plans { await readClaudePlans(generation: mine) }
+        if plans { await readClaudePlans(generation: mine, recheck: recheck) }
     }
 
     /// A recheck that got no answer: no sign-in state shows as current.

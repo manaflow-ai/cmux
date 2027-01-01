@@ -213,3 +213,241 @@ fn last_and_kept_usage_caches_prune_stale_and_evict_oldest_at_cap() {
     assert!(!kept_map.contains_key("acct-0"));
     assert!(kept_map.contains_key(&format!("acct-{}", MAX_CACHED_ACCOUNTS.saturating_add(4))));
 }
+
+#[tokio::test]
+async fn concurrent_cached_reads_coalesce_via_singleflight() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let key = PathBuf::from(format!("/tmp/singleflight-test-{}", std::process::id()));
+    let id = format!("singleflight-{}", std::process::id());
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    let runs = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::new(tokio::sync::Notify::new());
+
+    let runs1 = runs.clone();
+    let gate1 = gate.clone();
+    let started1 = started.clone();
+    let key1 = key.clone();
+    let id1 = id.clone();
+    let first = tokio::spawn(async move {
+        cached(
+            &id1,
+            key1,
+            async move {
+                runs1.fetch_add(1, Ordering::SeqCst);
+                started1.notify_one();
+                gate1.notified().await;
+                Ok(json!({"windows": [{"id": "session", "usedPercent": 15.0, "windowMins": 300}]}))
+            },
+            no_fallback,
+        )
+        .await
+    });
+
+    started.notified().await;
+
+    let runs2 = runs.clone();
+    let key2 = key.clone();
+    let id2 = id.clone();
+    let second = tokio::spawn(async move {
+        cached(
+            &id2,
+            key2,
+            async move {
+                runs2.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({"windows": [{"id": "session", "usedPercent": 99.0, "windowMins": 300}]}))
+            },
+            no_fallback,
+        )
+        .await
+    });
+
+    // Give the follower task time to subscribe to the in-flight watch channel.
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    gate.notify_waiters();
+
+    let (r1, r2) = tokio::join!(first, second);
+    let v1 = r1.unwrap().unwrap();
+    let v2 = r2.unwrap().unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "overlapping reads must run once");
+    assert_eq!(v1["usageLimits"], v2["usageLimits"]);
+    assert_eq!(v1["usageLimits"]["windows"][0]["usedPercent"], json!(15.0));
+
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Some(map) = kept_answers().await.as_mut() {
+        map.remove(&id);
+    }
+}
+
+#[tokio::test]
+async fn fresh_kept_snapshot_warms_cache_and_lazy_fallback_only_runs_on_miss() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let now = now_ms();
+    assert!(is_fresh_ms(now - 5_000, now));
+    assert!(!is_fresh_ms(now - (FRESH.as_millis() as i64 + 1_000), now));
+    assert!(!is_fresh_ms(0, now));
+    assert!(!is_fresh_ms(now + 60_000, now));
+
+    let id = format!("kept-fresh-test-{}", std::process::id());
+    let key = PathBuf::from(format!("/tmp/kept-fresh-test-{}", std::process::id()));
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    {
+        let mut kept = kept_answers().await;
+        let map = kept.get_or_insert_with(Default::default);
+        record_kept(
+            map,
+            id.clone(),
+            json!({
+                "usageLimits": {"windows": [{"id": "weekly", "usedPercent": 42.0, "windowMins": 10080}]},
+                "updatedAt": now - 2_000,
+            }),
+        );
+    }
+
+    let kept_reply = kept_only(&id).await;
+    assert_eq!(kept_reply["fresh"], json!(true));
+
+    let read_runs = Arc::new(AtomicUsize::new(0));
+    let fallback_runs = Arc::new(AtomicUsize::new(0));
+    let r = read_runs.clone();
+    let f = fallback_runs.clone();
+    let reply = cached(
+        &id,
+        key.clone(),
+        async move {
+            r.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"windows": []}))
+        },
+        move || {
+            let f = f.clone();
+            async move {
+                f.fetch_add(1, Ordering::SeqCst);
+                Some(json!({"windows": []}))
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(read_runs.load(Ordering::SeqCst), 0, "fresh persisted snapshot skips live read");
+    assert_eq!(fallback_runs.load(Ordering::SeqCst), 0, "fallback must not run on cache hit");
+    assert_eq!(reply["usageLimits"]["windows"][0]["usedPercent"], json!(42.0));
+
+    // Clean up and verify lazy fallback DOES run when read fails with no cached/kept entry.
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Some(map) = kept_answers().await.as_mut() {
+        map.remove(&id);
+    }
+    let f2 = fallback_runs.clone();
+    let stale = cached(&id, key.clone(), async { Err("network down".to_owned()) }, move || {
+        let f2 = f2.clone();
+        async move {
+            f2.fetch_add(1, Ordering::SeqCst);
+            Some(json!({"windows": [{"id": "session", "usedPercent": 7.0, "windowMins": 300}]}))
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(fallback_runs.load(Ordering::SeqCst), 1);
+    assert_eq!(stale["stale"], json!(true));
+    assert_eq!(stale["usageLimits"]["windows"][0]["usedPercent"], json!(7.0));
+}
+
+#[tokio::test]
+async fn kept_only_reports_fresh_for_in_memory_empty_cached_reply() {
+    let id = format!("kept-empty-fresh-test-{}", std::process::id());
+    let key = PathBuf::from(format!("/tmp/kept-empty-fresh-test-{}", std::process::id()));
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+    if let Some(map) = kept_answers().await.as_mut() {
+        map.remove(&id);
+    }
+
+    let reply = cached(&id, key.clone(), async { Ok(Value::Null) }, no_fallback).await.unwrap();
+    assert_eq!(reply["usageLimits"], Value::Null);
+
+    let kept_reply = kept_only(&id).await;
+    assert_eq!(kept_reply["usageLimits"], Value::Null);
+    assert_eq!(kept_reply["kept"], json!(true));
+    assert_eq!(kept_reply["fresh"], json!(true));
+    assert_eq!(kept_reply["stale"], json!(false));
+
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+}
+
+#[tokio::test]
+async fn claim_in_flight_observes_fresh_cache_under_lock_without_duplicate_read() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let id = format!("toctou-empty-test-{}", std::process::id());
+    let key = PathBuf::from(format!("/tmp/toctou-empty-test-{}", std::process::id()));
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+
+    // Leader claims slot, writes fresh empty entry to LAST before releasing IN_FLIGHT.
+    let (tx, guard) = match claim_in_flight(&key) {
+        InFlightClaim::Leader(tx, guard) => (tx, guard),
+        _ => panic!("expected Leader claim"),
+    };
+    assert!(matches!(claim_in_flight(&key), InFlightClaim::Follower(_)));
+    let now = Instant::now();
+    let entry = Read { at: now, at_ms: now_ms(), limits: Value::Null };
+    if let Ok(mut map) = LAST.lock() {
+        record_last(&mut map, key.clone(), entry.clone(), now);
+    }
+    let _ = tx.send(Some(Ok(entry)));
+    drop(guard);
+
+    // Caller arriving after its initial cache check missed now calls claim_in_flight: must see
+    // Cached(Null) instead of claiming a duplicate Leader slot.
+    match claim_in_flight(&key) {
+        InFlightClaim::Cached(read) => assert_eq!(read.limits, Value::Null),
+        _ => panic!("expected Cached claim after leader published to LAST"),
+    }
+
+    // And end-to-end: cached() with an empty reply runs the live reader zero additional times.
+    let runs = Arc::new(AtomicUsize::new(0));
+    let r = runs.clone();
+    let reply = cached(
+        &id,
+        key.clone(),
+        async move {
+            r.fetch_add(1, Ordering::SeqCst);
+            Ok(Value::Null)
+        },
+        no_fallback,
+    )
+    .await
+    .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    assert_eq!(reply["usageLimits"], Value::Null);
+
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+}

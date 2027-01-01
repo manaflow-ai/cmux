@@ -9,7 +9,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, changeValue, click, settle } = await import("./testing");
+const { renderPage, changeValue, click, ops, settle } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -1177,4 +1177,123 @@ test.each([
   expect(page.provider.accountRuns.filter((run) => run.action === "accountSignOut")).toEqual([
     { action: "accountSignOut", account: id, provider: family },
   ]);
+});
+
+test("AccountUsageCells reserves fixed 2-slot skeleton while usagePending and swaps to live bars without extra backend.list refetches", async () => {
+  const models: ModelsState = structuredClone(mockModels.macOnly);
+  models.personal.connections.push(antigravityNative);
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = models;
+      provider.harnesses = {
+        ...provider.harnesses,
+        loading: false,
+        usagePending: ["antigravity-login", "antigravity-2"],
+        accounts: [
+          {
+            id: "antigravity-login",
+            family: "antigravity",
+            name: "Antigravity",
+            home: null,
+            shadowOf: null,
+            email: "leo@example.com",
+            plan: null,
+            signedIn: true,
+            default: true,
+            enabled: true,
+            builtin: true,
+            key: false,
+          },
+          {
+            id: "antigravity-2",
+            family: "antigravity",
+            name: "Antigravity 2",
+            home: "~/.cmux/accounts/antigravity-2",
+            shadowOf: null,
+            email: "leo+2@example.com",
+            plan: null,
+            signedIn: true,
+            default: false,
+            enabled: true,
+            builtin: false,
+            key: false,
+          },
+          {
+            id: "antigravity-key",
+            family: "antigravity",
+            name: "Gemini API Key",
+            home: null,
+            shadowOf: null,
+            email: null,
+            plan: null,
+            signedIn: true,
+            default: false,
+            enabled: true,
+            builtin: false,
+            key: true,
+          },
+        ],
+      };
+    },
+  });
+
+  const agyStack = stack(page, "antigravity");
+  const builtinRow = agyStack.querySelector<HTMLElement>('[data-connection="antigravity-login"]')!;
+  const addedRow = agyStack.querySelector<HTMLElement>('[data-account="antigravity-2"]')!;
+  const keyRow = agyStack.querySelector<HTMLElement>('[data-account="antigravity-key"]')!;
+
+  // While usagePending lists them, signed-in subscription rows reserve exact 2-slot usage cells.
+  const builtinPending = builtinRow.querySelector<HTMLElement>(".models-usage-cells[data-pending]");
+  const addedPending = addedRow.querySelector<HTMLElement>(".models-usage-cells[data-pending]");
+  expect(builtinPending).not.toBeNull();
+  expect(builtinPending!.querySelectorAll(".models-usage-cell")).toHaveLength(2);
+  expect(addedPending).not.toBeNull();
+  expect(addedPending!.querySelectorAll(".models-usage-cell")).toHaveLength(2);
+  // API key rows never show usage placeholders.
+  expect(keyRow.querySelector(".models-usage-cells")).toBeNull();
+
+  const callsBeforeUsagePush = ops(page.provider, "cmux.chief.backend.list").length;
+
+  // Push updated usage with unchanged harness rows: swaps placeholders to real bars & "Out of usage"
+  // without re-triggering cmux.chief.backend.list.
+  const nextHarnesses = {
+    ...page.provider.harnesses,
+    usagePending: [],
+    accounts: [
+      {
+        ...page.provider.harnesses.accounts![0]!,
+        usage: {
+          windows: [
+            { id: "session", usedPercent: 100, windowMins: 300 },
+            { id: "weekly", usedPercent: 45, windowMins: 10080 },
+          ],
+        },
+      },
+      {
+        ...page.provider.harnesses.accounts![1]!,
+        usage: null,
+      },
+      page.provider.harnesses.accounts![2]!,
+    ],
+  };
+  await act(async () => {
+    page!.provider.setHarnesses(nextHarnesses);
+    await settle();
+  });
+
+  expect(builtinRow.querySelector(".models-usage-cells[data-pending]")).toBeNull();
+  expect(builtinRow.querySelectorAll(".models-usage-cells .models-usage-cell")).toHaveLength(2);
+  expect(builtinRow.querySelector(".models-row-plan[data-out]")?.textContent).toBe("Out of usage");
+  // Settled usage-capable account with no usage keeps both reserved meter slots mounted
+  // (hidden via data-empty) so clearing pending never collapses or shifts the row.
+  expect(addedRow.querySelector(".models-usage-cells[data-pending]")).toBeNull();
+  const settledEmpty = addedRow.querySelector<HTMLElement>(".models-usage-cells[data-empty]");
+  expect(settledEmpty).not.toBeNull();
+  expect(settledEmpty!.querySelectorAll(".models-usage-cell")).toHaveLength(2);
+  expect(settledEmpty!.getAttribute("aria-hidden")).toBe("true");
+  // API key row still has no usage slot.
+  expect(keyRow.querySelector(".models-usage-cells")).toBeNull();
+  // Usage-only push must not trigger redundant cmux.chief.backend.list refetches.
+  expect(ops(page.provider, "cmux.chief.backend.list").length).toBe(callsBeforeUsagePush);
 });

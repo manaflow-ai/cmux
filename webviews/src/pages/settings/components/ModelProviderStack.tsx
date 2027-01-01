@@ -21,7 +21,13 @@ import { userMessage } from "../../shared/userMessage";
 import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
-import { SETTINGS_SENTENCES, type HarnessesRun, type ModelsState, type ProviderAccount } from "../ops";
+import {
+  SETTINGS_SENTENCES,
+  type HarnessesRun,
+  type HarnessesState,
+  type ModelsState,
+  type ProviderAccount,
+} from "../ops";
 import { MAC_GOOGLE_SIGN_IN_HARNESS, providerById } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
@@ -39,11 +45,45 @@ import type { ProviderStack, StackItem, StackLoginMethod } from "./modelStacks";
 import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
 import { collectMemberIds, refreshModelsAndHarnesses } from "./modelStackActions";
 
+const USAGE_FAMILIES = new Set(["codex", "claude", "antigravity"]);
+
+function usageMemberIds(item: StackItem): string[] {
+  const members = item.members ?? [item];
+  const ids: string[] = [];
+  for (const member of members) {
+    if (member.kind === "connection") {
+      const c = member.connection;
+      if (!c.signedIn || c.kind === "api-key" || c.kind === "endpoint") continue;
+      const isUsageFamily = c.families.some((f) => USAGE_FAMILIES.has(f)) || c.id === "antigravity-login";
+      if (!isUsageFamily) continue;
+      ids.push(member.harnessAccount?.id ?? c.id);
+    } else {
+      const a = member.account;
+      if (!a.signedIn || a.key || !USAGE_FAMILIES.has(a.family)) continue;
+      ids.push(a.id);
+    }
+  }
+  return ids;
+}
+
+function isItemUsagePending(
+  item: StackItem,
+  harnesses: HarnessesState | null | undefined,
+  memberIds: readonly string[],
+): boolean {
+  if (item.usage?.windows?.length || !memberIds.length) return false;
+  if (!harnesses || (harnesses.loading && harnesses.accounts == null)) return true;
+  const pending = harnesses.usagePending;
+  if (!pending?.length) return false;
+  return memberIds.some((id) => pending.includes(id));
+}
+
 export function ModelProviderStack({
   stack,
   adding,
   initialMethod,
   models,
+  harnesses,
   ids,
   tools,
   busy,
@@ -66,6 +106,7 @@ export function ModelProviderStack({
   adding: boolean;
   initialMethod?: StackLoginMethod["id"];
   models: ModelsState;
+  harnesses?: HarnessesState | null;
   ids: string[];
   tools: boolean;
   busy: boolean;
@@ -331,6 +372,9 @@ export function ModelProviderStack({
 
       <div className="models-stack-children">
         {stack.items.map((item, idx) => {
+          const memberUsageIds = usageMemberIds(item);
+          const usagePending = isItemUsagePending(item, harnesses, memberUsageIds);
+          const usageSlotReserved = memberUsageIds.length > 0;
           if (item.kind === "connection") {
             const connection = item.connection;
             const matched = item.harnessAccount;
@@ -363,6 +407,8 @@ export function ModelProviderStack({
                 onToggleMerged={(on) => toggleMembers(item, on)}
                 onRenameMerged={(name) => renameMembers(item, name)}
                 usage={item.usage}
+                usagePending={usagePending}
+                usageSlotReserved={usageSlotReserved}
                 accountNumber={idx + 1}
               />
             );
@@ -384,6 +430,8 @@ export function ModelProviderStack({
               onRename={(name) => renameMembers(item, name)}
               onAction={onAction}
               usage={item.usage}
+              usagePending={usagePending}
+              usageSlotReserved={usageSlotReserved}
               now={now}
               accountNumber={idx + 1}
             />
@@ -429,6 +477,8 @@ function HarnessStackChildRow({
   onRename,
   onAction,
   usage,
+  usagePending,
+  usageSlotReserved,
   now,
   accountNumber,
 }: {
@@ -446,6 +496,8 @@ function HarnessStackChildRow({
   onRename(name: string): Promise<string | null>;
   onAction(action: RowAction, trigger: HTMLElement): void;
   usage?: AcpmuxUsageLimits | null;
+  usagePending?: boolean;
+  usageSlotReserved?: boolean;
   accountNumber?: number;
   now: number;
 }) {
@@ -635,7 +687,9 @@ function HarnessStackChildRow({
               {loading ? <Spinner size={16} loading /> : statusWarning ? <Icon name="warning" /> : null}
             </span>
           </Tooltip>
-          {usageShown && <AccountUsageCells usage={usage} nowMs={now} />}
+          {usageShown && (
+            <AccountUsageCells usage={usage} nowMs={now} pending={usagePending} reserveSlot={usageSlotReserved} />
+          )}
           {!account.key && !effectiveSignedIn && (
             <Button type="button" variant="solid" size="sm" disabled={rowBusy} onClick={beginSignIn}>
               {t("settingsWindow.harnesses.signIn")}

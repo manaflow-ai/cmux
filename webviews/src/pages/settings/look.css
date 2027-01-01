@@ -4005,7 +4005,9 @@
 
 :root[data-settings-look="refined"] .settings .models-stack-children > .models-stack-child.row {
   padding: var(--ds-space-1) 0;
-  min-block-size: var(--ds-control-row);
+  /* Reserve a 2-line account height (name + plan or "Out of usage") so rows never jump vertically
+     when usage limits or plans resolve asynchronously. */
+  min-block-size: calc(var(--text-body) * 1.35 + var(--text-detail) * 1.4 + var(--grid-half-step) + var(--ds-space-1) * 2 + 4px);
   background-image: none;
   box-shadow: none;
   border-top: 1px solid color-mix(in srgb, var(--look-line) 75%, transparent);
@@ -5290,6 +5292,37 @@
 
 :root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="critical"] .models-usage-bar-fill {
   background: var(--danger);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cells[data-pending] .models-usage-head,
+:root[data-settings-look="refined"] .settings .models-usage-cells[data-empty] .models-usage-head {
+  align-items: center;
+  block-size: 14px;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cells[data-empty] {
+  visibility: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-skeleton-text,
+:root[data-settings-look="refined"] .settings .models-usage-skeleton-value {
+  display: inline-block;
+  block-size: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 10%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-skeleton-text {
+  inline-size: 52px;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-skeleton-value {
+  inline-size: 24px;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-bar-pending {
+  inline-size: 100%;
+  background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
 }
 
 /* An account's plan on its own line under its name; "Out of usage" in red takes its place. */
