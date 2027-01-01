@@ -5,9 +5,15 @@ import CmuxNextDesign
 /// (plans/cmux-next/column-scroll.md); this extension feeds it model snapshots,
 /// trackpad gestures and wheel notches, and applies its effects.
 extension ScreenContentView {
-    /// The strip the reducer sees now; nil on a split screen.
+    /// The strip the reducer sees now; nil on a split screen. A scroll area's panes stand where the area's own
+    /// camera comes to rest (its target, which `syncAreas` sets before the strip's sync), not where its spring
+    /// shows them now: the outer reveal sees the final inner position (scroll-areas-DESIGN.md K2). Read at the
+    /// presented offset, a pane its area was still bringing in gave the strip only the cut part at the window's
+    /// edge, and the strip's camera stopped there. With every area at rest this is `geometry`.
     private var strip: ColumnStrip? {
-        ColumnStrip(layout: layout, geometry: geometry, gap: context.style.stripGap)
+        let rest = areaScrolls.mapValues(\.state.spring.target)
+        let frames = rest == areaOffsets ? geometry : baseGeometry.shiftingAreas(rest).shiftingRows(rowOffsets)
+        return ColumnStrip(layout: layout, geometry: frames, gap: context.style.stripGap)
     }
 
     /// Feeds the layout, geometry and focus to the reducer and presents once.
