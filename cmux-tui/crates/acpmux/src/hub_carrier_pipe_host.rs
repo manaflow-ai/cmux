@@ -78,6 +78,9 @@ pub const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 /// The header line's bound, and how long a connection may take to send it.
 const HEADER_BYTES: usize = 4096;
 const HEADER_WAIT: Duration = Duration::from_secs(5);
+/// How long the daemon waits for the dial host to take a client it handed over: the host's own
+/// bounds on the header and on the pending bytes ([`HEADER_WAIT`] each), and a margin.
+const TAKEN_WAIT: Duration = Duration::from_secs(15);
 /// How long a daemon waits for a host it started to listen.
 const START_WAIT: Duration = Duration::from_secs(3);
 /// The header's version: a host refuses one it does not know by closing the connection.
@@ -181,14 +184,29 @@ pub struct NotHanded<S> {
 pub async fn hold_dialed<S>(
     cli: std::os::unix::net::UnixStream,
     pending: Vec<u8>,
-    mut dial: Dial,
+    dial: Dial,
     first: S,
 ) -> Result<(), NotHanded<S>>
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
     let socket = dial_socket_path(&crate::config::home());
-    let conn = match open(&socket).await.and_then(|conn| conn.into_std().map_err(|e| e.to_string()))
+    hold_dialed_on(&socket, cli, pending, dial, first, TAKEN_WAIT).await
+}
+
+/// [`hold_dialed`] with the dial host on `socket`, which has `wait` to take the client.
+async fn hold_dialed_on<S>(
+    socket: &Path,
+    cli: std::os::unix::net::UnixStream,
+    pending: Vec<u8>,
+    mut dial: Dial,
+    first: S,
+    wait: Duration,
+) -> Result<(), NotHanded<S>>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin,
+{
+    let conn = match open(socket).await.and_then(|conn| conn.into_std().map_err(|e| e.to_string()))
     {
         Ok(conn) => conn,
         Err(why) => return Err(NotHanded { cli, pending, first, why }),
@@ -212,20 +230,44 @@ where
     };
     match handed {
         Handed::Not(why) => return Err(NotHanded { cli, pending, first, why }),
-        // The host has the client's connection; this daemon's copy closes, never shut down.
-        Handed::Sent => drop(cli),
+        Handed::Sent => {}
         Handed::Partly(why) => {
             tracing::warn!("pipe host: a dialed pipe's hand-off broke after its descriptor: {why}");
             return Ok(());
         }
     }
-    let host = match conn.set_nonblocking(true).and_then(|()| UnixStream::from_std(conn)) {
+    let mut host = match conn.set_nonblocking(true).and_then(|()| UnixStream::from_std(conn)) {
         Ok(host) => host,
         Err(e) => {
             tracing::warn!("pipe host: a dialed pipe's first transport: {e}");
             return Ok(());
         }
     };
+    // The host has the client's connection once it says the pipe's handshake, which it does only
+    // after it read the descriptor (`carry_dial`). This daemon keeps its copy until then: on
+    // macOS a socket that is only in flight is flushed as garbage (`unp_gc`) when any other unix
+    // socket closes, and the client's bytes are lost (cmux-tui-core `takeover/in_flight.rs`).
+    // Then the copy closes, never shut down. The circuit's end does not end the wait: the host
+    // may still take the client then, whole, and redial.
+    let mut hello = [0u8; resume_hold::HANDSHAKE_LEN];
+    let Ok(taken) = tokio::time::timeout(wait, host.read_exact(&mut hello)).await else {
+        tracing::warn!("pipe host: it did not take a dialed pipe within {wait:?}; closing it");
+        // A copy still waits in the hung host's socket, so a close alone would not reach the
+        // client.
+        let _ = cli.shutdown(std::net::Shutdown::Both);
+        return Ok(());
+    };
+    drop(cli);
+    let mut first = first;
+    let carried = async {
+        taken?;
+        first.write_all(&hello).await?;
+        first.flush().await
+    };
+    if let Err(e) = carried.await {
+        tracing::warn!("pipe host: a dialed pipe's first handshake: {e}");
+        return Ok(());
+    }
     bridge(first, host).await;
     Ok(())
 }
