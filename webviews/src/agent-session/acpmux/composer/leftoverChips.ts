@@ -7,8 +7,13 @@
 import type { ComposerAttachment } from "../attachments";
 import { keepElsewhere, keptChips, type KeptAttachments } from "./keptAttachments";
 
+const LEFTOVER_KEY_PREFIX = "new-tab-leftover:";
+
 /// The store key of tab `tab`'s leftover chips.
-export const leftoverKey = (tab: string): string => `new-tab-leftover:${tab}`;
+export const leftoverKey = (tab: string): string => `${LEFTOVER_KEY_PREFIX}${tab}`;
+
+/// Whether `key` is a tab's (`leftoverKey`), which names no chat.
+export const isLeftoverKey = (key: string): boolean => key.startsWith(LEFTOVER_KEY_PREFIX);
 
 /// Adds `chips` to what tab `tab` already left.
 export const keepLeftoverChips = (store: KeptAttachments, tab: string, chips: readonly ComposerAttachment[]) =>

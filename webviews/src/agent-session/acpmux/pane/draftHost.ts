@@ -2,6 +2,7 @@ import { type ComposerAttachment } from "../attachments";
 import { type KeptAttachments } from "../composer/keptAttachments";
 import { callNative } from "../callNative";
 import { draftAttachmentsStore } from "../composer/draftAttachmentsStore";
+import { isLeftoverKey } from "../composer/leftoverChips";
 import { onDraftActionsChanged } from "../composerDraft";
 import { composerFilledReporter } from "../conversation/toggleDraft";
 
@@ -47,5 +48,5 @@ export const keptAttachments: KeptAttachments = draftAttachmentsStore(
     };
   },
   hostKeptAttachments,
-  { actionsChanged: onDraftActionsChanged },
+  { actionsChanged: onDraftActionsChanged, hostOnly: isLeftoverKey },
 );
