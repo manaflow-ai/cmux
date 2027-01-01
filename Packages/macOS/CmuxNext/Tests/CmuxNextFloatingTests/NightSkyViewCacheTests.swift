@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextDesign
+@testable import CmuxNextFloating
 import Testing
 
 @MainActor

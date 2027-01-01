@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import Testing
+import CmuxNextHomeEngine
 
 /// Home's first-run Switching card reads its keys from the live binding
 /// table (`SwitchingShortcuts`), so the card follows a rebind, and checks

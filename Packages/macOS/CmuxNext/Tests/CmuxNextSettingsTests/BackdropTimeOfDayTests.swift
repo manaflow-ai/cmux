@@ -1,6 +1,7 @@
 @testable import CmuxNextDesign
 import Foundation
 import Testing
+@testable import CmuxNextSettings
 
 /// Auto-switching wallpaper by time of day (Leo, 2026-11-14: "the auto switching that macos does"):
 /// sun events by the NOAA equations, and `appearance.backgroundSchedule` resolved in local time

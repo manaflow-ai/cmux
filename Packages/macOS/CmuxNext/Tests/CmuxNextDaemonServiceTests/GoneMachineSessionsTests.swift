@@ -1,5 +1,6 @@
 import Testing
 @testable import CmuxNextDaemon
+@testable import CmuxNextDaemonService
 
 /// A Cloud machine that is gone for good takes its home record (and, in the daemon, its sidebar section) with it
 /// (issue 74711: 55 sections of deleted Cloud machines filled one Mac's sidebar).

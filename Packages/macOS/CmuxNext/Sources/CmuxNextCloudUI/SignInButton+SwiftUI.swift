@@ -1,4 +1,5 @@
 public import SwiftUI
+public import CmuxNextDesign
 
 /// The one Sign In button (``SignInButton``) in a SwiftUI view: the same AppKit button, so a SwiftUI
 /// page and an AppKit card show the same control at the same density.

@@ -1,4 +1,5 @@
 import AppKit
+public import CmuxNextActions
 
 /// The core switching keys as the live binding table has them (Home's
 /// first-run "Switching" card): tabs and workspaces by number, next and

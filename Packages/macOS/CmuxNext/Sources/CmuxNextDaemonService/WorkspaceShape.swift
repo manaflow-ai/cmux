@@ -1,22 +1,23 @@
 import Foundation
+public import CmuxNextDaemon
 
 /// One workspace's panes and layouts, as a layout builder reads them after each command it sends: the
 /// workspace handle, and per screen its pane handles with their tabs' surfaces and the layout of each column
 /// (one entry for a split screen). Made from the app's store model (O(that workspace)) or from a workspace of the
 /// daemon's whole tree, whose read grows with the session (#32408).
-public struct WorkspaceShape: Sendable, Hashable {
+public nonisolated struct WorkspaceShape: Sendable, Hashable {
     public var handle: WorkspaceHandle
     public var screens: [Screen]
 
     /// One screen: its panes, its layout and its columns' layouts.
-    public struct Screen: Sendable, Hashable {
+    public nonisolated struct Screen: Sendable, Hashable {
         public var panes: [Pane]
         public var layout: LayoutNode
         public var layouts: [LayoutNode]
     }
 
     /// One pane and its tabs' surfaces in strip order.
-    public struct Pane: Sendable, Hashable {
+    public nonisolated struct Pane: Sendable, Hashable {
         public var handle: PaneID
         public var surfaces: [SurfaceID]
     }

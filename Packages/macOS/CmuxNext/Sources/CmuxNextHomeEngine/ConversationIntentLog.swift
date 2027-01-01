@@ -1,8 +1,9 @@
 public import Foundation
+public import CmuxNextDaemon
 
 /// One `message.send` the user made that the owner has not confirmed.
-public struct PendingConversationSend: Sendable, Hashable, Identifiable {
-    public enum State: Sendable, Hashable {
+public nonisolated struct PendingConversationSend: Sendable, Hashable, Identifiable {
+    public nonisolated enum State: Sendable, Hashable {
         /// Sent (or waiting to be resent after a reconnect).
         case sending
         /// The owner answered; it leaves the log once the mirror reaches `rev`.
@@ -39,7 +40,7 @@ public struct PendingConversationSend: Sendable, Hashable, Identifiable {
 /// transcript = mirror tail + these entries. An entry leaves on its echo (the
 /// mirror holds a message with its client id) or once the mirror reaches the
 /// revision the owner acknowledged it at; a reject turns it into a failed draft.
-public struct ConversationIntentLog: Sendable, Equatable {
+public nonisolated struct ConversationIntentLog: Sendable, Equatable {
     public private(set) var entries: [PendingConversationSend] = []
 
     public init() {}
@@ -56,22 +57,19 @@ public struct ConversationIntentLog: Sendable, Equatable {
 
     /// The owner committed (or replayed) the send at `rev`.
     public mutating func acknowledge(_ clientMsgID: String, rev: UInt64) {
-        entries.modifyFirst(where: { $0.clientMsgID == clientMsgID }) { $0.state = .acknowledged(rev: rev) }
+        if let index = entries.firstIndex(where: { $0.clientMsgID == clientMsgID }) { entries[index].state = .acknowledged(rev: rev) }
     }
 
     public mutating func reject(_ clientMsgID: String, reason: String) {
-        entries.modifyFirst(where: { $0.clientMsgID == clientMsgID }) { $0.state = .failed(reason: reason) }
+        if let index = entries.firstIndex(where: { $0.clientMsgID == clientMsgID }) { entries[index].state = .failed(reason: reason) }
     }
 
     /// A failed draft goes back to sending (retry with the same key).
     @discardableResult
     public mutating func retry(_ clientMsgID: String) -> PendingConversationSend? {
-        var retried: PendingConversationSend?
-        entries.modifyFirst(where: { $0.clientMsgID == clientMsgID }) { entry in
-            entry.state = .sending
-            retried = entry
-        }
-        return retried
+        guard let index = entries.firstIndex(where: { $0.clientMsgID == clientMsgID }) else { return nil }
+        entries[index].state = .sending
+        return entries[index]
     }
 
     public mutating func discard(_ clientMsgID: String) {

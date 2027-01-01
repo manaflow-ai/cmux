@@ -1,3 +1,4 @@
+public import CmuxNextDesign
 public import Foundation
 
 /// How often a shuffled background turns to its next picture (`appearance.backgroundRotation`),
