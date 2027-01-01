@@ -10,7 +10,7 @@
 // the project opens in the Files tree beside the chat, the branch is a link to GitHub when the folder's
 // repository is there, which the pane opens in the browser as it opens a reply's link, and Changes
 // opens the diff.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -303,12 +303,20 @@ export function EnvironmentSection({
       pending.current = false;
     };
   }, []);
-  useEffect(() => {
+  const [trackedSaveScope, setTrackedSaveScope] = useState(() => ({ sessionId, projectPath, onSave }));
+  if (
+    trackedSaveScope.sessionId !== sessionId ||
+    trackedSaveScope.projectPath !== projectPath ||
+    trackedSaveScope.onSave !== onSave
+  ) {
+    setTrackedSaveScope({ sessionId, projectPath, onSave });
+    if (saved) setSaved(false);
+    if (saving) setSaving(false);
+    if (failed) setFailed(false);
+  }
+  useLayoutEffect(() => {
     saveGeneration.current += 1;
     pending.current = false;
-    setSaved(false);
-    setSaving(false);
-    setFailed(false);
   }, [sessionId, projectPath, onSave]);
   const handleSave = () => {
     if (!onSave || pending.current || saved) return;
@@ -326,13 +334,13 @@ export function EnvironmentSection({
     });
   };
   const parent = project && homePath(project.path.slice(0, project.path.lastIndexOf("/")) || "/");
+  if (!cloudSession || !canUseCloudRepositories) {
+    if (repositoryPickerOpen) setRepositoryPickerOpen(false);
+    if (attachedRepos.length !== 0) setAttachedRepos(EMPTY_ATTACHED_REPOS);
+    if (pendingRepos.length !== 0) setPendingRepos(EMPTY_PENDING_REPOS);
+  }
   useEffect(() => {
-    if (!cloudSession || !canUseCloudRepositories) {
-      setRepositoryPickerOpen(false);
-      setAttachedRepos((cur) => (cur.length === 0 ? cur : EMPTY_ATTACHED_REPOS));
-      setPendingRepos((cur) => (cur.length === 0 ? cur : EMPTY_PENDING_REPOS));
-      return;
-    }
+    if (!cloudSession || !canUseCloudRepositories) return;
     let live = true;
     void loadAttachedCloudRepos(cloudSession)
       .then(({ repos, pending }) => {

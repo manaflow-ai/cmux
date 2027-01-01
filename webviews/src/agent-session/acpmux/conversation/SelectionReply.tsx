@@ -100,12 +100,10 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   const chip = useRef<HTMLButtonElement>(null);
   // Undefined while the chip is measured; null where no spot takes it (it hides).
   const [placed, setPlaced] = useState<SelectionReplyPlace | null>();
+  if (!enabled && target !== undefined) setTarget(undefined);
 
   useEffect(() => {
-    if (!enabled) {
-      setTarget(undefined);
-      return;
-    }
+    if (!enabled) return;
     const view = doc.defaultView;
     let scrollFrame = 0;
     let pendingScroll = false;

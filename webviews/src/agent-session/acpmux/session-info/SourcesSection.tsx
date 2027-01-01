@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { useSessionScopedState } from "../useSessionScopedState";
@@ -167,10 +167,14 @@ function FolderRow({
       pending.current = false;
     };
   }, []);
-  useEffect(() => {
+  const [trackedFolder, setTrackedFolder] = useState(folder);
+  if (trackedFolder !== folder) {
+    setTrackedFolder(folder);
+    if (failure !== undefined) setFailure(undefined);
+  }
+  useLayoutEffect(() => {
     generation.current += 1;
     pending.current = false;
-    setFailure(undefined);
   }, [folder]);
   useAutoClearFailure(failure, setFailure);
   const name = extraFolderName(folder);

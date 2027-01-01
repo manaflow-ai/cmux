@@ -12,10 +12,14 @@ export function LiveTreePill({ cwd, readStatus }: { cwd?: string; readStatus: ()
   const [open, setOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [status, setStatus] = useState<Status>();
+  const [trackedQuery, setTrackedQuery] = useState(() => ({ open, refresh, readStatus }));
+  if (trackedQuery.open !== open || trackedQuery.refresh !== refresh || trackedQuery.readStatus !== readStatus) {
+    setTrackedQuery({ open, refresh, readStatus });
+    if (open && status !== undefined) setStatus(undefined);
+  }
   useEffect(() => {
     if (!open) return;
     let disposed = false;
-    setStatus(undefined);
     void readStatus()
       .then((raw) => {
         if (disposed) return;
