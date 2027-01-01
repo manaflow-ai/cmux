@@ -3,7 +3,7 @@
 // annotations until they are sent, and the send dock (ViewerSendDock.tsx) or one annotation's Send hands
 // them to a pane as one message. The dock first shows when the first annotation's editor closes, under
 // that annotation, so the person sees the Send it waits for; then it stays while any annotation is left.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type {
   AnnotationOverlayStore,
   AnnotationSurface,
@@ -37,10 +37,11 @@ export function useViewerSend<A extends OverlayAnnotation, C extends OverlayCand
   const [failedTick, setFailedTick] = useState(0);
   const editing = store.draft.editing !== undefined;
   const [docked, setDocked] = useState(false);
-  useEffect(() => {
-    if (!annotations.length) setDocked(false);
-    else if (!editing) setDocked(true);
-  }, [annotations.length, editing]);
+  if (!annotations.length) {
+    if (docked) setDocked(false);
+  } else if (!editing && !docked) {
+    setDocked(true);
+  }
 
   const spawn = (size: { width: number; height: number }) => {
     const scrollerEl = scroller();

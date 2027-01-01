@@ -81,6 +81,12 @@ export function ChiefBackendPicker({
   const [failed, setFailed] = useState(false);
   const [bringing, setBringing] = useState(false);
   const [stamp, setStamp] = useState(0);
+  const [trackedSource, setTrackedSource] = useState(() => ({ service, stamp }));
+  if (trackedSource.service !== service || trackedSource.stamp !== stamp) {
+    setTrackedSource({ service, stamp });
+    if (backends !== undefined) setBackends(undefined);
+    if (failed) setFailed(false);
+  }
   useEffect(() => {
     let live = true;
     service.backends().then(
