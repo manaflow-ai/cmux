@@ -142,6 +142,43 @@ pub(crate) fn repo_slug(url: &str) -> Option<String> {
     (parts.next().is_none() && plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
 }
 
+/// The hosts a hub move clones from. The other machine names the repository, and git sends the
+/// person's credentials to the host in its URL (`url.TOKEN@HOST.insteadOf` too).
+const KNOWN_HOSTS: [&str; 3] = ["github.com", "gitlab.com", "bitbucket.org"];
+
+/// The URL of `repo` (`owner/name`) at the host that `url` names, when `url` is that repository
+/// at one of [`KNOWN_HOSTS`]. It is made from these parts, so nothing else of `url` is used: no
+/// user, no password, no port.
+pub(crate) fn known_remote(repo: &str, url: &str) -> Option<String> {
+    if repo_slug(url)? != repo {
+        return None;
+    }
+    let (rest, https) = match url.split_once("://") {
+        Some(("https", rest)) => (rest, true),
+        Some(("ssh", rest)) => (rest, false),
+        Some(_) => return None,
+        None => (url, false),
+    };
+    let end = if url.contains("://") { '/' } else { ':' };
+    let (server, _) = rest.split_once(end)?;
+    let host = server.rsplit_once('@').map_or(server, |(_, host)| host);
+    let host = KNOWN_HOSTS.iter().find(|known| known.eq_ignore_ascii_case(host))?;
+    Some(if https {
+        format!("https://{host}/{repo}.git")
+    } else {
+        format!("git@{host}:{repo}.git")
+    })
+}
+
+/// Why [`known_remote`] refuses, and what works.
+pub(crate) fn no_known_remote(repo: &str) -> String {
+    format!(
+        "a move through the team hub makes a checkout of {repo} only from {}: move it over ssh, or \
+         pass --cwd with a folder that the target already has",
+        KNOWN_HOSTS.join(", ")
+    )
+}
+
 /// A branch name safe to hand a remote script as one line: git's own rules (no `..`, no
 /// leading `-`, no control or space characters), nothing a shell or git reads as an option.
 pub(crate) fn plain_branch(branch: &str) -> bool {

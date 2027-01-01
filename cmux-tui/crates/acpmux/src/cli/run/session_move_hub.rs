@@ -293,6 +293,9 @@ fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
             )
         }
         Folder::Worktree { repo, url, branch, subdir, .. } => {
+            let Some(url) = plan::known_remote(repo, url) else {
+                bail!("{}", plan::no_known_remote(repo));
+            };
             json!({"repo": repo, "url": url, "branch": branch, "subdir": subdir})
         }
         Folder::Bundle { top, .. } => bail!("{}", no_origin_over_the_hub(top)),
