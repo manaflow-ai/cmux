@@ -156,7 +156,7 @@ export function FileSearch({
 
   const results = state.kind === "done" || state.kind === "searching" ? state.results : [];
   const selected = Math.min(active, Math.max(results.length - 1, 0));
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (results.length === 0) return;
     return scrollActiveMenuRow(root.current, `${listId}-${selected}`);
   }, [results.length, listId, selected]);

@@ -50,12 +50,10 @@ const IDLE_CTA_SHAKE_DUR_MS = 400;
 
 export function useIdleCtaShake(enabled: boolean, activityKey: string): boolean {
   const [idleShaking, setIdleShaking] = useState(false);
+  if (!enabled && idleShaking) setIdleShaking(false);
 
   useEffect(() => {
-    if (!enabled) {
-      setIdleShaking(false);
-      return;
-    }
+    if (!enabled) return;
     const reduced = typeof window !== "undefined" && prefersReducedMotion(window);
     if (reduced) {
       setIdleShaking(false);

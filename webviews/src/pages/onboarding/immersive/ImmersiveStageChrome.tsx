@@ -347,38 +347,43 @@ export function TourTopHUD({
     title: string;
     subtitle: string;
   } | null>(null);
-  const lastBeatRef = useRef({
+  const [lastBeat, setLastBeat] = useState(() => ({
     beat: state.beat,
     counter: state.tourCounter,
     title: resolvedTitle,
     subtitle: resolvedSubtitle,
-  });
-
-  useEffect(() => {
-    const prev = lastBeatRef.current;
-    if (prev.beat !== state.beat) {
-      setPrevCopy({
-        key: prev.beat,
-        counter: prev.counter,
-        title: prev.title,
-        subtitle: prev.subtitle,
-      });
-      lastBeatRef.current = {
-        beat: state.beat,
-        counter: state.tourCounter,
-        title: resolvedTitle,
-        subtitle: resolvedSubtitle,
-      };
-      const t = window.setTimeout(() => setPrevCopy(null), 320);
-      return () => window.clearTimeout(t);
-    }
-    lastBeatRef.current = {
+  }));
+  if (lastBeat.beat !== state.beat) {
+    setPrevCopy({
+      key: lastBeat.beat,
+      counter: lastBeat.counter,
+      title: lastBeat.title,
+      subtitle: lastBeat.subtitle,
+    });
+    setLastBeat({
       beat: state.beat,
       counter: state.tourCounter,
       title: resolvedTitle,
       subtitle: resolvedSubtitle,
-    };
-  }, [state.beat, state.tourCounter, resolvedTitle, resolvedSubtitle]);
+    });
+  } else if (
+    lastBeat.counter !== state.tourCounter ||
+    lastBeat.title !== resolvedTitle ||
+    lastBeat.subtitle !== resolvedSubtitle
+  ) {
+    setLastBeat({
+      beat: state.beat,
+      counter: state.tourCounter,
+      title: resolvedTitle,
+      subtitle: resolvedSubtitle,
+    });
+  }
+
+  useEffect(() => {
+    if (!prevCopy) return;
+    const t = window.setTimeout(() => setPrevCopy(null), 320);
+    return () => window.clearTimeout(t);
+  }, [prevCopy]);
 
   const readyToContinue =
     !state.isCurrentBeatGated &&

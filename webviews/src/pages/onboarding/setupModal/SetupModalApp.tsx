@@ -47,11 +47,11 @@ const CLASSIC_HOLD_MS = 600;
 // Release before opening the native confirmation. A held Return key must not also confirm it.
 function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: SetupCallFn }) {
   const [press, setPress] = useState<{ source: number | string; start: number } | null>(null);
+  if (disabled && press !== null) setPress(null);
   const cancel = () => setPress(null);
   const review = () => call("cmux.onboarding.setup.switchToClassic");
 
   useEffect(() => {
-    if (disabled) setPress(null);
     const reset = () => setPress(null);
     window.addEventListener("blur", reset);
     const stopVisibility = onPageVisibilityChange((hidden) => {
@@ -62,7 +62,7 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
       window.removeEventListener("blur", reset);
       stopVisibility();
     };
-  }, [disabled]);
+  }, []);
 
   const release = (source: number | string, end: number) => {
     if (source !== press?.source) return;
