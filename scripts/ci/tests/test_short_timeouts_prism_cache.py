@@ -81,7 +81,7 @@ class ShortTimeoutsPrismCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             sock = Path(td) / "prismd.sock"
             srv = _FakePrismACServer(str(sock))
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
             try:
                 self.assertEqual(cache.resolve_prism_socket({"PRISM_DAEMON_SOCKET": ""}), "")
@@ -112,7 +112,7 @@ class ShortTimeoutsPrismCacheTests(unittest.TestCase):
             allowlist = _init_st_repo(repo)
             sock = tdp / "prismd.sock"
             srv = _FakePrismACServer(str(sock))
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
             try:
                 env = {

@@ -123,7 +123,7 @@ class WorkflowRunsOnPrismCacheTests(unittest.TestCase):
             wf = repo / ".github" / "workflows"
             sock = str(tdp / "prismd.sock")
             srv = _FakePrismACServer(sock)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
             try:
                 env = {

@@ -84,7 +84,7 @@ class _FakePrismd:
                 self._send(200, b'{"ok":true}')
 
         self._server = _ThreadingUnixHTTPServer(str(sock_path), Handler)
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
         self._thread.start()
 
     def close(self) -> None:

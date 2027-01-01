@@ -62,7 +62,7 @@ class R2CachePrismCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             sock = Path(td) / "prismd.sock"
             srv = _FakePrismACServer(str(sock))
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
             fake_bin = Path(td) / "prism-artifact"
             fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -112,7 +112,7 @@ class R2CachePrismCacheTests(unittest.TestCase):
             tdp = Path(td)
             sock = tdp / "prismd.sock"
             srv = _FakePrismACServer(str(sock))
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
             try:
                 store_dir = tdp / "store"

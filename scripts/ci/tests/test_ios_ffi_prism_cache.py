@@ -84,7 +84,7 @@ class IosFfiPrismCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             sock = Path(td) / "prismd.sock"
             srv = _FakePrismACServer(str(sock))
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
             try:
                 self.assertEqual(cache.resolve_prismd_socket({"PRISM_DAEMON_SOCKET": ""}), "")

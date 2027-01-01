@@ -332,7 +332,7 @@ class PrismKeepAliveSessionTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.sock_path = os.path.join(self.tmp.name, "prismd.sock")
         self.server = _UnixKeepAliveHTTPServer(self.sock_path, _make_prism_handler())
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
         self.thread.start()
         self.addCleanup(self._stop_server)
 
