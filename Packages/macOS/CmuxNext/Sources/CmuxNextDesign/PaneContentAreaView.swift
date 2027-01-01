@@ -60,8 +60,16 @@ public final class PaneContentAreaView: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let mask = layer.mask ?? CALayer()
         let isNew = layer.mask == nil
+        let mask = layer.mask ?? {
+            let made = CALayer()
+            made.actions = [
+                "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+                "cornerRadius": NSNull(), "cornerCurve": NSNull(), "maskedCorners": NSNull(),
+                "backgroundColor": NSNull(),
+            ]
+            return made
+        }()
         if mask.name != CALayer.cmuxCardClipName { mask.name = CALayer.cmuxCardClipName }
         if mask.frame != rect { mask.frame = rect }
         if mask.cornerRadius != radius { mask.cornerRadius = radius }
@@ -114,7 +122,11 @@ public final class PaneContentAreaView: NSView {
 
     private func paintGround() {
         let ground = paneGroundIsOwnedAbove ? nil : ownGround
-        if layer?.backgroundColor != ground { layer?.backgroundColor = ground }
+        guard layer?.backgroundColor != ground else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = ground
+        CATransaction.commit()
     }
 
     /// In a window the area knows the pane it is in: a pane whose ground a view above paints gets none here, and an

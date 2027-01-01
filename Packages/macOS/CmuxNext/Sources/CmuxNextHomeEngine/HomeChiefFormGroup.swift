@@ -125,14 +125,18 @@ final class HomeChiefFormGroup: NSStackView {
                 HairlineKey(gaps: gaps, width: bounds.width, thickness: thickness, color: $0)
             }
             if let key, appliedHairlineKey == key { return }
-            while hairlines.count < gaps.count {
-                let line = CALayer()
-                layer?.addSublayer(line)
-                hairlines.append(line)
-            }
             let cgColor = sepColor.cgColor
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            while hairlines.count < gaps.count {
+                let line = CALayer()
+                line.actions = [
+                    "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+                    "backgroundColor": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(),
+                ]
+                layer?.addSublayer(line)
+                hairlines.append(line)
+            }
             for (index, line) in hairlines.enumerated() {
                 line.isHidden = index >= gaps.count
                 guard index < gaps.count else { continue }
@@ -162,9 +166,12 @@ final class HomeChiefFormGroup: NSStackView {
                 key = nil
             }
             if let key, appliedThemeKey == key { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             layer?.backgroundColor = fill.cgColor
             layer?.borderColor = stroke.cgColor
             if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+            CATransaction.commit()
             appliedThemeKey = key
             needsLayout = true
             onApplyTheme?()
