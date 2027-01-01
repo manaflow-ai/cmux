@@ -51,3 +51,15 @@ public struct SettingsDiagnostic: Sendable, Hashable, CustomStringConvertible {
     public var pageMessage: String { file.map { "\($0): \(message)" } ?? message }
     public var description: String { "\(kind.rawValue) \(file.map { "\($0): " } ?? "")\(path): \(message)" }
 }
+
+extension SettingsDiagnostic {
+    /// A cmux-config `layout.*` reply diagnostic `{kind, path, message}` (app_ops/layout/mod.rs);
+    /// its kind is snake case (`invalid_value`, `unknown_action`, `removed_setting`).
+    nonisolated init?(layout item: JSONValue) {
+        let kinds: [String: Kind] = ["invalid_value": .invalidValue, "unknown_action": .unknownAction,
+                                     "removed_setting": .removedSetting]
+        guard let kind = item["kind"]?.stringValue.flatMap({ kinds[$0] }),
+              let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
+        self.init(kind: kind, path: path, message: message)
+    }
+}
