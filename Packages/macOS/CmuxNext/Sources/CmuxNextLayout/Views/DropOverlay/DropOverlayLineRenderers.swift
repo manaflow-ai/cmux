@@ -5,11 +5,38 @@ import CmuxNextDesign
 /// (along the strip for a center drop, down a column gap), over a faint
 /// tint of the incoming region, with the label in that region.
 final class InsertionLineRenderer: DropOverlayRenderer {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct UpdateKey: Equatable {
+        let target: CGRect
+        let region: CGRect
+        let zone: DropOverlayZone
+        let cornerRadius: CGFloat
+        let width: CGFloat
+        let length: CGFloat
+        let opacity: Float
+    }
+
+    private struct ThemeKey: Equatable {
+        let tint: ColorKey
+        let text: ColorKey
+    }
+
     let style = DropOverlayStyle.insertionLine
     let view = DropOverlayRenderers.container()
     private let tint = DropOverlayRenderers.shape()
     private let line = DropOverlayRenderers.shape()
     private let label = DropOverlayLabel()
+    private var lastUpdateKey: UpdateKey?
+    private var appliedThemeKey: ThemeKey?
+    var onUpdateGeometry: (@MainActor () -> Void)?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     init() {
         view.layer?.addSublayer(tint)
@@ -19,13 +46,20 @@ final class InsertionLineRenderer: DropOverlayRenderer {
 
     func update(_ frame: DropOverlayFrame) {
         let width = CGFloat(DropOverlayTunables.lineWidth.value)
+        let length = CGFloat(DropOverlayTunables.lineLength.value)
+        let opacity = Float(DropOverlayTunables.lineRegionOpacity.value)
         let region = frame.zone == .column ? frame.target : frame.region
-        let caret = DropOverlayGeometry.insertionLine(region: region, zone: frame.zone, width: width,
-                                                      length: CGFloat(DropOverlayTunables.lineLength.value))
-        Motion.panes.transaction(nil) {
-            tint.path = DropOverlayGeometry.roundedRect(frame.target, frame.cornerRadius)
-            tint.opacity = Float(DropOverlayTunables.lineRegionOpacity.value)
-            line.path = DropOverlayGeometry.roundedRect(caret, width / 2)
+        let key = UpdateKey(target: frame.target, region: region, zone: frame.zone, cornerRadius: frame.cornerRadius,
+                            width: width, length: length, opacity: opacity)
+        if lastUpdateKey != key {
+            lastUpdateKey = key
+            let caret = DropOverlayGeometry.insertionLine(region: region, zone: frame.zone, width: width, length: length)
+            Motion.panes.transaction(nil) {
+                tint.path = DropOverlayGeometry.roundedRect(frame.target, frame.cornerRadius)
+                tint.opacity = opacity
+                line.path = DropOverlayGeometry.roundedRect(caret, width / 2)
+            }
+            onUpdateGeometry?()
         }
         label.place(in: frame.target, frame: frame)
     }
@@ -33,9 +67,15 @@ final class InsertionLineRenderer: DropOverlayRenderer {
     func applyTheme() {
         view.performWithTheme {
             let color = Palette.tunable(DropOverlayTunables.color.value)
-            tint.fillColor = color.cgColor
-            line.fillColor = color.cgColor
-            label.applyTheme(Palette.textPrimary)
+            let textPrimary = Palette.textPrimary
+            let key = ThemeKey(tint: ColorKey(color), text: ColorKey(textPrimary))
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
+            let cgColor = color.cgColor
+            tint.fillColor = cgColor
+            line.fillColor = cgColor
+            label.applyTheme(textPrimary)
+            onApplyTheme?()
         }
     }
 }
@@ -43,10 +83,37 @@ final class InsertionLineRenderer: DropOverlayRenderer {
 /// `hairline`, `dashed` and `corners`: one stroked path around the target
 /// in the line color, and the label. No fill, no glass.
 final class StrokeRenderer: DropOverlayRenderer {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct UpdateKey: Equatable {
+        let target: CGRect
+        let cornerRadius: CGFloat
+        let width: CGFloat
+        let dashLength: Double
+        let dashGap: Double
+        let cornerLength: CGFloat
+        let opacity: Float
+    }
+
+    private struct ThemeKey: Equatable {
+        let stroke: ColorKey
+        let text: ColorKey
+    }
+
     let style: DropOverlayStyle
     let view = DropOverlayRenderers.container()
     private let stroke = DropOverlayRenderers.shape()
     private let label = DropOverlayLabel()
+    private var lastUpdateKey: UpdateKey?
+    private var appliedThemeKey: ThemeKey?
+    var onUpdateGeometry: (@MainActor () -> Void)?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     init(style: DropOverlayStyle) {
         self.style = style
@@ -60,35 +127,48 @@ final class StrokeRenderer: DropOverlayRenderer {
     private var devicePixel: CGFloat { 1 / max(view.window?.backingScaleFactor ?? 2, 1) }
 
     func update(_ frame: DropOverlayFrame) {
-        let width: CGFloat
-        let path: CGPath
-        switch style {
-        case .dashed:
-            width = CGFloat(DropOverlayTunables.dashWidth.value)
-            path = DropOverlayGeometry.roundedRect(frame.target.insetBy(dx: width / 2, dy: width / 2), frame.cornerRadius)
-        case .corners:
-            width = CGFloat(DropOverlayTunables.cornerWidth.value)
-            path = DropOverlayGeometry.bracketsPath(frame.target.insetBy(dx: width / 2, dy: width / 2),
-                                                    length: CGFloat(DropOverlayTunables.cornerLength.value))
+        let width: CGFloat = switch style {
+        case .dashed: CGFloat(DropOverlayTunables.dashWidth.value)
+        case .corners: CGFloat(DropOverlayTunables.cornerWidth.value)
         default:
-            let tuned = CGFloat(DropOverlayTunables.hairlineWidth.value)
-            width = tuned > 0 ? tuned : devicePixel
-            path = DropOverlayGeometry.roundedRect(frame.target.insetBy(dx: width / 2, dy: width / 2), frame.cornerRadius)
+            {
+                let tuned = CGFloat(DropOverlayTunables.hairlineWidth.value)
+                return tuned > 0 ? tuned : devicePixel
+            }()
         }
-        Motion.panes.transaction(nil) {
-            stroke.lineWidth = width
-            stroke.path = path
-            stroke.lineDashPattern = style == .dashed
-                ? [NSNumber(value: DropOverlayTunables.dashLength.value), NSNumber(value: DropOverlayTunables.dashGap.value)] : nil
-            stroke.opacity = style == .hairline ? Float(DropOverlayTunables.hairlineOpacity.value) : 1
+        let dashLength = style == .dashed ? DropOverlayTunables.dashLength.value : 0
+        let dashGap = style == .dashed ? DropOverlayTunables.dashGap.value : 0
+        let cornerLength = style == .corners ? CGFloat(DropOverlayTunables.cornerLength.value) : 0
+        let opacity: Float = style == .hairline ? Float(DropOverlayTunables.hairlineOpacity.value) : 1
+        let key = UpdateKey(target: frame.target, cornerRadius: frame.cornerRadius, width: width,
+                            dashLength: dashLength, dashGap: dashGap, cornerLength: cornerLength, opacity: opacity)
+        if lastUpdateKey != key {
+            lastUpdateKey = key
+            let inset = frame.target.insetBy(dx: width / 2, dy: width / 2)
+            let path: CGPath = style == .corners
+                ? DropOverlayGeometry.bracketsPath(inset, length: cornerLength)
+                : DropOverlayGeometry.roundedRect(inset, frame.cornerRadius)
+            Motion.panes.transaction(nil) {
+                stroke.lineWidth = width
+                stroke.path = path
+                stroke.lineDashPattern = style == .dashed ? [NSNumber(value: dashLength), NSNumber(value: dashGap)] : nil
+                stroke.opacity = opacity
+            }
+            onUpdateGeometry?()
         }
         label.place(in: frame.target, frame: frame)
     }
 
     func applyTheme() {
         view.performWithTheme {
-            stroke.strokeColor = Palette.tunable(DropOverlayTunables.color.value).cgColor
-            label.applyTheme(Palette.textPrimary)
+            let color = Palette.tunable(DropOverlayTunables.color.value)
+            let textPrimary = Palette.textPrimary
+            let key = ThemeKey(stroke: ColorKey(color), text: ColorKey(textPrimary))
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
+            stroke.strokeColor = color.cgColor
+            label.applyTheme(textPrimary)
+            onApplyTheme?()
         }
     }
 }

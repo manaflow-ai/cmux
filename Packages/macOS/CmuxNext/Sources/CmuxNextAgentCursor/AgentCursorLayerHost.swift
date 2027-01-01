@@ -20,6 +20,9 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
     private let label: Labeling
     private let motion: AgentCursorMotionPolicy
     private var cursors: [String: AgentCursorLayer] = [:]
+    private var highlightedSession: String?
+    private var highlightApplied = false
+    var onHighlightScan: (@MainActor () -> Void)?
     /// A cursor came, went, showed or hid: the window's tag links may have
     /// changed (`WindowOverlayHost.agentCursorTagsDidChange`).
     public var onTagsChange: (() -> Void)?
@@ -72,7 +75,8 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
             cursor.layOutTag(tip: end)
             cursor.armIdleHide(after: played + Self.idleHideDelay)
         case let .confine(session, bounds):
-            cursor(for: session).confinement = bounds
+            let target = cursor(for: session)
+            if target.confinement != bounds { target.confinement = bounds }
         case let .touch(session):
             // The model touches only a cursor it placed; the tip stays where it is (mid-glide too).
             guard let cursor = cursors[session] else { return }
@@ -106,13 +110,15 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
                 cursor.armIdleHide(after: Self.idleHideDelay)
             }
         case let .hide(session):
-            cursors[session]?.root.isHidden = true
+            guard let cursor = cursors[session], !cursor.root.isHidden else { return }
+            cursor.root.isHidden = true
         case let .setPaused(session, paused):
             // Never create a cursor for a pause: lease frames reach every
             // content, and the model refuses input while paused anyway.
-            cursors[session]?.isPaused = paused
+            if let cursor = cursors[session], cursor.isPaused != paused { cursor.isPaused = paused }
         case let .remove(session):
-            guard let cursor = cursors.removeValue(forKey: session) else { break }
+            guard let cursor = cursors.removeValue(forKey: session) else { return }
+            highlightApplied = false
             cursor.kite.invalidate()
             cursor.root.removeFromSuperlayer()
         }
@@ -123,8 +129,8 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
     }
 
     private func show(_ cursor: AgentCursorLayer, indicates: Bool) {
-        cursor.root.isHidden = false
-        cursor.showsIndicator = indicates
+        if cursor.root.isHidden { cursor.root.isHidden = false }
+        if cursor.showsIndicator != indicates { cursor.showsIndicator = indicates }
     }
 
     /// The name tags a person can click now, by session, in the host
@@ -143,7 +149,14 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
 
     /// Highlights the tag of `session` (the pointer is on it); nil highlights none.
     public func highlightTag(of session: String?) {
-        for (key, cursor) in cursors { cursor.isTagHighlighted = key == session }
+        guard !highlightApplied || highlightedSession != session else { return }
+        highlightApplied = true
+        highlightedSession = session
+        for (key, cursor) in cursors {
+            let next = key == session
+            if cursor.isTagHighlighted != next { cursor.isTagHighlighted = next }
+        }
+        onHighlightScan?()
     }
 
     private func cursor(for session: String) -> AgentCursorLayer {
@@ -153,6 +166,7 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
         let cursor = AgentCursorLayer(name: label(session), scale: max(hostLayer.contentsScale, 2), motion: motion)
         hostLayer.addSublayer(cursor.root)
         cursors[session] = cursor
+        highlightApplied = false
         return cursor
     }
 }
