@@ -131,7 +131,10 @@ final class AgentJournalLifecycleCenter: Sendable {
                       let delivery = await MainActor.run(body: { Self.notificationAdmission(notificationEvent.draft) }) else { return false }
                 guard Self.claimNotification(notificationEvent, decision: decision, store: store) else { return false }
                 if deliver {
-                    await MainActor.run { Self.deliverNotification(notificationEvent, identity: identity, admission: delivery) }
+                    await MainActor.run {
+                        Self.deliverNotification(notificationEvent, identity: identity, admission: delivery,
+                                                 reminding: decision.remindedCompletion)
+                    }
                 }
                 return true
             }
