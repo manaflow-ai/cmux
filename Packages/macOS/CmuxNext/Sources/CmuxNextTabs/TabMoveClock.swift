@@ -70,17 +70,17 @@ final class TabMoveClock {
     static func restart(_ generations: Set<Int>, of strip: TabStripView, at time: CFTimeInterval) {
         guard let root = strip.layer else { return }
         var moves: [(layer: CALayer, key: String, animation: CAAnimation, begin: CFTimeInterval)] = []
+        var last: CFTimeInterval = -.infinity
         func collect(_ layer: CALayer) {
             for key in layer.animationKeys() ?? [] where key.hasPrefix(TabStripMove.keyPrefix) {
                 let number = key.dropFirst(TabStripMove.keyPrefix.count).prefix { $0 != "." }
                 guard let generation = Int(number), generations.contains(generation), let animation = layer.animation(forKey: key) else { continue }
-                moves.append((layer, key, animation, layer.convertTime(animation.beginTime, to: nil)))
+                let begin = layer.convertTime(animation.beginTime, to: nil); last = max(last, begin); moves.append((layer, key, animation, begin))
             }
             if let mask = layer.mask { collect(mask) }
             for sublayer in layer.sublayers ?? [] { collect(sublayer) }
         }
-        collect(root)
-        guard let last = moves.map({ $0.begin }).max() else { return }
+        collect(root); guard last.isFinite else { return }
         let late = time - last
         guard late >= least else {
             MotionTrace.note("tabs.clock kept late_ms=\(Int((late * 1000).rounded())) moves=\(generations.sorted())")

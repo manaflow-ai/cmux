@@ -136,6 +136,7 @@ public final class PageUnseenPlacement {
 /// in points. It takes no click and is nothing to accessibility.
 final class PageStandInPicture: NSView {
     private let image: NSImage
+    private(set) var appliedScale: CGFloat?
 
     init(_ image: NSImage) {
         self.image = image
@@ -158,7 +159,10 @@ final class PageStandInPicture: NSView {
     }
 
     private func draw(at scale: CGFloat) {
-        layer?.contentsScale = image.recommendedLayerContentsScale(scale)
-        layer?.contents = image.layerContents(forContentsScale: layer?.contentsScale ?? scale)
+        let targetScale = image.recommendedLayerContentsScale(scale)
+        if appliedScale == targetScale, layer?.contents != nil { return }
+        appliedScale = targetScale
+        layer?.contentsScale = targetScale
+        layer?.contents = image.layerContents(forContentsScale: targetScale)
     }
 }

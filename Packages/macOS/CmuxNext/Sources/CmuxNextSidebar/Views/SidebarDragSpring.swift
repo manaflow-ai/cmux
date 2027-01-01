@@ -43,9 +43,12 @@ import QuartzCore
         // frames land at once, and a spring an earlier move left on any of these views ends with them (it would
         // keep carrying its offset over the frame, and keep the next snap from showing).
         guard Motion.sidebar.animatesMovement(in: host.window), host.window != nil, Motion.canAnimate(in: host) else {
-            stop(moves.map(\.0))
-            let moving = moves.filter { $0.0.frame != $0.1 }
-            if !moving.isEmpty { Motion.withoutAnimation { for (view, frame) in moving { view.animator().frame = frame } } }
+            var anyMoved = false
+            for (view, frame) in moves {
+                if let layer = view.layer { stopLayer(layer) }
+                if view.frame != frame { anyMoved = true }
+            }
+            if anyMoved { Motion.withoutAnimation { for (view, frame) in moves where view.frame != frame { view.animator().frame = frame } } }
             return
         }
         let moving = moves.filter { $0.0.frame != $0.1 }
@@ -79,16 +82,17 @@ import QuartzCore
     /// without motion (a reload without animation, Reduce Motion) or the display going to sleep mid-move.
     /// A drag's own springs (`move(_:to:)`) keep running, as AppKit's frame snap left them before.
     static func stop<View: NSView>(_ views: [View]) {
-        let prefixes = ["\(batchKey).position.", "\(batchKey).size."]
-        for layer in views.compactMap(\.layer) {
-            for key in layer.animationKeys() ?? [] where prefixes.contains(where: { key.hasPrefix($0) }) {
-                layer.removeAnimation(forKey: key)
-            }
-        }
+        for view in views { if let layer = view.layer { stopLayer(layer) } }
+    }
+
+    private static func stopLayer(_ layer: CALayer) {
+        guard let keys = layer.animationKeys() else { return }
+        for key in keys where key.hasPrefix(batchPositionPrefix) || key.hasPrefix(batchSizePrefix) { layer.removeAnimation(forKey: key) }
     }
 
     /// The key prefix of the springs `move(_:in:)` adds (`stop` takes only those off).
     static let batchKey = "move"
+    private static let batchPrefix = "move.", batchPositionPrefix = "move.position.", batchSizePrefix = "move.size."
 
     /// Springs a plain layer (a section card, a line) to `frame`.
     static func move(_ layer: CALayer, to frame: CGRect) {
@@ -108,12 +112,13 @@ import QuartzCore
     /// the layer to its own end value, so it is replaced by the value it
     /// shows now.
     private static func start(of layer: CALayer) -> (CGPoint, CGSize) {
-        let keys = (layer.animationKeys() ?? []).filter { key in
-            guard let animation = layer.animation(forKey: key) as? CAPropertyAnimation, let path = animation.keyPath else { return false }
-            return geometryPaths.contains(path) && !animation.isAdditive
+        guard let keys = layer.animationKeys(), !keys.isEmpty else { return (layer.position, layer.bounds.size) }
+        let hasNonAdditive = keys.contains { key in
+            guard let anim = layer.animation(forKey: key) as? CAPropertyAnimation, let path = anim.keyPath else { return false }
+            return geometryPaths.contains(path) && !anim.isAdditive
         }
-        guard !keys.isEmpty, let shown = layer.presentation() else { return (layer.position, layer.bounds.size) }
-        for key in layer.animationKeys() ?? [] {
+        guard hasNonAdditive, let shown = layer.presentation() else { return (layer.position, layer.bounds.size) }
+        for key in keys {
             if let path = (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath, geometryPaths.contains(path) { layer.removeAnimation(forKey: key) }
         }
         return (shown.position, shown.bounds.size)
@@ -123,7 +128,7 @@ import QuartzCore
     private static func inFlight(on layer: CALayer, at now: CFTimeInterval) -> (CGPoint, CGSize) {
         var position = CGPoint.zero, size = CGSize.zero
         let local = layer.convertTime(now, from: nil)
-        for key in layer.animationKeys() ?? [] where key.hasPrefix("\(batchKey).") {
+        for key in layer.animationKeys() ?? [] where key.hasPrefix(batchPrefix) {
             guard let spring = layer.animation(forKey: key) as? CASpringAnimation, spring.isAdditive,
                   let from = spring.fromValue as? NSValue else { continue }
             let left = 1 - MotionPath.springProgress(spring, at: local - spring.beginTime)
