@@ -100,10 +100,8 @@ export function reconcileSentPrompts(
   if (pending > 0) {
     const first = Math.max(0, previous.length - ARRIVAL_TAIL);
     const last = Math.min(rows.length, previous.length + ARRIVAL_TAIL);
-    const indexes = new Set<number>();
-    for (let index = first; index < last; index += 1) indexes.add(index);
-    for (let index = Math.max(0, rows.length - ARRIVAL_TAIL); index < rows.length; index += 1) indexes.add(index);
-    for (const index of indexes) {
+    const tailStart = Math.max(0, rows.length - ARRIVAL_TAIL);
+    const matchIndex = (index: number) => {
       const row = rows[index];
       // A prompt matched to an earlier send takes no later send's place.
       if (
@@ -124,6 +122,11 @@ export function reconcileSentPrompts(
         }
         pending -= 1;
       }
+    };
+    for (let index = first; index < last && pending > 0; index += 1) matchIndex(index);
+    for (let index = tailStart; index < rows.length && pending > 0; index += 1) {
+      if (index >= first && index < last) continue;
+      matchIndex(index);
     }
   }
 

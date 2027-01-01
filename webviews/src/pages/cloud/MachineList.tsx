@@ -61,6 +61,30 @@ export interface MachineListProps {
 
 const NO_DISMISSED: ReadonlySet<string> = new Set<string>();
 
+function firstMachineId(rows: readonly MachineRow[]): string | undefined {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.machine) return row.id;
+  }
+  return undefined;
+}
+
+function lastMachineId(rows: readonly MachineRow[]): string | undefined {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (row.machine) return row.id;
+  }
+  return undefined;
+}
+
+function isClassicRow(rows: readonly MachineRow[], id: string): boolean {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.id === id) return Boolean(row.classic);
+  }
+  return false;
+}
+
 export function MachineList({
   rows,
   layout,
@@ -77,7 +101,7 @@ export function MachineList({
   shortcutLayout,
 }: MachineListProps) {
   const open = (id: string) => {
-    if (!rows.find((row) => row.id === id)?.classic) onOpen(id);
+    if (!isClassicRow(rows, id)) onOpen(id);
   };
   // `app.keyStyle` (the host's values as props): Vim's j/k, gg/G and l, Emacs' Ctrl-N/P/A/E/F, as
   // the arrows and Return. The list has no search field, Esc or paging, so those keys go on.
@@ -85,20 +109,21 @@ export function MachineList({
     style: keyStyle,
     layout: shortcutLayout,
     onCommand: (command) => {
-      const real = rows.filter((row) => row.machine);
       const to =
         command === "list.next"
           ? moveSelection(rows, selection, 1)
           : command === "list.previous"
             ? moveSelection(rows, selection, -1)
             : command === "list.first"
-              ? real[0]?.id
+              ? firstMachineId(rows)
               : command === "list.last"
-                ? real.at(-1)?.id
+                ? lastMachineId(rows)
                 : undefined;
       if (to) return onSelect(to);
       if (command === "list.open" && selection) return open(selection);
-      return ["list.next", "list.previous", "list.first", "list.last"].includes(command);
+      return (
+        command === "list.next" || command === "list.previous" || command === "list.first" || command === "list.last"
+      );
     },
   });
   const onKeyDown = (event: KeyboardEvent) => {

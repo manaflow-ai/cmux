@@ -10,6 +10,15 @@ import type { CloudOptionsSectionProps } from "./types";
 /// (https://github.com/manaflow-ai/cmux/issues/76080: a separate Default row never said which size it was) and checked while the chat picked none.
 /// Under them, Change default size… opens Settings > Machines > Default Machine Size, where the default is changed.
 /// Sizes past the plan's largest carry a compact `[lock Tier]` pill and open that tier's upgrade checkout on click.
+function hasUnlockedSize(rows: ReturnType<typeof cloudSizeRows>, size: string | undefined): boolean {
+  if (!size) return false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.size === size && !row.locked) return true;
+  }
+  return false;
+}
+
 export function MachineSizeSection({
   value,
   onChange,
@@ -27,9 +36,17 @@ export function MachineSizeSection({
   const rows = cloudSizeRows(plan);
   const fallback = useDefaultCloudSize();
   // The default as a row the plan allows; none when the plan locks it (no plan at all: every row is locked).
-  const defaultSize = rows.some((row) => row.size === fallback && !row.locked) ? fallback : undefined;
-  const picked =
-    isCloudSize(value.size) && rows.some((row) => row.size === value.size && !row.locked) ? value.size : defaultSize;
+  const valueSize = isCloudSize(value.size) ? value.size : undefined;
+  let fallbackUnlocked = false;
+  let valueUnlocked = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.locked) continue;
+    if (row.size === fallback) fallbackUnlocked = true;
+    if (valueSize !== undefined && row.size === valueSize) valueUnlocked = true;
+  }
+  const defaultSize = fallbackUnlocked ? fallback : undefined;
+  const picked = valueUnlocked ? valueSize : defaultSize;
   return (
     <>
       <MenuRadioGroup
@@ -38,7 +55,7 @@ export function MachineSizeSection({
           if (disabled) return;
           // The default's own row clears the pick: the chat starts with the default, whatever it is then.
           if (size === defaultSize) onChange({ size: undefined });
-          else if (rows.some((row) => row.size === size && !row.locked)) onChange({ size });
+          else if (hasUnlockedSize(rows, size)) onChange({ size });
         }}
       >
         {/* visible-only-ok: fixed 5-item cloud size ladder (sm..2xl) */}

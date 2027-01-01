@@ -52,12 +52,35 @@ export function animatedProperties(props: SceneProps): string[] {
   return out;
 }
 
+const FILTER_FN_RE = /[a-z-]+\(/g;
+const EMPTY_PROPS: readonly string[] = [];
+
+function filterNames(value: string): string {
+  const matches = value.match(FILTER_FN_RE);
+  if (!matches) return "";
+  let out = "";
+  for (let i = 0; i < matches.length; i += 1) out += matches[i]!;
+  return out;
+}
+
 /** Whether two computed `filter` lists interpolate (the same functions in the same order, or none). */
 export function filtersMatch(a: string, b: string): boolean {
-  const names = (value: string) => (value === "none" || !value ? "" : (value.match(/[a-z-]+\(/g) ?? []).join(""));
-  const left = names(a);
-  const right = names(b);
-  return left === right || left === "" || right === "";
+  if (!a || a === "none" || !b || b === "none") return true;
+  const left = filterNames(a);
+  if (left === "") return true;
+  const right = filterNames(b);
+  return right === "" || left === right;
+}
+
+function mergedAnimatedProperties(prev: SceneProps | null, next: SceneProps): string[] {
+  const out = animatedProperties(next);
+  if (!prev) return out;
+  const prior = animatedProperties(prev);
+  for (let i = 0; i < prior.length; i += 1) {
+    const prop = prior[i]!;
+    if (!out.includes(prop)) out.push(prop);
+  }
+  return out;
 }
 
 function read(element: Element, properties: readonly string[]): Record<string, string> {
@@ -200,20 +223,20 @@ export function useSceneMotion(
     const element = ref.current;
     if (!node || !element) return;
     if (isPageHidden(element.ownerDocument)) {
-      s.track.update(null, [], null);
-      s.partTrack.update(null, [], null);
+      s.track.update(null, EMPTY_PROPS, null);
+      s.partTrack.update(null, EMPTY_PROPS, null);
       s.props = node.props;
       return;
     }
     if (parseMotion(node.props.animation)) {
       const timing = sceneTiming(node.props.animation, currentMotionEnv(element.ownerDocument), element.ownerDocument);
       // A prop the app just cleared (a glow set to null) animates back too.
-      const properties = [...new Set([...animatedProperties(s.props ?? {}), ...animatedProperties(node.props)])];
+      const properties = mergedAnimatedProperties(s.props, node.props);
       s.track.update(element, properties, timing, TRACKED);
       if (part) s.partTrack.update(part.ref.current, part.properties, timing);
     } else {
-      s.track.update(null, [], null);
-      s.partTrack.update(null, [], null);
+      s.track.update(null, EMPTY_PROPS, null);
+      s.partTrack.update(null, EMPTY_PROPS, null);
     }
     s.props = node.props;
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- a node snapshot is immutable: a new one is the only change; the refs are fixed
