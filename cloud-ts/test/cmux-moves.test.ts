@@ -429,6 +429,35 @@ test("a move's start and end are said to the chat unasked, stamped as that move:
   local.close();
 }, 400_000);
 
+test("Session Info distinguishes an unsupported Gemini move from a missing conversation", async () => {
+  const local = new Local();
+  const cwd = makeRepo("gemini");
+  const asked: string[] = [];
+  const stopped: string[] = [];
+  // Profile labels and the folder cannot tell the bridge which transcript format to read.
+  local.get = async (sessionId) => {
+    asked.push(sessionId);
+    return { sessionId, harness: `gemini-${sessionId}`, agent: "gemini", agentSessionId: "same-id", cwd, working: false };
+  };
+  local.stop = async (id) => void stopped.push(id);
+  const b = bridge(local, "gemini-move");
+  for (const id of ["personal", "work"]) {
+    const draft = await b.open(cwd);
+    const { move } = await b.option(draft, CLOUD.moveFrom, id);
+    const end = await until(() => b.told(draft).find((m) => m.move!.at === move?.at && m.move!.state !== "moving"), 5000);
+    expect(end.move).toMatchObject({
+      state: "failed",
+      code: "unsupported_harness",
+      message: "You can't move Gemini CLI chats to Cloud from here. You can keep using this chat on this computer.",
+    });
+    expect(end.threadId).toBeNull();
+    expect(b.deps.registry.find(id)).toBeUndefined();
+  }
+  expect(asked).toEqual(["personal", "work"]);
+  expect(stopped).toEqual([]);
+  expect((await listChats(client)).filter((chat) => chat.localCwd === cwd)).toEqual([]);
+}, 20_000);
+
 test("two chats in one folder reopen separately after one return conflicts and the other succeeds", async () => {
   // Closing a bridge closes its acpmux socket. The daemon and its local harnesses outlive that connection.
   class Daemon extends Local {
