@@ -384,7 +384,7 @@ private final class SidebarFocusedFilterScene {
         let focusController = try #require(appDelegate.keyboardFocusCoordinator(for: window))
         try #require(appDelegate.applyRightSidebarRemoteCommand(
             .setMode(.files, focus: false),
-            target: RightSidebarRemoteTarget(windowId: windowId)
+            target: SidebarRemoteTarget(windowId: windowId)
         ) == .ok, "The right sidebar must switch to Files")
 
         let paneId = try #require(workspace.bonsplitController.focusedPaneId)
