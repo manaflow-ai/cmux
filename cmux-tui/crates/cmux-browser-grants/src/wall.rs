@@ -132,7 +132,8 @@ fn fast_http_host_and_path(url: &str) -> Option<(&str, &str)> {
         return None;
     }
 
-    let path = if auth_end < path_end { rest.get(auth_end + 1..path_end)? } else { "" };
+    let path =
+        if auth_end < path_end { rest.get(auth_end.saturating_add(1)..path_end)? } else { "" };
     // Defer dot segments (`/.` or `/..`) to `url::Url::parse` for RFC 3986
     // path normalization.
     if !path.is_empty() && path.split('/').any(|seg| seg == "." || seg == "..") {
@@ -234,7 +235,9 @@ impl WallChip {
 
     /// "Lend your github.com sign-in to Claude: Read, Read and act"
     pub fn text(&self) -> String {
-        let mut out = String::with_capacity(self.site.len() + self.agent.len() + 48);
+        let mut out = String::with_capacity(
+            self.site.len().saturating_add(self.agent.len()).saturating_add(48),
+        );
         out.push_str("Lend your ");
         out.push_str(&self.site);
         out.push_str(" sign-in to ");

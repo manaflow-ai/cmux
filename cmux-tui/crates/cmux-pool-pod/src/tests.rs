@@ -298,3 +298,19 @@ fn a_pods_root_and_every_ancestor_are_the_pod_users_own() {
         assert!(line.starts_with(&format!("{uid} ")), "not the pod user's: {line}\n{lines}");
     }
 }
+
+#[test]
+fn sanitize_and_slot_tokens_handle_empty_utf8_and_max_length() {
+    assert_eq!(sanitize(""), "pod");
+    assert_eq!(sanitize("---"), "pod");
+    assert_eq!(sanitize("日本語🚀"), "pod");
+    assert_eq!(sanitize("  Café-Lane_42  "), "caf--lane-42");
+    let long = "a".repeat(60);
+    assert_eq!(sanitize(&long).len(), 40);
+
+    let plain = slots::Slot::parse("alpha1").unwrap();
+    assert_eq!(plain.slice(), "cmux_pod_alpha1.slice");
+    assert_eq!(plain.holder(), "cmux_pod_alpha1_hold.service");
+    let dashed = slots::Slot::parse("a-b-c").unwrap();
+    assert_eq!(dashed.slice(), "cmux_pod_a_b_c.slice");
+}

@@ -50,7 +50,7 @@ fn classify_ascii_host(h: &str) -> AsciiHostKind {
                     return AsciiHostKind::NeedsUrlParser;
                 }
                 has_dot = true;
-                label_start = i + 1;
+                label_start = i.saturating_add(1);
             }
             _ => return AsciiHostKind::NeedsUrlParser,
         }
@@ -82,10 +82,9 @@ fn classify_ascii_host(h: &str) -> AsciiHostKind {
 #[inline]
 fn label_starts_with_xn(bytes: &[u8], start: usize, end: usize) -> bool {
     end.saturating_sub(start) >= 4
-        && bytes.get(start).is_some_and(|b| b.eq_ignore_ascii_case(&b'x'))
-        && bytes.get(start + 1).is_some_and(|b| b.eq_ignore_ascii_case(&b'n'))
-        && bytes.get(start + 2) == Some(&b'-')
-        && bytes.get(start + 3) == Some(&b'-')
+        && bytes
+            .get(start..start.saturating_add(4))
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"xn--"))
 }
 
 /// True when `s` (after trimming trailing dots) is a plain lowercase ASCII
