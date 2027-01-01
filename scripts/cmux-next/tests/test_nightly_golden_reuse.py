@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "cmux-next"))
+sys.path.insert(0, str(ROOT / "tests"))
+import test_ci_edit_events_start_no_runner as gh_expr  # noqa: E402
 import nightly_golden_reuse as ngr  # noqa: E402
 
 GOLDEN_SHA = "a" * 40
@@ -29,6 +34,56 @@ def sample_manifest(sha: str = GOLDEN_SHA, xcode: str = "Xcode 27.2\nBuild versi
             "Contents/Info.plist": {"sha256": "1" * 64, "size": 128},
         },
     }
+
+
+class WorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly-golden-compile.yml").read_text())
+        steps = workflow["jobs"]["compile"]["steps"]
+        cls.steps = {step.get("id", step.get("name")): step for step in steps}
+
+    def test_reuse_only_on_target_push_unless_disabled(self) -> None:
+        target = "refs/heads/feat-cmux-next"
+        condition = gh_expr.condition(self.steps["reuse"]["if"])
+        for event, ref, value, expected in [
+            ("push", target, None, True),
+            ("push", target, "", True),
+            ("push", target, "1", True),
+            ("push", target, "0", False),
+            ("workflow_dispatch", target, "1", False),
+            ("push", "refs/heads/main", "1", False),
+        ]:
+            with self.subTest(event=event, ref=ref, value=value):
+                context = {
+                    "github": {"event_name": event, "ref": ref},
+                    "vars": {} if value is None else {"CI_GOLDEN_REUSE": value},
+                }
+                self.assertEqual(gh_expr.evaluate(condition, context), expected)
+
+    def test_skipped_or_missed_reuse_runs_the_release_compile_and_propagates_failure(self) -> None:
+        compile_step = self.steps["compile"]
+        self.assertNotIn("if", compile_step)
+        for output in ("", "false", "true"):
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as tmp:
+                context = {"steps": {"reuse": {"outputs": {"reuse": output}}}}
+                for name in ("Select Xcode", "Select the SDK of the selected Xcode"):
+                    condition = gh_expr.condition(self.steps[name]["if"])
+                    self.assertEqual(gh_expr.evaluate(condition, context), output != "true")
+                # Run the real branch with a failing stand-in for the Mac compile owner.
+                flag = gh_expr.condition(compile_step["env"]["REUSED_GOLDEN"])
+                stub = 'python3() { [[ "$2" == scripts/ci/nightly_golden_slot.py ]] || exit 2; exit 42; }\n'
+                result = subprocess.run(
+                    ["bash", "-e", "-c", stub + compile_step["run"]],
+                    cwd=ROOT,
+                    env={
+                        "REUSED_GOLDEN": gh_expr.evaluate(flag, context),
+                        "RUNNER_TEMP": tmp,
+                        "GITHUB_OUTPUT": str(Path(tmp) / "out"),
+                    },
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0 if output == "true" else 42, result.stderr)
 
 
 class PathAllowlistTests(unittest.TestCase):
