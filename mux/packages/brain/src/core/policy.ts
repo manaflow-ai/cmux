@@ -65,14 +65,6 @@ function routeMatches(route: Route, argv: string[]): boolean {
   return (exe === "sr" || exe === "subrouter") && argv.length === 3 && argv[1] === "claude" && argv[2] === "proxy";
 }
 
-function routedToTeamSubrouter(p: Profile): boolean {
-  const argv = argvOf(p);
-  const env = p.env as Record<string, unknown> | undefined;
-  const raw = env && typeof env.ANTHROPIC_BASE_URL === "string" ? env.ANTHROPIC_BASE_URL : undefined;
-  const url = raw?.trim().replace(/\/+$/, "");
-  return argv.length === 1 && basename(argv[0]) === "claude" && url !== undefined && TEAM_SUBROUTER_URLS.includes(url);
-}
-
 function whatIs(answer: unknown, name: string): string {
   const p = harnessesOf(answer)[name];
   if (!p) return `acpmux has no harness named ${name}`;
@@ -101,11 +93,10 @@ const byCodeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export function admitHarness(answer: unknown, requested: string): { admitted: Admission } | { refused: string } {
   const route = routeOf(requested);
   if (!route) return admitProfile(answer, requested);
-  const routed = (p: Profile) => route === "subrouter" && routedToTeamSubrouter(p);
   const found = Object.entries(harnessesOf(answer))
-    .filter(([, p]) => kindOf(p) === CLAUDE_STDIO && p.unavailable === undefined && (routeMatches(route, argvOf(p)) || routed(p)))
-    // A real `sr claude proxy` first, then the reserved name's profile.
-    .sort(([an, ap], [bn, bp]) => Number(routed(ap)) - Number(routed(bp)) || Number(an !== requested) - Number(bn !== requested) || byCodeUnits(an, bn));
+    .filter(([, p]) => kindOf(p) === CLAUDE_STDIO && p.unavailable === undefined && routeMatches(route, argvOf(p)))
+    // The reserved name's profile first.
+    .sort(([an], [bn]) => Number(an !== requested) - Number(bn !== requested) || byCodeUnits(an, bn));
   const first = found[0];
   if (!first) {
     return {

@@ -478,16 +478,32 @@ fn policy_result(function: &str, args: &Value) -> Value {
     }
 }
 
+/// The one policy case this host answers otherwise. The shared rule goes by the command alone and
+/// refuses; `harness_gate` knows this host's subrouter and admits the profile pointed at it.
+const HOST_ADMITS: &str = "claude-sr refuses a claude profile that only points at the team subrouter: the shared rule goes by the command";
+
 #[test]
 fn the_shared_policy_cases_hold_for_optchat_chief() {
     let corpus: Value = serde_json::from_str(CORPUS).unwrap();
     let cases = corpus["policy"].as_array().cloned().unwrap_or_default();
     assert!(!cases.is_empty(), "the corpus has no policy cases");
+    assert!(
+        cases.iter().any(|c| c["name"] == HOST_ADMITS),
+        "no case {HOST_ADMITS}"
+    );
+    let admitted = json!({"admitted": {
+        "profile": "z-url", "kind": "claude-stdio", "argv0": "claude", "family": "claude",
+    }});
     let failures: Vec<String> = cases
         .iter()
         .filter_map(|c| {
             let got = policy_result(c["fn"].as_str().unwrap(), &c["args"]);
-            (got != c["result"]).then(|| format!("{}: want {} got {got}", c["name"], c["result"]))
+            let want = if c["name"] == HOST_ADMITS {
+                &admitted
+            } else {
+                &c["result"]
+            };
+            (got != *want).then(|| format!("{}: want {want} got {got}", c["name"]))
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
