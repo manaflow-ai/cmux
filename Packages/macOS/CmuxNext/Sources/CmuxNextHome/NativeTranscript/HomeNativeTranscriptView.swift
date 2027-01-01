@@ -269,7 +269,6 @@ public final class HomeNativeTranscriptView: NSView {
         // A long draft grows the field with no size change: refit the panel and the notice above it.
         transcript.onFieldTopChange = { [weak self] in self?.needsLayout = true }
         followTextSize()
-        followZoom()
         followBubbleStyle()
         followLanguage()
         followPresence()
@@ -459,35 +458,22 @@ public final class HomeNativeTranscriptView: NSView {
     /// Whether ``paste(_:)`` has text, files or pictures for the message box.
     public var canPasteIntoPrimaryInput: Bool { transcript.canPasteIntoPrimaryInput }
 
-    /// The Chief chat's size at Agent Chat Zoom 100%: MessagesLab's native text, bubble and field metrics.
-    /// The zoom steps from here, and Cmd-0 comes back to it.
-    static let defaultChatScale: CGFloat = 1
+    /// Match the agent chat's point size: Chat Font Size times App Zoom (`app.uiScale`), as an agent page's
+    /// `pageZoom` draws it. Chief keeps its own zoom shortcuts and a custom density can still scale Home independently.
+    static var chatScale: CGFloat {
+        let design = DesignSettings.shared
+        let base = design.chatFontSize / MessagesLabHomeView.bodyPointSize
+        return base * design.uiScale * Typography.chatUserScale * Typography.homeChatDensityScale * design.chiefZoom
+    }
 
-    /// The Chief chat's scale: its default size times Agent Chat Zoom, times a custom density's Home chat text scale
-    /// (``Typography/homeChatDensityScale``, 1 at every built-in).
-    static var chatScale: CGFloat { defaultChatScale * DesignSettings.shared.agentPaneZoom * Typography.homeChatDensityScale }
-
-    /// The person's text scale (Text Size, never the density: ``Typography/chatUserScale``) applies to the native
-    /// first-run chrome, times the Chief chat's scale
-    /// (`followZoom`), so the empty chat's panel grows with the header and field around it. The
-    /// MessagesLab transcript owns its own text and field metrics.
     private func followTextSize() {
         follows["textSize"] = CancellableTracking.track {
-            applyTextScale(Typography.chatUserScale * DesignSettings.shared.chiefZoom)
+            transcript.zoom = Self.chatScale
+            // Use the renderer's bounded zoom for the views above the field, too.
+            applyTextScale(transcript.zoom)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followTextSize() }
         }.registration.held
-    }
-
-    /// Chief Zoom (`home.chiefZoom`; Cmd-= / Cmd-- / Cmd-0 on Home, `home.zoomIn`):
-    /// the Chief transcript is drawn at its own scale, independently of agent chats.
-    private func followZoom() {
-        follows["zoom"] = CancellableTracking.track {
-            transcript.zoom = DesignSettings.shared.chiefZoom
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.followZoom() }
-        }.registration.held
-        needsLayout = true
     }
 
     /// Settings > Chief > Chief Chat > Bubble Style: iMessage's colours or the theme's, live.
@@ -516,7 +502,7 @@ public final class HomeNativeTranscriptView: NSView {
         // The notice above the field sits outside the magnified transcript: its caption follows the chat's scale.
         // Default's caption at every density (user 2026-11-16: Compact draws the chat as Default does).
         let caption = Typography.caption
-        let size = TypeScale.Base.caption * Typography.chatUserScale * Self.chatScale
+        let size = TypeScale.Base.caption * scale
         let font = NSFont(descriptor: caption.fontDescriptor, size: size) ?? caption
         noticeLabel.font = font
         noticeButton.font = font
@@ -554,7 +540,7 @@ public final class HomeNativeTranscriptView: NSView {
     /// Above the field, inset like it; MessagesLab's field keeps its geometry.
     func layoutNotice() {
         guard notice != nil else { return }
-        let inset = 16 * Self.chatScale
+        let inset = 16 * transcript.zoom
         let width = max(0, bounds.width - 2 * inset)
         noticeLabel.preferredMaxLayoutWidth = width
         let height = ceil(noticeLabel.intrinsicContentSize.height)
