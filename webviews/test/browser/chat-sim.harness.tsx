@@ -125,13 +125,19 @@ async function run(name: string): Promise<SimResult> {
   let turn = 0;
   const result = await runSimulationAsync(
     scenario,
-    (rows, _step, _index, state) => {
+    async (rows, step, index, state) => {
       // A new turn the reader opened scrolls to it, as a send does.
       if (state.turn !== turn) {
         turn = state.turn;
         sends += 1;
       }
-      return measure(rows, state.working, sends);
+      const measured = await measure(rows, state.working, sends);
+      // A normal prompt means there is content to draw. Virtualization may omit offscreen rows,
+      // but it must leave at least one measured model row in the settled transcript.
+      if (rows.some((row) => row.kind === "user" && !row.incoming && !row.received) && !measured.some(Boolean)) {
+        throw new Error(`chat-sim ${name} step ${index} (${step.label}): no rendered transcript rows (${rows.length} model rows)`);
+      }
+      return measured;
     },
     { rowsInTraceUpTo: 0 },
   );
