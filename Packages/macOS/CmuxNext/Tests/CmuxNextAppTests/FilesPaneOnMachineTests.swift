@@ -124,6 +124,63 @@ struct FilesPaneOnMachineTests {
         #expect(services.pages.keys(of: .files).map { services.viewers.fileTrees.title(for: $0) } == (namesPane ? ["src"] : []))
     }
 
+    /// The trailing space in the terminal's directory distinguishes two real siblings.
+    @Test(arguments: actions)
+    func aRemoteTerminalKeepsItsExactFolderAfterRestore(_ action: String) async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.close() }
+        let services = fixture.services, machine = fixture.pane.daemon, trees = services.viewers.fileTrees
+        let root = fixture.root.standardizedFileURL
+        let remote = root.appending(path: "remote")
+        func file(_ name: String) -> URL { remote.appending(path: name).appending(path: "same.txt") }
+        for name in ["project", "project "] {
+            try FileManager.default.createDirectory(at: remote.appending(path: name), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: root.appending(path: name), withIntermediateDirectories: true)
+            try Data("local".utf8).write(to: root.appending(path: name).appending(path: "same.txt"))
+            try Data(name.utf8).write(to: file(name))
+        }
+        let cwd = root.appending(path: "project ").path
+        try await Self.serve(cwd: cwd, on: machine, siblings: root)
+        defer { machine.shutdownConnection() }
+        let ref = RemoteTerminalRef(sessionID: Self.machineSession, terminalID: "t1", sessionName: "Move VM")
+        services.remoteTerminals.remember(ref, resource: "term_1")
+        var workspace = Self.workspace("mac-files", [nil])
+        workspace.screens[0].panes[0].tabs[0].kind = .remoteTerminal
+        workspace.screens[0].panes[0].tabs[0].remote = ref
+        Self.fill(services.daemon, [workspace])
+        Self.show("mac-files", in: fixture.controller)
+        var refusal: String?
+        let work = services.registry.capturingWork { refusal = Self.run(action, in: fixture) }
+        for task in work { if let failure = await task.value { refusal = failure.message } }
+        try #require(refusal == nil)
+        #expect(Self.thisMacsTrees(services).isEmpty)
+        let route = try #require(services.pages.keys(of: .files).first.flatMap { trees.route(for: $0) })
+        let key = UUID().uuidString
+        trees.restore(route, for: key, in: services.daemon.store, local: true)
+        defer { trees.tabClosed(key) }
+        let page = try #require(trees.makeView(for: key, in: nil) as? PageWebView)
+        #expect(trees.route(for: key) == route)
+        let read = await page.router.handle(["t": "call", "id": 1, "op": "cmux.files.read", "params": ["path": "same.txt"]])
+        #expect(read["value"]?["text"]?.stringValue == "project ")
+        let hash = try #require(read["value"]?["hash"]?.stringValue)
+        let saved = await page.router.handle(["t": "call", "id": 2, "op": "cmux.files.save",
+                                              "params": ["path": "same.txt", "text": "changed", "baseHash": .string(hash)]])
+        #expect(saved["t"] == "ok")
+        #expect(try Data(contentsOf: file("project ")) == Data("changed".utf8))
+        #expect(try Data(contentsOf: file("project")) == Data("project".utf8))
+        for name in ["project", "project "] {
+            #expect(try Data(contentsOf: root.appending(path: name).appending(path: "same.txt")) == Data("local".utf8))
+        }
+    }
+
+    @Test func anUntargetedTypedPathStillTrimsSpacesOnThisMac() throws {
+        let fixture = try Self.fixture()
+        defer { fixture.close() }
+        #expect(Self.run("palette.openFilesPane", path: "  /opt/src  ", in: fixture) == nil)
+        #expect(Self.thisMacsTrees(fixture.services) == ["/opt/src"])
+        #expect(fixture.services.pages.keys(of: .files).isEmpty)
+    }
+
     /// A terminal, chat or Files tab of another machine shown in a workspace of this Mac opens its own folder there, else is
     /// refused: never the folder of this Mac's terminal beside it. A terminal's is its daemon's to tell: no change of folder
     /// has reached its view here.
@@ -279,9 +336,13 @@ struct FilesPaneOnMachineTests {
     /// Connects `machine` to a stand-in session host (never a real daemon): `machine.txt` in every folder, terminals in `cwd`,
     /// and in its tree one Files tab on the route `files`, else nothing. Asked of a terminal it can say that it is "gone" or
     /// "drop" the link instead.
-    private static func serve(cwd: String? = nil, files: String? = nil, on machine: DaemonService, terminals: String = "answer") async throws {
+    private static func serve(cwd: String? = nil, files: String? = nil, on machine: DaemonService, terminals: String = "answer", siblings: URL? = nil) async throws {
         let script = #"""
         import json, sys
+        from pathlib import Path
+        root = Path(sys.argv[5])
+        targets = {str(root / name / "same.txt"): root / "remote" / name / "same.txt"
+                   for name in ("project", "project ")} if sys.argv[5] else {}
         print('{"ok":true}', file=sys.stderr, flush=True)
         tab = {'surface': 90, 'kind': 'conversation', 'title': 'Files', 'conversation': {'page': 'files', 'route': sys.argv[3]}}
         screen = {'id': 9, 'layout': {'type': 'leaf', 'pane': 9}, 'panes': [{'id': 9, 'tabs': [tab]}]}
@@ -299,13 +360,23 @@ struct FilesPaneOnMachineTests {
                 reply = {'result': {'entries': [{'name': 'machine.txt', 'kind': 'file'}], 'truncated': False}}
             elif frame.get('operation') == 'terminal.get':
                 reply = {'result': {'id': 'term_1', 'cwd': sys.argv[2] or None}}
+            elif targets and frame.get('cmd') == 'fs.stat':
+                reply = {'data': {'kind': 'file' if frame['path'] in targets else 'dir', 'revision': 'initial'}}
+            elif frame.get('path') in targets and frame.get('cmd') == 'fs.read':
+                text = targets[frame['path']].read_text()
+                reply = {'data': {'text': text, 'size': len(text), 'truncated': False}}
+            elif frame.get('path') in targets and frame.get('cmd') == 'fs.write':
+                assert frame['expected'] == 'initial' and frame['no_follow']
+                targets[frame['path']].write_text(frame['text'])
+                reply = {'data': {'entry': {'revision': 'saved'}}}
             elif frame.get('cmd') == 'identify':
                 reply = {'data': {'app': 'cmux-tui', 'protocol': 12, 'generation': 'files-pane', 'pid': 4242,
                                   'registry_id': 'move-vm', 'capabilities': json.loads(sys.argv[1])}}
             print(json.dumps({'id': frame.get('id'), 'ok': True} | reply), flush=True)
         """#
-        let capabilities = String(decoding: try JSONEncoder().encode(DaemonCapability.required + ["fs-v1"]), as: UTF8.self)
-        let endpoint = DaemonEndpoint(socketPath: "/tmp/cmux-files-pane-\(UUID().uuidString).sock", bridge: .fakePython(["-c", script, capabilities, cwd ?? "", files ?? "", terminals]))
+        let filesCapabilities = siblings == nil ? ["fs-v1"] : ["fs-v1", "fs-read-nofollow-v1", "fs-write-nofollow-v1"]
+        let capabilities = String(decoding: try JSONEncoder().encode(DaemonCapability.required + filesCapabilities), as: UTF8.self)
+        let endpoint = DaemonEndpoint(socketPath: "/tmp/cmux-files-pane-\(UUID().uuidString).sock", bridge: .fakePython(["-c", script, capabilities, cwd ?? "", files ?? "", terminals, siblings?.path ?? ""]))
         machine.start(makeConnection: { DaemonConnection(endpoint: endpoint, configuration: .init(requiredCapabilities: [], terminalEnvironment: nil)) })
         // Its tree comes after the handshake and replaces what the store held.
         let keys: [WorkspaceKey?] = files == nil ? [] : ["kept-files"]
