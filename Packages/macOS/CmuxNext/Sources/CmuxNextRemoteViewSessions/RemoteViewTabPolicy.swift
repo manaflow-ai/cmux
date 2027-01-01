@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextRemoteView
 
 /// The one decision for every `remote_view` tab (plans/cmux-next/
 /// remote-desktop.md 11.0). Pure, so tests cover every build's rules.

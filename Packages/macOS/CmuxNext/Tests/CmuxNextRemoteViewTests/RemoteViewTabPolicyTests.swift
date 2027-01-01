@@ -1,3 +1,4 @@
+import CmuxNextRemoteViewSessions
 import Foundation
 @testable import CmuxNextRemoteView
 import Testing

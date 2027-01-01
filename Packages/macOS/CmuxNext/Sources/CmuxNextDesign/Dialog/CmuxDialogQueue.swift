@@ -1,3 +1,5 @@
+public import CmuxNextDesignTokens
+
 /// Which dialogs show: one at a time per scope, in the order they were
 /// asked; the next one in a scope shows when the visible one ends. Pure,
 /// so the order rule is tested without windows.

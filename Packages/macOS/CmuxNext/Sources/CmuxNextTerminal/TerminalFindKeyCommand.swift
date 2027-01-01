@@ -2,7 +2,7 @@
 ///
 /// The field is a text input, so app shortcuts do not reach the registry
 /// while it is focused (input-spec K3); the bar maps these keys directly.
-public enum TerminalFindKeyCommand: Sendable, Equatable {
+public nonisolated enum TerminalFindKeyCommand: Sendable, Equatable {
     /// Select the next (older) match.
     case next
     /// Select the previous (newer) match.
@@ -12,7 +12,7 @@ public enum TerminalFindKeyCommand: Sendable, Equatable {
 
     /// Modifier keys held with a key, independent of AppKit, so the key map
     /// is testable without events.
-    public struct Modifiers: OptionSet, Sendable {
+    public nonisolated struct Modifiers: OptionSet, Sendable {
         /// The modifier bits.
         public let rawValue: Int
         /// - Parameter rawValue: The modifier bits.

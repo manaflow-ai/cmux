@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+public import CmuxNextRemoteView
 
 /// A session keyboard event tap that takes system chords (Cmd-Tab,
 /// Cmd-Space, Control-arrows, Cmd-Q ...) before macOS acts on them and

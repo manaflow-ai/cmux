@@ -1,3 +1,5 @@
+public import CmuxNextCopyMode
+
 /// Vim-style key table for terminal copy mode (the old app's keyboard copy
 /// mode, same keys):
 ///
@@ -14,7 +16,7 @@
 /// Key codes are macOS virtual key codes. `asciiCharacter` maps a key code
 /// to its ASCII character for non-ASCII input sources, so h/j/k/l work under
 /// a Korean or Russian layout.
-public struct CopyModeKeys {
+public nonisolated struct CopyModeKeys {
     let asciiCharacter: (UInt16) -> String?
 
     public init(asciiCharacter: @escaping (UInt16) -> String? = { _ in nil }) {
@@ -176,7 +178,7 @@ public struct CopyModeKeys {
     }
 
     /// macOS virtual key codes (Carbon `kVK_*`).
-    enum KeyCode {
+    nonisolated enum KeyCode {
         static let escape: UInt16 = 53
         static let upArrow: UInt16 = 126
         static let downArrow: UInt16 = 125
@@ -189,7 +191,7 @@ public struct CopyModeKeys {
     }
 
     /// One key event, normalized for matching.
-    private struct Key {
+    private nonisolated struct Key {
         /// Modifiers without numeric pad, function, and Caps Lock.
         let modifiers: CopyModeModifiers
         /// The first character, mapped to ASCII through the provider when the
