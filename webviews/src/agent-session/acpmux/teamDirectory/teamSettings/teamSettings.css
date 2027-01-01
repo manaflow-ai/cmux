@@ -1,0 +1,9 @@
+/* People's Customize and Open in cmux cards (teamSettings/TeamSettingsPanel.tsx), on People's card
+   and row styles (teamDirectory.css): two labelled selects, then the readable spaces with a Pin
+   toggle and the agents with a label field. */
+.tset[data-saving]{opacity:.8}
+.tset-fields{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:var(--ds-space-1) var(--ds-space-3)}
+.tset-field-name{font-size:var(--text-detail);letter-spacing:var(--text-detail--letter-spacing);color:var(--agent-muted)}
+.tset .tdir-row-button>button[aria-pressed=true]{color:var(--agent-text);background:color-mix(in srgb,var(--agent-accent,var(--agent-text)) 12%,transparent)}
+.tset-label{flex:0 1 12em;min-width:6em}
+.tset-ref{margin:0;max-width:none;font-family:var(--font-mono,monospace)}
