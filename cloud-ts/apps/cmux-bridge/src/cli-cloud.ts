@@ -257,7 +257,19 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     wait: a.wait === true,
     timeout_s: typeof a.timeout === "number" ? a.timeout : undefined,
     extra,
-    onCreated: () => {
+    onCreated: (thread) => {
+      // Admission can precede placement, and older servers may omit clientRef. Check the identities
+      // that came back before sending a folder, waiting on the thread or telling the caller it started.
+      const hasId = (id: unknown) => typeof id === "string" && id.trim().length > 0;
+      if (
+        !hasId(thread?.id) ||
+        !hasId(thread?.sessionId) ||
+        (thread.clientRef != null && thread.clientRef !== extra.clientRef) ||
+        (thread.machineId != null && (!hasId(thread.machineId) || (machineId && thread.machineId !== machineId)))
+      ) {
+        folder?.discard();
+        throw new OpError("chat.start_unconfirmed", "Cloud did not confirm this chat. Check your Cloud chats before starting another.");
+      }
       t.mark(`cli.thread_made.${Math.round(performance.now() - tStart)}ms`);
       const made = folder?.send();
       sent = made && t.span("cli.folder_sent", () => made);
