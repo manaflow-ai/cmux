@@ -198,3 +198,28 @@ fn pulled_ignores_agent_authored_transferred_in() {
         "daemon-authored transferred_in must mark the move as already pulled"
     );
 }
+
+/// A machine takes its whole home folder for a hub move only when cmux made it as one person's VM.
+/// Linux alone says nothing: it can be a workstation, or a server with several people.
+#[tokio::test]
+async fn a_hub_move_takes_home_only_on_a_vm_that_cmux_made_for_one_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Hub::new(cfg, store);
+    hub.set_vm_marker_root(dir.path().to_path_buf());
+    let mark = |kind: &str| {
+        std::fs::create_dir_all(dir.path().join("etc/cmux")).unwrap();
+        std::fs::write(dir.path().join("etc/cmux/vm-kind"), kind).unwrap();
+    };
+    let refused =
+        async || hub.hub_move_guard().await.is_err_and(|e| e.message.contains("no webRoots"));
+    assert!(refused().await, "no mark");
+    mark("team\n");
+    assert!(refused().await, "several people");
+    mark("owner\n");
+    assert_eq!(refused().await, !cfg!(target_os = "linux"), "one person's VM; never a Mac");
+    hub.config.write().await.vm_host = Some(false);
+    assert!(refused().await, "its owner turned it off");
+}
