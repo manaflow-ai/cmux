@@ -191,12 +191,14 @@ struct DensityControlsProportionTests {
                     try #require(!close.isHidden && !more.isHidden)
                     let label = "\(preset)/\(density)/\(text)"
                     if spot.atEnd {
-                        let proportionalInset = close.frame.width * 3 / 20
-                        let resizeInset = SidebarStyle.trailingClearanceEdge + SidebarResizeBand.contentInset - SidebarStyle.rowEdgeGap
+                        // The x centers where a status mark does, whose box ends as far in as the title starts.
+                        let markEnd = view.bounds.maxX - close.frame.midX - SidebarStyle.statusGlyphSize / 2
+                        #expect(abs((markEnd - SidebarStyle.contentInset) / close.frame.width) < 0.01,
+                                "\(label): the row's marks end \(markEnd) pt in, its text starts \(SidebarStyle.contentInset) pt in")
                         let largestHit = max(close.frame.width, SidebarStyle.searchHeight)
-                        let expectedInset = max(proportionalInset, resizeInset + (largestHit - close.frame.width) / 2)
-                        #expect(abs((view.bounds.maxX - close.frame.maxX - expectedInset) / close.frame.width) < 0.01,
-                                "\(label): the proportional inset also clears the largest trailing hit target")
+                        let bandStart = view.bounds.maxX + SidebarStyle.rowEdgeGap - SidebarResizeBand.contentInset
+                        #expect(close.frame.midX + largestHit / 2 <= bandStart + 0.01,
+                                "\(label): the largest trailing hit target clears the resize band")
                         let column = SidebarStyle.trailingColumnCenterX(rowWidth: view.bounds.width)
                         #expect(abs((close.frame.midX - column) / close.frame.width) < 0.01,
                                 "\(label): the close button stays on the shared trailing column")
