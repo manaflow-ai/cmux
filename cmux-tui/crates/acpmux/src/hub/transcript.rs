@@ -1,9 +1,22 @@
 //! The bounded plain-text transcript a fresh agent session is seeded with.
 
-use super::bounded::{BoundedSuffix, Chars, TrimmedText};
+#[path = "transcript_baton.rs"]
+mod baton;
+
+#[cfg(test)]
+use self::baton::collapse_quota_spam;
+use self::baton::{AgentTextAccumulator, WorkspaceState};
+use super::bounded::{BoundedSuffix, Chars};
 use super::*;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const KINDS: &[&str] = &["user_message", "agent_message_chunk", "compaction_summary"];
+
+/// Kinds scanned when building a full rehydration transcript (`Hub::transcript`): dialogue,
+/// compaction summaries, and tool calls/updates so the fresh session receives a compact,
+/// deterministic `<workspace_state>` ledger of modified files, inspected files, and commands.
+const TRANSCRIPT_KINDS: &[&str] =
+    &["user_message", "agent_message_chunk", "compaction_summary", "tool_call", "tool_call_update"];
 
 /// The most characters a replay into an agent session carries (a fork's or a refused resume's
 /// whole transcript, an older agent session's missed turns): a long chat whole, about 50K tokens.
@@ -16,8 +29,8 @@ pub(super) const REPLAY_CHARS: usize = 200_000;
 /// admission of the same prompt. Old logs only name the prompt and turn.
 #[derive(Default)]
 pub(super) struct SteerHistory {
-    latest: std::collections::HashMap<String, (u64, Option<String>)>,
-    discarded: std::collections::HashSet<u64>,
+    latest: HashMap<String, (u64, Option<String>)>,
+    discarded: HashSet<u64>,
 }
 
 impl SteerHistory {
@@ -61,15 +74,11 @@ impl Hub {
     // rejected echo sequences before reducing text: the id can be used
     // again by a successful resend and the original may already have
     // become the first prompt or a shortened excerpt.
-    fn refused_echoes(
-        &self,
-        id: &str,
-        after: u64,
-    ) -> anyhow::Result<std::collections::HashSet<u64>> {
+    fn refused_echoes(&self, id: &str, after: u64) -> anyhow::Result<HashSet<u64>> {
         let mut history = SteerHistory::default();
-        let mut legacy = std::collections::HashSet::new();
-        let mut stopped = std::collections::HashSet::new();
-        let mut replaced = std::collections::HashMap::new();
+        let mut legacy = HashSet::new();
+        let mut stopped = HashSet::new();
+        let mut replaced = HashMap::new();
         // A targeted Stop may be in the restored prefix even if the
         // correction raced it and the echo only exists in the tail.
         self.store.scan_kinds_after_strict(
@@ -115,7 +124,7 @@ impl Hub {
         // supersedes the prior echo, even if this one is later withdrawn.
         // A dequeue alone is insufficient: the daemon can quit before
         // recording a replacement. A fresh send may reuse the prompt ID.
-        let mut pending = std::collections::HashMap::new();
+        let mut pending = HashMap::new();
         self.store.scan_kinds_after_strict(id, after, &["queued"], &mut |e| {
             if e.dir == "mux"
                 && let Some(seq) = e
@@ -175,9 +184,10 @@ impl Hub {
         Ok(history.discarded)
     }
 
-    /// Build a plain-text transcript from the log for rehydration: the chat's first prompt, and
-    /// after a compaction the latest compaction summary and the messages since, fit to
-    /// `max_chars` as [`TranscriptBuilder`] says.
+    /// Build a plain-text transcript from the log for rehydration: the chat's first prompt, a
+    /// compact deterministic `<workspace_state>` ledger of files modified/inspected and commands
+    /// run (when tool calls were recorded), and after a compaction the latest compaction summary
+    /// and the messages since, fit to `max_chars` as [`TranscriptBuilder`] says.
     ///
     /// `prompt_id` is the turn the transcript is sent with. Its prompt is logged before the
     /// transcript is built and goes to the agent right after it, so the transcript leaves it
@@ -188,11 +198,12 @@ impl Hub {
         max_chars: usize,
         prompt_id: &str,
     ) -> Option<String> {
-        let mut transcript = TranscriptBuilder::new(max_chars);
+        let cwd = session.read_meta(|m| m.cwd.clone());
+        let mut transcript = TranscriptBuilder::with_cwd(max_chars, Some(cwd));
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
         crate::qos::off_worker(|| {
             let refused = self.refused_echoes(&session.id, 0)?;
-            self.store.scan_kinds(&session.id, KINDS, &mut |e: EventRecord| {
+            self.store.scan_kinds(&session.id, TRANSCRIPT_KINDS, &mut |e: EventRecord| {
                 if e.kind == "user_message" && refused.contains(&e.seq) {
                     return true;
                 }
@@ -277,23 +288,26 @@ fn head(text: &str, max: usize) -> (String, bool) {
 
 /// The transcript a fresh agent session reads, built as the log streams by (`read`), within
 /// `max_chars`. Small enough, it is every message word for word. Past that it keeps what the fork
-/// or restore must not lose: the chat's first prompt and its newest messages word for word, the
+/// or restore must not lose: the chat's first prompt, a compact `<workspace_state>` ledger of
+/// files and commands when tool calls were recorded, and its newest messages word for word, the
 /// messages between as their opening words, and a line that says which were shortened, so the
 /// agent knows what it holds of what the chat shows. The latest compaction summary stands in for
-/// everything before it except the first prompt. Memory is bounded by `max_chars` however long
-/// the log.
+/// everything before it except the first prompt and modified-file list. Memory is bounded by
+/// `max_chars` however long the log.
 struct TranscriptBuilder {
     max_chars: usize,
     summary: Option<BoundedSuffix<Chars>>,
     /// The chat's first prompt (cut to `max_chars / 8`), kept through compactions.
     first: Option<Message>,
+    /// Deterministic episodic file/command state distilled from tool calls.
+    workspace: WorkspaceState,
     /// Messages read, the first prompt included: a message's number.
     count: usize,
     /// The newest messages word for word, by number, within `max_chars`.
-    recent: std::collections::VecDeque<(usize, Message)>,
+    recent: VecDeque<(usize, Message)>,
     recent_chars: usize,
     /// Messages pushed out of `recent`, as their opening words, within `max_chars / 4`.
-    shortened: std::collections::VecDeque<(usize, Message)>,
+    shortened: VecDeque<(usize, Message)>,
     shortened_chars: usize,
     /// The first and last number of the messages shortened, how many and their whole length.
     shortened_from: Option<usize>,
@@ -302,13 +316,13 @@ struct TranscriptBuilder {
     shortened_total: usize,
     /// Shortened messages whose opening words did not fit either.
     left_out: usize,
-    agent: TrimmedText<Chars>,
+    agent: AgentTextAccumulator,
 }
 
 const EXCERPT_CHARS: usize = 160;
 
 impl TranscriptBuilder {
-    /// One record of the log, of [`KINDS`]; always goes on.
+    /// One record of the log, of [`KINDS`] or [`TRANSCRIPT_KINDS`]; always goes on.
     fn read(&mut self, e: &EventRecord) -> bool {
         match e.kind.as_str() {
             "user_message" => self.user(e.msg.get("text").and_then(Value::as_str)),
@@ -328,16 +342,22 @@ impl TranscriptBuilder {
                     self.compaction_summary(text);
                 }
             }
+            "tool_call" | "tool_call_update" => self.workspace.record(e),
             _ => {}
         }
         true
     }
 
     fn new(max_chars: usize) -> Self {
+        Self::with_cwd(max_chars, None)
+    }
+
+    fn with_cwd(max_chars: usize, cwd: Option<std::path::PathBuf>) -> Self {
         Self {
             max_chars,
             summary: None,
             first: None,
+            workspace: WorkspaceState::with_cwd(cwd),
             count: 0,
             recent: Default::default(),
             recent_chars: 0,
@@ -348,7 +368,7 @@ impl TranscriptBuilder {
             shortened_count: 0,
             shortened_total: 0,
             left_out: 0,
-            agent: TrimmedText::new(max_chars),
+            agent: AgentTextAccumulator::new(max_chars),
         }
     }
 
@@ -378,8 +398,9 @@ impl TranscriptBuilder {
     }
 
     fn compaction_summary(&mut self, text: &str) {
-        // The summary covers every message before it but the first prompt, which stays.
-        self.agent = TrimmedText::new(self.max_chars);
+        // The summary covers every message before it but the first prompt and cumulative
+        // modified files, which stay.
+        self.agent = AgentTextAccumulator::new(self.max_chars);
         self.recent.clear();
         self.recent_chars = 0;
         self.shortened.clear();
@@ -389,6 +410,7 @@ impl TranscriptBuilder {
         self.shortened_count = 0;
         self.shortened_total = 0;
         self.left_out = 0;
+        self.workspace.on_compaction();
         let mut summary = BoundedSuffix::new(self.max_chars / 2);
         summary.push_str(text);
         self.summary = Some(summary);
@@ -423,25 +445,32 @@ impl TranscriptBuilder {
 
     fn finish(mut self) -> Option<String> {
         self.flush_agent();
-        if self.first.is_none() && self.recent.is_empty() && self.summary.is_none() {
+        if self.first.is_none()
+            && self.recent.is_empty()
+            && self.summary.is_none()
+            && self.workspace.is_empty()
+        {
             return None;
         }
         // The summary keeps at most half the room (its end, where Claude writes the current
-        // work and next step), the first prompt an eighth; the messages since get the rest,
-        // the newest word for word.
+        // work and next step), the first prompt and workspace state up to an eighth each; the
+        // messages since get the rest, the newest word for word.
         let head = self.summary.as_ref().map(|summary| {
             let text = summary.string();
             format!("<compaction_summary>\n{text}\n</compaction_summary>")
         });
         let first = self.first.as_ref().map(Message::line);
+        let workspace = self.workspace.render(self.max_chars / 8);
         let fixed = head.as_ref().map_or(0, |h| h.chars().count())
-            + first.as_ref().map_or(0, |f| f.chars().count());
+            + first.as_ref().map_or(0, |f| f.chars().count())
+            + workspace.as_ref().map_or(0, |w| w.chars().count() + SEPARATOR_CHARS);
         let room = self.max_chars.saturating_sub(fixed);
         while self.recent.len() > 1 && self.recent_chars + self.shortened_chars > room {
             self.shorten_oldest();
         }
         let mut parts: Vec<String> = Vec::new();
         parts.extend(first);
+        parts.extend(workspace);
         parts.extend(head);
         if let Some(from) = self.shortened_from {
             let total = self.count;
@@ -488,7 +517,7 @@ impl TranscriptBuilder {
         } else {
             text
         };
-        self.agent = TrimmedText::new(self.max_chars);
+        self.agent = AgentTextAccumulator::new(self.max_chars);
         self.push(Message { user: false, text, chars: logical });
     }
 }
