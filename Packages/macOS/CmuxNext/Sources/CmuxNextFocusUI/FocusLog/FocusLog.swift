@@ -101,6 +101,9 @@ public final class FocusLog {
     /// stacks).
     public func recent(limit: Int = FocusLog.recentLimit) -> [FocusLogEntry] { Array(ring.suffix(max(0, limit))) }
 
+    /// Recent entries using `requestedLimit` when provided, else ``recentLimit``.
+    public func recent(requestedLimit: Int?) -> [FocusLogEntry] { recent(limit: requestedLimit ?? Self.recentLimit) }
+
     /// Whether the person typed into `responder` (a key-down with no Command or Control) in the
     /// last `seconds`: ``ResponderMoveGate`` refuses a ``FocusRoute/Origin/system`` move away from it.
     public func typed(into responder: NSResponder?, within seconds: TimeInterval) -> Bool {

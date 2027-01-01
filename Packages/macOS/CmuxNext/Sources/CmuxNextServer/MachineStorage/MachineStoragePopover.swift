@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextActions
 import CmuxNextDesign
 public import Foundation
@@ -81,8 +82,8 @@ public final class MachineStoragePopover {
         }
         readVolume(source.volume)
         state.phase = .measuring
-        work = run(source.report, refusal: source.refusal) { state, data in
-            state.measured(try JSONDecoder().decode(WorktreeCareReportReply.self, from: data))
+        work = run(source.report, refusal: source.refusal, decode: { try await JSONCoders.decodeOffMain(WorktreeCareReportReply.self, from: $0) }) { state, reply in
+            state.measured(reply)
         }
     }
 
@@ -102,21 +103,21 @@ public final class MachineStoragePopover {
         state.phase = .cleaning
         state.freed = nil
         draw()
-        work = run(source.clean, refusal: source.refusal) { state, data in
-            state.cleaned(try JSONDecoder().decode(WorktreeCareReport.self, from: data))
+        work = run(source.clean, refusal: source.refusal, decode: { try await JSONCoders.decodeOffMain(WorktreeCareReport.self, from: $0) }) { state, report in
+            state.cleaned(report)
         }
     }
 
-    /// Runs one pass and applies its answer, else its refusal in the daemon's words; a cleanup
-    /// measures again after it.
-    private func run(_ call: @escaping @MainActor () async throws -> Data, refusal: @escaping @MainActor (any Error) -> String?,
-                     apply: @escaping @MainActor (inout MachineStorageState, Data) throws -> Void) -> Task<Void, Never> {
+    /// Runs one pass and applies its answer, else its refusal in the daemon's words; a cleanup measures again after it.
+    private func run<Value: Sendable>(_ call: @escaping @MainActor () async throws -> Data, refusal: @escaping @MainActor (any Error) -> String?,
+                                      decode: @escaping @Sendable (Data) async throws -> Value, apply: @escaping @MainActor (inout MachineStorageState, Value) -> Void) -> Task<Void, Never> {
         // task-owner: one pass; the card keeps it until it answers (the daemon cannot cancel a pass).
         Task { [weak self] in
             do {
                 let data = try await call()
+                let value = try await decode(data)
                 guard let self else { return }
-                try apply(&self.state, data)
+                apply(&self.state, value)
             } catch {
                 self?.state.failed(refusal(error) ?? MachineStorageStrings.unreachable)
             }

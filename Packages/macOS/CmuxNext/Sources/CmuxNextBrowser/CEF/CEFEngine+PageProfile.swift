@@ -111,7 +111,7 @@ extension CEFEngine {
             guard let reply = try await devTools(browserID: browserID, method: method, params: arguments) else {
                 throw CEFPageProfileError.pageGone(browserID)
             }
-            return (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
+            return await JSONCoders.decodeObjectOffMain(Data(reply.utf8)) ?? [:]
         }
         var profile = CEFPageProfile()
         _ = try await call("HeapProfiler.enable")

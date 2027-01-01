@@ -6,13 +6,13 @@ import Foundation
 /// machine attached to a Chief on this Mac (`cloud computer-control`). While a person drives, the
 /// Chief's actions on it are refused, screenshots and the window list too: what the person does
 /// there (a sign-in, a payment) is theirs.
-public enum HomeChiefComputerHolder: String, Equatable, Sendable {
+public nonisolated enum HomeChiefComputerHolder: String, Equatable, Sendable {
     case chief
     case human
 }
 
 /// The control lease as the owner reports it.
-public struct HomeChiefComputerControlState: Equatable, Sendable {
+public nonisolated struct HomeChiefComputerControlState: Equatable, Sendable {
     public var holder: HomeChiefComputerHolder
     /// When the holder last changed, in ms since 1970; 0 when it never changed.
     public var sinceMs: Int64

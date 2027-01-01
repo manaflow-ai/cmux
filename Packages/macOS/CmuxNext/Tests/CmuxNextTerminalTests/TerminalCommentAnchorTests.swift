@@ -45,4 +45,11 @@ struct TerminalCommentAnchorTests {
         #expect(TerminalCommentAnchor.rowSpan(of: String(repeating: "a", count: 20) + "\nb", columns: 80, startColumn: 70) == 3)
         #expect(TerminalCommentAnchor.rowSpan(of: "a\n\nb", columns: 80, startColumn: 0) == 3)
     }
+
+    @Test func blankLeadingLinesAndCRLFFirstLineMatchesAnchor() {
+        let lines = ["", "   ", "first real line", "second line"]
+        let quote = "\r\n   \r\n\t\r\nfirst real line\r\nsecond line"
+        let anchor = TerminalCommentAnchor.locate(quote, in: lines, near: 2)
+        #expect(anchor == 2)
+    }
 }

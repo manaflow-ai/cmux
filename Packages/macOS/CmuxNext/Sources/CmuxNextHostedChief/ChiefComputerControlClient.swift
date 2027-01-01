@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// A Cloud Chief's own computer's control lease through the Worker's owner routes (backend
@@ -20,7 +21,7 @@ public import Foundation
 /// A refusal answers `{ok: false, error: {code, message}}` and throws ``Failure``.
 public struct ChiefComputerControlClient: Sendable {
     /// What the status route says about control.
-    public struct Snapshot: Equatable, Sendable {
+    public nonisolated struct Snapshot: Equatable, Sendable {
         public var control: HomeChiefComputerControlState?
         public var entitled: Bool?
     }
@@ -122,9 +123,9 @@ public struct ChiefComputerControlClient: Sendable {
     @MainActor
     private func request(_ method: String, _ agent: String, _ route: String, body: [String: Any]?) async throws -> [String: Any] {
         guard let base = HomeChiefComputerRoute.base(of: agent) else { throw Failure(status: 0, code: "not_found", message: nil) }
-        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        let data: Data? = try body.map { guard let encoded = JSONCoders.jsonData(foundation: $0) else { throw CocoaError(.propertyListWriteInvalid) }; return encoded }
         let reply = try await send(method, "\(base)/\(route)", data)
-        let root = await Self.root(reply.body)
+        let root = await JSONCoders.decodeObjectOffMain(reply.body) ?? [:]
         guard (200..<300).contains(reply.status), root["ok"] as? Bool == true else {
             let error = root["error"] as? [String: Any]
             throw Failure(status: reply.status, code: error?["code"] as? String, message: error?["message"] as? String)
@@ -134,24 +135,19 @@ public struct ChiefComputerControlClient: Sendable {
 
     // MARK: JSON
 
-    /// A route's reply body (an act's answer can carry a screenshot), parsed off the main actor.
-    @concurrent nonisolated private static func root(_ body: Data) async -> sending [String: Any] {
-        (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-    }
-
     /// The status route's reply body as a snapshot; nil for anything but `{ok: true, value}`.
-    public static func statusSnapshot(_ body: Data) -> Snapshot? {
+    public nonisolated static func statusSnapshot(_ body: Data) -> Snapshot? {
         guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], root["ok"] as? Bool == true,
               let value = root["value"] as? [String: Any] else { return nil }
         return snapshot(value)
     }
 
-    static func snapshot(_ value: [String: Any]) -> Snapshot {
+    nonisolated static func snapshot(_ value: [String: Any]) -> Snapshot {
         Snapshot(control: controlState(value["control"]), entitled: value["entitled"] as? Bool)
     }
 
     /// `{holder, since_ms, reason?}`; nil for an unknown holder or another shape.
-    static func controlState(_ json: Any?) -> HomeChiefComputerControlState? {
+    nonisolated static func controlState(_ json: Any?) -> HomeChiefComputerControlState? {
         guard let object = json as? [String: Any], let holder = (object["holder"] as? String).flatMap(HomeChiefComputerHolder.init(rawValue:)) else { return nil }
         let since = (object["since_ms"] as? NSNumber)?.int64Value ?? 0
         let reason = (object["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }

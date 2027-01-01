@@ -41,8 +41,7 @@ extension AgentPaneView {
     }
 
     private func projectPaletteScript(_ payload: JSONValue) -> String {
-        guard let data = try? JSONEncoder().encode(payload) else { return "" }
-        let json = String(decoding: data, as: UTF8.self)
+        let json = String(decoding: payload.utf8JSONData(sortedKeys: false), as: UTF8.self)
         return "window.dispatchEvent(new CustomEvent('cmux-project-palette', {detail: \(json)}))"
     }
 }
