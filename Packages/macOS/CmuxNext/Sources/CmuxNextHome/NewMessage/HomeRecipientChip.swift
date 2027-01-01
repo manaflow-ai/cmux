@@ -16,9 +16,37 @@ final class HomeRecipientChip: NSView {
     var onRemove: () -> Void = {}
     var onSelect: () -> Void = {}
     var isSelected = false { didSet { if isSelected != oldValue { applyColors() } } }
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct BackgroundKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
     let token: HomeRecipientToken
     let label = ThemedLabel(labelWithString: "")
     private(set) var cachedIntrinsicSize: (key: MetricsKey, size: NSSize)?
+    private var appliedBackgroundKey: BackgroundKey?
+    var measureLabelSize: @MainActor (ThemedLabel) -> NSSize = { $0.intrinsicContentSize }
+    var onApplyColors: (@MainActor () -> Void)?
 
     init(token: HomeRecipientToken) {
         self.token = token
@@ -45,7 +73,7 @@ final class HomeRecipientChip: NSView {
     private func currentIntrinsicSize() -> NSSize {
         let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
         if let cached = cachedIntrinsicSize, cached.key == key { return cached.size }
-        let size = label.intrinsicContentSize
+        let size = measureLabelSize(label)
         cachedIntrinsicSize = (key, size)
         return size
     }
@@ -78,12 +106,27 @@ final class HomeRecipientChip: NSView {
 
     func applyColors() {
         let valid = token.isValid, alpha: CGFloat = isSelected ? 0.36 : 0.16
-        let nextBg = performWithTheme { (valid ? Palette.accent : Palette.danger).withAlphaComponent(alpha).cgColor }
-        if layer?.backgroundColor != nextBg { layer?.backgroundColor = nextBg }
+        performWithTheme {
+            let fill = valid ? Palette.accent.withAlphaComponent(alpha) : Palette.danger.withAlphaComponent(alpha)
+            let scale = window?.backingScaleFactor ?? 2
+            let key = ColorKey(fill, in: effectiveAppearance).map { BackgroundKey(color: $0, scale: scale) }
+            if let key, appliedBackgroundKey == key { return }
+            let nextBg = fill.cgColor
+            if layer?.backgroundColor != nextBg { layer?.backgroundColor = nextBg }
+            appliedBackgroundKey = key
+            onApplyColors?()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
+        needsDisplay = true
     }
 }
