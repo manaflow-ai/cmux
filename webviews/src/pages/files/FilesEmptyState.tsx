@@ -1,14 +1,16 @@
 // Empty state for a Files tab with no folder yet: lets the user pick a folder via cmux's native
 // picker, open Home, drop a folder onto the page, or click/drag a recent folder onto any pane/split.
 import { memo, useEffect, useRef, useState, type DragEvent } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { dragMayOpen, droppedItem } from "../../viewer-empty/drop";
 import { FolderIcon } from "./FilesIcons";
 import type { RecentFolderItem } from "./types";
 
 const DRAG_SLOP_PX = 6;
+const TRAILING_SLASHES_RE = /\/+$/;
 
 function formatParentDir(fullPath: string, homeDir?: string): string {
-  const clean = fullPath.replace(/\/+$/, "");
+  const clean = fullPath.replace(TRAILING_SLASHES_RE, "");
   const slash = clean.lastIndexOf("/");
   const parent = slash <= 0 ? "/" : clean.slice(0, slash);
   if (homeDir && parent === homeDir) return "~";
@@ -39,7 +41,14 @@ export const FilesEmptyState = memo(function FilesEmptyState({
   const suppressClickRef = useRef(false);
 
   useEffect(() => {
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = null;
+      }
+    });
     return () => {
+      stopVisibility();
       dragCleanupRef.current?.();
       dragCleanupRef.current = null;
     };
@@ -47,7 +56,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
 
   const beginRowDrag = (event: React.PointerEvent<HTMLButtonElement>, folderPath: string) => {
     suppressClickRef.current = false;
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isPageHidden()) return;
     dragCleanupRef.current?.();
     const startX = event.clientX;
     const startY = event.clientY;
@@ -89,6 +98,8 @@ export const FilesEmptyState = memo(function FilesEmptyState({
     if (item?.path) onOpenFolder(item.path);
   };
 
+  const visibleRecents = recentFolders.length <= 8 ? recentFolders : recentFolders.slice(0, 8);
+
   return (
     <div
       className="fv-empty-state"
@@ -126,11 +137,11 @@ export const FilesEmptyState = memo(function FilesEmptyState({
           </p>
         ) : null}
 
-        {recentFolders.length > 0 ? (
+        {visibleRecents.length > 0 ? (
           <div className="fv-empty-recents">
             <div className="fv-home-section">Recent Folders</div>
             <div className="fv-empty-recent-list">
-              {recentFolders.slice(0, 8).map((item) => (
+              {visibleRecents.map((item) => (
                 <button
                   key={item.path}
                   type="button"

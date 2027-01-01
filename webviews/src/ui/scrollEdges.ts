@@ -113,15 +113,17 @@ export function followScrollEdges(
           pending = true;
           return;
         }
-        frame ??= requestAnimationFrame(() => {
-          frame = undefined;
-          if (isPageHidden(doc)) {
-            pending = true;
-            return;
-          }
-          pending = false;
-          mark();
-        });
+        if (frame === undefined) {
+          frame = requestAnimationFrame(() => {
+            frame = undefined;
+            if (isPageHidden(doc)) {
+              pending = true;
+              return;
+            }
+            pending = false;
+            mark();
+          });
+        }
       }
     : () => {
         if (isPageHidden(doc)) {
@@ -177,6 +179,20 @@ export function followScrollEdges(
     }
     resize.unobserve(element);
   };
+  const reconcileChildren = () => {
+    if (typeof node.contains === "function") {
+      for (const element of children) {
+        if (!node.contains(element)) {
+          children.delete(element);
+          resize.unobserve(element);
+        }
+      }
+      for (const element of boxless) {
+        if (!node.contains(element)) boxless.delete(element);
+      }
+    }
+    for (const child of node.children) watchChild(child);
+  };
   for (const child of node.children) watchChild(child);
   const content = new MutationObserver((records) => {
     let quietChanged = false;
@@ -193,38 +209,61 @@ export function followScrollEdges(
     if (quietChanged && framed) markNow();
     else markAtFrame();
   });
-  content.observe(node, {
+  const contentOptions: MutationObserverInit = {
     childList: true,
     subtree: true,
     characterData: true,
-    ...(quietWhile ? { attributes: true, attributeFilter: [quietWhile] } : {}),
-  });
-  // A scroll event runs in a frame's scroll steps, before its animation frame callbacks, so the
-  // frame it asks for is that same frame: the fade follows the scroll with no lag.
-  node.addEventListener("scroll", markAtFrame, { passive: true });
+  };
+  if (quietWhile) {
+    contentOptions.attributes = true;
+    contentOptions.attributeFilter = [quietWhile];
+  }
+  let active = false;
+  const attachActive = () => {
+    if (active) return;
+    active = true;
+    content.observe(node, contentOptions);
+    // A scroll event runs in a frame's scroll steps, before its animation frame callbacks, so the
+    // frame it asks for is that same frame: the fade follows the scroll with no lag.
+    node.addEventListener("scroll", markAtFrame, { passive: true });
+  };
+  const detachActive = () => {
+    if (!active) return;
+    active = false;
+    content.disconnect();
+    node.removeEventListener("scroll", markAtFrame);
+  };
   const stopVisibility = onPageVisibilityChange((hidden) => {
     if (hidden) {
       if (framed && frame !== undefined) {
         cancelAnimationFrame(frame);
         frame = undefined;
-        pending = true;
       }
-    } else if (pending) {
-      pending = false;
-      markAtFrame();
+      pending = true;
+      detachActive();
+    } else {
+      attachActive();
+      reconcileChildren();
+      if (pending) {
+        pending = false;
+        markAtFrame();
+      }
     }
   }, doc);
-  if (isPageHidden(doc)) pending = true;
-  else mark();
+  if (isPageHidden(doc)) {
+    pending = true;
+  } else {
+    attachActive();
+    mark();
+  }
   return () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     stopVisibility();
+    detachActive();
     resize.disconnect();
-    content.disconnect();
     children.clear();
     boxless.clear();
-    node.removeEventListener("scroll", markAtFrame);
   };
 }
 

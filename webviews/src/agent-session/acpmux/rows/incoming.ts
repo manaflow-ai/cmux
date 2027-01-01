@@ -10,6 +10,10 @@ import { noticeRowText } from "../conversation/agentNotice";
 import { inboxText } from "../conversation/inboxNotice";
 import { type IncomingContext, type IncomingPrompt, incomingPrompt } from "../conversation/incomingMessage";
 
+const EMPTY_RECORD = {};
+const INBOX_RECORD = { _meta: { provenance: { kind: "inbox_notice" } } };
+const AGENT_MESSAGE_RECORD = { _meta: { provenance: { kind: "agent_message", from: "fromAgent" } } };
+
 /// What the record proves of who sent a prompt (the translator's `user.rs` `sender`): the kind, and
 /// for another agent's message the sender as far as acpmux proved it.
 export type IncomingProof = {
@@ -34,29 +38,30 @@ export type UserBody = {
 /// sender that only named itself).
 function reading(raw: string, body: UserBody, context?: IncomingContext): IncomingPrompt | undefined {
   const proof = body.incoming;
-  if (!proof) return incomingPrompt(raw, body.viaCli ? { client: `acpmux-cli#@${body.viaCli}` } : {}, context);
+  if (!proof) {
+    return incomingPrompt(raw, body.viaCli ? { client: `acpmux-cli#@${body.viaCli}` } : EMPTY_RECORD, context);
+  }
   if (proof.kind === "hidden") return { kind: "hidden" };
-  if (proof.kind === "inbox") return incomingPrompt(raw, { _meta: { provenance: { kind: "inbox_notice" } } }, context);
-  const read = incomingPrompt(raw, { _meta: { provenance: { kind: "agent_message", from: "fromAgent" } } }, context);
-  const { unverified: _, ...message } = read?.kind === "message" ? read.message : { name: "", text: raw, raw };
-  const sender = proof.sender ?? {};
-  return {
-    kind: "message",
-    message: {
-      ...message,
-      ...(sender.name ? { name: sender.name } : {}),
-      ...(sender.harness ? { harness: sender.harness } : {}),
-      ...(sender.relay ? { lookup: sender.relay } : {}),
-      ...(sender.unverified ? { unverified: true as const } : {}),
-    },
-  };
+  if (proof.kind === "inbox") return incomingPrompt(raw, INBOX_RECORD, context);
+  const read = incomingPrompt(raw, AGENT_MESSAGE_RECORD, context);
+  const message: Extract<IncomingPrompt, { kind: "message" }>["message"] =
+    read?.kind === "message" ? { ...read.message } : { name: "", text: raw, raw };
+  delete message.unverified;
+  const sender = proof.sender;
+  if (sender) {
+    if (sender.name) message.name = sender.name;
+    if (sender.harness) message.harness = sender.harness;
+    if (sender.relay) message.lookup = sender.relay;
+    if (sender.unverified) message.unverified = true;
+  }
+  return { kind: "message", message };
 }
 
 /// The row's text and how it reads: v1's `shown`, `untyped` and the fields its gate lets through.
 export function userPrompt(body: UserBody, context?: IncomingContext): Partial<AcpmuxRow> {
   const raw = String(body.content ?? "");
   const incoming = reading(raw, body, context);
-  const shown: Partial<AcpmuxRow> =
+  const row: Partial<AcpmuxRow> =
     incoming?.kind === "message"
       ? {
           text: incoming.message.notice
@@ -73,12 +78,14 @@ export function userPrompt(body: UserBody, context?: IncomingContext): Partial<A
             ? { text: "", incoming }
             : { text: incoming?.kind === "prompt" ? incoming.text : raw };
   const untyped = incoming !== undefined && incoming.kind !== "prompt";
-  return {
-    ...shown,
-    ...(untyped ? { untyped } : {}),
-    ...(!untyped && body.author ? { author: body.author } : {}),
-    ...(!untyped && body.viaCli ? { viaCli: body.viaCli } : {}),
-    ...((!untyped || incoming?.kind === "message") && body.sentFrom ? { sentFrom: body.sentFrom } : {}),
-    ...(!untyped && body.agentText ? { agentText: body.agentText } : {}),
-  };
+  if (untyped) {
+    row.untyped = true;
+    if (incoming?.kind === "message" && body.sentFrom) row.sentFrom = body.sentFrom;
+  } else {
+    if (body.author) row.author = body.author;
+    if (body.viaCli) row.viaCli = body.viaCli;
+    if (body.sentFrom) row.sentFrom = body.sentFrom;
+    if (body.agentText) row.agentText = body.agentText;
+  }
+  return row;
 }

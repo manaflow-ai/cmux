@@ -10,6 +10,7 @@
 // current row; a keyboard open focuses that row.
 import { useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { focusRoute } from "./focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** Menus with more rows than this draw only the rows near their viewport. */
 export const MENU_WINDOW_AT = 50;
@@ -20,6 +21,12 @@ export const SCROLLER = ".ui-popup-scroll";
 export const MIN_ROW_HEIGHT = 20;
 /** A windowed menu row's place in the menu. Only a windowed menu draws it (popupHost keeps such a menu in the page). */
 export const ROW_ATTRIBUTE = "data-menu-row";
+
+function sumSizes(sizes: readonly number[]): number {
+  let total = 0;
+  for (let i = 0; i < sizes.length; i += 1) total += sizes[i]!;
+  return total;
+}
 
 /** One open windowed menu: where the keyboard is, across its sections. Mutated by events, never read in render. */
 export class MenuWindow {
@@ -42,7 +49,7 @@ export class MenuWindow {
   /** The menu's sections (their row counts), row labels for typeahead and the row it opens at. */
   update(sizes: readonly number[], label: (row: number) => string, opensAt: number | undefined) {
     this.starts = sectionStarts(sizes);
-    this.total = sizes.reduce((sum, size) => sum + size, 0);
+    this.total = sumSizes(sizes);
     this.label = label;
     this.opensAt = opensAt;
   }
@@ -228,14 +235,20 @@ export class MenuWindow {
     active.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
   }
 
+  /** Clears pending typeahead timer/state when the page hides. */
+  clearTypeahead() {
+    clearTimeout(this.typedTimer);
+    this.typedTimer = undefined;
+    this.typed = "";
+    this.swallowSpaceUp = false;
+  }
+
   /** The menu closed: the next open starts afresh. */
   reset() {
-    clearTimeout(this.typedTimer);
-    this.typed = "";
+    this.clearTypeahead();
     this.focused = -1;
     this.pending = undefined;
     this.settled = false;
-    this.swallowSpaceUp = false;
   }
 }
 
@@ -258,18 +271,40 @@ export function useMenuWindow(
   opensAt: number | undefined,
 ): MenuWindow | undefined {
   const [menu] = useState(() => new MenuWindow());
-  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const total = sumSizes(sizes);
   useLayoutEffect(() => {
     menu.update(sizes, label, opensAt);
   });
   useLayoutEffect(() => {
     if (!open) return;
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (!doc) return;
     const space = (event: globalThis.KeyboardEvent) => menu.spaceKey(event);
-    document.addEventListener("keydown", space, true);
-    document.addEventListener("keyup", space, true);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      doc.addEventListener("keydown", space, true);
+      doc.addEventListener("keyup", space, true);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      doc.removeEventListener("keydown", space, true);
+      doc.removeEventListener("keyup", space, true);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        detach();
+        menu.clearTypeahead();
+      } else {
+        attach();
+      }
+    }, doc);
+    if (!isPageHidden(doc)) attach();
     return () => {
-      document.removeEventListener("keydown", space, true);
-      document.removeEventListener("keyup", space, true);
+      stopVisibility();
+      detach();
       menu.reset();
     };
   }, [open, menu]);

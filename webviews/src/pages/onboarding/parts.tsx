@@ -1,6 +1,7 @@
 // Shared pieces of the onboarding steps: the page context (strings and store), a host image, and
 // whether the webview is online.
 import { createContext, useContext, useSyncExternalStore, type CSSProperties } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import type { HostImage } from "./ops";
 import type { OnboardingStore } from "./store";
@@ -19,11 +20,36 @@ export function useOnboarding(): OnboardingContextValue {
 }
 
 function subscribeOnline(changed: () => void): () => void {
-  window.addEventListener("online", changed);
-  window.addEventListener("offline", changed);
-  return () => {
+  let attached = false;
+  let hiddenOnline: boolean | undefined;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    window.addEventListener("online", changed);
+    window.addEventListener("offline", changed);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
     window.removeEventListener("online", changed);
     window.removeEventListener("offline", changed);
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+      hiddenOnline = navigator.onLine;
+    } else {
+      attach();
+      const prev = hiddenOnline;
+      hiddenOnline = undefined;
+      if (prev !== undefined && navigator.onLine !== prev) changed();
+    }
+  });
+  if (isPageHidden()) hiddenOnline = navigator.onLine;
+  else attach();
+  return () => {
+    stopVisibility();
+    detach();
   };
 }
 
