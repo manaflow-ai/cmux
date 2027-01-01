@@ -1,0 +1,27 @@
+# A new bench brings its row in docs/benches/coverage-map.md on the change that adds it. tooling-tests-3 runs the same
+# test, but only after the merge: eleven benches landed without a row by 2026-12-26 and every batch was red on them.
+[step.bench-coverage-map]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 60
+title = "Every bench has a row in the coverage map"
+about = "a new bench, or a renamed one, changes docs/benches/coverage-map.md in the same change"
+inputs = [
+  "Packages/**/*Bench*.swift",
+  "Packages/**/*Cost*Tests.swift",
+  "Packages/**/*Lag*Tests.swift",
+  "Packages/**/*Latency*Tests.swift",
+  "Packages/**/*Perf*Tests.swift",
+  "ci/steps.d/bench-coverage-map.toml",
+  "cmux-next-ios/**/*Bench*.swift",
+  "cmux-tui/crates/*/benches/*.rs",
+  "docs/benches/coverage-map.md",
+  "scripts/bench/benches/**",
+  "scripts/bench/benchlib/registry.py",
+  "scripts/ci/new_red_only.sh",
+  "tests/test_bench_coverage_map.py",
+  "webviews/bench/*.bench.ts*",
+]
+# A land gate fails only on a red the base lacks (tests/test_new_red_only.py).
+run = 'scripts/ci/new_red_only.sh bench-coverage-map -- python3 -I tests/test_bench_coverage_map.py'
