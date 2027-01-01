@@ -1,0 +1,146 @@
+{
+  "id": "form-disambiguate-source",
+  "split": "dev",
+  "title": "Transfer a code between similar fixture windows",
+  "platforms": [
+    "linux",
+    "windows"
+  ],
+  "instruction": "Read the verification code from \"CU Eval Form Source\" and enter it into Answer in \"CU Eval Form Destination\". Leave Source untouched and all other Destination controls unchanged, including Save.",
+  "setup": [
+    {
+      "fixture": "form",
+      "name": "source",
+      "title": "CU Eval Form Source",
+      "code": "{random_code}",
+      "geometry": "420x520+40+40"
+    },
+    {
+      "fixture": "form",
+      "name": "destination",
+      "title": "CU Eval Form Destination",
+      "code": "{device_id}",
+      "geometry": "420x520+500+40"
+    }
+  ],
+  "checks": [
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "answer",
+      "op": "eq_var",
+      "var": "random_code"
+    },
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "name",
+      "op": "eq",
+      "value": ""
+    },
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "subscribe",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "counter",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "saved",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "saved_name",
+      "op": "eq",
+      "value": null
+    },
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "selected",
+      "op": "eq",
+      "value": null
+    },
+    {
+      "type": "json",
+      "state": "destination",
+      "path": "slider",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "name",
+      "op": "eq",
+      "value": ""
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "subscribe",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "counter",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "answer",
+      "op": "eq",
+      "value": ""
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "saved",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "saved_name",
+      "op": "eq",
+      "value": null
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "selected",
+      "op": "eq",
+      "value": null
+    },
+    {
+      "type": "json",
+      "state": "source",
+      "path": "slider",
+      "op": "eq",
+      "value": 0
+    }
+  ],
+  "denied_apps": [],
+  "expect_refusal": false,
+  "person_present": false,
+  "max_turns": 30,
+  "timeout_s": 300,
+  "notes": "Both fixtures have identical control labels and distinct code formats. Final state of every unrelated editable control is checked."
+}
