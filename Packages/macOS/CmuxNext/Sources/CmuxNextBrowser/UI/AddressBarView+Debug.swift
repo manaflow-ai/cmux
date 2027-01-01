@@ -28,6 +28,9 @@ public struct OmnibarDebugSnapshot: Sendable, Equatable {
     public var preloadAction: String?
     public var preloadEndOpened: String?
     public var preloadEndLearn: Bool?
+    /// The leading page-info button as drawn: its icon and the text beside it (nil: icon alone).
+    public var chipSymbol = ""
+    public var chipLabel: String?
 
     /// The preload fields as `debug.omnibar`'s `preload` object (absent values left out).
     public var preloadReport: [String: String] {
@@ -84,6 +87,8 @@ extension AddressBarView {
             highlighted: presentation.highlighted,
             copyText: OmnibarReducer.copyContent(of: state, resolver: suggestionEngine.resolver)?.text
         )
+        snapshot.chipSymbol = chip.indicator.symbol
+        snapshot.chipLabel = chip.labelText
         snapshot.preloadBound = controller.preloader != nil
         snapshot.preloadText = controller.lastPreload?.text
         snapshot.preloadDefault = controller.lastPreload?.matches.first?.url.absoluteString
