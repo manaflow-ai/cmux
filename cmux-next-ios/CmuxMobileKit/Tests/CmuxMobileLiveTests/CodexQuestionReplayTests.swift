@@ -94,7 +94,12 @@ import Testing
             #expect(saved.at("state/reason") == (skipped ? .string("skipped") : nil))
             let restored = try JSONDecoder().decode(AgentQuestion.self, from: data)
             #expect(restored == question)
-            #expect(!restored.isPending)
+            #expect(restored.state == (skipped ? .skipped : .cancelled))
+            #if os(iOS)
+            let label = try #require(restored.state.cancellationLabel)
+            #expect(label.symbol == (skipped ? "forward.end.circle" : "xmark.circle"))
+            #expect(!label.title.isEmpty)
+            #endif
             var card = AgentQuestionCardState(question: restored)
             #expect(card.send(.click(row: 1)) == .none)
             #expect(card.send(.submit) == .none)

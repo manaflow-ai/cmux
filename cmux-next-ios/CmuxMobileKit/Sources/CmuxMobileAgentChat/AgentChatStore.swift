@@ -1409,7 +1409,15 @@ public final class AgentChatStore {
                     let answered = optionId != nil && (question.source.harness == .acp
                         ? optionId != question.source.rejectOption
                         : optionId == question.source.answerOption)
-                    question.state = answered ? .answered(question.recordedAnswer(answers, optionId: optionId)) : .cancelled
+                    if answered {
+                        question.state = .answered(question.recordedAnswer(answers, optionId: optionId))
+                    } else if question.source.harness == .codex, question.source.async == true,
+                              question.source.rejectOption == "skip", optionId == "skip" {
+                        question.state = .skipped
+                    } else {
+                        // Withdrawal and session teardown both produce a cancellation with no option.
+                        question.state = .cancelled
+                    }
                     return .question(question)
                 }
                 guard case .permission(var record) = item, record.request.id == permissionId else { return nil }

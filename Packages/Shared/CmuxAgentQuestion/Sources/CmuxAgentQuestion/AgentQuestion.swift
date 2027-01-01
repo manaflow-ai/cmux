@@ -126,20 +126,24 @@ extension AgentQuestion {
 
     /// Where the ask stands. Only the owner (acpmux or the conversation
     /// owner) moves it out of `pending`; clients render it.
-    /// Wire shape `{"kind": "pending" | "answered" | "cancelled", "answer"?: AgentQuestionAnswer}`.
+    /// Wire shape `{"kind": "pending" | "answered" | "cancelled", "answer"?: AgentQuestionAnswer, "reason"?: "skipped"}`.
     public enum State: Hashable, Sendable, Codable {
         case pending
         case answered(AgentQuestionAnswer)
         /// The turn was cancelled, the agent stopped, or the person declined.
         case cancelled
+        /// An explicit skip. Older readers still see a cancelled, non-interactive question.
+        case skipped
 
-        private enum CodingKeys: String, CodingKey { case kind, answer }
+        private enum CodingKeys: String, CodingKey { case kind, answer, reason }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             switch try container.decode(String.self, forKey: .kind) {
             case "answered": self = .answered(try container.decode(AgentQuestionAnswer.self, forKey: .answer))
-            case "cancelled": self = .cancelled
+            case "cancelled":
+                let reason = try? container.decode(String.self, forKey: .reason)
+                self = reason == "skipped" ? .skipped : .cancelled
             default: self = .pending
             }
         }
@@ -148,7 +152,9 @@ extension AgentQuestion {
             var container = encoder.container(keyedBy: CodingKeys.self)
             switch self {
             case .pending: try container.encode("pending", forKey: .kind)
-            case .cancelled: try container.encode("cancelled", forKey: .kind)
+            case .cancelled, .skipped:
+                try container.encode("cancelled", forKey: .kind)
+                if self == .skipped { try container.encode("skipped", forKey: .reason) }
             case .answered(let answer):
                 try container.encode("answered", forKey: .kind)
                 try container.encode(answer, forKey: .answer)
@@ -184,7 +190,7 @@ extension AgentQuestion {
             switch state {
             case .answered(let answer):
                 return "\(item.prompt)\n✓ \(labels(item, answer.selections[item.id]).joined(separator: ", "))"
-            case .pending, .cancelled:
+            case .pending, .cancelled, .skipped:
                 let options = item.options.enumerated().map { "\($0 + 1). \($1.label)" }
                 return ([item.prompt] + options).joined(separator: "\n")
             }

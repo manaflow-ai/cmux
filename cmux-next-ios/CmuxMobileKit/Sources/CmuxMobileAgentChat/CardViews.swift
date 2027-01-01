@@ -165,6 +165,20 @@ public struct PermissionActionBar: View {
     }
 }
 
+extension AgentQuestion.State {
+    /// Both the transcript and Feed must keep a closed question out of the interactive card.
+    package var cancellationLabel: (symbol: String, title: String)? {
+        switch self {
+        case .skipped:
+            ("forward.end.circle", String(localized: "mobile.agentChat.question.skipped", defaultValue: "Question skipped", bundle: .module))
+        case .cancelled:
+            ("xmark.circle", String(localized: "mobile.agentChat.question.cancelled", defaultValue: "Question cancelled", bundle: .module))
+        case .pending, .answered:
+            nil
+        }
+    }
+}
+
 /// SPEC 6.6 question card (AskUserQuestion / elicitation). Drives the shared
 /// `AgentQuestionCardState` reducer; items page horizontally with "1 of N".
 public struct QuestionCard: View {
@@ -193,8 +207,8 @@ public struct QuestionCard: View {
             if case .answered(let answer) = question.state {
                 AnsweredSummary(question: question, answer: answer)
                     .transition(.opacity)
-            } else if question.state == .cancelled {
-                Label("Question cancelled", systemImage: "xmark.circle").font(.subheadline).foregroundStyle(.secondary)
+            } else if let label = question.state.cancellationLabel {
+                Label(label.title, systemImage: label.symbol).font(.subheadline).foregroundStyle(.secondary)
             } else {
                 card.transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
             }
