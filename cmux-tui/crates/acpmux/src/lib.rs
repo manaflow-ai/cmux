@@ -243,6 +243,7 @@ pub use acpmux_placement::disk_evict;
 pub use acpmux_placement::disk_usage;
 pub(crate) mod disk_writer;
 pub mod folder_instructions;
+pub mod fork_fallback;
 pub mod fork_place;
 pub mod fork_risky;
 pub use acpmux_placement::fork_spec;
