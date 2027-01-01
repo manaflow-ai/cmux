@@ -52,6 +52,10 @@
         "none"
       ],
       "meaning": "The default of appearance.borders: none draws no border, hairline or separator anywhere."
+    },
+    "chrome.stripTone": {
+      "type": "bool",
+      "meaning": "The sidebar and every pane's tab strip take one quiet tone darker than the content, a hairline runs under each tab strip, and the selected tab takes the content's colour so it opens into its pane. An appearance.surfaces color or appearance.twoTone still wins."
     }
   },
   "styles": [
@@ -118,6 +122,29 @@
         "sidebar.border": false,
         "appearance.sidebarSurface": "same",
         "chrome.mainPane.borderlessStep": 0
+      }
+    },
+    {
+      "id": "classic",
+      "actionName": "classic",
+      "title": "Classic",
+      "symbol": "macwindow",
+      "keywords": [
+        "classic",
+        "previous",
+        "legacy",
+        "tab bar",
+        "sidebar",
+        "dividers"
+      ],
+      "summary": "Edge to edge with dividers; the sidebar and each pane's tab bar sit one quiet tone darker, and the selected tab opens into its pane.",
+      "implies": {
+        "chrome.mainPane.curved": false,
+        "layout.paneSeparation": "dividers",
+        "sidebar.border": true,
+        "appearance.sidebarSurface": "same",
+        "chrome.mainPane.borderlessStep": 0,
+        "chrome.stripTone": true
       }
     }
   ]

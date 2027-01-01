@@ -72,6 +72,49 @@ extension MainPaneGutterSuites {
             }
         }
 
+        /// Classic (design-propose dp-b00427d1e5): edge to edge like Flat, with dividers and the sidebar's line, plus
+        /// the chrome tone on the sidebar and the tab bar and a full hairline under the tabs.
+        @Test func classicIsEdgeToEdgeWithAToneStripAndRespectsOverrides() {
+            let classic = snapshot(["appearance": .object(["chromeStyle": .string("classic")])])
+            #expect(classic.chromeStyle == .classic)
+            #expect(ChromeStyleSetting.fileValue(.classic) == .string("classic"))
+            #expect(ChromeStyleSetting.fileValue(.flat) == nil)
+            #expect(SidebarSurfaceSetting.effective(in: classic) == .same)
+            #expect(classic.surfaceBackgrounds.toned(by: classic.chromeStyle).stripTone, "Classic paints the chrome tone")
+            #expect(!snapshot().surfaceBackgrounds.toned(by: snapshot().chromeStyle).stripTone, "Flat paints no chrome tone")
+            with(classic) {
+                #expect(!CornerFlush.isShellActive)
+                #expect(!Metrics.mainPaneCurved, "Classic is edge to edge, as the pre-NEXT window was")
+                #expect(Metrics.paneSeparation == .dividers, "Classic keeps the divider separation")
+                #expect(Metrics.sidebarBorderWidth > 0, "Classic keeps the sidebar's faint line")
+                #expect(Metrics.tabRowDividerStrength == 1, "Classic draws a full hairline under its tab bar")
+                let lines = restingLines()
+                #expect(lines.right && lines.rightBottom)
+            }
+            with(snapshot()) {
+                #expect(Metrics.tabRowDividerStrength == 0, "Flat draws no line under its tabs")
+            }
+
+            let overridden = snapshot([
+                "appearance": .object(["chromeStyle": .string("classic"), "sidebarSurface": .string("separate")]),
+                "sidebar": .object(["border": .bool(false)]),
+                "layout": .object(["paneSeparation": .string("none")]),
+            ])
+            #expect(SidebarSurfaceSetting.effective(in: overridden) == .separate)
+            with(overridden) {
+                #expect(Metrics.sidebarBorderWidth == 0)
+                #expect(!LayoutStyle().applyingDesignMetrics().showsDividerLine)
+            }
+        }
+
+        @Test func unknownStylesFallBackToFlatWithADiagnostic() {
+            for value in [JSONValue.string("unknown"), .bool(true)] {
+                let file = snapshot(["appearance": .object(["chromeStyle": value])])
+                #expect(file.chromeStyle == .flat)
+                #expect(file.diagnostics.contains { $0.path == "appearance.chromeStyle" })
+            }
+        }
+
         /// Two strip columns and a right dock: the edge between the columns and the dock's edge draw the split's
         /// thin line at rest; the strip's last column edge parts nothing and draws none. Hovered, a column edge
         /// widens to its edge line as before.

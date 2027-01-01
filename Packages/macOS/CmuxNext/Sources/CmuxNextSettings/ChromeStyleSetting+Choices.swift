@@ -10,6 +10,7 @@ extension ChromeStyleSetting {
         case .flat: SettingsText.keyed("settings.choice.chromeStyle.flat", "Flat")
         case .shell: SettingsText.keyed("settings.choice.chromeStyle.shell", "Shell")
         case .connectedTabSheet: SettingsText.keyed("settings.choice.chromeStyle.connectedTabSheet", "Connected Tab Sheet")
+        case .classic: SettingsText.keyed("settings.choice.chromeStyle.classic", "Classic")
         }
     }
 }

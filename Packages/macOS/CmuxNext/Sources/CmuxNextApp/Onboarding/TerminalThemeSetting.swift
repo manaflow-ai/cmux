@@ -120,8 +120,8 @@ final class TerminalThemeSetting {
         backdropScope.setBackdropsHidden(reduced)
         backdropClock.follow(shuffle, still: art)
         backdropScope.setAppearanceTuning(tuning)
-        // Per-surface backgrounds (R55): every owner repaints from them.
-        backdropScope.setSurfaceBackgrounds(snapshot.surfaceBackgrounds)
+        // Per-surface backgrounds (R55), with the window style's chrome tone: every owner repaints from them.
+        backdropScope.setSurfaceBackgrounds(snapshot.surfaceBackgrounds.toned(by: snapshot.chromeStyle))
         // Over a picture the Opacity the user set is the window's tint (unset: the work's own).
         backdropScope.setWindowBackdropTint(reduced ? nil : background.opacity)
         var state = State(snapshot)

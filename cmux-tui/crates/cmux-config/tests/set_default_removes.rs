@@ -27,6 +27,29 @@ fn state(text: &str, managed: ManagedPreferences) -> State {
     )
 }
 
+/// The app builds its picker from the style table, while settings.set validates the exported schema.
+#[test]
+fn every_window_style_can_be_saved_and_reset() {
+    let table: Value =
+        serde_json::from_str(include_str!("../../../../schemas/settings/chrome-styles.json"))
+            .expect("window style table");
+    let key = "appearance.chromeStyle";
+    let target = Target::Key(key.to_string());
+    let initial = state("{}", Default::default());
+    assert_eq!(initial.get(&target).value, Some(table["default"].clone()));
+    for style in table["styles"].as_array().expect("styles") {
+        let id = &style["id"];
+        if id == &table["default"] {
+            continue;
+        }
+        let saved = set(&initial, key, id.clone()).expect("non-default style is written");
+        let restored = state(&saved, Default::default());
+        assert_eq!(restored.get(&target).value.as_ref(), Some(id));
+        let reset = set(&restored, key, table["default"].clone()).expect("style is reset");
+        assert_eq!(state(&reset, Default::default()).get(&target).file_value, None);
+    }
+}
+
 #[test]
 fn setting_the_default_removes_the_key() {
     let key = "appearance.chromeStyle";
