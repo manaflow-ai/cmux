@@ -423,6 +423,10 @@ export class AcpHost implements AgentHost {
   }
 
   async start(opts: StartOpts, emit: Emit): Promise<{ session: AgentSession; warmHit: boolean }> {
+    // Account pickers may group harnesses whose saved sessions are incompatible.
+    if (opts.resume && opts.resume.agent !== this.kind && (this.harness.requireSavedSession || HARNESSES[opts.resume.agent as AcpKind]?.requireSavedSession)) {
+      throw new Error("Reopen this chat with its original harness.");
+    }
     // Env is fixed at spawn, so a start with its own env needs its own process: unless the adapter takes a new
     // session's env (`sessionEnvMeta`). A loaded or resumed session is not a new one, so it keeps its own process.
     const env = this.ownEnv(opts.env);

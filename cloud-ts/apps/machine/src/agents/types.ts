@@ -58,7 +58,8 @@ export type StartOpts = {
   config?: Record<string, string>;
   /**
    * Bring back a session this machine held and lost (it restarted): ACP session/resume or
-   * session/load, else a new session. Nothing of the replay is shown; the thread's log has it all.
+   * session/load. Harnesses that require the saved session fail if neither works. Others
+   * start a new session. The thread's log already has the replay.
    */
   resume?: SessionResume;
 };

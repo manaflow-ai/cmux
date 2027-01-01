@@ -210,8 +210,9 @@ export class AcpSession implements AgentSession {
 
   private ensure(reason: string): Promise<void> {
     if (this.lifetime.signal.aborted) return Promise.reject(new Error("session closed"));
+    if (this.reviving) return this.reviving; // wired for load updates, still waiting for the saved session
     if (this.acp && !this.acp.exited) return Promise.resolve();
-    this.reviving ??= this.revive(reason).finally(() => {
+    this.reviving = this.revive(reason).finally(() => {
       this.reviving = null;
     });
     return this.reviving;
@@ -220,7 +221,7 @@ export class AcpSession implements AgentSession {
   /**
    * Starts a process (or takes `o.acp`) and brings the harness session back: session/resume
    * when the adapter has it (no replay), else session/load (its replay is dropped; the thread's
-   * log has it), else a new session, which the `resumed` event reports as context lost. The
+   * log has it), else a new session unless the harness requires the saved one. The
    * thread's settings are applied again: a new process starts from the harness's defaults.
    *
    * With `o.replay` the session comes from elsewhere (a moved chat): it must load (no fallback
@@ -274,10 +275,19 @@ export class AcpSession implements AgentSession {
         result = await acp.request<Json>("session/load", { sessionId: wanted, cwd, mcpServers });
         how = "load";
       } catch {
-        // fall through to a new session
+        // Apply the harness restart policy below.
       } finally {
         this.replay = null;
       }
+    }
+    // Replacing the saved ID would strand the original chat even if its CLI store comes back.
+    // ACP load normally omits the ID. Reject a reply that explicitly names a different one.
+    const loaded = result && typeof result === "object" && !Array.isArray(result) && (result.sessionId === undefined || result.sessionId === wanted);
+    if (!o.replay && this.host.harness.requireSavedSession && (how === "new" || !loaded)) {
+      this.onExit(acp);
+      acp.onRequest = async () => ({});
+      acp.abortInitialization();
+      throw new Error(`${this.host.harness.name} couldn't reopen this chat. Check the account and saved session in the original folder, then try again or start a new chat.`);
     }
     if (how === "new") {
       this.acpSessionId = ""; // updates of the session being created are not ours yet
@@ -353,7 +363,7 @@ export class AcpSession implements AgentSession {
    */
   private async steer(item: Item) {
     const acp = this.acp;
-    if (acp && !acp.exited && acp.caps.steer) {
+    if (!this.reviving && acp && !acp.exited && acp.caps.steer) {
       try {
         const r = await acp.request<Json>("_session/steering", {
           sessionId: this.acpSessionId,
