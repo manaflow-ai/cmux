@@ -75,17 +75,19 @@ public struct WindowTitlebar {
     /// ``TrafficLightsResting`` window answers with the frame they come back
     /// to, so the top row lays out once, for where it rests, and does not
     /// jump when the animation ends (fullscreen-lag).
+    private static let trafficLightButtons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+
     public static func trafficLightsFrame(in window: NSWindow) -> CGRect? {
         // Before the style mask: it may still say full screen while the window shrinks back.
         if let resting = (window as? any TrafficLightsResting)?.restingTrafficLights { return resting }
         guard !window.styleMask.contains(.fullScreen) else { return nil }
-        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
-        let frames = buttons.compactMap { type -> CGRect? in
-            guard let button = window.standardWindowButton(type), !button.isHidden, button.window === window else { return nil }
-            return button.convert(button.bounds, to: nil)
+        var union: CGRect?
+        for type in Self.trafficLightButtons {
+            guard let button = window.standardWindowButton(type), !button.isHidden, button.window === window else { continue }
+            let rect = button.convert(button.bounds, to: nil)
+            union = union.map { $0.union(rect) } ?? rect
         }
-        guard let first = frames.first else { return nil }
-        return frames.dropFirst().reduce(first) { $0.union($1) }
+        return union
     }
 
     /// Aligns both edges of a titlebar control to the display's device-pixel grid.
@@ -120,26 +122,24 @@ public struct WindowTitlebar {
                                          extensionStatus: NSView? = nil, extensionStatusWidth: CGFloat = 0,
                                          trailing: NSView? = nil, showsTrailing: Bool = true) {
         var x = band.maxX + Metrics.space2
-        if let badge {
-            let size = badge.fittingSize
-            badge.frame = alignedFrame(CGRect(x: x, y: midY - size.height / 2, width: size.width, height: size.height), scale: scale)
-            x = badge.frame.maxX + Metrics.space2
-        }
+        if let badge { place(badge, x: &x, midY: midY, size: badge.fittingSize, scale: scale) }
+        let side = TitlebarBandButton.side
         if let indicator, !indicator.isHidden {
-            let side = TitlebarBandButton.side
-            indicator.frame = alignedFrame(CGRect(x: x, y: midY - side / 2, width: indicatorWidth, height: side), scale: scale)
-            x = indicator.frame.maxX + Metrics.space2
+            place(indicator, x: &x, midY: midY, size: CGSize(width: indicatorWidth, height: side), scale: scale)
         }
         if let extensionStatus, !extensionStatus.isHidden, extensionStatusWidth > 0 {
-            let side = TitlebarBandButton.side
-            extensionStatus.frame = alignedFrame(CGRect(x: x, y: midY - side / 2, width: extensionStatusWidth, height: side), scale: scale)
-            x = extensionStatus.frame.maxX + Metrics.space2
+            place(extensionStatus, x: &x, midY: midY, size: CGSize(width: extensionStatusWidth, height: side), scale: scale)
         }
         // Last, a quiet text mark such as Swift live mode's (LiveModeBadgeView).
-        trailing?.isHidden = !showsTrailing
+        if let trailing, trailing.isHidden != !showsTrailing { trailing.isHidden = !showsTrailing }
         guard let trailing, showsTrailing else { return }
-        let size = trailing.fittingSize
-        trailing.frame = alignedFrame(CGRect(x: x, y: midY - size.height / 2, width: size.width, height: size.height), scale: scale)
+        place(trailing, x: &x, midY: midY, size: trailing.fittingSize, scale: scale)
+    }
+
+    private static func place(_ view: NSView, x: inout CGFloat, midY: CGFloat, size: CGSize, scale: CGFloat) {
+        let frame = alignedFrame(CGRect(x: x, y: midY - size.height / 2, width: size.width, height: size.height), scale: scale)
+        if view.frame != frame { view.frame = frame }
+        x = frame.maxX + Metrics.space2
     }
 
     /// The main pane card's top inset in `root` (the window's root view):
