@@ -66,7 +66,13 @@ if test "$_cmux_integration_enabled" != 0
     # skip the tmux client spawn on every prompt when none is running. tmux
     # ignores a TMUX_TMPDIR that does not resolve and falls back to /tmp.
     function _cmux_tmux_default_server_socket
-        set -q _CMUX_TMUX_UID; or set -g _CMUX_TMUX_UID (id -u)
+        if not set -q _CMUX_TMUX_UID; or test -z "$_CMUX_TMUX_UID"
+            if set -q EUID; and test -n "$EUID"
+                set -g _CMUX_TMUX_UID "$EUID"
+            else
+                set -g _CMUX_TMUX_UID (id -u)
+            end
+        end
         set -l tmpdir /tmp
         if set -q TMUX_TMPDIR; and test -n "$TMUX_TMPDIR"; and test -e "$TMUX_TMPDIR"
             set tmpdir (string replace -r '/$' '' -- "$TMUX_TMPDIR")
@@ -99,20 +105,29 @@ if test "$_cmux_integration_enabled" != 0
         test -n "$signature"; or return 0
         test "$signature" = "$_CMUX_TMUX_PUSH_SIGNATURE"; and return 0
 
+        set -l tmux_args
         for key in $_CMUX_TMUX_SYNC_KEYS
             set -q $key; or continue
             test -n "$$key"; or continue
-            set -l tmux_error (tmux set-environment -g "$key" "$$key" 2>&1 >/dev/null)
-            if test $status -ne 0
-                # Only a dead socket earns the marker; other failures retry.
-                if string match -qr 'no server running|error connecting|Connection refused' -- "$tmux_error"
-                    printf '' 2>/dev/null >"$stale_marker"
-                end
-                return 0
+            if set -q tmux_args[1]
+                set -a tmux_args ';'
             end
+            set -a tmux_args set-environment -g "$key" "$$key"
         end
         for key in $_CMUX_TMUX_SURFACE_SCOPED_KEYS
-            tmux set-environment -gu "$key" >/dev/null 2>&1; or return 0
+            if set -q tmux_args[1]
+                set -a tmux_args ';'
+            end
+            set -a tmux_args set-environment -gu "$key"
+        end
+        set -q tmux_args[1]; or return 0
+        set -l tmux_error (tmux $tmux_args 2>&1 >/dev/null)
+        if test $status -ne 0
+            # Only a dead socket earns the marker; other failures retry.
+            if string match -qr 'no server running|error connecting|Connection refused' -- "$tmux_error"
+                printf '' 2>/dev/null >"$stale_marker"
+            end
+            return 0
         end
         set -g _CMUX_TMUX_PUSH_SIGNATURE "$signature"
     end
@@ -264,8 +279,31 @@ if test "$_cmux_integration_enabled" != 0
         end
     end
 
+    # Fish cannot fork a function, so `_cmux_send ... &` runs in the foreground
+    # and blocks every prompt on sequential socket round-trips. Background the
+    # external transport pipeline directly and disown it so it neither blocks
+    # the prompt nor accumulates in `jobs`.
     function _cmux_send_bg --argument-names payload
-        _cmux_send "$payload" >/dev/null 2>&1 &
+        test -n "$payload"; or return 0
+        test -n "$CMUX_SOCKET_PATH"; or return 0
+        if test -x /usr/bin/nc
+            # Apple's -N takes a value, so use the bounded response-waiting form.
+            _cmux_write_socket_payload "$payload" | /usr/bin/nc -w 1 -U "$CMUX_SOCKET_PATH" >/dev/null 2>&1 &
+            disown $last_pid 2>/dev/null
+            return 0
+        end
+        switch "$_CMUX_SEND_TOOL"
+            case ncat
+                _cmux_write_socket_payload "$payload" | ncat -w 1 -U "$CMUX_SOCKET_PATH" --send-only >/dev/null 2>&1 &
+                disown $last_pid 2>/dev/null
+            case socat
+                _cmux_write_socket_payload "$payload" | socat -T 1 - "UNIX-CONNECT:$CMUX_SOCKET_PATH" >/dev/null 2>&1 &
+                disown $last_pid 2>/dev/null
+            case nc
+                _cmux_write_socket_payload "$payload" | command sh -c 'IFS= read -r line || exit 0; printf "%s\n" "$line" | nc -N -U "$1" >/dev/null 2>&1 || printf "%s\n" "$line" | nc -w 1 -U "$1" >/dev/null 2>&1' _ "$CMUX_SOCKET_PATH" >/dev/null 2>&1 &
+                disown $last_pid 2>/dev/null
+        end
+        return 0
     end
 
     function _cmux_json_escape --argument-names value
@@ -384,6 +422,15 @@ if test "$_cmux_integration_enabled" != 0
         _cmux_path_prepend_unique_directory "$bin_dir" "$gui_dir"
     end
 
+    function _cmux_use_bsd_stat
+        test -x /usr/bin/stat; or return 1
+        if set -q OSTYPE; and test -n "$OSTYPE"
+            string match -q 'darwin*' -- "$OSTYPE"
+            return $status
+        end
+        test -d /System/Library/CoreServices
+    end
+
     # Succeeds when every directory, checked in order, is an absolute path to
     # a real directory (not a symlink) owned by this user that no one else can
     # write to, with a safe ancestry. Sticky shared ancestors (such as /tmp)
@@ -391,6 +438,8 @@ if test "$_cmux_integration_enabled" != 0
     function _cmux_private_dirs --argument-names create
         set -e argv[1]
         test (count $argv) -gt 0; or return 1
+        set -l use_stat 0
+        _cmux_use_bsd_stat; and set use_stat 1
         for dir in $argv
             string match -q '/*' -- "$dir"; or return 1
             # A directory mkdir just created is ours and already 0700.
@@ -398,11 +447,87 @@ if test "$_cmux_integration_enabled" != 0
                 /bin/mkdir -m 700 -- "$dir" >/dev/null 2>&1; or return 1
             end
             test -d "$dir"; and not test -L "$dir"; and test -O "$dir"; or return 1
+            if test $use_stat -eq 1
+                _cmux_private_path_chain_stat "$dir"; or return 1
+                continue
+            end
             # fish can't read mode bits; find's -type d uses lstat here.
             set -l private_dir (/usr/bin/find "$dir" -prune -type d ! -perm -020 ! -perm -002 -print 2>/dev/null)
             test "$private_dir" = "$dir"; or return 1
             _cmux_private_path_chain "$dir"; or return 1
         end
+    end
+
+    # The same checks as _cmux_private_path_chain plus the directory's own mode,
+    # from one BSD stat for the whole chain, so a new shell's cost doesn't grow
+    # with the folder's depth. BSD stat doesn't follow symlinks either.
+    function _cmux_private_path_chain_stat --argument-names start
+        string match -q '*'\n'*' -- "$start"; and return 1
+        set -l canonical (_cmux_resolve_path "$start"); or return 1
+        test (count $canonical) -eq 1; or return 1
+        string match -q '*'\n'*' -- "$canonical"; and return 1
+
+        set -l chains "$start"
+        test "$canonical" = "$start"; or set -a chains "$canonical"
+        set -l nodes
+        for chain_start in $chains
+            set -l current "$chain_start"
+            while true
+                if not contains -- "$current" $nodes
+                    set -a nodes "$current"
+                end
+                test "$current" = /; and break
+                set current (string replace -r '/[^/]*$' '' -- "$current")
+                test -n "$current"; or set current /
+            end
+        end
+
+        set -l stats (/usr/bin/stat -f '%u %Mp %Lp %HT' -- $nodes 2>/dev/null); or return 1
+        test (count $stats) -eq (count $nodes); or return 1
+
+        set -l uid_me "$EUID"
+        if test -z "$uid_me"
+            set uid_me (id -u)
+        end
+
+        set -l idx 0
+        for line in $stats
+            set idx (math $idx + 1)
+            set -l node "$nodes[$idx]"
+            set -l parts (string split -m 3 ' ' -- "$line")
+            test (count $parts) -eq 4; or return 1
+            set -l uid "$parts[1]"
+            set -l special "$parts[2]"
+            set -l lp "$parts[3]"
+            set -l kind "$parts[4]"
+
+            string match -qr '^[0-7]+$' -- "$special"; or return 1
+            string match -qr '^[0-7]{1,3}$' -- "$lp"; or return 1
+            if test "$uid" != "$uid_me"; and test "$uid" != 0
+                return 1
+            end
+
+            switch "$kind"
+                case Directory
+                    test -x "$node"; or return 1
+                    set -l writable 0
+                    if string match -qr '[2367].$|.[2367]$' -- "000$lp"
+                        set writable 1
+                    end
+                    # Only an ancestor may be shared through the sticky bit.
+                    if test $idx -eq 1
+                        test "$uid" = "$uid_me"; or return 1
+                        test $writable -eq 0; or return 1
+                    else if test $writable -eq 1
+                        string match -qr '^[1357]$' -- "$special"; or return 1
+                    end
+                case 'Symbolic Link'
+                    test $idx -gt 1; or return 1
+                case '*'
+                    return 1
+            end
+        end
+        return 0
     end
 
     function _cmux_private_path_chain --argument-names start
@@ -421,7 +546,9 @@ if test "$_cmux_integration_enabled" != 0
     end
 
     function _cmux_resolve_path --argument-names path
-        if test -x /usr/bin/realpath
+        if builtin -q path
+            path resolve -- "$path"
+        else if test -x /usr/bin/realpath
             /usr/bin/realpath -- "$path"
         else if test -x /bin/realpath
             /bin/realpath -- "$path"
@@ -437,6 +564,7 @@ if test "$_cmux_integration_enabled" != 0
         if test -d "$current"; and not test -L "$current"
             set owner (/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)
             test "$owner" = "$current"; or return 1
+            test -x "$current"; or return 1
             set -l private (/usr/bin/find -P "$current" -prune -type d ! -perm -020 ! -perm -002 -print 2>/dev/null)
             test "$private" = "$current"; and return 0
             set -l sticky (/usr/bin/find -P "$current" -prune -type d -perm -1000 -print 2>/dev/null)
@@ -648,10 +776,14 @@ if test "$_cmux_integration_enabled" != 0
         test -n "$TMUX$STY"; or printf '\033\067\033[?1049l'
     end
 
-    function _cmux_ports_kick --argument-names reason
+    function _cmux_ports_kick --argument-names reason now
         test -n "$reason"; or set reason command
         test -n "$CMUX_TAB_ID"; or return 0
-        set -g _CMUX_PORTS_LAST_RUN (_cmux_now)
+        if test -n "$now"
+            set -g _CMUX_PORTS_LAST_RUN "$now"
+        else
+            set -g _CMUX_PORTS_LAST_RUN (_cmux_now)
+        end
         if _cmux_socket_is_unix
             test -n "$CMUX_PANEL_ID"; or return 0
             _cmux_send_bg "ports_kick --tab=$CMUX_TAB_ID --panel=$CMUX_PANEL_ID --reason=$reason"
@@ -693,7 +825,7 @@ if test "$_cmux_integration_enabled" != 0
         end
         set -l now (_cmux_now)
         if test (math "$now - $_CMUX_PORTS_LAST_RUN") -ge 5
-            _cmux_ports_kick refresh
+            _cmux_ports_kick refresh "$now"
         end
     end
 end
