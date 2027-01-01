@@ -307,3 +307,237 @@ fn inline_parts_validate_companion_relation() {
         assert!(parts.iter().all(|part| part.get("companionOf").is_none()));
     }
 }
+
+#[test]
+fn prompt_image_lookup_uses_indexed_scan_and_caches_per_session() {
+    use crate::hub::{EventFilter, Hub};
+    use crate::store::{EventRecord, LocalStore, SessionMeta, Store};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingStore {
+        inner: LocalStore,
+        raw_scans: Arc<AtomicUsize>,
+        indexed_scans: Arc<AtomicUsize>,
+        stamp: Arc<AtomicUsize>,
+    }
+
+    impl Store for CountingStore {
+        fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
+            self.inner.list()
+        }
+        fn load(&self, id: &str) -> anyhow::Result<Option<SessionMeta>> {
+            self.inner.load(id)
+        }
+        fn save(&self, meta: &SessionMeta) -> anyhow::Result<()> {
+            self.inner.save(meta)
+        }
+        fn delete(&self, id: &str) -> anyhow::Result<()> {
+            self.inner.delete(id)
+        }
+        fn append(&self, id: &str, rec: &EventRecord) -> anyhow::Result<()> {
+            self.inner.append(id, rec)
+        }
+        fn scan(
+            &self,
+            id: &str,
+            after: u64,
+            visit: &mut dyn FnMut(EventRecord) -> bool,
+        ) -> anyhow::Result<()> {
+            self.inner.scan(id, after, visit)
+        }
+        fn scan_back(
+            &self,
+            id: &str,
+            after: u64,
+            before: u64,
+            skip: &dyn Fn(&[u8], &[u8]) -> bool,
+            visit: &mut dyn FnMut(EventRecord) -> bool,
+        ) -> anyhow::Result<()> {
+            self.raw_scans.fetch_add(1, Ordering::Relaxed);
+            self.inner.scan_back(id, after, before, skip, visit)
+        }
+        fn scan_back_indexed(
+            &self,
+            id: &str,
+            after: u64,
+            before: u64,
+            skip: &dyn Fn(&[u8], &[u8]) -> bool,
+            visit: &mut dyn FnMut(EventRecord) -> bool,
+        ) -> anyhow::Result<()> {
+            self.indexed_scans.fetch_add(1, Ordering::Relaxed);
+            self.inner.scan_back_indexed(id, after, before, skip, visit)
+        }
+        fn log_stamp(&self, _id: &str) -> anyhow::Result<u64> {
+            Ok(self.stamp.load(Ordering::Relaxed) as u64)
+        }
+        fn flush(&self) -> anyhow::Result<()> {
+            self.inner.flush()
+        }
+        fn events(&self, id: &str, after: u64, limit: usize) -> anyhow::Result<Vec<EventRecord>> {
+            self.inner.events(id, after, limit)
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let local = LocalStore::new(tmp.path().to_path_buf(), 2 * 1024 * 1024).unwrap();
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "img-chat",
+        "name": "img-chat",
+        "harness": "fake",
+        "cwd": "/tmp",
+        "status": "running",
+        "createdAt": 1,
+        "updatedAt": 2,
+    }))
+    .unwrap();
+    local.save(&meta).unwrap();
+
+    let mut seq = 1u64;
+    let img_ids: Vec<String> = (0..20).map(|i| format!("{i:064x}")).collect();
+    let filler = "x".repeat(4096);
+    for (idx, img_id) in img_ids.iter().enumerate() {
+        local
+            .append(
+                "img-chat",
+                &EventRecord {
+                    seq,
+                    at: seq,
+                    dir: "mux".into(),
+                    kind: "user_message".into(),
+                    msg: json!({
+                        "text": format!("prompt {idx}"),
+                        "images": [{"id": img_id, "mimeType": "image/svg+xml"}],
+                    }),
+                    host_seq: None,
+                },
+            )
+            .unwrap();
+        seq += 1;
+        for step in 0..40 {
+            local
+                .append(
+                    "img-chat",
+                    &EventRecord {
+                        seq,
+                        at: seq,
+                        dir: "agent".into(),
+                        kind: "tool_call_update".into(),
+                        msg: json!({"step": step, "output": filler}),
+                        host_seq: None,
+                    },
+                )
+                .unwrap();
+            seq += 1;
+        }
+    }
+    local.flush().unwrap();
+
+    let raw_scans = Arc::new(AtomicUsize::new(0));
+    let indexed_scans = Arc::new(AtomicUsize::new(0));
+    let stamp = Arc::new(AtomicUsize::new(1));
+    let store = CountingStore {
+        inner: local,
+        raw_scans: Arc::clone(&raw_scans),
+        indexed_scans: Arc::clone(&indexed_scans),
+        stamp: Arc::clone(&stamp),
+    };
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let hub = Hub::new(cfg, Box::new(store));
+
+    // Warm the events-index as a real multi-segment session has on disk.
+    let filter = EventFilter::parse(Some(&json!(super::NAMING_KINDS))).unwrap();
+    let skip = |d: &[u8], k: &[u8]| filter.surely_skips(d, k);
+
+    // Measure BEFORE baseline: 20 raw scan_back calls across the whole log.
+    let t_raw = std::time::Instant::now();
+    for img_id in &img_ids {
+        let mut found = false;
+        hub.store
+            .scan_back("img-chat", 0, u64::MAX, &skip, &mut |rec| {
+                if filter.matches(&rec)
+                    && rec.msg.get("images").and_then(Value::as_array).is_some_and(|arr| {
+                        arr.iter().any(|img| img.get("id").and_then(Value::as_str) == Some(img_id))
+                    })
+                {
+                    found = true;
+                    return false;
+                }
+                true
+            })
+            .unwrap();
+        assert!(found);
+    }
+    let raw_ms = t_raw.elapsed().as_secs_f64() * 1000.0;
+    raw_scans.store(0, Ordering::Relaxed);
+    indexed_scans.store(0, Ordering::Relaxed);
+
+    // Measure AFTER: 20 lookups via lookup_prompt_image_mime (1 indexed scan + 19 cache hits).
+    let t_opt = std::time::Instant::now();
+    for img_id in &img_ids {
+        let mime = hub.lookup_prompt_image_mime("img-chat", img_id).unwrap();
+        assert_eq!(mime, Some(Some(json!("image/svg+xml"))));
+    }
+    let opt_ms = t_opt.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "PROMPT_IMAGE_BENCH: 20 images over ~3.4MB log: raw_scan_back={raw_ms:.2}ms vs indexed_cached={opt_ms:.2}ms (raw_scans={}, indexed_scans={})",
+        raw_scans.load(Ordering::Relaxed),
+        indexed_scans.load(Ordering::Relaxed)
+    );
+    assert_eq!(raw_scans.load(Ordering::Relaxed), 0, "must never fall back to raw scan_back");
+    assert_eq!(
+        indexed_scans.load(Ordering::Relaxed),
+        1,
+        "all 20 images should answer from 1 indexed scan + 19 cache hits"
+    );
+
+    // Unknown image triggers one incremental scan from through_seq and returns None.
+    let missing_id = format!("{:064x}", 999);
+    assert_eq!(hub.lookup_prompt_image_mime("img-chat", &missing_id).unwrap(), None);
+    assert_eq!(indexed_scans.load(Ordering::Relaxed), 2);
+
+    // Newly appended prompt image is picked up incrementally on miss without invalidating old ones.
+    let new_id = format!("{:064x}", 200);
+    hub.store
+        .append(
+            "img-chat",
+            &EventRecord {
+                seq,
+                at: seq,
+                dir: "mux".into(),
+                kind: "user_message".into(),
+                msg: json!({
+                    "text": "newer prompt",
+                    "images": [{"id": new_id, "mimeType": "image/webp"}],
+                }),
+                host_seq: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        hub.lookup_prompt_image_mime("img-chat", &new_id).unwrap(),
+        Some(Some(json!("image/webp")))
+    );
+    assert_eq!(indexed_scans.load(Ordering::Relaxed), 3);
+    // Repeated lookup of the new image hits cache with 0 scans.
+    assert_eq!(
+        hub.lookup_prompt_image_mime("img-chat", &new_id).unwrap(),
+        Some(Some(json!("image/webp")))
+    );
+    assert_eq!(indexed_scans.load(Ordering::Relaxed), 3);
+
+    // Bumping log_stamp invalidates the cached session entry.
+    stamp.store(2, Ordering::Relaxed);
+    assert_eq!(
+        hub.lookup_prompt_image_mime("img-chat", &img_ids[0]).unwrap(),
+        Some(Some(json!("image/svg+xml")))
+    );
+    assert_eq!(indexed_scans.load(Ordering::Relaxed), 4);
+}
