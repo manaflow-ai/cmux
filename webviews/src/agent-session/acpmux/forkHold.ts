@@ -109,7 +109,9 @@ export function sendHeldFork(
   if (pick.mode) params.mode = pick.mode;
   return fork(params).then(
     (target) => {
-      clearHeldFork(pick.sessionId);
+      // A reply consumes only the pick this send captured. A newer model or
+      // mode choice in the source chat belongs to its next send.
+      if (heldFork(pick.sessionId) === pick) clearHeldFork(pick.sessionId);
       sent?.(pick.sessionId);
       return target;
     },
