@@ -32,7 +32,8 @@ fn dir(tag: &str) -> PathBuf {
 /// config tries to open every one of them to the Web, and makes Codex the
 /// default harness.
 fn hub(d: &Path) -> Arc<Hub> {
-    let spawned = d.join("work/spawned").to_string_lossy().into_owned();
+    // Outside the chat's folder: a program inside it is refused before its family is (cmux#78557).
+    let spawned = d.join("bin/spawned").to_string_lossy().into_owned();
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {
             "fcodex": {"argv": ["python3", FAKE], "family": "codex"},
@@ -218,10 +219,13 @@ async fn a_web_session_is_admitted_and_its_executable_fixed_before_any_spawn() {
     let d = dir("preflight");
     let marker = d.join("spawned-marker");
     let script = d.join("work/spawned");
-    write_executable(
-        &script,
-        &format!("#!/bin/sh\nprintf ran >{}\nexec python3 {} \"$@\"\n", marker.display(), FAKE),
-    );
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    for program in [&script, &d.join("bin/spawned")] {
+        write_executable(
+            program,
+            &format!("#!/bin/sh\nprintf ran >{}\nexec python3 {} \"$@\"\n", marker.display(), FAKE),
+        );
+    }
     let hub = hub(&d);
     let mut web = Client::new(&hub, Origin::Web);
 
@@ -250,10 +254,13 @@ async fn the_session_owner_refuses_remote_family_and_launch_shape_before_spawn()
     let d = dir("owner-admission");
     let marker = d.join("spawned-marker");
     let script = d.join("work/spawned");
-    write_executable(
-        &script,
-        &format!("#!/bin/sh\nprintf ran >{}\nexec python3 {} \"$@\"\n", marker.display(), FAKE),
-    );
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    for program in [&script, &d.join("bin/spawned")] {
+        write_executable(
+            program,
+            &format!("#!/bin/sh\nprintf ran >{}\nexec python3 {} \"$@\"\n", marker.display(), FAKE),
+        );
+    }
     let hub = hub(&d);
 
     let refused = match hub
