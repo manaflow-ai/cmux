@@ -53,13 +53,13 @@ pub struct Session {
     pub(super) history_fold: FastMutex<Option<super::history_fold::HistoryFold>>,
     pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
-    /// The generations of the agents whose `session/load` (or Claude fork prime) replays
-    /// history: from the load's start until the inbound loop reaches that agent's
-    /// [`crate::agent::Inbound::ReplayDone`], its agent messages are history, never the chat's
-    /// newest reply (`ReplayHold` in `lifecycle.rs`). A start abandoned mid-load leaves its
-    /// agent's generation here, so what that agent still had queued stays out even after the
-    /// next agent's load begins. None is ever dropped unended: only such an abandoned start
-    /// (one past the agent start budget) leaves one behind, a few bytes for the session's life.
+    /// Generation installed by a cold start until it succeeds, kept on failure for late exits.
+    pub(super) starting_generation: AtomicU64,
+    /// Agent generations replaying history during `session/load` or Claude fork prime.
+    /// Until [`crate::agent::Inbound::ReplayDone`] their messages are history (`ReplayHold`
+    /// in `lifecycle.rs`). Only a start abandoned mid-load past the start budget leaves a
+    /// generation here for the session's life, so the agent's queued messages stay out
+    /// even when the next agent's load begins.
     pub(super) replaying: FastMutex<Vec<u64>>,
     /// The log's records past the saved `lastSeq` are counted (`Hub::catch_up`): set only
     /// once the count is done, under `append_lock`. False from a deferred daemon start until the

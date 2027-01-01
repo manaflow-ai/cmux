@@ -349,6 +349,7 @@ impl Hub {
             history_fold: FastMutex::new(None),
             pending_synthetic_full_access: AtomicU64::new(0),
             loading: AtomicBool::new(false),
+            starting_generation: AtomicU64::new(0),
             replaying: FastMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
             log_load: FastMutex::new(true),
