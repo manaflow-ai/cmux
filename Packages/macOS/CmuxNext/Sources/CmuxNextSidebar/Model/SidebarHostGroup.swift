@@ -42,19 +42,17 @@ extension SidebarSection {
         host.tint = .none // nobody picked a color for a machine's group: none, not a grey band
         host.machine = machine
         host.hostLook = look
-        var members: [SidebarGroupMember] = []
         var groups: [SidebarNode] = []
         for node in nodes {
             switch node {
-            case let .workspace(ws): members.append(.workspace(ws))
-            case let .item(item): members.append(.item(item))
+            case let .workspace(ws): host.workspaces.append(ws)
+            case let .item(item): host.items.append(SidebarGroupItem(item: item, after: host.workspaces.last?.id))
             case var .group(group):
                 if group.parent == nil { group.parent = id }
                 group.depth += 1
                 groups.append(.group(group))
             }
         }
-        host.setMembers(members)
         var section = self
         section.nodes = [.group(host)] + groups
         // The group folds instead of the section: a folded section would hide its header too.
