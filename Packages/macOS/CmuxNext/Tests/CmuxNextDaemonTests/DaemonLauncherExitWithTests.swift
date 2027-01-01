@@ -20,6 +20,26 @@ struct DaemonLauncherExitWithTests {
         #expect(!DaemonLauncher.ensureArguments(configuration).contains("--exit-with-pid"))
     }
 
+    /// Every owner a test starts ends with the test process, with no word from the test, unless it asks otherwise.
+    @Test func anOwnerATestStartsNamesTheTestProcess() async {
+        var configuration = DaemonLauncher.Configuration(binary: binary, session: "cnd-bd-test")
+        #expect(await DaemonLauncher(configuration: configuration, environment: { [:] }).ensureEnvironment()["CMUX_TUI_TEST_OWNER"]
+            == String(getpid()))
+        configuration.outlivesTestProcess = true
+        #expect(await DaemonLauncher(configuration: configuration, environment: { ["CMUX_TUI_TEST_OWNER": "1"] })
+            .ensureEnvironment()["CMUX_TUI_TEST_OWNER"] == nil)
+    }
+
+    /// The shipped app's owner outlives it: no app name gets a test owner, and one in the app's environment is dropped.
+    @Test(arguments: ["cmux", "cmux NIGHTLY", "cmux RC", "cmux STAGING", "cmux DEV", "cmux DEV my-tag", "cmux-next", ""])
+    func anAppNeverNamesATestOwner(app: String) {
+        let owner = DaemonOwnerEnvironment.testOwner(of: app, pid: 4242)
+        #expect(owner == nil)
+        let environment = DaemonOwnerEnvironment.make(from: ["CMUX_TUI_TEST_OWNER": "4242"],
+                                                      configuration: .init(binary: binary, session: "cmux-app"), testOwner: owner)
+        #expect(environment["CMUX_TUI_TEST_OWNER"] == nil)
+    }
+
     @Test func aWarmTakeoverNamesTheOwnerItTakesOver() throws {
         let configuration = DaemonLauncher.Configuration(binary: binary, session: "cmux-app")
         let arguments = DaemonLauncher.ensureArguments(configuration, takeOverFrom: "4242:g7")

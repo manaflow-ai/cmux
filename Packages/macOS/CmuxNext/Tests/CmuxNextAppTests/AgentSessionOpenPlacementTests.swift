@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -72,7 +73,7 @@ struct AgentSessionOpenPlacementTests {
                 services.registry.perform("agent.openSessionWorkspace", invocation: invocation)
             }
         }
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         defer { kill(pid, SIGCONT) } // a throw before the SIGCONT below never leaves the daemon stopped
         var first = false
         let firstWork = services.registry.capturingWork { first = run() }

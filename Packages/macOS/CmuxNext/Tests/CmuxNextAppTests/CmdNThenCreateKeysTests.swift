@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -44,7 +45,7 @@ struct CmdNThenCreateKeysTests {
             // bound would hand the keys on and hide the loss (red 808acd14 passed on the base for that reason).
             router.newTabInputCoordinator.incomingHoldLimit = .seconds(120)
 
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             var resumed = false
             defer { if !resumed { kill(pid, SIGCONT) } }
             var work = services.registry.capturingWork {

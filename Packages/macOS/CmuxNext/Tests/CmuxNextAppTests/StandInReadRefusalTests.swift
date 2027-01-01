@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -18,7 +19,7 @@ struct StandInReadRefusalTests {
             let pane = try #require(content.focusedPane)
             let shown = services.refusalHUD.shownCount
             // The daemon answers nothing while the reads run, so the Ctrl-` tab is still its stand-in.
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             var resumed = false
             defer { if !resumed { kill(pid, SIGCONT) } }
             let work = services.registry.capturingWork {

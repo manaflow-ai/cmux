@@ -43,6 +43,9 @@ public struct DaemonLauncher: Sendable {
         /// exits. For test harnesses (`getpid()`), so a crashed or cancelled run leaves no owner behind; the app
         /// never sets it, because its owner outlives the app. Needs a same-tree cmux-tui (older ones refuse it).
         public var exitWithProcess: Int32?
+        /// A test's owner ends with the test process, its terminal holder too (``DaemonOwnerEnvironment``). True for
+        /// the one test that needs an owner to go on after the process that started it; nothing else reads it.
+        public var outlivesTestProcess = false
 
         public init(binary: URL, session: String, stateDirectory: URL? = nil, configFile: URL? = nil,
                     runtimeBase: URL = DaemonLauncher.userTemporaryDirectory(),
@@ -352,31 +355,9 @@ public struct DaemonLauncher: Sendable {
 
     // MARK: - Ensure
 
-    /// Environment for `server ensure`: the provider's, plus the state
-    /// directory, config file and a fixed runtime base.
+    /// Environment for `server ensure` (``DaemonOwnerEnvironment``).
     func ensureEnvironment() async -> [String: String] {
-        var environment = await environmentProvider()
-        // This authority is only for the app launcher's ensure call. The
-        // daemon strips it before spawning the detached owner, so terminals
-        // cannot later switch a shared owner back to their own backend.
-        if environment["CMUX_NEXT_CLOUD_RUNTIME"] == "1" {
-            environment["CMUX_NEXT_CLOUD_LAUNCHER"] = "1"
-        }
-        if let stateDirectory = configuration.stateDirectory { environment["CMUX_TUI_STATE_DIR"] = stateDirectory.path }
-        if let configFile = configuration.configFile { environment["CMUX_TUI_CONFIG"] = configFile.path }
-        // XDG_RUNTIME_DIR would win over TMPDIR in cmux-tui's socket lookup.
-        environment["XDG_RUNTIME_DIR"] = nil
-        environment["TMPDIR"] = configuration.runtimeBase.path
-        Self.applyRuntimeScope(to: &environment)
-        return environment
-    }
-
-    /// `CMUX_TUI_RUNTIME_SCOPE`: the owner's socket directory is scoped by this app's HOME when it is not the
-    /// account's own, so an app on another HOME (a fresh-HOME launch check, an isolated profile) starts and
-    /// reaches its own owner and never the one of another app of the same user. The usual single app has no
-    /// scope, so its socket keeps the path it always had. Always set or cleared, never inherited.
-    static func applyRuntimeScope(to environment: inout [String: String]) {
-        environment["CMUX_TUI_RUNTIME_SCOPE"] = DaemonLaunchRules.runtimeScope(home: environment["HOME"])
+        DaemonOwnerEnvironment.make(from: await environmentProvider(), configuration: configuration)
     }
 
     /// Returns the live endpoint: a running owner from `server status`
@@ -470,7 +451,7 @@ public struct DaemonLauncher: Sendable {
         if let configFile = configuration.configFile { environment["CMUX_TUI_CONFIG"] = configFile.path }
         environment["XDG_RUNTIME_DIR"] = nil
         environment["TMPDIR"] = configuration.runtimeBase.path
-        Self.applyRuntimeScope(to: &environment)
+        DaemonOwnerEnvironment.applyRuntimeScope(to: &environment)
         DaemonLaunchTimings.shared.mark("daemon.status_start")
         defer { DaemonLaunchTimings.shared.mark("daemon.status_end") }
         guard let result = try? await ProcessRunner.run(
