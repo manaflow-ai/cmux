@@ -129,22 +129,21 @@ extension BrowserProfileService {
             }) {
                 guard let self else { return }
                 _ = records
-                if serves, !book.recordsMigrated { await migrateRecordsToDaemon() }
+                if serves, book.needsRecordCopy { await migrateRecordsToDaemon() }
                 refreshPresentation()
                 applyProxies()
             }
         }
     }
 
-    /// Copies each file record into the home daemon (a create with the same
-    /// id is idempotent there, so an interrupted copy resumes), including the
-    /// default profile's name, color and icon when the user changed them.
+    /// Copies `recordsToCopy` into the home daemon (a create with the same id is idempotent there, so
+    /// an interrupted copy resumes), the default profile's changed name, color and icon included.
     func migrateRecordsToDaemon() async {
-        guard !migratingRecords, let connection = services.machines.local.connection else { return }
+        guard !migratingRecords, let connection = services.machines.local.connection, case let records = book.recordsToCopy else { return }
         migratingRecords = true
         defer { migratingRecords = false }
         do {
-            for record in book.ordered {
+            for record in records where book.contains(record.id) {
                 if record.isDefault {
                     let fresh = BrowserProfileBook().record(BrowserProfileRecord.defaultID)
                     guard record.name != fresh?.name || record.color != nil || record.icon != nil else { continue }
@@ -156,7 +155,7 @@ extension BrowserProfileService {
                         id: record.id, name: record.name, color: record.color, icon: record.icon, source: record.source))
                 }
             }
-            try edit { $0.recordsMigrated = true }
+            try edit { $0.finishRecordCopy(records) }
         } catch {
             logger.error("copy browser profiles to the home daemon: \(String(describing: error), privacy: .public)")
         }
