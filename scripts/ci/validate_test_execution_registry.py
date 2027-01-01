@@ -1098,6 +1098,44 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     root = args.repo_root.resolve()
 
+    prism_sock = ""
+    prism_tree_key = None
+    prism_commit_key = None
+    prism_cache = None
+    if not args.write:
+        try:
+            import test_execution_registry as _ter_mod  # noqa: PLC0415
+            import test_execution_registry_prism_cache as prism_cache  # noqa: PLC0415
+
+            prism_sock = prism_cache.resolve_prism_socket()
+            if prism_sock:
+                script_paths = [
+                    Path(__file__).resolve(),
+                    Path(_ter_mod.__file__).resolve(),
+                    Path(workload_entrypoints.__file__).resolve(),
+                ]
+                prism_tree_key, prism_commit_key = prism_cache.compute_ac_keys(
+                    root=root,
+                    base_sha=args.base_sha,
+                    pr_lanes=args.pr_lanes,
+                    warn_only=args.warn_only,
+                    script_paths=script_paths,
+                )
+                cached = None
+                if prism_tree_key is not None:
+                    cached = prism_cache.ac_get_verdict(prism_sock, prism_tree_key[0], prism_tree_key[1])
+                if cached is None and prism_commit_key is not None:
+                    cached = prism_cache.ac_get_verdict(prism_sock, prism_commit_key[0], prism_commit_key[1])
+                if cached is not None:
+                    report_warnings(cached["warnings"])
+                    summary = ", ".join(f"{lane}={count}" for lane, count in sorted(cached["lane_counts"].items()))
+                    print(f"Python test execution registry valid: {cached['discovered']} tests ({summary})")
+                    return 0
+        except Exception:
+            prism_sock = ""
+            prism_tree_key = None
+            prism_commit_key = None
+
     if args.write:
         try:
             only = set(args.only) if args.only is not None else None
@@ -1139,7 +1177,8 @@ def main(argv: list[str]) -> int:
 
     if args.warn_only:
         warnings, errors = [*warnings, *errors], []
-    report_warnings(attribute(warnings, root))
+    attributed = attribute(warnings, root)
+    report_warnings(attributed)
 
     if errors:
         print("Python test execution registry validation failed:", file=sys.stderr)
@@ -1149,6 +1188,20 @@ def main(argv: list[str]) -> int:
 
     summary = ", ".join(f"{lane}={count}" for lane, count in sorted(lane_counts.items()))
     discovered = sum(1 for path in (root / "tests").glob("test_*.py") if path.is_file())
+    if prism_cache is not None and prism_sock:
+        try:
+            target_key = prism_tree_key if not attributed else prism_commit_key
+            if target_key is not None:
+                prism_cache.ac_put_verdict(
+                    prism_sock,
+                    target_key[0],
+                    target_key[1],
+                    warnings=attributed,
+                    discovered=discovered,
+                    lane_counts=lane_counts,
+                )
+        except Exception:
+            pass
     print(f"Python test execution registry valid: {discovered} tests ({summary})")
     return 0
 

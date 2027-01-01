@@ -74,15 +74,53 @@ ADD_CONSTRAINT = re.compile(r"\bADD\s+CONSTRAINT\b", re.I)
 
 
 def git(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True)
+    done = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, timeout=60)
     if check and done.returncode:
         raise SystemExit(f"db expand/contract: git {' '.join(args)} failed: {done.stderr.strip()}")
     return done.stdout if done.returncode == 0 else ""
 
 
 def show(ref: str, path: str) -> str | None:
-    done = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=REPO, capture_output=True, text=True)
+    done = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=REPO, capture_output=True, text=True, timeout=60)
     return done.stdout if done.returncode == 0 else None
+
+
+_ORIG_SHOW = show
+
+
+def show_many(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], str | None]:
+    """Read many (ref, path) blobs in one `git cat-file --batch` fork (falls back to `show` if patched)."""
+    unique = list(dict.fromkeys(pairs))
+    if not unique:
+        return {}
+    if show is not _ORIG_SHOW or len(unique) == 1:
+        return {pair: show(pair[0], pair[1]) for pair in unique}
+    valid = [(ref, path) for ref, path in unique if "\n" not in ref and "\r" not in ref and "\n" not in path and "\r" not in path]
+    if len(valid) != len(unique):
+        return {pair: show(pair[0], pair[1]) for pair in unique}
+    query = "".join(f"{ref}:{path}\n" for ref, path in valid).encode("utf-8")
+    proc = subprocess.run(["git", "cat-file", "--batch"], cwd=REPO, input=query, capture_output=True, timeout=120)
+    if proc.returncode != 0:
+        return {pair: show(pair[0], pair[1]) for pair in unique}
+    data = proc.stdout
+    out: dict[tuple[str, str], str | None] = {}
+    pos = 0
+    for pair in valid:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            out[pair] = None
+            continue
+        header = data[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        parts = header.rsplit(" ", 2)
+        if len(parts) == 3 and parts[1] in ("blob", "tree", "commit", "tag") and parts[2].isdigit():
+            size = int(parts[2])
+            body = data[pos : pos + size]
+            pos += size + 1  # trailing newline after object payload
+            out[pair] = body.decode("utf-8", errors="replace") if parts[1] == "blob" else None
+        else:
+            out[pair] = None
+    return out
 
 
 def strip_sql(sql: str) -> str:
@@ -172,8 +210,10 @@ def migrations_at(ref: str) -> list[str]:
 def write_baseline(head: str) -> int:
     lines = ["# path<TAB>contract statements in a migration already on disk (db_expand_contract.py --write-baseline).",
              "# Grandfathered, never grown: an edit may lower a count, not raise it. New migrations declare a phase."]
-    for path in migrations_at(head):
-        n = len(contract_statements(show(head, path) or ""))
+    paths = migrations_at(head)
+    blobs = show_many([(head, path) for path in paths])
+    for path in paths:
+        n = len(contract_statements(blobs.get((head, path)) or ""))
         if n:
             lines.append(f"{path}\t{n}")
     (REPO / BASELINE).parent.mkdir(parents=True, exist_ok=True)
@@ -188,14 +228,22 @@ def check(base: str, head: str) -> list[str]:
     for line in git("diff", "--name-status", "--no-renames", f"{base}...{head}").splitlines():
         status, _, path = line.partition("\t")
         changed[path] = status[:1]
-    baseline = load_baseline(show(head, BASELINE))
+    need_pairs: list[tuple[str, str]] = [(head, BASELINE)]
+    for path, status in sorted(changed.items()):
+        if MIGRATION.match(path) and status != "D":
+            need_pairs.append((head, path))
+    if OPENAPI in changed:
+        need_pairs.append((base, OPENAPI))
+        need_pairs.append((head, OPENAPI))
+    blobs = show_many(need_pairs)
+    baseline = load_baseline(blobs.get((head, BASELINE)))
     contracts: list[str] = []
     for path, status in sorted(changed.items()):
         if not MIGRATION.match(path) or status == "D":
             if status == "D" and MIGRATION.match(path):
                 errors.append(f"{path}: a migration already shipped is deleted; databases that ran it keep its effects")
             continue
-        sql = show(head, path) or ""
+        sql = blobs.get((head, path)) or ""
         found = contract_statements(sql)
         if status == "M":
             allowed = baseline.get(path, 0)
@@ -225,7 +273,7 @@ def check(base: str, head: str) -> list[str]:
                           f"changes {shown}. Land the code that stops using the old shape first; the old build is "
                           "still running during the rollout and on a rollback")
     if OPENAPI in changed:
-        for item in openapi_removals(show(base, OPENAPI), show(head, OPENAPI)):
+        for item in openapi_removals(blobs.get((base, OPENAPI)), blobs.get((head, OPENAPI))):
             errors.append(f'{OPENAPI}: {item} is removed while older clients may still use it; mark it "deprecated": '
                           "true first and remove it in a later release")
     return errors

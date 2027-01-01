@@ -35,6 +35,7 @@ change is otherwise cold.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import re
 import shutil
@@ -53,25 +54,58 @@ BUILD_STATE = (
 CHECKSUM = re.compile(r"\b[0-9a-f]{64}\b")
 
 
+_STREAM_CHUNK = 65536
+
+
 def tracked(source: Path, pattern: str) -> list[str]:
     result = subprocess.run(
         ["git", "-C", str(source), "ls-files", "-z", "--", pattern],
         check=True,
         stdout=subprocess.PIPE,
+        timeout=60,
     )
     return sorted(name for name in result.stdout.decode().split("\0") if name)
 
 
+_ORIG_TRACKED = tracked
+
+
+def _tracked_pin_files(source: Path) -> tuple[list[str], list[str]]:
+    if tracked is not _ORIG_TRACKED:
+        return tracked(source, "*Package.swift"), tracked(source, "*Package.resolved")
+    result = subprocess.run(
+        ["git", "-C", str(source), "ls-files", "-z", "--", "*Package.swift", "*Package.resolved"],
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=60,
+    )
+    names = sorted(name for name in result.stdout.decode().split("\0") if name)
+    swifts = [n for n in names if n.endswith("Package.swift")]
+    resolveds = [n for n in names if n.endswith("Package.resolved")]
+    return swifts, resolveds
+
+
+def _swift_checksums(path: Path) -> list[str]:
+    return CHECKSUM.findall(path.read_text(errors="replace"))
+
+
 def pin_key(source: Path) -> str:
     """A hash of the binary pins the source tree builds against."""
+    swifts, resolveds = _tracked_pin_files(source)
     digest = hashlib.sha256()
-    for name in tracked(source, "*Package.swift"):
-        text = (source / name).read_text(errors="replace")
-        for checksum in CHECKSUM.findall(text):
+    if len(swifts) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(swifts))) as pool:
+            swift_checksums = list(pool.map(lambda n: _swift_checksums(source / n), swifts))
+    else:
+        swift_checksums = [_swift_checksums(source / n) for n in swifts]
+    for name, checksums in zip(swifts, swift_checksums):
+        for checksum in checksums:
             digest.update(f"{name} {checksum}\n".encode())
-    for name in tracked(source, "*Package.resolved"):
+    for name in resolveds:
         digest.update(f"{name}\n".encode())
-        digest.update((source / name).read_bytes())
+        with (source / name).open("rb") as f:
+            while chunk := f.read(_STREAM_CHUNK):
+                digest.update(chunk)
     return digest.hexdigest()
 
 
@@ -91,14 +125,28 @@ def clear(source: Path, derived: Path) -> None:
     why = f"changed ({previous[:12]} -> {key[:12]})" if previous else f"not recorded (now {key[:12]})"
     print(f"binary pins {why}: clearing the build state in {derived}")
     stamp.unlink(missing_ok=True)
+    targets: list[tuple[str, Path, bool]] = []
     for relative in BUILD_STATE:
         path = derived / relative
         if path.is_symlink():
-            path.unlink()
+            targets.append((relative, path, True))
         elif path.exists():
-            shutil.rmtree(path)
+            targets.append((relative, path, False))
+
+    def _remove(item: tuple[str, Path, bool]) -> str:
+        relative, path, is_link = item
+        if is_link:
+            path.unlink()
         else:
-            continue
+            shutil.rmtree(path)
+        return relative
+
+    if len(targets) > 1:
+        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            removed = list(pool.map(_remove, targets))
+    else:
+        removed = [_remove(item) for item in targets]
+    for relative in removed:
         print(f"  removed {relative}")
     stamp.write_text(key + "\n")
 
