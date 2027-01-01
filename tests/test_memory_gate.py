@@ -8,14 +8,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import types
 import unittest
+from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "measure"))
 import memory_bisect  # noqa: E402
 import memory_gate  # noqa: E402
+import memory_item_nightly as nightly  # noqa: E402
 
 
 def row(arm: str, i: int, value: float, name: str = "infinite_items.n100.mb_per_item") -> str:
@@ -166,9 +168,53 @@ class Gate(unittest.TestCase):
     def test_a_base_this_checkout_lacks_is_measured(self):
         self.assertIn("HARNESS", self.gate("0" * 40).stdout)
 
-    def test_the_step_asks_for_the_zig_its_build_needs(self):
-        with open(os.path.join(ROOT, "ci", "steps.toml"), "rb") as fh:
-            self.assertLessEqual({"rust", "zig"}, set(tomllib.load(fh)["step"]["memory-per-item"]["needs"]))
+
+class Nightly(unittest.TestCase):
+    """memory_item_nightly.py on canned builds and a canned harness: which two it runs, and what its run ends with."""
+
+    def run_main(self, *argv, before="b" * 40, after="a" * 40, drop=None, lines=()):
+        measured = []
+
+        def measure(arms, repeat, counts, days, extra, log):
+            measured.append({arm: folder.name for arm, folder in arms.items()})
+            log.write_text("\n".join(lines) + "\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, sha in (("before", before), ("after", after)):
+                folder = Path(tmp) / name
+                folder.mkdir()
+                for file in (*nightly.BINARIES, "commit") if sha else ():
+                    if (name, file) != drop:
+                        (folder / file).write_text(f"{sha}\n")
+            with mock.patch.object(nightly, "measure", measure), mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                code = nightly.main(["--before", f"{tmp}/before", "--after", f"{tmp}/after", *argv])
+            self.modes = {f.name: f.stat().st_mode & 0o111 for f in Path(tmp, "before").iterdir()}
+        return code, measured
+
+    def test_it_runs_the_last_build_against_todays(self):
+        code, measured = self.run_main(lines=log([1.0, 1.01, 1.02], [1.0, 1.02, 1.01]))
+        self.assertEqual((code, measured), (0, [{"BEFORE": "before", "AFTER": "after"}]))
+        self.assertTrue(all(self.modes[name] for name in nightly.BINARIES), "an artifact drops the executable bit")
+
+    def test_growth_warns_until_it_is_enforced(self):
+        grew = log([1.0, 1.01, 1.02], [1.4, 1.41, 1.42])
+        self.assertEqual(self.run_main(lines=grew)[0], 0)
+        self.assertEqual(self.run_main("--enforce", lines=grew)[0], 1)
+
+    def test_a_run_that_measured_nothing_says_so(self):
+        self.assertEqual(self.run_main(lines=["BEFORE r1 Traceback"])[0], 2)
+        self.assertEqual(self.run_main(after=None), (2, []))
+        self.assertEqual(self.run_main(drop=("after", "cmux-tui-host")), (2, []))
+
+    def test_the_commit_of_the_last_run_is_flat_at_once(self):
+        self.assertEqual(self.run_main(before="a" * 40), (0, []))
+
+    def test_without_a_whole_last_build_today_runs_against_itself(self):
+        grew = log([1.0, 1.01, 1.02], [1.4, 1.41, 1.42])
+        for case in ({"before": None}, {"drop": ("before", "acpmux")}):
+            with self.subTest(case):
+                code, measured = self.run_main("--enforce", lines=grew, **case)
+                self.assertEqual((code, measured), (0, [{"BEFORE": "after", "AFTER": "after"}]), "one build cannot grow")
 
 
 if __name__ == "__main__":

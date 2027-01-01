@@ -3471,20 +3471,43 @@ def frame_pacing_due(runs, now, busy):
 # The acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac, once a day.
 # It waits in the fleet's exclusive queue itself, so no Mac check here.
 HARNESS_PARITY_WORKFLOW = "acpmux-harness-parity-nightly.yml"
+# What a hibernated item costs, today's build against the last good run's (scripts/measure/memory_item_nightly.py).
+MEMORY_ITEM_WORKFLOW = "memory-per-item-nightly.yml"
+# UTC hours it does not start in: the nightly and Stable builds need the machines then.
+MEMORY_ITEM_NOT_BETWEEN = (3.75, 6.0)
 
 
-def harness_parity_due(runs, now):
-    """Whether the perf cron starts the acpmux harness parity gate now (pure): no workflow_dispatch run of it on
-    feat-cmux-next in the last 24 h and none queued or running. Returns (due, reason)."""
+def memory_item_due(runs, now):
+    """Whether the perf cron starts the memory-per-item run now (pure), once a day as harness_parity_due and outside
+    MEMORY_ITEM_NOT_BETWEEN. Returns (due, reason, base_run): the newest good run, whose build the new one is compared
+    with, so a missed or red day is covered by the next one; "" when none is known."""
+    good = max((r for r in runs if r.get("conclusion") == "success"), key=lambda r: r.get("created_at") or "", default={})
+    base_run = str(good.get("id") or "")
+    start, end = MEMORY_ITEM_NOT_BETWEEN
+    if start <= now.hour + now.minute / 60 < end:
+        return False, f"memory per item: not between {start:g} and {end:g} h UTC", base_run
+    due, reason = harness_parity_due(runs, now, "memory per item")
+    return due, reason, base_run
+
+
+def memory_item_runs(repo):
+    """The newest runs of the memory-per-item measurement on feat-cmux-next."""
+    return gh_request(f"/repos/{repo}/actions/workflows/{MEMORY_ITEM_WORKFLOW}/runs?branch=feat-cmux-next&per_page=20"
+                      ).get("workflow_runs", [])
+
+
+def harness_parity_due(runs, now, what="harness parity"):
+    """Whether the perf cron starts a daily workflow, the acpmux harness parity gate, now (pure): no workflow_dispatch
+    run of it on feat-cmux-next in the last 24 h and none queued or running. Returns (due, reason)."""
     for run in runs:
         if run.get("status") in ("queued", "in_progress", "waiting", "requested", "pending"):
-            return False, f"harness parity run {run.get('id')} is {run.get('status')}"
+            return False, f"{what} run {run.get('id')} is {run.get('status')}"
         if not harness_parity_gated(run):
             continue  # a push run (the workflow or its budgets changed), or a cancelled one, is not the day's gate
         created = parse_iso((run.get("created_at") or "")[:19] + "Z") if run.get("created_at") else None
         if created and hours_between(created, now) < FRAME_PACING_EVERY_HOURS:
-            return False, f"harness parity ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
-    return True, f"no harness parity run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
+            return False, f"{what} ran {round(hours_between(created, now), 1)} h ago (run {run.get('id')})"
+    return True, f"no {what} run on feat-cmux-next for {FRAME_PACING_EVERY_HOURS} h"
 
 
 def harness_parity_gated(run):
@@ -5672,6 +5695,22 @@ def plan(o):
             hp_due, hp_reason = False, f"harness parity: GitHub did not answer ({error!r})"
     out["harness_parity"] = "true" if hp_due else "false"
     out["harness_parity_reason"] = hp_reason
+    seen = parse_iso(state.get("memory_item_seen")) if isinstance(state.get("memory_item_seen"), str) else None
+    mi_base_run = ""
+    if seen and hours_between(seen, t) < FRAME_PACING_EVERY_HOURS:
+        mi_due, mi_reason = False, f"memory per item ran {round(hours_between(seen, t), 1)} h ago (from the state)"
+    else:
+        try:
+            mi_runs = memory_item_runs(o.repo)
+            newest = max((r.get("created_at") or "" for r in mi_runs if harness_parity_gated(r)), default="")
+            if newest:
+                state["memory_item_seen"] = newest[:19] + "Z"
+            mi_due, mi_reason, mi_base_run = memory_item_due(mi_runs, t)
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            mi_due, mi_reason = False, f"memory per item: GitHub did not answer ({error!r})"
+    out["memory_item"] = "true" if mi_due else "false"
+    out["memory_item_reason"] = mi_reason
+    out["memory_item_base_run"] = mi_base_run
     if json.dumps(state, sort_keys=True) != before:
         state["dirty"] = True  # the report job saves it even when no part ran
     json.dump(state, open(os.path.join(o.dir, "state.json"), "w"), indent=1)

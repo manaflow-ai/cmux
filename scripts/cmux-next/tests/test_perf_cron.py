@@ -3119,6 +3119,7 @@ class PlanReportTests(unittest.TestCase):
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                 mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion"]):
             cron.cmd_plan(argparse.Namespace(repo="o/r", dir=d, tip="HEAD", yield_mode="queued", no_mac=False, output=out))
@@ -3392,6 +3393,28 @@ class RefreshRebaseTests(OneRunRule):
         self.assertEqual([r["name"] for r in self.state["regressions"]], ["panes.x.frame"])
         self.assertEqual(self.state["last_good"]["rows"]["panes.x.frame"]["p95"], 8.4)
         self.assertEqual(self.measured("d" * 40, 8.4, 8.33, 3), "recovered")
+
+
+class MemoryItemTests(unittest.TestCase):
+    NOON = datetime.datetime(2026, 12, 26, 12, 0, tzinfo=datetime.timezone.utc)
+
+    def run_at(self, hours, **over):
+        return {"id": 1, "status": "completed", "conclusion": "success", "event": "workflow_dispatch",
+                "created_at": cron.iso(self.NOON + datetime.timedelta(hours=hours)), **over}
+
+    def test_it_starts_once_a_day_outside_the_release_hours(self):
+        self.assertTrue(cron.memory_item_due([self.run_at(-30)], self.NOON)[0])
+        self.assertFalse(cron.memory_item_due([self.run_at(-3)], self.NOON)[0])
+        for hour, minute, due in ((3, 44, True), (3, 45, False), (5, 59, False), (6, 0, True)):
+            now = self.NOON.replace(hour=hour, minute=minute)
+            self.assertEqual(cron.memory_item_due([], now)[0], due, (hour, minute))
+
+    def test_the_base_is_the_newest_good_run(self):
+        red = self.run_at(-26, id=3, conclusion="failure")
+        first = self.run_at(-60, id=1, event="push")
+        self.assertEqual(cron.memory_item_due([red, self.run_at(-50, id=2), first], self.NOON)[2], "2")
+        self.assertEqual(cron.memory_item_due([red, first], self.NOON)[2], "1")
+        self.assertEqual(cron.memory_item_due([red], self.NOON)[2], "")
 
 
 class HarnessParityTests(unittest.TestCase):
@@ -4772,6 +4795,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                     mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                    mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -4806,6 +4830,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                     mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                    mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -4837,6 +4862,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                     mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                    mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: ancestors.append(a) or False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -4879,6 +4905,7 @@ class NoHostTipTests(OneRunRule):
                     mock.patch.object(cron, "github_busy", lambda *a: None), \
                     mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                     mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                    mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                     mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                     mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion", "web-ui"]), \
                     mock.patch.object(cron, "gh_request", lambda *a, **k: {}), \
@@ -5337,6 +5364,7 @@ class BisectBudgetTests(unittest.TestCase):
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                 mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion"]), \
                 mock.patch.object(cron.time, "monotonic", lambda: clock[0]), \
@@ -5475,6 +5503,7 @@ class NotMeasuringTests(unittest.TestCase):
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                 mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: ["motion"]), \
                 mock.patch.object(cron, "gh_request", gh):
@@ -7074,6 +7103,7 @@ class LinuxControllerRouteTests(unittest.TestCase):
                 mock.patch.object(cron, "not_measuring_reason", return_value=""), \
                 mock.patch.object(cron, "drop_dead_measurement", return_value=None), \
                 mock.patch.object(cron, "harness_parity_runs", return_value=[]), \
+                mock.patch.object(cron, "memory_item_runs", return_value=[]), \
                 mock.patch.object(cron, "commit_has", return_value=True), \
                 mock.patch.object(cron, "decide", return_value=dict(decision)):
             cron.plan(o)
@@ -7295,6 +7325,7 @@ class BatchTests(unittest.TestCase):
                 mock.patch.object(cron, "github_busy", lambda *a: None), \
                 mock.patch.object(cron, "frame_pacing_runs", lambda repo: []), \
                 mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
+                mock.patch.object(cron, "memory_item_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: parts), \
                 mock.patch.object(cron, "controller_hosts_feed", lambda *a, **k: None):
