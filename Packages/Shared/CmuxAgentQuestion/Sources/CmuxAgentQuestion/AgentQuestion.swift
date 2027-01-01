@@ -44,6 +44,8 @@ extension AgentQuestion {
         public var answerOption: String?
         /// The permission option that declines the ask (`reject_once`).
         public var rejectOption: String?
+        /// The raw options did not uniquely offer the exact "skip" rejection. Omitted on normal asks.
+        public internal(set) var invalidSkipOption: Bool?
         /// Codex can keep working while this question waits. Absent on blocking asks.
         public var async: Bool?
 

@@ -505,7 +505,7 @@ private struct FeedRowBuilder {
         switch item.kind {
         case .question(let question):
             if case .answered(let answer) = question.state {
-                if question.offersBackgroundSkip, answer.selections.isEmpty, let resolution = item.resolution {
+                if question.hasBackgroundSkipID, answer.selections.isEmpty, let resolution = item.resolution {
                     return secondaryLine("checkmark.circle", resolution)
                 }
                 return answeredLayout(question, answer)

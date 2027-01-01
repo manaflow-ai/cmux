@@ -8,9 +8,13 @@ import Foundation
 import Observation
 
 extension AgentQuestion {
-    /// Only a background Codex ask whose actual reject option is Skip can produce a skip receipt.
+    package var hasBackgroundSkipID: Bool {
+        source.harness == .codex && source.async == true && source.rejectOption == "skip"
+    }
+
+    /// Only a unique, exact reject option can produce a skip receipt.
     package var offersBackgroundSkip: Bool {
-        source.harness == .codex && source.async == true && source.rejectOption == "skip" && source.answerOption != "skip"
+        hasBackgroundSkipID && source.answerOption != "skip" && source.invalidSkipOption != true
     }
 }
 
@@ -1416,10 +1420,10 @@ public final class AgentChatStore {
                     let answered = optionId != nil && (question.source.harness == .acp
                         ? optionId != question.source.rejectOption
                         : optionId == question.source.answerOption)
-                    if answered {
+                    if question.hasBackgroundSkipID, optionId == "skip" {
+                        question.state = question.offersBackgroundSkip ? .skipped : .cancelled
+                    } else if answered {
                         question.state = .answered(question.recordedAnswer(answers, optionId: optionId))
-                    } else if question.offersBackgroundSkip, optionId == "skip" {
-                        question.state = .skipped
                     } else {
                         // Withdrawal and session teardown both produce a cancellation with no option.
                         question.state = .cancelled

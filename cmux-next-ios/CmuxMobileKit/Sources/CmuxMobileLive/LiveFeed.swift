@@ -107,7 +107,7 @@ public final class LiveFeed: FeedActions {
             let id = "ask-\(permissionID)"
             // Replaying a closed question must not put its waiting badge back.
             if let item = store.item(id: id), item.macID == macID, case .question(let existing) = item.kind,
-               existing.source.session == sessionID, existing.offersBackgroundSkip, !existing.isPending { return }
+               existing.source.session == sessionID, existing.hasBackgroundSkipID, !existing.isPending { return }
             // This Mac answers the ask even when the Feed already lists it (read
             // again on a new link or a refresh), so its answer is routed here.
             openAsks[sessionID, default: []].insert(id)
@@ -145,14 +145,13 @@ public final class LiveFeed: FeedActions {
         var closed: [String: FeedItem] = [:]
         for id in asks {
             askKinds[id] = nil
-            guard let item = store.item(id: id), item.macID == macID, item.needsYou,
-                  case .question(let question) = item.kind, question.offersBackgroundSkip,
-                  question.source.session == sessionID else {
+            guard let item = store.item(id: id), item.macID == macID,
+                  case .question(let question) = item.kind, question.source.session == sessionID,
+                  let snapshot = store.closeBackgroundAsk(id) else {
                 store.resolveElsewhere(id, text: "Answered")
                 continue
             }
-            store.resolveElsewhere(id, text: "Resolved")
-            closed[question.id] = store.item(id: id)
+            if question.offersBackgroundSkip { closed[question.id] = snapshot }
         }
         guard !closed.isEmpty, seq > 0, let connection = hub?.connection else { return }
         // task-owner: LiveFeed, one read per group of closed asks, bounded by its request timeout.

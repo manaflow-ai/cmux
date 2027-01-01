@@ -1782,13 +1782,33 @@ public final class FeedStore {
         }
     }
 
+    /// A watch closure is authoritative even while a local decline hides the controls.
+    /// Clear a previous send error and keep this ask closed while its decision is read.
+    package func closeBackgroundAsk(_ id: String) -> FeedItem? {
+        guard let item = item(id: id), case .question(var question) = item.kind,
+              question.hasBackgroundSkipID, item.needsYou || (question.state == .cancelled && item.attempt > 0) else { return nil }
+        question.state = .answered(AgentQuestionAnswer(selections: [:]))
+        mutate(id) {
+            $0.kind = .question(question)
+            $0.error = nil
+            $0.resolution = "Resolved"
+        }
+        return self.item(id: id)
+    }
+
     /// A read of the journal or a local decline finished. Only refine the same closed card.
     package func recordClosure(_ state: AgentQuestion.State, for expected: FeedItem) {
         mutate(expected.id) { item in
             guard item.macID == expected.macID, item.createdAt == expected.createdAt, item.attempt == expected.attempt,
-                  item.kind == expected.kind, item.resolution == expected.resolution, item.resolution != nil,
                   case .question(var question) = item.kind, question.offersBackgroundSkip,
+                  case .question(var original) = expected.kind, expected.resolution != nil,
                   state == .skipped || state == .cancelled else { return }
+            // The watch can precede a successful local reply. It can refine a generic closure,
+            // but a recorded decision already on the card wins.
+            if original.state == .cancelled, state == .skipped, item.resolution == "Resolved" {
+                original.state = .answered(AgentQuestionAnswer(selections: [:]))
+            } else if item.resolution != expected.resolution { return }
+            guard question == original else { return }
             question.state = state
             item.kind = .question(question)
             item.resolution = state == .skipped ? "Skipped" : "Cancelled"
@@ -1833,7 +1853,7 @@ public final class FeedStore {
             $0.resolution = "Declined"
             $0.isRead = true
         }
-        let skip = question.offersBackgroundSkip ? self.item(id: id) : nil
+        let skip = question.hasBackgroundSkipID ? self.item(id: id) : nil
         guard let actions else {
             if let skip { recordClosure(.skipped, for: skip) }
             return
@@ -1843,6 +1863,11 @@ public final class FeedStore {
                 try await actions.decline(item, question: question)
                 if let skip { recordClosure(.skipped, for: skip) }
             } catch {
+                // A zero-pending watch or a journal decision supersedes this optimistic decline.
+                if let skip {
+                    guard let current = self.item(id: id), current.kind == skip.kind, current.resolution == skip.resolution,
+                          current.macID == skip.macID, current.createdAt == skip.createdAt else { return }
+                }
                 if actions.isAlreadyAnswered(error) { return settleAnsweredElsewhere(id, attempt: attempt) }
                 mutate(id) {
                     guard $0.attempt == attempt else { return }
