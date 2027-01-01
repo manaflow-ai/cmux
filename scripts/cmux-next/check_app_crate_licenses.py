@@ -63,6 +63,7 @@ FIRST_PARTY_GPL = {
     "cmux-cloud-environment",
     "cmux-build-space",
     "cmux-cookie-sync",
+    "cmux-browser-profile",
     "cmux-daemon-conn-core",
     "cmux-daemon-launch-core",
     "cmux-update-prewarm-core",
