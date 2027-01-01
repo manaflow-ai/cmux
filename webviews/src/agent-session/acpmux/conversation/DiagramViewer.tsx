@@ -54,8 +54,13 @@ export function DiagramViewer({
   const below = belowTabRowStyle(useTabRow());
   const uid = useId().replace(UID_STRIP_RE, "");
   const [view, setView] = useState<DiagramView>(DIAGRAM_FIT);
+  const [prevSvg, setPrevSvg] = useState(svg);
+  if (prevSvg !== svg) {
+    setPrevSvg(svg);
+    setView(DIAGRAM_FIT);
+  }
   const viewRef = useRef(view);
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current = view;
   }, [view]);
   const stage = useRef<HTMLDivElement | null>(null);
@@ -87,12 +92,11 @@ export function DiagramViewer({
     };
   }, []);
 
-  // Switching diagrams resets zoom/pan and ends any active pan drag so the new diagram opens fitted.
-  useEffect(() => {
+  // Switching diagrams ends any active pan drag before the new diagram paints.
+  useLayoutEffect(() => {
     stopPress.current?.();
     stopPress.current = undefined;
     drag.current = undefined;
-    setView(DIAGRAM_FIT);
   }, [svg]);
 
   useLayoutEffect(() => {

@@ -77,14 +77,23 @@ export function ImageViewer({
   const clampedIndex = count > 0 ? Math.min(Math.max(0, index), count - 1) : -1;
   const image = clampedIndex >= 0 ? images[clampedIndex] : undefined;
   const [view, setView] = useState<View>(FIT);
-  // The view a pinch started from, read by the gesture listener (registered once).
-  const viewRef = useRef(view);
-  useEffect(() => {
-    viewRef.current = view;
-  }, [view]);
   const [copied, setCopied] = useState<"copied" | "failed" | undefined>();
   // The image action (Show in Finder, Open in browser tab) that could not open this image.
   const [failed, setFailed] = useState<"image.reveal" | "image.openInPane" | undefined>();
+  // Reset zoom/pan and transient status synchronously before paint when stepping to another image.
+  const imageKey = `${clampedIndex}\u0000${image?.src ?? ""}`;
+  const [prevImageKey, setPrevImageKey] = useState(imageKey);
+  if (prevImageKey !== imageKey) {
+    setPrevImageKey(imageKey);
+    setView(FIT);
+    setCopied(undefined);
+    setFailed(undefined);
+  }
+  // The view a pinch started from, read by the gesture listener (registered once).
+  const viewRef = useRef(view);
+  useLayoutEffect(() => {
+    viewRef.current = view;
+  }, [view]);
   const stage = useRef<HTMLDivElement | null>(null);
   // The stage as state too: the dialog's portal mounts it after the first commit, and the pinch
   // and wheel listeners attach once it is there.
@@ -130,7 +139,7 @@ export function ImageViewer({
   const mounted = useRef(true);
   const copyGeneration = useRef(0);
   const actionGeneration = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     copyGeneration.current += 1;
     actionGeneration.current += 1;
     clearTimeout(copyTimer.current);
@@ -138,9 +147,6 @@ export function ImageViewer({
     stopPress.current?.();
     stopPress.current = undefined;
     drag.current = undefined;
-    setView(FIT);
-    setCopied(undefined);
-    setFailed(undefined);
   }, [clampedIndex, image?.src]);
   useEffect(() => {
     mounted.current = true;
