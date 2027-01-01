@@ -1,0 +1,12 @@
+{
+  "caption": "Default density keeps the tabs and the address bar close together, so the page starts higher.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A browser tab", "cmux": ["tab", "new-browser", "--url", "https://example.com"], "wait": 3},
+    {"title": "Spacious", "cmux": ["settings", "set", "appearance.density", "spacious"], "wait": 1.5, "clip": true},
+    {"title": "Default", "cmux": ["settings", "set", "appearance.density", "cozy"], "wait": 1.5, "clip": true},
+    {"title": "Back to the usual density", "cmux": ["settings", "reset", "appearance.density"], "wait": 0.5}
+  ],
+  "crop": [0, 0, 0.7, 0.35]
+}
