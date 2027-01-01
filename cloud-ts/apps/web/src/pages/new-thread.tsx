@@ -35,7 +35,7 @@ export function NewThreadPage() {
   return <NewThreadForm lists={useLists()} search={location.search} />;
 }
 
-export function NewThreadForm({ lists, search }: { lists: Pick<Lists, "machines" | "loaded">; search: string }) {
+export function NewThreadForm({ lists, search }: { lists: Pick<Lists, "machines" | "loaded" | "initialLoadFailed">; search: string }) {
   const q = useMemo(() => new URLSearchParams(search), [search]);
   const d = useMemo(loadDefaults, []);
   const [agent, setAgent] = useState<AgentKind>(d.agent);
@@ -70,8 +70,9 @@ export function NewThreadForm({ lists, search }: { lists: Pick<Lists, "machines"
   // The first render can contain only cached machines. Keep an explicit target until
   // the server confirms it or the user chooses a replacement, including New machine.
   const missing = !!machineId && !machines.some((m) => m.id === machineId);
-  const checking = !!machineId && !lists.loaded;
-  const blocked = checking || missing;
+  const unconfirmed = !!machineId && !lists.loaded;
+  const blocked = unconfirmed || missing;
+  const missingLabel = lists.initialLoadFailed ? "Unconfirmed machine" : unconfirmed ? "Checking machine…" : "Unavailable machine";
 
   // A harness reports its models, efforts and modes once a machine has started it. One that is
   // installed but was never started is started once now (a probe), and the lists fill in.
@@ -158,8 +159,11 @@ export function NewThreadForm({ lists, search }: { lists: Pick<Lists, "machines"
           <Pick
             label="Machine"
             value={machineId}
-            missingLabel={missing ? (checking ? "Checking machine…" : "Unavailable machine") : undefined}
-            choices={[{ value: "", label: "New machine" }, ...machines.map((m) => ({ value: m.id, label: `${m.name} (${m.state})` }))]}
+            missingLabel={missing ? missingLabel : undefined}
+            choices={[
+              { value: "", label: "New machine" },
+              ...machines.map((m) => ({ value: m.id, label: `${m.name} (${lists.loaded ? m.state : "unconfirmed"})` })),
+            ]}
             onChange={setMachineId}
           />
           <Pick label="Size" value={size} choices={SIZE_CHOICES} onChange={setSize} disabled={!!machineId} title={machineId ? "The chosen machine keeps its size" : undefined} />
@@ -189,10 +193,16 @@ export function NewThreadForm({ lists, search }: { lists: Pick<Lists, "machines"
           )}
         </div>
         {repoBad && <p className="small bad-text">Write the repository as owner/name, or paste its GitHub URL.</p>}
-        {blocked ? (
-          <p role="status" className={checking ? "muted small" : "small bad-text"}>
-            {checking ? "Checking machine… If this persists, refresh the page or select New machine." : "This machine is unavailable. Choose another machine or select New machine."}
+        {lists.initialLoadFailed && (
+          <p role="status" className="small bad-text">
+            Could not load the machine list.{" "}
+            <button type="button" className="btn sm" onClick={() => void store().refreshLists()}>Retry machine list</button>
           </p>
+        )}
+        {unconfirmed ? (
+          !lists.initialLoadFailed && <p role="status" className="muted small">Checking machine…</p>
+        ) : missing ? (
+          <p role="status" className="small bad-text">This machine is unavailable. Choose another machine or select New machine.</p>
         ) : (
           <p className="muted small">
             {machineId ? "Starts on the chosen machine." : "Starts on a warm spare when one is ready, so the first answer does not wait for a machine to boot."} Enter sends, Shift+Enter makes a new
