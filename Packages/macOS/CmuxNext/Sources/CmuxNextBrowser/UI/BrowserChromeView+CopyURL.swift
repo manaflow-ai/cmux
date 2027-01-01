@@ -1,4 +1,6 @@
 public import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Where Copy Page URL writes (NSPasteboard in the app, a fake in tests).
 public protocol PageURLPasteboard: AnyObject {
@@ -30,7 +32,7 @@ extension BrowserChromeView {
 public protocol BrowserPasteboard: PageURLPasteboard {
     /// Replaces the contents with `text`.
     func writeText(_ text: String)
-    /// Replaces the contents with `image` (and its address as a URL).
+    /// Replaces the contents with `image` (and its address as a URL for web sources).
     func writeImage(_ image: NSImage, source: URL)
 }
 
@@ -42,6 +44,40 @@ extension NSPasteboard: BrowserPasteboard {
 
     public func writeImage(_ image: NSImage, source: URL) {
         clearContents()
-        writeObjects([image, source as NSURL])
+        if let item = Self.imagePasteboardItem(image, source: source) {
+            writeObjects([item])
+        } else {
+            writeObjects([image])
+        }
+    }
+
+    /// One pasteboard item for a copied browser image: both PNG and TIFF data so every paste target
+    /// reads valid image bytes cleanly, plus `.URL` for `http(s)` addresses only (never `.fileURL`,
+    /// `data:`, or `blob:`).
+    public static func imagePasteboardItem(_ image: NSImage, source: URL) -> NSPasteboardItem? {
+        let bitmap = image.representations.compactMap { $0 as? NSBitmapImageRep }.first
+        let tiff = bitmap?.tiffRepresentation ?? image.tiffRepresentation
+        let png = pngData(for: image, bitmap: bitmap, tiff: tiff)
+        guard png != nil || tiff != nil else { return nil }
+        let item = NSPasteboardItem()
+        if let png { item.setData(png, forType: .png) }
+        if let tiff { item.setData(tiff, forType: .tiff) }
+        if let scheme = source.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            item.setString(source.absoluteString, forType: .URL)
+        }
+        return item
+    }
+
+    private static func pngData(for image: NSImage, bitmap: NSBitmapImageRep?, tiff: Data?) -> Data? {
+        if let png = bitmap?.representation(using: .png, properties: [:]) { return png }
+        if let tiff, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { return png }
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
     }
 }
