@@ -106,3 +106,11 @@ pub fn restore(
     }
     items
 }
+
+/// `cloud.requests_listed` and `cloud.requests_restore`'s reply: the list as
+/// shown.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Items {
+    pub items: Vec<Request>,
+}
