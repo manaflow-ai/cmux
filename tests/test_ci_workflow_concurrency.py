@@ -109,6 +109,21 @@ def findings(workflows: Path, allow: dict[str, str]) -> list[str]:
 
 
 class WorkflowConcurrency(unittest.TestCase):
+    def test_only_one_exact_promoted_revision_can_leave_the_shared_export_group(self):
+        # A new dispatch replaces the previous pending one even with cancellation
+        # disabled. Pin the entire selector so neither run IDs nor arbitrary values
+        # can create a new concurrency group per roll.
+        workflow = load_workflow(WORKFLOWS / "cloud-vm-image-qcow2.yml")
+        concurrency = workflow["concurrency"]
+        self.assertEqual(concurrency.get("queue", "single"), "single")
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        self.assertEqual(" ".join(concurrency["group"].split()), (
+            "cloud-vm-image-qcow2-${{ github.event_name }}${{ "
+            "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && "
+            "vars.CLOUD_VM_QCOW2_RESERVED_REVISION == format('ci-{0}-{1}', inputs.run_id, inputs.run_attempt) "
+            "&& '-reserved' || '' }}"
+        ))
+
     def test_every_push_and_pr_workflow_has_a_group(self) -> None:
         self.assertTrue(list(WORKFLOWS.glob("*.yml")), "no workflow files found, so nothing is checked")
         found = findings(WORKFLOWS, ALLOW)
