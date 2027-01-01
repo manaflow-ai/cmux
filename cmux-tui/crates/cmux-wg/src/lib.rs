@@ -96,3 +96,6 @@ pub use underlay::{
     DatagramSocket, DueProbes, Origin, RECEIVE_BUFFER, ReceiveBatch, Received, SendBatch,
     SocketPath, UdpUnderlay, Underlay,
 };
+
+#[cfg(test)]
+mod wave175_parity_tests;
