@@ -284,7 +284,7 @@ struct UpdatedCardHoverPreviewTests {
     /// now: the open preview handing its room back under a still pointer ends the hover once, and the
     /// room above the glass never counts. A tracking area on the whole view sent no exit when it shrank,
     /// so the page kept hearing "inside" over the rows and opened the list again.
-    @Test func theHoverEndsWhenTheRoomGoesBackUnderAStillPointer() throws {
+    @Test func theHoverEndsWhenTheRoomGoesBackUnderAStillPointer() async throws {
         let restoreLook = try Self.listInTheCard()
         defer { restoreLook() }
         UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightKey)
@@ -333,13 +333,12 @@ struct UpdatedCardHoverPreviewTests {
         // Where the window can animate (a Mac with a screen), the close runs on the page's curve and the card
         // keeps the pointer over the closing preview until it ends (review F1 of #38117): the hover ends with
         // the close, not in this pass. Without a screen the close lands at once. Bounded far past the close.
-        let closeEnds = Date().addingTimeInterval(2)
-        while host.isHovered, Date() < closeEnds { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        // Its end is a main-queue turn, which a run loop pumped from inside this test never takes: await instead.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while host.closingFrame != nil || host.isHovered, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(host.closingFrame == nil, "the close has ended")
-        // The close's hold ends with its motion: on a later main-queue turn when the glass snaps (motion off, reduced,
-        // or the window out of sight), after the card motion when it runs. Pump the main run loop up to 2 s for it.
-        let deadline = Date().addingTimeInterval(2)
-        while host.isHovered, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         #expect(!host.isHovered, "the room gone from under a still pointer ends the hover")
         #expect(island.pointer.last == false, "the page hears it, so it does not open the list again")
         host.configure(nil)
