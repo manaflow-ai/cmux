@@ -76,10 +76,13 @@ DARWIN_CROSS_HOST = "cmux-need-l"
 NIGHTLY = "cmux-need-xl"
 # The JIT-only nightly label (#47905) runs trusted jobs in isolated one-job VMs.
 NIGHTLY_JIT = "cmux-need-secret-nightly"
+# Credentialed artifact publication and marker writes share the deploy route.
+DEPLOY = "cmux-need-secret-deploy"
 # The two thin trunk watchers wait more than they work, so they take the one-job VM, never an XL slot, and never plain
 # cmux-linux on a trunk run (tests/test_ci_nightly_jobs_own_label.py): the queued-leg watch (cmux#79422) and the
 # rerun-only clear of a stale linux-cross red (cmux#76781, which pull request reruns still clear on the shared pool).
-NIGHTLY_JIT_JOBS = {"mark-tree-commits"}
+NIGHTLY_JIT_JOBS: set[str] = set()
+DEPLOY_JOBS = {"mark-tree-commits"}
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
 LANE_BUILD = "cmux-need-l"
@@ -96,7 +99,7 @@ def one_label(name: str, runs_on: str) -> bool:
 NIGHTLY_TREE_JOBS = ("publish-tree",)
 # Credentialed jobs whose runs-on line is marked `# frozen-label:` (tests/test_ci_linux_overflow_switch_read.py):
 # pinned to one Blacksmith label on purpose, so the overflow switch does not move them.
-FROZEN_LABEL_JOBS = {"publish"}
+FROZEN_LABEL_JOBS = {"publish", "mark-tree-commits"}
 # RFD 0021 route by need: the essential nightly controls take the same nightly pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
@@ -251,7 +254,8 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                        # #64561 pins the shadow cross build to the lane build VM by label.
                        | ({LANE_BUILD} if name == DARWIN_CROSS_JOB else set())
                        | ({PERSISTENT} if runs_on.rstrip().endswith(f"'{PERSISTENT}' }}}}") else set())
-                       | ({NIGHTLY} if name in NIGHTLY_PINNED_JOBS else set()))
+                       | ({NIGHTLY} if name in NIGHTLY_PINNED_JOBS else set())
+                       | ({DEPLOY} if name in DEPLOY_JOBS else set()))
             with self.subTest(job=name, linux_runner=linux_runner, overflow=bool(overflow), trusted=trusted):
                 self.assertTrue(labels <= allowed, labels - allowed)
                 self.assertNotIn(NIGHTLY_JIT, labels)
@@ -308,7 +312,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
 
     def test_the_nightly_path_takes_the_owned_pool_first(self) -> None:
         # The tree request and publication jobs use the nightly runners on their first attempt.
-        pinned = set(NIGHTLY_PINNED_JOBS) | NIGHTLY_JIT_JOBS
+        pinned = set(NIGHTLY_PINNED_JOBS) | NIGHTLY_JIT_JOBS | DEPLOY_JOBS
         routes = [(WORKFLOW.name, name, runs_on) for name, runs_on in linux_routes() if name in pinned]
         self.assertEqual({name for _, name, _ in routes}, pinned - set(HOSTED_GATE_JOBS))
         own = len(routes)
@@ -340,7 +344,8 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                         "LINUX_RUNNER": [linux_runner], "CI_CLOUD_OVERFLOW_SAVED": [""], **UNSET_ROUTE_VARIABLES})
                     with self.subTest(workflow=workflow, job=name, case=case, linux_runner=linux_runner):
                         if owned:
-                            expected = NIGHTLY_JIT if workflow == WORKFLOW.name and name in NIGHTLY_JIT_JOBS else owned
+                            expected = (NIGHTLY_JIT if workflow == WORKFLOW.name and name in NIGHTLY_JIT_JOBS
+                                        else DEPLOY if workflow == WORKFLOW.name and name in DEPLOY_JOBS else owned)
                             self.assertEqual(labels, {expected})
                         else:
                             self.assertFalse(labels & {"cmux-need-l", NIGHTLY, NIGHTLY_JIT}, labels)
