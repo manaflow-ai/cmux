@@ -6,6 +6,11 @@ import CmuxNextDesign
 /// is zero high (``AppStatusItems/menuBarRows()`` leaves it out).
 @MainActor
 final class AppStatusMenuRow: NSView {
+    private struct LayoutKey: Equatable {
+        let width: CGFloat
+        let contentVersion: Int
+    }
+
     /// A menu row's content inset from both edges: the menu grid's, where AppKit starts a row's
     /// content and its separators (``MenuMetrics/separatorInset``).
     static let inset = MenuMetrics.separatorInset
@@ -15,6 +20,9 @@ final class AppStatusMenuRow: NSView {
     static let verticalSpace: CGFloat = 4
 
     private let scene: AppSceneHostingView
+    private var contentVersion = 0
+    private var lastLayoutKey: LayoutKey?
+    var onLayoutScene: (@MainActor () -> Void)?
 
     init(scene: AppSceneHostingView) {
         self.scene = scene
@@ -23,7 +31,12 @@ final class AppStatusMenuRow: NSView {
         let height = scene.preferredHeight(width: Self.width - 2 * Self.inset)
         frame = CGRect(x: 0, y: 0, width: Self.width, height: height > 0 ? height + 2 * Self.verticalSpace : 0)
         autoresizingMask = [.width]
-        scene.onContentSizeChange = { [weak self] in self?.needsLayout = true }
+        scene.onContentSizeChange = { [weak self] in self?.invalidateContentSize() }
+    }
+
+    func invalidateContentSize() {
+        contentVersion &+= 1
+        needsLayout = true
     }
 
     @available(*, unavailable)
@@ -34,6 +47,11 @@ final class AppStatusMenuRow: NSView {
     override func layout() {
         super.layout()
         let width = max(0, bounds.width - 2 * Self.inset)
-        scene.frame = CGRect(x: Self.inset, y: Self.verticalSpace, width: width, height: scene.preferredHeight(width: width))
+        let key = LayoutKey(width: width, contentVersion: contentVersion)
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
+        let nextFrame = CGRect(x: Self.inset, y: Self.verticalSpace, width: width, height: scene.preferredHeight(width: width))
+        if scene.frame != nextFrame { scene.frame = nextFrame }
+        onLayoutScene?()
     }
 }

@@ -7,9 +7,42 @@ import CmuxNextIcons
 /// Plain single-line field with no bezel, no focus ring, and a gray
 /// selection instead of the accent-colored one.
 class ChromeTextField: NSTextField {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct PlaceholderKey: Equatable {
+        let text: String
+        let font: NSFont
+        let ink: ColorKey
+    }
+
+    private struct EditorInkKey: Equatable {
+        let editorID: ObjectIdentifier
+        let caret: ColorKey
+        let selection: ColorKey
+    }
+
     private let density = DensityBinding()
     private var placeholderText = ""
     private(set) var cachedPlaceholder: (text: String, font: NSFont, ink: NSColor)?
+    private var cachedPlaceholderKey: PlaceholderKey?
+    private var appliedTextColorKey: ColorKey?
+    private var appliedEditorInkKey: EditorInkKey?
+    private(set) final var textColorApplyCount = 0
+    private(set) final var placeholderApplyCount = 0
+    private(set) final var editorColorsApplyCount = 0
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
@@ -60,7 +93,14 @@ class ChromeTextField: NSTextField {
     }
 
     private func applyColors() {
-        performWithTheme { textColor = themedTextColor }
+        performWithTheme {
+            let ink = themedTextColor
+            let key = ColorKey(ink)
+            guard appliedTextColorKey != key else { return }
+            appliedTextColorKey = key
+            textColor = ink
+            textColorApplyCount += 1
+        }
         applyPlaceholder()
         applyEditorColors()
     }
@@ -73,22 +113,34 @@ class ChromeTextField: NSTextField {
         performWithTheme {
             let ink = themedPlaceholderColor
             let placeholderFont = font ?? BrowserMetrics.bodyFont
-            if cachedPlaceholder?.text == placeholderText, cachedPlaceholder?.font == placeholderFont, cachedPlaceholder?.ink == ink {
-                return
-            }
+            let key = PlaceholderKey(text: placeholderText, font: placeholderFont, ink: ColorKey(ink))
+            guard cachedPlaceholderKey != key else { return }
+            cachedPlaceholderKey = key
             cachedPlaceholder = (placeholderText, placeholderFont, ink)
             setPlaceholderKeepingEdit(NSAttributedString(string: placeholderText, attributes: [
                 .foregroundColor: ink,
                 .font: placeholderFont,
             ]))
+            placeholderApplyCount += 1
         }
     }
 
     private func applyEditorColors() {
         guard let editor = currentEditor() as? NSTextView else { return }
         performWithTheme {
-            editor.insertionPointColor = themedCaretColor
-            editor.selectedTextAttributes = [.backgroundColor: Palette.textSelection]
+            let caret = themedCaretColor
+            let selection = Palette.textSelection
+            let caretKey = ColorKey(caret)
+            let selectionKey = ColorKey(selection)
+            let key = EditorInkKey(editorID: ObjectIdentifier(editor), caret: caretKey, selection: selectionKey)
+            let aligned = ColorKey(editor.insertionPointColor) == caretKey
+                && editor.selectedTextAttributes.count == 1
+                && (editor.selectedTextAttributes[.backgroundColor] as? NSColor).map(ColorKey.init) == selectionKey
+            guard appliedEditorInkKey != key || !aligned else { return }
+            appliedEditorInkKey = key
+            editor.insertionPointColor = caret
+            editor.selectedTextAttributes = [.backgroundColor: selection]
+            editorColorsApplyCount += 1
         }
     }
 

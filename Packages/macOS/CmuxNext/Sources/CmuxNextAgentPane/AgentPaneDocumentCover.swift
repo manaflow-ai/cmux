@@ -20,6 +20,26 @@ import CmuxNextWakeups
 /// background and the busy mark), never an unpainted page.
 @MainActor
 public final class AgentPaneDocumentCover {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let color: ColorKey
+        let appearance: NSAppearance.Name?
+    }
+
     /// Why the cover went up (``PageDocumentChange``, or a new document nobody announced).
     public enum Cause: String, Sendable {
         case reload
@@ -50,6 +70,9 @@ public final class AgentPaneDocumentCover {
     /// The cover itself: the loading state's view, with the picture as its layer's contents.
     let view = AgentPaneLoadingView()
     private(set) var frame: Frame?
+    private var appliedThemeKey: AppliedThemeKey?
+    var onLayoutFrame: (@MainActor () -> Void)?
+    var onApplyTheme: (@MainActor () -> Void)?
     /// Why the shown cover went up; nil while none shows.
     public private(set) var cause: Cause?
     private(set) var since: TimeInterval = 0
@@ -132,6 +155,7 @@ public final class AgentPaneDocumentCover {
     func began(_ cause: Cause, picture: Bool, afterCommit: Bool) {
         covers[cause, default: 0] += 1
         self.cause = cause
+        appliedThemeKey = nil
         since = now()
         showsPicture = picture
         documentsSince = afterCommit ? 1 : 0
@@ -191,18 +215,25 @@ public final class AgentPaneDocumentCover {
             droppedPicture()
             view.showMarkLater()
         }
-        view.frame = place
+        if view.frame != place {
+            view.frame = place
+            onLayoutFrame?()
+        }
     }
 
     /// Keeps a shown cover synced with theme/appearance switches, dropping a picture from the other look.
     func applyTheme(color: NSColor, appearance: NSAppearance.Name?, in host: NSView) {
         guard isShown, view.superview === host else { return }
-        view.paint(color)
         if showsPicture, frame?.appearance != appearance {
             view.layer?.contents = nil
             droppedPicture()
             view.showMarkLater()
         }
+        let key = AppliedThemeKey(color: ColorKey(color), appearance: appearance)
+        guard appliedThemeKey != key else { return }
+        appliedThemeKey = key
+        view.paint(color)
+        onApplyTheme?()
     }
 
     /// The cover went; returns the recovery when the new document painted.
@@ -212,6 +243,7 @@ public final class AgentPaneDocumentCover {
         guard let cause else { return nil }
         let recovery = Recovery(cause: cause, milliseconds: Int(((now() - since) * 1000).rounded()), picture: showsPicture)
         self.cause = nil
+        appliedThemeKey = nil
         documentsSince = 0
         showsPicture = false
         guard painted else { return nil }
