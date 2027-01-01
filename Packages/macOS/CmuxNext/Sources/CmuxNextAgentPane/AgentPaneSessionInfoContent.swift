@@ -181,6 +181,7 @@ final class AgentPaneSessionInfoContent: NSView {
         scroll.contentView.wantsLayer = true
         edgeFadeMask.startPoint = CGPoint(x: 0.5, y: 1)
         edgeFadeMask.endPoint = CGPoint(x: 0.5, y: 0)
+        edgeFadeMask.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "colors": NSNull(), "locations": NSNull()]
         scroll.contentView.layer?.mask = edgeFadeMask
         addSubview(scroll)
         store.redraw = { [weak self] in self?.reload() }
@@ -194,8 +195,11 @@ final class AgentPaneSessionInfoContent: NSView {
         super.layout()
         scroll.frame = bounds
         list.width = scroll.contentSize.width
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         edgeFadeMask.frame = scroll.contentView.bounds
         updateEdgeFades()
+        CATransaction.commit()
     }
 
     private func updateEdgeFades() {
@@ -211,9 +215,12 @@ final class AgentPaneSessionInfoContent: NSView {
         let fadeFraction = min(0.5, Metrics.scrollEdgeFade / max(1, scroll.contentView.bounds.height))
         let ramp = (0...n).map { CGFloat($0) / CGFloat(n) }
         let alphas = ramp.map { max(topAlpha, ScrollEdgeFadeView.ease($0)) } + ramp.map { max(bottomAlpha, ScrollEdgeFadeView.ease(1 - $0)) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         edgeFadeMask.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
         edgeFadeMask.locations = (ramp.map { fadeFraction * $0 } + ramp.map { 1 - fadeFraction + fadeFraction * $0 }).map { NSNumber(value: Double($0)) }
         edgeFadeMask.frame = scroll.contentView.bounds
+        CATransaction.commit()
     }
 
     /// The content's height at `width`: the list's, so the panel ends after its last section.
@@ -258,20 +265,6 @@ final class AgentPaneSessionInfoContent: NSView {
 
 /// Clip view callbacks avoid NotificationCenter's process-wide observer lifetime and keep edge
 /// fades in sync with AppKit's bounds changes while the panel is resized or scrolled.
-private final class SessionInfoClipView: NSClipView {
-    var onGeometryChange: (() -> Void)?
-
-    override func setBoundsOrigin(_ newOrigin: NSPoint) {
-        super.setBoundsOrigin(newOrigin)
-        onGeometryChange?()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        onGeometryChange?()
-    }
-}
-
 /// The list's document view: its items laid out top down at the scroll view's width. Only the items in
 /// view and one viewport each side have views (Leo, 2026-11-18: "we draw the visible area, right?");
 /// every other item is a slot height, measured once its view has been, estimated until then. A model

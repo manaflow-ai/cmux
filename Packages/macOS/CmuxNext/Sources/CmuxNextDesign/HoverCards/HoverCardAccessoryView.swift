@@ -70,9 +70,14 @@ public final class HoverCardAccessoryView: NSView {
     public override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        let noActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "path": NSNull(),
+            "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
+        ]
         for shape in [track, mark] {
             shape.fillColor = nil
             shape.lineCap = .round
+            shape.actions = noActions
             layer?.addSublayer(shape)
         }
         percentLabel.font = Typography.system(.monospacedDigit, size: Typography.caption.pointSize, weight: .regular)
@@ -202,6 +207,8 @@ public final class HoverCardAccessoryView: NSView {
             colorsApplyCount += 1
             didApply = true
 
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             switch accessory {
             case .dot?, .bars?:
                 mark.fillColor = markFill?.cgColor
@@ -216,6 +223,7 @@ public final class HoverCardAccessoryView: NSView {
             case nil:
                 break
             }
+            CATransaction.commit()
             percentLabel.textColor = labelColor
         }
         if didApply { needsLayout = true }
