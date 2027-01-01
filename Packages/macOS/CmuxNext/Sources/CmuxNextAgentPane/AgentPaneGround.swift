@@ -10,6 +10,18 @@ public import CmuxNextDesign
 /// where the page draws less the row the chat shares with its pane's tabs (no backing behind the tabs, Leo 2026-11-03),
 /// takes no clicks, and is the bottom view of the pane.
 final class AgentPaneGround: NSView {
+    private struct PlacementKey: Equatable {
+        let content: NSRect
+        let paneBounds: NSRect
+        let cover: CGFloat
+        let isFlipped: Bool
+    }
+
+    private var appliedColor: ThemeRGB?
+    private var lastPlacementKey: PlacementKey?
+    var onPaint: (@MainActor () -> Void)?
+    var onPlace: (@MainActor () -> Void)?
+
     /// A picture of the chat stands in under the pane (``AgentPaneView/standOverPicture()``) until
     /// ``AgentPaneView/pictureBelowWent()``: the ground stays out over it, past the page's paint too.
     var standsOverPicture = false
@@ -41,14 +53,20 @@ final class AgentPaneGround: NSView {
 
     /// Paints `color` when it is opaque, else nothing (the window's sheet shows, as before).
     func paint(_ color: ThemeRGB) {
+        guard appliedColor != color else { return }
+        appliedColor = color
         let ground = PageImageBackground.isOpaque(color) ? color.cgColor : nil
         if layer?.backgroundColor != ground { layer?.backgroundColor = ground }
+        onPaint?()
     }
 
     /// Lays the ground in `content` (where the page draws, in `pane`) less the top of `pane` its shared tab row covers.
     func place(in content: NSRect, of pane: NSView) {
-        var frame = content
         let cover = pane.tabRowCoverHeight
+        let key = PlacementKey(content: content, paneBounds: pane.bounds, cover: cover, isFlipped: pane.isFlipped)
+        guard lastPlacementKey != key else { return }
+        lastPlacementKey = key
+        var frame = content
         if cover > 0 {
             if pane.isFlipped {
                 let top = max(frame.minY, pane.bounds.minY + cover)
@@ -58,6 +76,7 @@ final class AgentPaneGround: NSView {
             }
         }
         if self.frame != frame { self.frame = frame }
+        onPlace?()
     }
 }
 

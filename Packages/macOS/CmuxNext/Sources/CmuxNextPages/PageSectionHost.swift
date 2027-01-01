@@ -22,6 +22,8 @@ public final class PageSectionHost: NSView {
     public private(set) var isShown = false
     /// The window whose occlusion reports the section follows.
     private weak var sightWindow: NSWindow?
+    private var lastReportedOnScreen: Bool?
+    var onFollowSightRegistration: (@MainActor () -> Void)?
 
     /// - Parameter page: the section's page (nil when it could not be made: the slot stays empty).
     public init(page: PageWebView?) {
@@ -69,16 +71,23 @@ public final class PageSectionHost: NSView {
         let shown = window != nil && !isHiddenOrHasHiddenAncestor
         guard shown != isShown else { return }
         isShown = shown
+        lastReportedOnScreen = nil
         onShownChange?(shown)
     }
 
     private func followSight() {
-        if let sightWindow, sightWindow !== window { FrameScheduler.unfollowSight(of: sightWindow, owner: self) }
+        guard sightWindow !== window else { return }
+        if let sightWindow { FrameScheduler.unfollowSight(of: sightWindow, owner: self) }
         sightWindow = window
+        lastReportedOnScreen = nil
         guard let window else { return }
         FrameScheduler.followSight(of: window, owner: self) { [weak self] in
             guard let self, isShown else { return }
-            onSightChange?(isOnScreen)
+            let next = isOnScreen
+            guard lastReportedOnScreen != next else { return }
+            lastReportedOnScreen = next
+            onSightChange?(next)
         }
+        onFollowSightRegistration?()
     }
 }

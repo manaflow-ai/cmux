@@ -8,6 +8,23 @@ import QuartzCore
 /// under a line the filter's row ("Search actions…"), which typing fills. Rebuilt when it opens or its filter
 /// changes (a handful of rows), so it needs no reuse.
 final class PaletteActionsMenuView: NSView {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let groupLineVersion: Int
+        let material: OverlayMaterial
+        let isDark, drawsLines: Bool
+        let scale: CGFloat
+        let opaqueOverlayLift, cardOpacity: Double
+        let glassTint, windowBackground, textPrimary, textSecondary, hoverFill, separator, caret: ColorKey
+    }
+
     var onRun: ((Int) -> Void)?
     /// The pointer moved onto the row at this index: the selection follows it.
     var onHover: ((Int) -> Void)?
@@ -34,6 +51,9 @@ final class PaletteActionsMenuView: NSView {
     private var rowViews: [PaletteMenuRow] = []
     /// The lines between a destructive run and the rows around it, each under the row index it follows.
     private var groupLines: [(after: Int, view: NSView)] = []
+    private var groupLineVersion = 0
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -111,6 +131,7 @@ final class PaletteActionsMenuView: NSView {
             content.addSubview(line)
             return (after: index, view: line)
         }
+        groupLineVersion &+= 1
         needsLayout = true
     }
 
@@ -187,13 +208,32 @@ final class PaletteActionsMenuView: NSView {
         })
     }
 
-    private func applyColors() {
+    func applyColors() {
+        let material = glass.material
+        let isDark = themeTokens.isDark
+        let drawsLines = Borders.drawsLines
+        let scale = window?.backingScaleFactor ?? 2
+        let opaqueOverlayLift = ChromeTunables.opaqueOverlayLift.value
+        let cardOpacity = ChromeTunables.cardOpacity.value
         performWithTheme {
+            let sep = Palette.separator
+            let caretColor = Palette.caret
+            let key = AppliedThemeKey(
+                groupLineVersion: groupLineVersion, material: material, isDark: isDark, drawsLines: drawsLines,
+                scale: scale, opaqueOverlayLift: opaqueOverlayLift, cardOpacity: cardOpacity,
+                glassTint: ColorKey(Palette.glassTint), windowBackground: ColorKey(Palette.windowBackground),
+                textPrimary: ColorKey(Palette.textPrimary), textSecondary: ColorKey(Palette.textSecondary),
+                hoverFill: ColorKey(Palette.hoverFill), separator: ColorKey(sep), caret: ColorKey(caretColor)
+            )
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
             glass.applyTheme()
             // Yab's seam (ink 0.08): the theme's separator.
-            separator.layer?.backgroundColor = Palette.separator.cgColor
-            caret.color = Palette.caret
-            groupLines.forEach { $0.view.layer?.backgroundColor = Palette.separator.cgColor }
+            let sepCG = sep.cgColor
+            separator.layer?.backgroundColor = sepCG
+            caret.color = caretColor
+            groupLines.forEach { $0.view.layer?.backgroundColor = sepCG }
+            onApplyColors?()
         }
     }
 }
@@ -202,6 +242,28 @@ final class PaletteActionsMenuView: NSView {
 /// its keys at the right end with at least 16 before them; the selected one on the selection fill, corner 10. A
 /// destructive command draws in the theme's danger red.
 final class PaletteMenuRow: NSView {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedRowThemeKey: Equatable {
+        let ink: ColorKey
+        let selection: ColorKey?
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let scale, userScale: CGFloat
+        let labelFont: NSFont?
+        let keysHidden: Bool
+        let keycaps: [String]
+        let cornerRadius, listInset, glyph, iconGap, spacer: CGFloat
+    }
+
     var onPress: ((NSEvent) -> Void)?
     var onHover: (() -> Void)?
     private let icon = NSImageView()
@@ -211,6 +273,10 @@ final class PaletteMenuRow: NSView {
     private let isDestructive: Bool
     private let cornerRadius: CGFloat?
     private var hoverArea: NSTrackingArea?
+    private var appliedThemeKey: AppliedRowThemeKey?
+    private var lastLayoutKey: LayoutKey?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onLayoutRow: (@MainActor () -> Void)?
 
     init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool, cornerRadius: CGFloat? = nil) {
         self.isSelected = isSelected
@@ -262,22 +328,41 @@ final class PaletteMenuRow: NSView {
         applyColors()
     }
 
-    private func applyColors() {
+    func applyColors() {
         // The icon takes its label's ink, as a native menu row's does.
         performWithTheme {
             let ink = isDestructive ? Palette.danger : Palette.textPrimary
+            let selection = isSelected ? Palette.selectionFill : nil
+            let key = AppliedRowThemeKey(ink: ColorKey(ink), selection: selection.map(ColorKey.init))
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
             icon.contentTintColor = ink
             label.textColor = ink
-            layer?.backgroundColor = isSelected ? Palette.selectionFill.cgColor : nil
+            layer?.backgroundColor = selection?.cgColor
+            onApplyColors?()
         }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        let maxRadius = min(bounds.width, bounds.height) / 2
-        let nextRadius = min(cornerRadius ?? PaletteLayout.actionsMenuRowCornerRadius, maxRadius)
-        if layer?.cornerRadius != nextRadius { layer?.cornerRadius = nextRadius }
         let padding = PaletteLayout.listInset, glyph = PaletteLayout.actionsMenuGlyph
+        let iconGap = PaletteLayout.iconGap, spacer = PaletteLayout.actionsMenuSpacer
+        let targetRadius = cornerRadius ?? PaletteLayout.actionsMenuRowCornerRadius
+        let key = LayoutKey(
+            bounds: bounds, scale: window?.backingScaleFactor ?? 2, userScale: Typography.userScale,
+            labelFont: label.font, keysHidden: keys.isHidden, keycaps: keys.keycaps,
+            cornerRadius: targetRadius, listInset: padding, glyph: glyph, iconGap: iconGap, spacer: spacer
+        )
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
+        let maxRadius = min(bounds.width, bounds.height) / 2
+        let nextRadius = min(targetRadius, maxRadius)
+        if layer?.cornerRadius != nextRadius { layer?.cornerRadius = nextRadius }
         let iconFrame = pixelAligned(NSRect(x: padding, y: (bounds.height - glyph) / 2, width: glyph, height: glyph))
         if icon.frame != iconFrame { icon.frame = iconFrame }
         var right = bounds.maxX - padding
@@ -286,11 +371,12 @@ final class PaletteMenuRow: NSView {
             right -= size.width
             let kFrame = pixelAligned(NSRect(x: right, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
             if keys.frame != kFrame { keys.frame = kFrame }
-            right -= PaletteLayout.actionsMenuSpacer
+            right -= spacer
         }
-        let inset = PaletteText.textInset(label), x = iconFrame.maxX + PaletteLayout.iconGap, height = PaletteText.height(label)
+        let inset = PaletteText.textInset(label), x = iconFrame.maxX + iconGap, height = PaletteText.height(label)
         let lFrame = pixelAligned(NSRect(x: x - inset, y: (bounds.height - height) / 2, width: max(0, right - x + inset * 2), height: height))
         if label.frame != lFrame { label.frame = lFrame }
+        onLayoutRow?()
     }
 }
 
