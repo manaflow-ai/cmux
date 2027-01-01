@@ -86,6 +86,21 @@ impl Hub {
         let asked_option = (m == method::SESSION_SET_CONFIG_OPTION)
             .then(|| super::full_access_bound::asked_option(&params))
             .flatten();
+        let picker = if asked_option.is_some()
+            || m == method::SESSION_SET_MODE
+            || m == method::SESSION_SET_MODEL
+        {
+            self.opencode_picker(session).await
+        } else {
+            None
+        };
+        let _ordered = match picker {
+            Some(picker) => Some(picker.serial.lock().await),
+            None => None,
+        };
+        let legacy_model = (m == method::SESSION_SET_MODEL)
+            .then(|| params.get("modelId").cloned().unwrap_or_default());
+        let selected = picker.and_then(|p| p.begin(session, asked_option.as_ref()?));
         // Bounded (`forward_wait.rs`): an agent alive that never answers ends this request, and
         // the `harness_use` read it holds, at its start budget instead of never.
         let bound = self.config.read().await.agent_start_timeout();
@@ -155,7 +170,18 @@ impl Hub {
             }
             method::SESSION_SET_CONFIG_OPTION => {
                 let mut writes = Vec::new();
-                if let Some(opts) = res.get("configOptions") {
+                if let Some(write) = selected {
+                    if !child.drain_updates().await {
+                        return Err(RpcError::internal("OpenCode picker updates did not settle"));
+                    }
+                    let confirmed = write.publish(&mut res, |options| {
+                        self.write_mode_state(session, vec![ModeWrite::ConfigOptions(options)]);
+                    });
+                    if let Err(err) = confirmed {
+                        self.save_meta(session);
+                        return Err(err);
+                    }
+                } else if let Some(opts) = res.get("configOptions") {
                     writes.push(ModeWrite::ConfigOptions(opts.clone()));
                 }
                 // A bare answer took the value asked (`record_option_answer`).
@@ -177,6 +203,15 @@ impl Hub {
             }
             method::SESSION_SET_MODEL => {
                 self.absorb_session_response(session, &res);
+                if picker.is_some()
+                    && let Some(wanted) = legacy_model
+                    && res
+                        .pointer("/models/currentModelId")
+                        .is_some_and(|reported| reported != &wanted)
+                {
+                    self.save_meta(session);
+                    return Err(RpcError::invalid_params("OpenCode reported a different model"));
+                }
             }
             _ => {}
         }
@@ -312,6 +347,9 @@ impl Hub {
             (resolve_config_id(&session.meta(), config_id), value)
         };
         let config_id = config_id.as_str();
+        let effort_alias = !super::start_defaults::is_effort_id(config_id)
+            && session.picker_effort(config_id)
+            && self.opencode_picker(session).await.is_some();
         // A model the option does not list exactly, as the catalog names it (`model_alias.rs`).
         let value = match value.as_str() {
             Some(model)
@@ -344,6 +382,7 @@ impl Hub {
         // model the chat started on, and every fork and restart (`replay_config`, where the
         // report wins) ran that one: a Codex chat on gpt-6-luna forked onto gpt-6.2-sol.
         if config_id == "model"
+            && self.opencode_picker(session).await.is_none()
             && let Some(model) = value.as_str()
         {
             let changed = match session
@@ -368,7 +407,8 @@ impl Hub {
         {
             let mut applied =
                 session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(effort) = super::start_defaults::effort_of(config_id, &value) {
+            let effort_id = if effort_alias { "effort" } else { config_id };
+            if let Some(effort) = super::start_defaults::effort_of(effort_id, &value) {
                 applied.effort = Some(effort.to_owned());
             }
         }
