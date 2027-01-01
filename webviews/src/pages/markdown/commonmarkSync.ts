@@ -109,12 +109,18 @@ export function containsHeading(node: ProseNode): boolean {
  * a repeat from the first and gets `constructor-#function Object() {…}1`; a Map gives it its own.
  */
 function milkdownIds(bases: readonly string[]): string[] {
+  const len = bases.length;
+  if (len === 0) return [];
+  if (len === 1) return [bases[0]!];
   const seen = new Map<string, number>();
-  return bases.map((base) => {
+  const out: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const base = bases[i]!;
     const count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
-    return count === 1 ? base : `${base}-#${count}`;
-  });
+    out.push(count === 1 ? base : `${base}-#${count}`);
+  }
+  return out;
 }
 
 /**
@@ -189,13 +195,29 @@ const listOrderPlugin = $prose(
     new Plugin({
       key: new PluginKey("cmuxMarkdownListOrder"),
       appendTransaction: (transactions: readonly Transaction[], oldState, newState) => {
-        if (!newState.selection || transactions.some((tr) => tr.getMeta("addToHistory") === false || !tr.isGeneric)) {
+        let skipListOrder = !newState.selection;
+        if (!skipListOrder) {
+          for (let i = 0; i < transactions.length; i += 1) {
+            const tx = transactions[i]!;
+            if (tx.getMeta("addToHistory") === false || !tx.isGeneric) {
+              skipListOrder = true;
+              break;
+            }
+          }
+        }
+        if (skipListOrder) {
           // A heading id sync changes no list: the document stays in sync.
-          if (
-            listOrderSynced.has(oldState.doc) &&
-            transactions.every((tr) => !tr.docChanged || tr.getMeta(headingIdKey))
-          )
-            listOrderSynced.add(newState.doc);
+          if (listOrderSynced.has(oldState.doc)) {
+            let onlyHeadingIds = true;
+            for (let i = 0; i < transactions.length; i += 1) {
+              const tx = transactions[i]!;
+              if (tx.docChanged && !tx.getMeta(headingIdKey)) {
+                onlyHeadingIds = false;
+                break;
+              }
+            }
+            if (onlyHeadingIds) listOrderSynced.add(newState.doc);
+          }
           return null;
         }
         const orderedListType = orderedListSchema.type(ctx);

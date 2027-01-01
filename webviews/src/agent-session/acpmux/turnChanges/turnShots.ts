@@ -21,11 +21,13 @@ export type TurnShotsReader = {
 };
 export const TurnShotsContext = createContext<TurnShotsReader | undefined>(undefined);
 
+const IMAGE_MIME_RE = /^image\/[a-z0-9.+-]+$/;
+
 const picture = (value: unknown): string | undefined => {
   if (!value || typeof value !== "object") return undefined;
   const { mimeType, data } = value as { mimeType?: unknown; data?: unknown };
   if (typeof data !== "string" || !data) return undefined;
-  const type = typeof mimeType === "string" && /^image\/[a-z0-9.+-]+$/.test(mimeType) ? mimeType : "image/png";
+  const type = typeof mimeType === "string" && IMAGE_MIME_RE.test(mimeType) ? mimeType : "image/png";
   return `data:${type};base64,${data}`;
 };
 
@@ -33,14 +35,21 @@ const picture = (value: unknown): string | undefined => {
 export function readTurnShots(reply: unknown): TurnShotPair | undefined {
   if (!reply || typeof reply !== "object") return undefined;
   const { before, after } = reply as { before?: unknown; after?: unknown };
-  const pair = { before: picture(before), after: picture(after) };
-  return pair.before && pair.after ? { before: pair.before, after: pair.after } : undefined;
+  const beforeUrl = picture(before);
+  if (!beforeUrl) return undefined;
+  const afterUrl = picture(after);
+  return afterUrl ? { before: beforeUrl, after: afterUrl } : undefined;
 }
 
 /// The acpmux turn id of the ended turn that holds row `rowId`: its ending summary's. Undefined
 /// while the turn runs: its after is not taken yet.
 export function shotTurnId(rows: readonly AcpmuxRow[], rowId: string): string | undefined {
-  return turnRows([...rows], rowId).find((row) => row.kind === "turnSummary" && endsTurn(row))?.turnId;
+  const turn = turnRows(rows.slice(), rowId);
+  for (let i = 0; i < turn.length; i += 1) {
+    const row = turn[i]!;
+    if (row.kind === "turnSummary" && endsTurn(row)) return row.turnId;
+  }
+  return undefined;
 }
 
 type CacheEntry = { read: Promise<TurnShotPair | undefined>; settled?: { pair?: TurnShotPair } };

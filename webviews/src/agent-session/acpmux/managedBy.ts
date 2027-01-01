@@ -41,8 +41,13 @@ export function chiefOf(
   if (!sessionId) return undefined;
   const own = findSession(sessions, sessionId);
   if (!own?.chiefChild) return undefined;
-  const turn = own.chiefHome ? sessions.find((entry) => entry.chiefTurn?.home === own.chiefHome) : undefined;
-  return turn?.chiefTurn?.participant ?? DEFAULT_CHIEF;
+  if (own.chiefHome) {
+    for (let i = 0; i < sessions.length; i += 1) {
+      const turn = sessions[i]!.chiefTurn;
+      if (turn?.home === own.chiefHome) return turn.participant ?? DEFAULT_CHIEF;
+    }
+  }
+  return DEFAULT_CHIEF;
 }
 
 /** Who manages the chat `sessionId`, from the session list; undefined when the person does. A
@@ -107,13 +112,18 @@ function sentByManager(row: PromptRow, manager: ManagedBy): boolean {
  *  that manager's and is not the chat's first (the brief it was dispatched with), or `Infinity`
  *  while a message of its waits in the queue (the line stays until that message leaves it). Undefined when the person, or anyone else, sent the
  *  newest prompt, or the manager only dispatched it. */
+const EMPTY_QUEUED: readonly (IncomingMessage | undefined)[] = [];
+
 export function managerDrivingUntil(
   manager: ManagedBy | undefined,
   rows: readonly PromptRow[],
-  queued: readonly (IncomingMessage | undefined)[] = [],
+  queued: readonly (IncomingMessage | undefined)[] = EMPTY_QUEUED,
 ): number | undefined {
   if (!manager) return undefined;
-  if (queued.some((message) => message && messageFromManager(message, manager))) return Infinity;
+  for (let i = 0; i < queued.length; i += 1) {
+    const message = queued[i];
+    if (message && messageFromManager(message, manager)) return Infinity;
+  }
   let newest = -1;
   for (let index = rows.length - 1; index >= 0; index--) {
     if (isPrompt(rows[index]!)) {
@@ -148,10 +158,17 @@ function takenOverEntry(storage: Pick<Storage, "getItem"> | undefined): TakenOve
   if (!storage) return EMPTY_TAKEN_OVER;
   try {
     const raw = storage.getItem(TAKEN_OVER_KEY);
+    if (raw === null) return EMPTY_TAKEN_OVER;
     const cached = takenOverCache.get(storage);
     if (cached && cached.raw === raw) return cached;
     const value: unknown = raw ? JSON.parse(raw) : [];
-    const list = Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+    const list: string[] = [];
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        const id = value[i];
+        if (typeof id === "string") list.push(id);
+      }
+    }
     const entry: TakenOverEntry = { raw, list, set: new Set(list) };
     takenOverCache.set(storage, entry);
     return entry;

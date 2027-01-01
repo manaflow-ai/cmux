@@ -21,12 +21,14 @@ export type ReplayTimeline = {
 
 /// Speeds the replay bar steps through, slowest first.
 export const REPLAY_SPEEDS = [0.5, 1, 2, 4, 8, 16] as const;
+const compareBySeq = (a: EventRecord, b: EventRecord) => a.seq - b.seq;
 
 export function replayTimeline(events: readonly EventRecord[]): ReplayTimeline {
   const len = events.length;
   const steps: ReplayTimeline["steps"] = [];
   const tools: ReplayMark[] = [];
   const turnEnds: ReplayTimeline["turnEnds"] = [];
+  if (len === 0) return { steps, duration: 0, tools, turnEnds };
   let sorted = true;
   for (let i = 1; i < len; i += 1) {
     if (events[i]!.seq < events[i - 1]!.seq) {
@@ -34,7 +36,7 @@ export function replayTimeline(events: readonly EventRecord[]): ReplayTimeline {
       break;
     }
   }
-  const ordered = sorted ? events : [...events].sort((a, b) => a.seq - b.seq);
+  const ordered = sorted ? events : events.slice().sort(compareBySeq);
   let time = 0;
   let previous: number | undefined;
   for (let i = 0; i < len; i += 1) {

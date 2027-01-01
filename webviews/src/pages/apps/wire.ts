@@ -120,6 +120,8 @@ export interface WireUpdatesList {
 /** The page asks for the owner's largest page and follows the cursor. */
 export const CATALOG_PAGE = 200;
 
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const FIRST_PAGE_PARAMS: Record<string, unknown> = { limit: CATALOG_PAGE };
 const GIT_SOURCE_KEYS = ["repository", "path", "commit", "tag"] as const;
 
 /** Copies non-empty string git source fields onto `target` without intermediate object allocation. */
@@ -178,21 +180,40 @@ function wireIcon(icon: WireIcon): AppIconRef | undefined {
 /** The owner's contributions, keeping only entries with a string kind and a non-blank title. */
 function contributionsFrom(value: unknown): AppContribution[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.filter(
-    (item): item is AppContribution =>
-      typeof item?.kind === "string" && typeof item.title === "string" && item.title.trim() !== "",
-  );
+  const out: AppContribution[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item?.kind === "string" && typeof item.title === "string" && item.title.trim() !== "") {
+      out.push(item as AppContribution);
+    }
+  }
+  return out;
+}
+
+function onlyStrings(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (typeof item === "string") out.push(item);
+  }
+  return out;
 }
 
 export function fromDetail(detail: WireDetail): AppDetail {
+  const screenshots: string[] = [];
+  if (Array.isArray(detail.screenshots)) {
+    for (let i = 0; i < detail.screenshots.length; i += 1) {
+      const path = detail.screenshots[i];
+      if (typeof path === "string" && path !== "") screenshots.push(path);
+    }
+  }
   return {
     ...fromListing(detail),
     scopes: detail.scopes ?? [],
     versions: detail.versions ?? [],
     repository: detail.repository,
-    screenshots: Array.isArray(detail.screenshots)
-      ? detail.screenshots.filter((path): path is string => typeof path === "string" && path !== "")
-      : [],
+    screenshots,
     contributes: contributionsFrom(detail.contributes),
     deploy: deployFrom(detail.deploy),
   };
@@ -201,9 +222,7 @@ export function fromDetail(detail: WireDetail): AppDetail {
 /** The owner's deploy facts, keeping only string entries; undefined for an app with none. */
 function deployFrom(value: AppDeploy | null | undefined): AppDeploy | undefined {
   if (!value || !Array.isArray(value.targets)) return undefined;
-  const strings = (list: unknown) =>
-    Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
-  return { targets: strings(value.targets), tenancy: strings(value.tenancy) };
+  return { targets: onlyStrings(value.targets), tenancy: onlyStrings(value.tenancy) };
 }
 
 /** The owner's instance object; undefined for null or a malformed one. */
@@ -255,7 +274,7 @@ export async function listCatalog(client: Pick<PageClient, "call">): Promise<Cat
   let revision = 0;
   let examples = false;
   do {
-    const params: Record<string, unknown> = cursor ? { limit: CATALOG_PAGE, cursor } : { limit: CATALOG_PAGE };
+    const params: Record<string, unknown> = cursor ? { limit: CATALOG_PAGE, cursor } : FIRST_PAGE_PARAMS;
     const page: WireCatalogPage = await client.call<WireCatalogPage>(AppsOps.catalogList, params);
     for (let i = 0; i < page.listings.length; i += 1) apps.push(fromListing(page.listings[i]!));
     revision = page.revision;
@@ -268,11 +287,15 @@ export async function listCatalog(client: Pick<PageClient, "call">): Promise<Cat
 export async function listInstalled(
   client: Pick<PageClient, "call">,
 ): Promise<{ apps: InstalledApp[]; revision: number }> {
-  const list = await client.call<WireInstalledList>(AppsOps.installedList, {});
-  return { apps: list.apps.map(fromInstalled), revision: list.revision };
+  const list = await client.call<WireInstalledList>(AppsOps.installedList, EMPTY_PARAMS);
+  const apps: InstalledApp[] = [];
+  for (let i = 0; i < list.apps.length; i += 1) apps.push(fromInstalled(list.apps[i]!));
+  return { apps, revision: list.revision };
 }
 
 export async function listUpdates(client: Pick<PageClient, "call">): Promise<UpdatesListResult> {
-  const list = await client.call<WireUpdatesList>(AppsOps.updatesList, {});
-  return { updates: list.updates.map(fromUpdate), revision: list.revision };
+  const list = await client.call<WireUpdatesList>(AppsOps.updatesList, EMPTY_PARAMS);
+  const updates: AppUpdate[] = [];
+  for (let i = 0; i < list.updates.length; i += 1) updates.push(fromUpdate(list.updates[i]!));
+  return { updates, revision: list.revision };
 }

@@ -9,12 +9,30 @@ import type { EditorProps } from "./types";
  * remove, and Add Folder…, which opens the cmux picker in the app. The person chooses there, so the
  * host writes the new folders itself (`cmux.settings.folders.add`); the page never types a path.
  */
+const emptyFolders: string[] = [];
+
+function toFolders(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) return emptyFolders;
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) out.push(String(value[i]));
+  return out;
+}
+
+function withoutFolder(folders: readonly string[], target: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < folders.length; i += 1) {
+    const item = folders[i]!;
+    if (item !== target) out.push(item);
+  }
+  return out;
+}
+
 export function FolderListEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
-  const folders = Array.isArray(value) ? value.map(String) : [];
+  const folders = toFolders(value);
   const write = (next: string[]) => void store.set(row.key, next);
   const move = (index: number, by: number) => {
-    const next = [...folders];
+    const next = folders.slice();
     const [item] = next.splice(index, 1);
     next.splice(index + by, 0, item!);
     write(next);
@@ -56,7 +74,7 @@ export function FolderListEditor({ row, value, disabled, labelId }: EditorProps)
             className="icon-button"
             aria-label={`${t("settingsPage.remove")} ${folder}`}
             disabled={disabled}
-            onClick={() => write(folders.filter((item) => item !== folder))}
+            onClick={() => write(withoutFolder(folders, folder))}
           >
             <Icon name="xmark" />
           </Button>

@@ -29,13 +29,21 @@ const toolsOf = (row: AcpmuxRow): GalleryItem[] => {
   let items = rowTools.get(row);
   if (!items) {
     items = [];
-    for (const [index, item] of (row.items ?? []).entries()) {
-      const tool = item.tool;
-      if (!tool) continue;
-      if (tool.status !== "pending" && tool.status !== "in_progress")
-        for (const source of toolImages(tool)) items.push({ kind: "tool", key: source, source });
-      const call = renderCall(tool);
-      if (call) items.push({ kind: "render", key: tool.id || `${row.id}-${index}`, call });
+    const rowItems = row.items;
+    if (rowItems) {
+      for (let index = 0; index < rowItems.length; index += 1) {
+        const tool = rowItems[index]!.tool;
+        if (!tool) continue;
+        if (tool.status !== "pending" && tool.status !== "in_progress") {
+          const sources = toolImages(tool);
+          for (let j = 0; j < sources.length; j += 1) {
+            const source = sources[j]!;
+            items.push({ kind: "tool", key: source, source });
+          }
+        }
+        const call = renderCall(tool);
+        if (call) items.push({ kind: "render", key: tool.id || `${row.id}-${index}`, call });
+      }
     }
     rowTools.set(row, items);
   }
@@ -109,8 +117,15 @@ const gallery = new PrefixFold<AcpmuxRow, Step, GalleryItem[]>(rowSteps, (steps)
   return items;
 });
 
-export const galleryItems = (items: readonly GalleryItem[], filter: GalleryFilter): readonly GalleryItem[] =>
-  filter === "all" ? items : items.filter((item) => item.kind === filter);
+export function galleryItems(items: readonly GalleryItem[], filter: GalleryFilter): readonly GalleryItem[] {
+  if (filter === "all") return items;
+  const out: GalleryItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.kind === filter) out.push(item);
+  }
+  return out;
+}
 
 /// The image viewer's images when `src` opens (`path`: the file it was read from, when it has one):
 /// the gallery's images in order. The viewer draws data URLs only (the page loads no file itself),
@@ -125,35 +140,54 @@ export function viewerImages(
   const gallery = chatGallery(rows);
   // The file the viewer was opened from, when the gallery holds it: it decides which entry opens, so two
   // files that loaded identical bytes stay two entries, each with its own path.
-  const byPath = path !== undefined && gallery.some((item) => item.kind === "tool" && item.source === path);
-  const images: (ChatImage & { open: boolean })[] = [];
-  for (const item of gallery) {
-    if (item.kind === "image") images.push({ src: item.src, alt: item.alt, open: !byPath && item.src === src });
-    else if (item.kind === "tool") {
-      if (item.source.startsWith("data:"))
-        images.push({ src: item.source, alt: "", open: !byPath && item.source === src });
-      else if (!mediaKind(item.source)) {
-        const loaded = loadedImageSrc(item.source);
-        const open = byPath ? item.source === path : loaded !== undefined && loaded === src;
-        if (loaded || open) images.push({ src: loaded ?? src, alt: "", path: item.source, open });
+  let byPath = false;
+  if (path !== undefined) {
+    for (let i = 0; i < gallery.length; i += 1) {
+      const item = gallery[i]!;
+      if (item.kind === "tool" && item.source === path) {
+        byPath = true;
+        break;
       }
     }
   }
-  const index = images.findIndex((image) => image.open);
-  if (index < 0) return { images: [{ src, alt, path }], index: 0 };
   const out: ChatImage[] = [];
-  for (let i = 0; i < images.length; i += 1) {
-    const entry = images[i]!;
-    if (i === index) {
-      const next: ChatImage = { src, alt: alt || entry.alt };
+  let index = -1;
+  for (let i = 0; i < gallery.length; i += 1) {
+    const item = gallery[i]!;
+    let entrySrc: string;
+    let entryAlt: string;
+    let entryPath: string | undefined;
+    let open: boolean;
+    if (item.kind === "image") {
+      entrySrc = item.src;
+      entryAlt = item.alt;
+      open = !byPath && item.src === src;
+    } else if (item.kind === "tool") {
+      if (item.source.startsWith("data:")) {
+        entrySrc = item.source;
+        entryAlt = "";
+        open = !byPath && item.source === src;
+      } else if (!mediaKind(item.source)) {
+        const loaded = loadedImageSrc(item.source);
+        open = byPath ? item.source === path : loaded !== undefined && loaded === src;
+        if (!loaded && !open) continue;
+        entrySrc = loaded ?? src;
+        entryAlt = "";
+        entryPath = item.source;
+      } else continue;
+    } else continue;
+    if (open && index < 0) {
+      index = out.length;
+      const next: ChatImage = { src, alt: alt || entryAlt };
       if (path) next.path = path;
-      else if (entry.path !== undefined) next.path = entry.path;
+      else if (entryPath !== undefined) next.path = entryPath;
       out.push(next);
     } else {
-      const next: ChatImage = { src: entry.src, alt: entry.alt };
-      if (entry.path !== undefined) next.path = entry.path;
+      const next: ChatImage = { src: entrySrc, alt: entryAlt };
+      if (entryPath !== undefined) next.path = entryPath;
       out.push(next);
     }
   }
+  if (index < 0) return { images: [{ src, alt, path }], index: 0 };
   return { images: out, index };
 }

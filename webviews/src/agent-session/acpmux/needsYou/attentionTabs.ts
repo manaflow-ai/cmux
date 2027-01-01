@@ -26,6 +26,7 @@ const MAX_TEXT = 512;
 
 const EMPTY: readonly AttentionTab[] = [];
 const NOOP = () => {};
+const compareAtMsDesc = (a: AttentionTab, b: AttentionTab) => b.atMs - a.atMs;
 let tabs: readonly AttentionTab[] = EMPTY;
 const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
@@ -58,7 +59,7 @@ export function parseAttentionTabs(value: unknown): AttentionTab[] {
       atMs,
     });
   }
-  if (!sorted && parsed.length > 1) parsed.sort((a, b) => b.atMs - a.atMs);
+  if (!sorted && parsed.length > 1) parsed.sort(compareAtMsDesc);
   return parsed;
 }
 
@@ -74,7 +75,7 @@ export function setAttentionTabs(value: unknown): void {
   }
   let snapshot = listenersSnapshot;
   if (snapshot === null) {
-    snapshot = [...listeners];
+    snapshot = Array.from(listeners);
     listenersSnapshot = snapshot;
   }
   for (let i = 0; i < snapshot.length; i += 1) {
