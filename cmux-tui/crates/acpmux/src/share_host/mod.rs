@@ -262,6 +262,38 @@ pub(crate) fn machine_hub(
     Hub::with_renewal(&origin, device, None, renewal).map_err(failed)
 }
 
+/// The hub client this machine writes its remote-command audit with (`session_audit.rs`): its
+/// own device hub device, the share host's on a Mac (`machine_hub`), cmux-rd's linux host's on
+/// Linux (`cmux_hub_host::identity::config_dir()`), signed in with the machine credential. Made
+/// once and kept: its account session renews itself.
+#[cfg(unix)]
+pub(crate) fn audit_hub() -> Result<std::sync::Arc<cmux_hub_host::hub::Hub>, NotRunning> {
+    use cmux_hub_host::hub::{Hub, Renewal};
+    use cmux_hub_host::identity::{self, Device};
+    static HUB: std::sync::Mutex<Option<std::sync::Arc<Hub>>> = std::sync::Mutex::new(None);
+    let mut kept = HUB.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hub) = kept.as_ref() {
+        return Ok(hub.clone());
+    }
+    let hub = match machine_hub(&crate::config::home(), false) {
+        Ok(hub) => hub,
+        Err(mac) => {
+            let (credential, origin) = joined()?;
+            let folder = identity::config_dir()
+                .map_err(|e| NotRunning::new("identity_unreadable", &e.to_string()))?;
+            let device = Device::load(&folder)
+                .map_err(|e| NotRunning::new("identity_unreadable", &e.to_string()))?
+                .ok_or(mac)?;
+            let renewal = Renewal::Machine { credential: credential.credential };
+            Hub::with_renewal(&origin, device, None, renewal)
+                .map_err(|e| NotRunning::new("identity_unreadable", &e.to_string()))?
+        }
+    };
+    let hub = std::sync::Arc::new(hub);
+    *kept = Some(hub.clone());
+    Ok(hub)
+}
+
 /// Why the share host does not run: a code and one line for a person.
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
