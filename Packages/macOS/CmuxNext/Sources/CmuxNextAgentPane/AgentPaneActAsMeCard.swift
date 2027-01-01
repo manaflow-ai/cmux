@@ -20,8 +20,10 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
     public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
     /// The event the app is handling now (tests set it).
     var eventInHand: @MainActor () -> NSEvent? = { NSApp.currentEvent }
+    /// Whether the left button was still held when an event came (tests set it).
+    var leftButtonHeld: @MainActor (NSEvent) -> Bool = CmuxDialogPersonClick.leftButtonHeld(at:)
     /// The person's own mouse-down on Allow, held until the click ends.
-    private var personDown: (event: NSEvent, allow: NSControl)?
+    private var personDown: (event: NSEvent, allow: NSControl, place: NSPoint?)?
     /// The last mouse-up that answered Allow: each click answers once.
     private var spentUp: (number: Int, time: TimeInterval)?
     /// When ``show()`` put the card up (the events' clock, the system uptime); nil until it shows.
@@ -47,17 +49,15 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
         case .leftMouseDown:
             personDown = nil
             if let allow = content.allow, allow.isEnabled, isArmed(at: event.timestamp), isPersonEvent(event) {
-                personDown = (event: event, allow: allow)
+                personDown = (event, allow, CmuxDialogPersonClick.place(of: allow))
             }
             body()
             if let up = eventInHand(), up.type == .leftMouseUp { endClick(up) }
-        case .leftMouseDragged, .pressure:
-            body()
         case .leftMouseUp:
             body()
             endClick(event)
         default:
-            personDown = nil
+            if !CmuxDialogPersonClick.keepsClick(event, leftButtonHeld: leftButtonHeld) { personDown = nil }
             body()
         }
     }
@@ -78,7 +78,7 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
         let down = held.event
         guard up.windowNumber == windowNumber, down.windowNumber == windowNumber, up.timestamp >= down.timestamp else { return false }
         let inside = { (event: NSEvent) in button.bounds.contains(button.convert(event.locationInWindow, from: nil)) }
-        guard inside(down), inside(up) else { return false }
+        guard inside(down), inside(up), CmuxDialogPersonClick.isStill(button, at: held.place) else { return false }
         if let spent = spentUp, spent.number == up.eventNumber, spent.time == up.timestamp { return false }
         spentUp = (up.eventNumber, up.timestamp)
         return true

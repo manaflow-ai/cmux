@@ -19,6 +19,8 @@ public final class CmuxDialogPersonClick {
     public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
     /// The event the app is handling now (tests set it).
     public var eventInHand: @MainActor () -> NSEvent? = { NSApp.currentEvent }
+    /// Whether the left button was still held when an event came (tests set it).
+    public var leftButtonHeld: @MainActor (NSEvent) -> Bool = CmuxDialogPersonClick.leftButtonHeld(at:)
     /// How long after the prompt shows, and after the previous mouse-down, a click is not taken
     /// (worked out at each click).
     public var activationDelay: TimeInterval { delay() }
@@ -31,9 +33,17 @@ public final class CmuxDialogPersonClick {
     /// it came, held until the click ends: AppKit may hand a button the mouse-up in its tracking loop,
     /// inside the mouse-down's dispatch, or (a displayed, non-activating panel) dispatch the mouse-up as
     /// an event of its own (HQ#5121). A click begun while Allow was disabled holds none.
-    private var personDown: (event: NSEvent, allow: NSView)?
+    private var personDown: (event: NSEvent, allow: NSView, place: NSPoint?)?
     /// The last mouse-up that answered Allow: each click answers once.
     private var spentUp: (number: Int, time: TimeInterval)?
+
+    /// Why no mouse-down is held (``lastMiss``), for the log.
+    private var noDown = CmuxDialogPersonClick.neverCame
+    private static let moved = "the prompt showed or moved during it"
+    private static let neverCame = "no mouse-down of it reached the prompt"
+    /// Why the person's last mouse-up on an enabled Allow did not answer it; nil when it did. Fixed words and an event's
+    /// type only: no place, no text.
+    private(set) var lastMiss: String?
 
     /// - Parameter activationDelay: Chrome's guard against a click aimed at what was there before the
     ///   prompt; 0 takes a click at once (``shown(at:)`` is then not needed).
@@ -51,14 +61,14 @@ public final class CmuxDialogPersonClick {
     /// ``activationDelay`` is not taken, and a click held now is dropped.
     public func shown(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         shownAt = uptime
-        personDown = nil
+        drop(Self.moved)
     }
 
     /// Runs `body` (the window's own dispatch of `event`) and returns true when `event` ended the person's
     /// click on `allow()`, the Allow control shown now (nil when none): the caller grants then, once. The
     /// person's mouse-down is kept until its click ends: with the mouse-up's dispatch, or with the
-    /// mouse-down's when a button took the mouse-up in its tracking loop there. A drag or pressure change
-    /// while the button is held keeps it; any other event clears it.
+    /// mouse-down's when a button took the mouse-up in its tracking loop there. An event that is no input of its own
+    /// keeps it (``keepsClick(_:leftButtonHeld:)``); any other clears it, as does a move of the prompt.
     public func dispatch(_ event: NSEvent, allow: @MainActor () -> NSControl?, in windowNumber: Int, _ body: () -> Void) -> Bool {
         dispatch(event, allows: { allow().map { [$0] } ?? [] }, in: windowNumber, body) != nil
     }
@@ -71,27 +81,89 @@ public final class CmuxDialogPersonClick {
         switch event.type {
         case .leftMouseDown:
             personDown = nil
-            if isPersonEvent(event), let control = allows().first(where: { $0.isEnabled && Self.hit($0, event) }) {
-                if settled(event) { personDown = (event: event, allow: control) } else { logUnsettled(event) }
+            let byPerson = isPersonEvent(event)
+            noDown = byPerson ? "its mouse-down was not on an enabled Allow" : "its mouse-down was not the person's own input"
+            if byPerson, let control = allows().first(where: { $0.isEnabled && Self.hit($0, event) }) {
+                if settled(event) { personDown = (event, control, Self.place(of: control)) } else {
+                    noDown = "it came too soon after the prompt showed or after their previous click"
+                    logUnsettled(event)
+                }
                 // Only the person's own: another process's clicks never hold the person's Allow off.
                 lastDown = event.timestamp
-            } else if isPersonEvent(event), allows().contains(where: \.isEnabled) {
+            } else if byPerson, allows().contains(where: \.isEnabled) {
                 lastDown = event.timestamp
             }
             body()
             guard let up = eventInHand(), up.type == .leftMouseUp else { return nil }
             return endClick(up, allows: allows(), in: windowNumber)
-        case .leftMouseDragged, .pressure:
-            body()
-            return nil
         case .leftMouseUp:
             body()
             return endClick(event, allows: allows(), in: windowNumber)
         default:
-            personDown = nil
+            // An Allow drawn again has left the window: the mouse-up refuses and names it (``endClick(_:allows:in:)``).
+            if let held = personDown, held.allow.window != nil, !Self.isStill(held.allow, at: held.place) { drop(Self.moved) }
+            if !Self.keepsClick(event, leftButtonHeld: leftButtonHeld) {
+                drop(Self.pointerEvents.contains(event.type) ? "the button came up during it, with no mouse-up sent"
+                    : "input of type \(event.type.rawValue) came between its two halves")
+            }
             body()
             return nil
         }
+    }
+
+    /// Whether an event between the two halves of a click leaves the click whole. SECURITY: none of these answers
+    /// anything; the click still needs the person's own mouse-down and mouse-up on the same enabled Allow, in the same
+    /// place (``takePersonClick(on:up:in:)``). Any other event, and any type not known here, ends the click.
+    /// - The held button's own: a drag, its pressure.
+    /// - The pointer's tracking (moved, entered, exited, cursor), only while the button is held (`leftButtonHeld`): with
+    ///   it up, the mouse-up was lost and that click is over.
+    /// - A trackpad's touches: a finger rests on it all through a click. A gesture made of them (magnify, swipe, rotate)
+    ///   is an input of its own and ends it.
+    /// - AppKit's and the app's own notices, and AppKit's timer.
+    /// - Of `systemDefined`, only the window server's notice that a mouse button changed, which comes with each click
+    ///   (another button's press is also an event of its own, which ends it). Its other kinds carry input (media keys).
+    public static func keepsClick(_ event: NSEvent, leftButtonHeld: @MainActor (NSEvent) -> Bool) -> Bool {
+        switch event.type {
+        case .leftMouseDragged, .pressure, .gesture, .beginGesture, .endGesture, .appKitDefined, .applicationDefined, .periodic: true
+        case _ where pointerEvents.contains(event.type): leftButtonHeld(event)
+        case .systemDefined: event.subtype.rawValue == mouseButtonsNotice
+        default: false
+        }
+    }
+
+    private static let pointerEvents: Set<NSEvent.EventType> = [.mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate]
+    /// IOKit's `NX_SUBTYPE_AUX_MOUSE_BUTTONS`.
+    private static let mouseButtonsNotice: Int16 = 7
+
+    /// Whether the left button was still held when `event` came, as the HID system says.
+    public static func leftButtonHeld(at event: NSEvent) -> Bool {
+        let sinceUp = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseUp)
+        return leftButtonHeld(now: NSEvent.pressedMouseButtons & 1 != 0, lastUp: ProcessInfo.processInfo.systemUptime - sinceUp, at: event.timestamp)
+    }
+
+    /// The rule of ``leftButtonHeld(at:)``. The state is read when the event is handled: a busy app reads a move from
+    /// before the mouse-up after the button came up, and that mouse-up is still to come. So the button counts as up only
+    /// when it came up clearly before the event (the two clocks are read apart).
+    static func leftButtonHeld(now: Bool, lastUp: TimeInterval, at time: TimeInterval) -> Bool {
+        now || lastUp > time - 0.02
+    }
+
+    /// Where `view` is on the screen; nil outside a window.
+    public static func place(of view: NSView) -> NSPoint? {
+        view.window.map { $0.convertPoint(toScreen: view.convert(view.bounds, to: nil).origin) }
+    }
+
+    /// Whether `view` is where it was at `place`, to the point (a prompt that moved is not what the person aimed at).
+    /// An Allow in no window has no place: still while it stays in none (a sheet's content not yet shown, as its tests
+    /// drive it; no event of a window's reaches one).
+    public static func isStill(_ view: NSView, at place: NSPoint?) -> Bool {
+        guard let place, let now = Self.place(of: view) else { return place == nil && view.window == nil }
+        return abs(now.x - place.x) < 1 && abs(now.y - place.y) < 1
+    }
+
+    private func drop(_ why: String) {
+        if personDown != nil { noDown = why }
+        personDown = nil
     }
 
     /// Whether `event` falls on `control`: of several Allows, the one the mouse-down is on holds it (a click
@@ -122,23 +194,42 @@ public final class CmuxDialogPersonClick {
     }
 
     private func endClick(_ up: NSEvent, allows: [NSControl], in windowNumber: Int) -> NSControl? {
-        defer { personDown = nil }
-        guard let held = personDown?.allow as? NSControl, allows.contains(where: { $0 === held }), held.isEnabled else { return nil }
-        return takePersonClick(on: held, up: up, in: windowNumber) ? held : nil
+        let byPerson = isPersonEvent(up)
+        defer {
+            if byPerson { noDown = Self.neverCame } else { drop("a mouse-up that was not the person's own input ended it") }
+            personDown = nil
+        }
+        let held = personDown?.allow as? NSControl
+        let shown = held.map { held in held.isEnabled && allows.contains { $0 === held } } ?? false
+        if let held, shown, takePersonClick(on: held, up: up, in: windowNumber) {
+            lastMiss = nil
+            return held
+        }
+        // Said once for a person's click that ended on Allow, not for one on Deny or one that already answered.
+        if !isSpent(up), byPerson, allows.contains(where: { $0.isEnabled && Self.hit($0, up) }) {
+            let still = personDown.map { Self.isStill($0.allow, at: $0.place) } ?? true
+            let why = held == nil ? noDown : !shown ? "Allow was drawn again or disabled during it"
+                : still ? "its two halves do not match" : Self.moved
+            lastMiss = why
+            Self.log.notice("a person's click on Allow was not taken: \(why, privacy: .public)")
+        }
+        return nil
     }
+
+    private func isSpent(_ up: NSEvent) -> Bool { spentUp.map { $0.number == up.eventNumber && $0.time == up.timestamp } ?? false }
 
     /// SECURITY: whether `up` ends a click on `button` that is the person's own, taken once: this holds the
     /// person's mouse-down on the button, taken while that same button was shown and enabled, and `up` is
     /// the person's mouse-up on it, not one taken before. A click another process (or DEBUG automation)
     /// posts, a click begun while Allow was disabled or on a button since rebuilt, a click begun or ended
-    /// on anything else, and a click already taken find none.
+    /// on anything else, a click the prompt moved under, and a click already taken find none.
     public func takePersonClick(on button: NSView, up: NSEvent, in windowNumber: Int) -> Bool {
         guard let held = personDown, held.allow === button, up.type == .leftMouseUp, isPersonEvent(up) else { return false }
         let down = held.event
         guard up.windowNumber == windowNumber, down.windowNumber == windowNumber, up.timestamp >= down.timestamp else { return false }
         let inside = { (event: NSEvent) in button.bounds.contains(button.convert(event.locationInWindow, from: nil)) }
-        guard inside(down), inside(up) else { return false }
-        if let spent = spentUp, spent.number == up.eventNumber, spent.time == up.timestamp { return false }
+        guard inside(down), inside(up), Self.isStill(button, at: held.place) else { return false }
+        if isSpent(up) { return false }
         spentUp = (up.eventNumber, up.timestamp)
         return true
     }
