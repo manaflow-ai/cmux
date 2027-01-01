@@ -33,12 +33,21 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
 /// The value at `path` in `root`, stepping into an element's props.
 function valueAt(root: unknown, path: Path): unknown {
   let at = root;
-  for (const key of path) {
+  for (let i = 0; i < path.length; i += 1) {
     if (at === null || at === undefined) return undefined;
+    const key = path[i]!;
     if (isValidElement(at)) at = (at.props as Record<string, unknown>)[key as string];
     else at = (at as Record<string | number, unknown>)[key];
   }
   return at;
+}
+
+function sameList(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!Object.is(a[i], b[i])) return false;
+  }
+  return true;
 }
 
 /// One place in the props: a prop's path, held as a tree of places by step (a field's name, an array
@@ -91,7 +100,7 @@ export class Stabilizer {
   /// `next` as the place at `path` gives it (`value`), read outside `run`.
   stabilize(next: unknown, path: Path): unknown {
     let place = this.root;
-    for (const step of path) place = this.kid(place, step);
+    for (let i = 0; i < path.length; i += 1) place = this.kid(place, path[i]!);
     return this.value(next, place, path.length);
   }
 
@@ -144,10 +153,12 @@ export class Stabilizer {
             ? el
             : createElement(el.type, el.key === null ? props : { ...props, key: el.key });
     } else if (Array.isArray(next)) {
-      const items = next.map((item, index) => this.read(item, place, rowPlace(item, index), depth + 1, inside));
-      const sameAs = (list: readonly unknown[]) =>
-        list.length === items.length && items.every((item, index) => Object.is(item, list[index]));
-      made = Array.isArray(before) && sameAs(before) ? before : sameAs(next) ? next : items;
+      const items: unknown[] = [];
+      for (let index = 0; index < next.length; index += 1) {
+        const item = next[index];
+        items.push(this.read(item, place, rowPlace(item, index), depth + 1, inside));
+      }
+      made = Array.isArray(before) && sameList(before, items) ? before : sameList(next, items) ? next : items;
     } else {
       const source = next as Record<string, unknown>;
       const fields = this.fields(source, place, depth, inside);
@@ -278,9 +289,13 @@ function eagerCall(stabilizer: Stabilizer, name: string, calls: unknown[][], res
   if (!call) {
     call = (...args: unknown[]) => {
       const value = (valueAt(stabilizer.latest, ["props", name]) as Fn | undefined)?.(...args);
-      const at = calls.findIndex(
-        (known) => known.length === args.length && known.every((arg, index) => Object.is(arg, args[index])),
-      );
+      let at = -1;
+      for (let i = 0; i < calls.length; i += 1) {
+        if (sameList(calls[i]!, args)) {
+          at = i;
+          break;
+        }
+      }
       return at >= 0 ? stabilizer.stabilize(value, ["results", name, at]) : value;
     };
     eagerCalls.set(results, call);

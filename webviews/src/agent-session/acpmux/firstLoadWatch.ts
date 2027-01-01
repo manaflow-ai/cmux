@@ -49,15 +49,22 @@ export type FirstLoadFields = {
 /// How far a shift reason's box moved: its trailing coordinate pair ("... 120.0 -> 98.5"). A row
 /// replaced, or the composer coming or going, names no distance: 0. Row ids hold digits too, so only
 /// the pair around the arrow is read.
+const MOVED_PX_RE = /(-?\d+(?:\.\d+)?) -> (-?\d+(?:\.\d+)?)$/;
+
 function movedPx(why: string): number {
-  const pair = /(-?\d+(?:\.\d+)?) -> (-?\d+(?:\.\d+)?)$/.exec(why);
+  const pair = MOVED_PX_RE.exec(why);
   return pair ? Math.round(Number(pair[2]) - Number(pair[1])) : 0;
 }
 
 /// The kind of a shift reason, with no row id in it.
 function kindOf(why: string | undefined): string {
   if (!why) return "";
-  if (why.startsWith("composer")) return why.split(" ").slice(0, 2).join(" ");
+  if (why.startsWith("composer")) {
+    const first = why.indexOf(" ");
+    if (first < 0) return why;
+    const second = why.indexOf(" ", first + 1);
+    return second < 0 ? why : why.slice(0, second);
+  }
   return why.includes("replaced") ? "bottom row replaced" : "bottom row moved";
 }
 
@@ -66,14 +73,31 @@ function kindOf(why: string | undefined): string {
 export function firstLoadFields(frames: FrameRecord[], painted?: number): FirstLoadFields | undefined {
   const metrics = classifyFrames(frames);
   if (metrics.firstContentMs === null) return undefined;
-  const seen = painted === undefined ? [] : metrics.shiftAt.filter((shift) => frames[shift.index]!.t >= painted);
+  let seenCount = 0;
+  let firstSeen: (typeof metrics.shiftAt)[number] | undefined;
+  if (painted !== undefined) {
+    for (let i = 0; i < metrics.shiftAt.length; i += 1) {
+      const shift = metrics.shiftAt[i]!;
+      if (frames[shift.index]!.t >= painted) {
+        if (firstSeen === undefined) firstSeen = shift;
+        seenCount += 1;
+      }
+    }
+  }
+  let copy = false;
+  for (let i = 0; i < frames.length; i += 1) {
+    if (frames[i]!.copyShown) {
+      copy = true;
+      break;
+    }
+  }
   return {
     painted: painted === undefined ? -1 : Math.round(painted),
-    seen: seen.length,
-    seenWhy: kindOf(seen[0]?.why),
-    seenAt: seen[0] && painted !== undefined ? Math.round(frames[seen[0].index]!.t - painted) : -1,
-    seenPx: seen[0] ? movedPx(seen[0].why) : 0,
-    copy: frames.some((frame) => frame.copyShown),
+    seen: seenCount,
+    seenWhy: kindOf(firstSeen?.why),
+    seenAt: firstSeen && painted !== undefined ? Math.round(frames[firstSeen.index]!.t - painted) : -1,
+    seenPx: firstSeen ? movedPx(firstSeen.why) : 0,
+    copy,
     frames: metrics.frames,
     first: Math.round(metrics.firstContentMs),
     settled: Math.round(metrics.finalFirstPaintMs ?? metrics.firstContentMs),
@@ -147,7 +171,16 @@ export function readFrame(doc: Document, now: number): FrameRecord {
       rows.push({ id: rowId, top: box.top, key: contentKey(row) });
     }
   }
-  rows.sort((a, b) => a.top - b.top);
+  if (rows.length > 1) {
+    let ordered = true;
+    for (let i = 1; i < rows.length; i += 1) {
+      if (rows[i]!.top < rows[i - 1]!.top) {
+        ordered = false;
+        break;
+      }
+    }
+    if (!ordered) rows.sort((a, b) => a.top - b.top);
+  }
   let composer: DOMRect | undefined;
   if (!rootHidden) {
     const composerNodes =

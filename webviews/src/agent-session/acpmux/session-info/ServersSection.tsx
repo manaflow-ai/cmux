@@ -18,6 +18,16 @@ import { Clock } from "../../../ui/Typography";
 
 const ROW_ICON = rowIconSize(12);
 
+function orderedServers(servers: readonly SessionInfoServer[]): readonly SessionInfoServer[] {
+  if (servers.length <= 1) return servers;
+  for (let i = 1; i < servers.length; i += 1) {
+    if (servers[i]!.startedAt > servers[i - 1]!.startedAt) {
+      return servers.slice().sort((a, b) => b.startedAt - a.startedAt);
+    }
+  }
+  return servers;
+}
+
 export function ServersSection({
   servers,
   onStop,
@@ -32,45 +42,43 @@ export function ServersSection({
   const now = useNow(servers.length > 0);
   return (
     <ul className="acpmux-session-info-list" data-section="servers">
-      {[...servers]
-        .sort((a, b) => b.startedAt - a.startedAt)
-        .map((server) => {
-          const port = server.ports[0];
-          const url = port === undefined ? undefined : serverUrl(server, port);
-          const address = url && previewAddress(url);
-          const open = url && onOpenUrl ? () => onOpenUrl(url) : undefined;
-          return (
-            <li
-              key={server.id}
-              className="acpmux-session-info-task acpmux-session-info-task--command"
-              data-kind="server"
-              data-state="running"
-              // tooltip-allow: the row cuts a long command; its whole text appears nowhere else.
-              title={server.command}
+      {orderedServers(servers).map((server) => {
+        const port = server.ports[0];
+        const url = port === undefined ? undefined : serverUrl(server, port);
+        const address = url && previewAddress(url);
+        const open = url && onOpenUrl ? () => onOpenUrl(url) : undefined;
+        return (
+          <li
+            key={server.id}
+            className="acpmux-session-info-task acpmux-session-info-task--command"
+            data-kind="server"
+            data-state="running"
+            // tooltip-allow: the row cuts a long command; its whole text appears nowhere else.
+            title={server.command}
+          >
+            <button
+              type="button"
+              className="acpmux-session-info-task__open"
+              disabled={!open}
+              aria-label={url ? t("sessionInfo.servers.open", { url }) : undefined}
+              onClick={open}
             >
-              <button
-                type="button"
-                className="acpmux-session-info-task__open"
-                disabled={!open}
-                aria-label={url ? t("sessionInfo.servers.open", { url }) : undefined}
-                onClick={open}
-              >
-                <Icon name="link.web" size={ROW_ICON} row fit className="acpmux-row-glyph" />
-                {address && <span className="acpmux-session-info-task__address">{address}</span>}
-                <span className="acpmux-session-info-task__command" data-detail={address ? "" : undefined}>
-                  {server.command}
-                </span>
-                <Clock
-                  className="acpmux-session-info-task__time"
-                  text={formatDuration(Math.max(0, now - server.startedAt))}
-                />
-              </button>
-              {onStop && server.stoppable !== false && (
-                <StopButton id={server.id} name={server.command} stop={onStop} solid />
-              )}
-            </li>
-          );
-        })}
+              <Icon name="link.web" size={ROW_ICON} row fit className="acpmux-row-glyph" />
+              {address && <span className="acpmux-session-info-task__address">{address}</span>}
+              <span className="acpmux-session-info-task__command" data-detail={address ? "" : undefined}>
+                {server.command}
+              </span>
+              <Clock
+                className="acpmux-session-info-task__time"
+                text={formatDuration(Math.max(0, now - server.startedAt))}
+              />
+            </button>
+            {onStop && server.stoppable !== false && (
+              <StopButton id={server.id} name={server.command} stop={onStop} solid />
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

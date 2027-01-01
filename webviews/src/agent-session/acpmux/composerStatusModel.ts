@@ -210,13 +210,13 @@ export function readComposerStatus(value: unknown): ComposerStatus | undefined {
   const raw = record(value);
   if (!raw || !Array.isArray(raw.items) || !Array.isArray(raw.facts)) return undefined;
   const items: StatusItem[] = [];
-  for (const entry of raw.items) {
-    const parsed = readStatusItem(entry);
+  for (let i = 0; i < raw.items.length; i += 1) {
+    const parsed = readStatusItem(raw.items[i]);
     if (parsed) items.push(parsed);
   }
   const facts: FooterFact[] = [];
-  for (const entry of raw.facts) {
-    const parsed = readFact(entry);
+  for (let i = 0; i < raw.facts.length; i += 1) {
+    const parsed = readFact(raw.facts[i]);
     if (parsed) facts.push(parsed);
   }
   return { items, facts };
@@ -226,15 +226,21 @@ export function readComposerStatus(value: unknown): ComposerStatus | undefined {
 /// to know (the turn's row carries it). The queue's own paused note said it before it moved into the
 /// dot (RFD 0128), so the dot says no less. No reason: the item as acpmux sent it.
 export function withPauseReason(items: readonly StatusItem[], reason: string | undefined): StatusItem[] {
-  if (!reason) return [...items];
-  return items.map((item) =>
-    item.kind === "queuePaused" && item.words === "status.queuePaused.paused"
-      ? { ...item, words: "status.queuePaused.why", subject: reason }
-      : item,
-  );
+  if (!reason) return items.slice();
+  const out: StatusItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    out.push(
+      item.kind === "queuePaused" && item.words === "status.queuePaused.paused"
+        ? { ...item, words: "status.queuePaused.why", subject: reason }
+        : item,
+    );
+  }
+  return out;
 }
 
 const RANK: Record<StatusLevel, number> = { info: 0, attention: 1, problem: 2 };
+const EMPTY_RECOVERY: { item?: StatusItem; wakeAt?: number } = {};
 
 /// Worst level first, then the oldest `since` (an unknown one last): acpmux's own order.
 export function byWorst(a: StatusItem, b: StatusItem): number {
@@ -244,27 +250,43 @@ export function byWorst(a: StatusItem, b: StatusItem): number {
 /// One item per kind, the worst (then the oldest) of each, in `byWorst` order. Items whose words this
 /// build does not know are dropped first, so they neither draw nor tint the dot.
 export function dedupe(items: readonly StatusItem[]): StatusItem[] {
-  if (items.length === 0) return [];
+  const len = items.length;
+  if (len === 0) return [];
+  if (len === 1) {
+    const only = items[0]!;
+    return statusWordsKey(only) ? [only] : [];
+  }
   const best = new Map<StatusKind, StatusItem>();
-  for (const item of items) {
+  for (let i = 0; i < len; i += 1) {
+    const item = items[i]!;
     if (!statusWordsKey(item)) continue;
     const held = best.get(item.kind);
     if (!held || byWorst(item, held) < 0) best.set(item.kind, item);
   }
   const out: StatusItem[] = [];
   for (const item of best.values()) out.push(item);
-  return out.sort(byWorst);
+  if (out.length > 1) out.sort(byWorst);
+  return out;
 }
 
 /// The items due by `now` (`statusDueAt`) whose words this build knows.
 export function shown(items: readonly StatusItem[], now: number): StatusItem[] {
-  return items.filter((item) => statusWordsKey(item, now) !== undefined);
+  if (items.length === 0) return [];
+  const out: StatusItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (statusWordsKey(item, now) !== undefined) out.push(item);
+  }
+  return out;
 }
 
 /// The earliest moment after `now` among `times`, the dot's one timer's wake; undefined when none.
 export function nextWake(times: readonly (number | undefined)[], now: number): number | undefined {
   let next: number | undefined;
-  for (const at of times) if (at !== undefined && at > now && (next === undefined || at < next)) next = at;
+  for (let i = 0; i < times.length; i += 1) {
+    const at = times[i];
+    if (at !== undefined && at > now && (next === undefined || at < next)) next = at;
+  }
   return next;
 }
 
@@ -279,7 +301,10 @@ export function lightsDot(item: Pick<StatusItem, "kind" | "words">): boolean {
 /// The worst level among `items`, or undefined for none.
 export function worstLevel(items: readonly StatusItem[]): StatusLevel | undefined {
   let worst: StatusLevel | undefined;
-  for (const item of items) if (worst === undefined || RANK[item.level] > RANK[worst]) worst = item.level;
+  for (let i = 0; i < items.length; i += 1) {
+    const level = items[i]!.level;
+    if (worst === undefined || RANK[level] > RANK[worst]) worst = level;
+  }
   return worst;
 }
 
@@ -308,7 +333,7 @@ export function hostRecoveryItem(host: HostRecovery | undefined, now: number): {
       },
     };
   }
-  return {};
+  return EMPTY_RECOVERY;
 }
 
 /// A send the composer holds until acpmux answers (sendWhenReady.ts), as a dot item.

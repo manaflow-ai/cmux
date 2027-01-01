@@ -99,8 +99,11 @@ export const TRACK_SELECTOR = [
 /** A step's target, or the elements it and the play clicked (`clicked` in playRunner.ts). */
 export type StepTargets = Element | readonly Element[] | null | undefined;
 
+const EMPTY_ELEMENTS: readonly Element[] = [];
+const EMPTY_ELEMENT_SET: ReadonlySet<Element> = new Set();
+
 export const targetList = (target: StepTargets): readonly Element[] =>
-  !target ? [] : "nodeType" in target ? [target as Element] : (target as readonly Element[]);
+  !target ? EMPTY_ELEMENTS : "nodeType" in target ? [target as Element] : (target as readonly Element[]);
 
 const ids = new WeakMap<Element, number>();
 let nextId = 1;
@@ -129,16 +132,22 @@ const surfaceIdOf = (element: Element) => {
 };
 
 /** The tracked boxes now, with each one's relation to `target` (the step's targets: any of them). */
-export function sampleBoxes(doc: Document, target: StepTargets, extra: Element[] = []): BoxFrame {
+export function sampleBoxes(doc: Document, target: StepTargets, extra: readonly Element[] = EMPTY_ELEMENTS): BoxFrame {
   const frame: BoxFrame = new Map();
   const view = doc.defaultView;
   const width = view?.innerWidth ?? 0;
   const height = view?.innerHeight ?? 0;
   // The row opening at the very bottom moves as one: what it holds (a batch's message rows) rises
   // with its toggle and the text above, so it is the target's as much as the toggle's line is.
-  const targets = targetList(target).map((each) => ({ each, folding: bottomFoldOf(each) }));
-  const moving = animatedElements(doc);
-  const folding = foldMovedElements(doc);
+  const rawTargets = targetList(target);
+  const targets: { each: Element; folding: Element | null }[] = [];
+  for (let i = 0; i < rawTargets.length; i += 1) {
+    const each = rawTargets[i]!;
+    targets.push({ each, folding: bottomFoldOf(each) });
+  }
+  const animations = doc.getAnimations?.() ?? [];
+  const moving = animatedElements(animations);
+  const folding = foldMovedElements(doc, animations);
   const pinnedLines = pinnedLiveLines(doc);
   const tracked = new Set<Element>();
   for (const el of doc.querySelectorAll(TRACK_SELECTOR)) tracked.add(el);
@@ -158,17 +167,22 @@ export function sampleBoxes(doc: Document, target: StepTargets, extra: Element[]
     const row = element.hasAttribute("data-row-id");
     const box = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
     const { shown, port } = view ? shownBox(element, box, view, !row, clips) : { shown: box, port: undefined };
-    const targeted = targets.some(
-      ({ each, folding }) =>
-        element === each || element.contains(each) || each.contains(element) || !!folding?.contains(element),
-    );
+    let targeted = false;
+    for (let i = 0; i < targets.length; i += 1) {
+      const { each, folding: fold } = targets[i]!;
+      if (element === each || element.contains(each) || each.contains(element) || !!fold?.contains(element)) {
+        targeted = true;
+        break;
+      }
+    }
     let after = false;
     let before = false;
     if (!targeted)
-      for (const { each, folding } of targets) {
+      for (let i = 0; i < targets.length; i += 1) {
+        const { each, folding: fold } = targets[i]!;
         const position = each.compareDocumentPosition(element);
         after ||= (position & 4) !== 0; // 4: DOCUMENT_POSITION_FOLLOWING (no global Node in tests)
-        before ||= !!folding && (position & 2) !== 0; // 2: DOCUMENT_POSITION_PRECEDING
+        before ||= !!fold && (position & 2) !== 0; // 2: DOCUMENT_POSITION_PRECEDING
       }
     const sample: BoxSample = {
       box,
@@ -225,7 +239,10 @@ const isClippingOverflow = (value: string | undefined) => value !== undefined &&
 export function insetCrop(clipPath: string): [number, number, number, number] | null {
   const inset = INSET_RE.exec(clipPath.trim());
   if (!inset) return null;
-  const words = inset[1]!.split(ROUND_SPLIT_RE)[0]!.trim().split(WS_SPLIT_RE);
+  const raw = inset[1]!;
+  const roundMatch = ROUND_SPLIT_RE.exec(raw);
+  const body = (roundMatch ? raw.slice(0, roundMatch.index) : raw).trim();
+  const words = body ? body.split(WS_SPLIT_RE) : [];
   if (!words.length || words.length > 4) return null;
   const sides: number[] = [];
   for (const word of words) {
@@ -289,10 +306,12 @@ export function shownBox(
 export const PIN_LIVE = "[data-pin-live]";
 /** The live lines held still now (`pinned`): each pinned thread's last row (pinnedLiveLine.ts pins
  *  the line only while it is the thread's last row). */
-function pinnedLiveLines(doc: Document): Set<Element> {
+function pinnedLiveLines(doc: Document): ReadonlySet<Element> {
+  const threads = doc.querySelectorAll(PIN_LIVE);
+  if (threads.length === 0) return EMPTY_ELEMENT_SET;
   const lines = new Set<Element>();
-  for (const thread of doc.querySelectorAll(PIN_LIVE)) {
-    const rows = thread.querySelectorAll(":scope > [data-row-id]");
+  for (let i = 0; i < threads.length; i += 1) {
+    const rows = threads[i]!.querySelectorAll(":scope > [data-row-id]");
     const last = rows[rows.length - 1];
     if (last) lines.add(last);
   }
@@ -315,35 +334,44 @@ function hasMovingKeyframe(effect: KeyframeEffect): boolean {
   return false;
 }
 
-function foldMovedElements(doc: Document): Set<Element> {
-  const moved = new Set<Element>();
-  if (!doc.querySelector(TURN_END_FOLDING)) return moved;
-  for (const animation of doc.getAnimations?.() ?? []) {
+function foldMovedElements(doc: Document, animations: readonly Animation[]): ReadonlySet<Element> {
+  if (animations.length === 0 || !doc.querySelector(TURN_END_FOLDING)) return EMPTY_ELEMENT_SET;
+  let moved: Set<Element> | undefined;
+  for (let i = 0; i < animations.length; i += 1) {
+    const animation = animations[i]!;
     if (animation.playState === "finished" || animation.playState === "idle") continue;
     if ("animationName" in animation || "transitionProperty" in animation) continue;
     const effect = animation.effect as KeyframeEffect | null;
     if (!effect?.target?.closest(TURN_END_FOLDING)) continue;
-    if (hasMovingKeyframe(effect)) moved.add(effect.target);
+    if (hasMovingKeyframe(effect)) {
+      if (!moved) moved = new Set();
+      moved.add(effect.target);
+    }
   }
-  return moved;
+  return moved ?? EMPTY_ELEMENT_SET;
 }
 
 /** The elements a keyframe animation (a CSSAnimation, not a transition, which can carry a real
  *  shift) is moving, running or waiting to start: an entrance rise. A shimmer or fade moves nothing
  *  and leaves its box judged as before. */
-function animatedElements(doc: Document): Set<Element> {
-  const moving = new Set<Element>();
-  for (const animation of doc.getAnimations?.() ?? []) {
+function animatedElements(animations: readonly Animation[]): ReadonlySet<Element> {
+  if (animations.length === 0) return EMPTY_ELEMENT_SET;
+  let moving: Set<Element> | undefined;
+  for (let i = 0; i < animations.length; i += 1) {
+    const animation = animations[i]!;
     if (animation.playState === "finished" || animation.playState === "idle") continue;
     if (!("animationName" in animation)) continue;
     const effect = animation.effect as KeyframeEffect | null;
     if (!effect?.target) continue;
-    if (hasMovingKeyframe(effect)) moving.add(effect.target);
+    if (hasMovingKeyframe(effect)) {
+      if (!moving) moving = new Set();
+      moving.add(effect.target);
+    }
   }
-  return moving;
+  return moving ?? EMPTY_ELEMENT_SET;
 }
 
-function inMotion(element: Element, moving: Set<Element>): boolean {
+function inMotion(element: Element, moving: ReadonlySet<Element>): boolean {
   for (let node: Element | null = element; node; node = node.parentElement) if (moving.has(node)) return true;
   return false;
 }

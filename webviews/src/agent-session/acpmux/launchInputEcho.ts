@@ -18,6 +18,9 @@ export const TYPED_AHEAD_EVENT = "cmux:typed-ahead";
 
 type Report = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
+const SWALLOW = () => undefined;
+
 let report: Report | undefined;
 let keyed = false;
 let reported = false;
@@ -34,8 +37,8 @@ export function watchLaunchInputEcho(send: Report, doc: Document = document): vo
     view.removeEventListener("keydown", key, true);
     view.removeEventListener(TYPED_AHEAD_EVENT, key, true);
   };
-  view.addEventListener("keydown", key, { capture: true, passive: true });
-  view.addEventListener(TYPED_AHEAD_EVENT, key, { capture: true, passive: true });
+  view.addEventListener("keydown", key, CAPTURE_PASSIVE);
+  view.addEventListener(TYPED_AHEAD_EVENT, key, CAPTURE_PASSIVE);
 }
 
 /// The composer's prompt changed (ComposerBox `onChange`): the first change after a typed key reports the frame
@@ -46,7 +49,7 @@ export function composerChanged(view: Window = window): void {
   const send = report;
   // After the frame that draws the change (the paint report's own rAF + task, App.tsx `pane.painted`).
   view.requestAnimationFrame(() =>
-    view.setTimeout(() => void send("pane.inputEchoed", { echoedEpochMs: Date.now() }).catch(() => undefined), 0),
+    view.setTimeout(() => void send("pane.inputEchoed", { echoedEpochMs: Date.now() }).catch(SWALLOW), 0),
   );
 }
 

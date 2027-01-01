@@ -83,7 +83,7 @@ export function fuzzyScore(query: string, name: string): number | null {
  * order is unchanged.
  */
 export function fuzzyFilter<T>(items: readonly T[], query: string, name: (item: T) => string): T[] {
-  if (query === "") return [...items];
+  if (query === "") return items.slice();
   const wanted = query.toLowerCase();
   const qAscii = isAscii(wanted);
   const prefix: T[] = [];
@@ -99,7 +99,7 @@ export function fuzzyFilter<T>(items: readonly T[], query: string, name: (item: 
     const score = fuzzyScoreLower(wanted, qAscii, rawName, lowerName);
     if (score !== null) scored.push({ item, score, index });
   }
-  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  if (scored.length > 1) scored.sort((a, b) => b.score - a.score || a.index - b.index);
   for (let i = 0; i < scored.length; i += 1) prefix.push(scored[i]!.item);
   return prefix;
 }
