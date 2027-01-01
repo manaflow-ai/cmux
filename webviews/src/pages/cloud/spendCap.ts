@@ -46,16 +46,20 @@ export function capBanner(cap: SpendCap | null | undefined): CapBanner | undefin
   return undefined;
 }
 
+const USD_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD" };
+const CLOCK_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const DAY_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium" };
+
 export function usd(value: number, language: string): string {
-  return intl.NumberFormat(language, { style: "currency", currency: "USD" }).format(value);
+  return intl.NumberFormat(language, USD_OPTS).format(value);
 }
 
 export function clockTime(ms: number, language: string): string {
-  return intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }).format(ms);
+  return intl.DateTimeFormat(language, CLOCK_TIME_OPTS).format(ms);
 }
 
 export function day(ms: number, language: string): string {
-  return intl.DateTimeFormat(language, { dateStyle: "medium" }).format(ms);
+  return intl.DateTimeFormat(language, DAY_OPTS).format(ms);
 }
 
 /** "$51.20 of $50.00 spent this period.", or nothing when either amount is unknown. */

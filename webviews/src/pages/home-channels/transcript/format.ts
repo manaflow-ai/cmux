@@ -6,23 +6,37 @@ import { intl } from "../../../ui/intl";
 
 export const MAX_FORMATTERS = 32;
 
-const formatters = new Map<
-  string,
-  { time: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; monthDay: Intl.DateTimeFormat; full: Intl.DateTimeFormat }
->();
+type FormatterBundle = {
+  time: Intl.DateTimeFormat;
+  weekday: Intl.DateTimeFormat;
+  monthDay: Intl.DateTimeFormat;
+  full: Intl.DateTimeFormat;
+};
 
-function formattersFor(language: string) {
+const TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const WEEKDAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "long" };
+const MONTH_DAY_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const FULL_DATE_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
+
+const formatters = new Map<string, FormatterBundle>();
+let lastLanguage: string | undefined;
+let lastEntry: FormatterBundle | undefined;
+
+function formattersFor(language: string): FormatterBundle {
+  if (language === lastLanguage && lastEntry !== undefined) return lastEntry;
   let entry = formatters.get(language);
   if (entry) {
     formatters.delete(language);
     formatters.set(language, entry);
+    lastLanguage = language;
+    lastEntry = entry;
     return entry;
   }
   entry = {
-    time: intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }),
-    weekday: intl.DateTimeFormat(language, { weekday: "long" }),
-    monthDay: intl.DateTimeFormat(language, { month: "short", day: "numeric" }),
-    full: intl.DateTimeFormat(language, { month: "short", day: "numeric", year: "numeric" }),
+    time: intl.DateTimeFormat(language, TIME_OPTS),
+    weekday: intl.DateTimeFormat(language, WEEKDAY_OPTS),
+    monthDay: intl.DateTimeFormat(language, MONTH_DAY_OPTS),
+    full: intl.DateTimeFormat(language, FULL_DATE_OPTS),
   };
   formatters.set(language, entry);
   while (formatters.size > MAX_FORMATTERS) {
@@ -30,12 +44,15 @@ function formattersFor(language: string) {
     if (oldest === undefined) break;
     formatters.delete(oldest);
   }
+  lastLanguage = language;
+  lastEntry = entry;
   return entry;
 }
 
 const startOfDay = (at: number) => {
   const date = new Date(at);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
 };
 
 /** Whole calendar days from `at` to `now` (local time; a DST day still counts as one). */

@@ -54,8 +54,9 @@ const localizedState = (t: ReturnType<typeof useT>, state: WorkflowAgent["state"
   }
 };
 const ROW_ICON = rowIconSize(12);
-const compactTokens = (value: number) =>
-  intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+const COMPACT_TOKEN_OPTS: Intl.NumberFormatOptions = { notation: "compact", maximumFractionDigits: 1 };
+const EMPTY_NAMES: readonly string[] = [];
+const compactTokens = (value: number) => intl.NumberFormat(undefined, COMPACT_TOKEN_OPTS).format(value);
 export function WorkflowCard({
   node,
   presentation = "selected",
@@ -80,7 +81,15 @@ export function WorkflowCard({
   const progress = total > 0 ? Math.min(1, done / total) : 0;
   // Every phase that runs now: two can run at once.
   const phases = runningPhases(workflow);
-  const phaseNames = phases.map((phase) => phase.name).filter(Boolean);
+  let phaseNames: readonly string[] = EMPTY_NAMES;
+  if (phases.length > 0) {
+    const names: string[] = [];
+    for (let i = 0; i < phases.length; i += 1) {
+      const name = phases[i]!.name;
+      if (name) names.push(name);
+    }
+    phaseNames = names;
+  }
   const latest = cardLine(workflow);
   const noteLine = latest ? undefined : workflowNoteLine(workflow);
   const showProgress = total > 0 || workflow.phases.length > 0;

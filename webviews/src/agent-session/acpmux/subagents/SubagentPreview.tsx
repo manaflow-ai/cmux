@@ -76,16 +76,13 @@ export function SubagentPreviewCard({
   const status = subagentStatus(agent, waiting, now);
   const own = subagentDisplayName(t, agent);
   const kind = agent.kind && agent.kind !== agent.name && !isRepeatedAgentKind(agent.kind) ? agent.kind : undefined;
-  const state = [
-    subagentStateText(t, agent, waiting, connectionQuiet, now),
-    subagentTime(agent, now),
-    // Its own name, when its chip names it by its task.
-    own !== title ? own : undefined,
-    kind !== own ? kind : undefined,
-    progress,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  let state = subagentStateText(t, agent, waiting, connectionQuiet, now);
+  const timeText = subagentTime(agent, now);
+  if (timeText) state = state ? `${state} · ${timeText}` : timeText;
+  // Its own name, when its chip names it by its task.
+  if (own && own !== title) state = state ? `${state} · ${own}` : own;
+  if (kind && kind !== own) state = state ? `${state} · ${kind}` : kind;
+  if (progress) state = state ? `${state} · ${progress}` : progress;
   const latest = agent.state === "failed" ? agent.error?.trim() : latestLine(t, agent, awaitsOwnWork(agent));
   const task = agent.task?.trim();
   return (

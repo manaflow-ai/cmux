@@ -35,6 +35,9 @@ export type AccountSwitcherProps = {
   card?: Omit<DeviceSignInCardProps, "family" | "view" | "look">;
 };
 
+const NO_HIDE_FAMILIES: readonly AccountFamily[] = [];
+const NO_ROWS: readonly AccountRowWire[] = [];
+
 const GROUP_KEY: Record<AccountFamily, string> = {
   github: "signIn.group.github",
   codex: "signIn.group.codex",
@@ -42,7 +45,14 @@ const GROUP_KEY: Record<AccountFamily, string> = {
 };
 
 export function AccountSwitcher(props: AccountSwitcherProps) {
-  const { accounts, signIn = null, look = "inline", busy = null, hideAddFamilies = [] } = props;
+  const { accounts, signIn = null, look = "inline", busy = null, hideAddFamilies = NO_HIDE_FAMILIES } = props;
+  const rowsByFamily: Partial<Record<AccountFamily, AccountRowWire[]>> = {};
+  for (let i = 0; i < accounts.length; i += 1) {
+    const row = accounts[i]!;
+    const bucket = rowsByFamily[row.family];
+    if (bucket) bucket.push(row);
+    else rowsByFamily[row.family] = [row];
+  }
   const strings = useSignInStrings();
   const card = (active: ActiveSignIn) => (
     <DeviceSignInCard family={active.family} view={active.view} look={look} {...props.card} />
@@ -59,7 +69,7 @@ export function AccountSwitcher(props: AccountSwitcherProps) {
       {look === "strip" && signIn && card(signIn)}
       {look === "sheet" && signIn && card(signIn)}
       {ACCOUNT_FAMILIES.map((family) => {
-        const rows = accounts.filter((row) => row.family === family);
+        const rows = rowsByFamily[family] ?? NO_ROWS;
         const signingHere = signIn?.family === family;
         return (
           <section className="group" key={family} data-sign-in-family={family}>
@@ -82,13 +92,15 @@ export function AccountSwitcher(props: AccountSwitcherProps) {
                         <div className="row-title">{title}</div>
                         {showEmail || row.plan || row.builtin ? (
                           <div className="row-help">
-                            {[
-                              showEmail ? row.email : null,
-                              row.plan ?? null,
-                              row.builtin ? strings.t("signIn.account.cliLogin") : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
+                            {(() => {
+                              let help = showEmail && row.email ? row.email : "";
+                              if (row.plan) help = help ? `${help} · ${row.plan}` : row.plan;
+                              if (row.builtin) {
+                                const cli = strings.t("signIn.account.cliLogin");
+                                if (cli) help = help ? `${help} · ${cli}` : cli;
+                              }
+                              return help;
+                            })()}
                           </div>
                         ) : null}
                       </div>
