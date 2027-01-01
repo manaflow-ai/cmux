@@ -54,6 +54,29 @@ import Testing
         #expect(missing.isEmpty, "\(missing.count) compact placements missing:\n\(missing.joined(separator: "\n"))")
     }
 
+    /// A catalog placement alone can disappear from the compact File menu or the sidebar's curated rows.
+    @Test func newWorkspaceGroupRunsWithoutAWorkspaceFromAllThreeMenus() throws {
+        _ = NSApplication.shared
+        let registry = ActionRegistry.standard()
+        var runs = 0
+        registry.bind("newWorkspaceGroup", invoke: { invocation in
+            #expect(invocation.origin == .user)
+            #expect(invocation.target == nil)
+            #expect(invocation["workspace"] == nil)
+            runs += 1
+        })
+        let file = try #require(Self.topMenu(.file, in: MainMenu.make(registry: registry)))
+        for menu in [file, registry.makeContextMenu(for: .sidebarNew), registry.makeContextMenu(for: .sidebarBackground)] {
+            let indices = menu.items.indices.filter {
+                let item = menu.items[$0]
+                return !item.isHidden && ActionRegistry.menuRun(of: item)?.id == "newWorkspaceGroup"
+            }
+            try #require(indices.count == 1, "Expected one New Workspace Group in \(menu.items.map(\.title))")
+            menu.performActionForItem(at: indices[0])
+        }
+        #expect(runs == 3)
+    }
+
     @Test func removedMainMenuActionsResolveFromPaletteSearch() {
         let registry = ActionRegistry.standard()
         // Give the provider every catalog fact so target-sensitive actions are included in
@@ -61,6 +84,9 @@ import Testing
         registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
         let items = RegistryPaletteProvider(registry: registry, includeUnbound: true).makeItems()
         let actionIDs = Set(items.compactMap(\.actionID))
+        // Empty and current-workspace creation must both stay searchable, even with a File menu item.
+        #expect(actionIDs.contains("newWorkspaceGroup"))
+        #expect(actionIDs.contains("workspace.moveToNewGroup"))
         for id in MainMenu.removedMainMenuActionIDs {
             #expect(actionIDs.contains(id), "removed menu action \(id) is not palette-searchable")
         }
@@ -79,7 +105,7 @@ import Testing
         // Install an Earlier Nightly… (Leo 2026-11-02); one Quit (CMUX-630, Leo 2026-11-15). Set Up cmux… is in Help.
         #expect(counts[.app] == 9)
         // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing's File item is hidden: it is palette-only (Lawrence 2026-12-07).
-        #expect(counts[.file] == 16)
+        #expect(counts[.file] == 17)
         #expect(counts[.edit] == 7)
         // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854);
         // Toggle Right Dock (⌥⌘B) directly beneath Toggle Left Sidebar (#74660).

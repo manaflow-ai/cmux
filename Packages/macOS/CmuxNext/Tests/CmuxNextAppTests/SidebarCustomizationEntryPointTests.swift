@@ -27,11 +27,13 @@ struct SidebarCustomizationEntryPointTests {
                 if item.isSeparatorItem { return ContextMenuLayout.separator }
                 return ActionRegistry.menuRun(of: item)?.id.rawValue ?? item.identifier?.rawValue ?? item.title
             }
-            var expected = [ContextMenuLayout.folderKey(.group), ContextMenuLayout.folderKey(.sort)]
+            var expected = ["newWorkspaceGroup", ContextMenuLayout.folderKey(.group), ContextMenuLayout.folderKey(.sort)]
             if hasRemove || !shown {
-                expected += [ContextMenuLayout.separator, shown ? "sidebar.home.remove" : "sidebar.home.add"]
+                let chiefAction = shown ? "sidebar.home.remove" : "sidebar.home.add"
+                expected += [ContextMenuLayout.separator, chiefAction]
                 let title = hasRemove ? (shown ? "Remove Chief from Sidebar" : "Add Chief to Sidebar") : "Show Chief"
-                #expect(menu.items.dropFirst(3).first?.title == title)
+                let item = menu.items.first { ActionRegistry.menuRun(of: $0)?.id.rawValue == chiefAction }
+                #expect(item?.title == title)
             }
             #expect(rows == expected + [ContextMenuLayout.separator, "workspace.restoreArchived"])
             #expect(menu.items.last?.title == (hasRemove ? "Restore Archived Workspaces" : "Restore Archived Workspace…"))

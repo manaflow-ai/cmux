@@ -123,9 +123,10 @@ struct ContextMenuShapeTests {
         }
     }
 
-    /// Group and Sort lead the background menu. Each sort stays inside Sort.
+    /// New Workspace Group precedes Group and Sort. Each sort stays inside Sort.
     @Test func theSidebarMenusNameWhatTheyDo() throws {
         let background = rows(.sidebarBackground)
+        #expect(background.first?.id == "newWorkspaceGroup")
         #expect(background.filter { $0.children != nil }.map(\.title) == ["Group", "Sort"])
         let section = try #require(submenu("Sort", in: background))
         let sorts: [ActionID] = ["workspace.sortByName", "workspace.sortByLastUsed", "workspace.sortByDirectory"]

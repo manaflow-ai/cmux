@@ -45,7 +45,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "palette.clearWorkspaceName", "editWorkspaceDescription", "palette.closeOtherWorkspaces",
             "palette.closeWorkspacesBelow", "palette.closeWorkspacesAbove", "workspace.closeAll",
             "workspace.closeAllInAllWindows", "palette.toggleWorkspacePin",
-            "palette.markWorkspaceRead", "palette.markWorkspaceUnread", "newWorkspaceGroup",
+            "palette.markWorkspaceRead", "palette.markWorkspaceUnread",
             "space.newWindow", "closeOtherTabsInPane", "navigate.next", "navigate.previous",
             "nextSurface", "prevSurface", "moveSurfaceLeft", "moveSurfaceRight",
             "moveSurfaceToPreviousPane", "moveSurfaceToNextPane", "moveSurfaceToPaneLeft",
