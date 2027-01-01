@@ -10,6 +10,28 @@ import CmuxNextDesign
 /// outside its bounds").
 @MainActor
 public final class TerminalConnectedDevicesPopover {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let material: OverlayMaterial
+        let isDark, drawsLines: Bool
+        let scale: CGFloat
+        let opaqueOverlayLift, cardOpacity: Double
+        let glassTint, windowBackground, textPrimary, textSecondary, hoverFill, separator: ColorKey
+    }
+
+    private struct PlacementKey: Equatable {
+        let anchorScreenRect: CGRect
+        let size: CGSize
+        let windowNumber: Int
+    }
+
     public let content = TerminalConnectedDevicesView()
     /// The popover closed (a dismiss or ``close()``).
     public var onClose: () -> Void = {}
@@ -17,6 +39,10 @@ public final class TerminalConnectedDevicesPopover {
     private let card: OverlaySurfaceView
     private weak var anchor: NSView?
     private var anchorRect: CGRect?
+    private var appliedThemeKey: AppliedThemeKey?
+    private var lastPlacementKey: PlacementKey?
+    var onApplyCardTheme: (@MainActor () -> Void)?
+    var onPlacePopup: (@MainActor () -> Void)?
 
     public init() {
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -30,7 +56,10 @@ public final class TerminalConnectedDevicesPopover {
         ])
         card = Glass.makeMenuPanel(content: body)
         popup.panel.adoptPopupStyle(card: card)
-        popup.onDismiss = { [weak self] in self?.onClose() }
+        popup.onDismiss = { [weak self] in
+            self?.lastPlacementKey = nil
+            self?.onClose()
+        }
         content.onResize = { [weak self] in self?.resize() }
     }
 
@@ -46,7 +75,7 @@ public final class TerminalConnectedDevicesPopover {
         self.anchor = anchor
         anchorRect = rect
         popup.panel.adoptThemeScope(of: anchor)
-        card.applyTheme()
+        applyCardThemeIfNeeded(in: anchor)
         popup.keepsOpen = { [weak anchor] event in
             guard let anchor, rect == nil, !anchor.isHiddenOrHasHiddenAncestor, event.window === anchor.window else { return false }
             return anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
@@ -59,11 +88,36 @@ public final class TerminalConnectedDevicesPopover {
     }
 
     public func close() {
+        lastPlacementKey = nil
         popup.hide()
     }
 
+    private func applyCardThemeIfNeeded(in anchor: NSView) {
+        let material = card.material
+        let isDark = anchor.themeTokens.isDark
+        let drawsLines = Borders.drawsLines
+        let scale = anchor.window?.backingScaleFactor ?? 2
+        let opaqueOverlayLift = ChromeTunables.opaqueOverlayLift.value
+        let cardOpacity = ChromeTunables.cardOpacity.value
+        let shouldApply: Bool = anchor.performWithTheme {
+            let key = AppliedThemeKey(
+                material: material, isDark: isDark, drawsLines: drawsLines, scale: scale,
+                opaqueOverlayLift: opaqueOverlayLift, cardOpacity: cardOpacity,
+                glassTint: ColorKey(Palette.glassTint), windowBackground: ColorKey(Palette.windowBackground),
+                textPrimary: ColorKey(Palette.textPrimary), textSecondary: ColorKey(Palette.textSecondary),
+                hoverFill: ColorKey(Palette.hoverFill), separator: ColorKey(Palette.separator)
+            )
+            guard appliedThemeKey != key else { return false }
+            appliedThemeKey = key
+            return true
+        }
+        guard shouldApply else { return }
+        card.applyTheme()
+        onApplyCardTheme?()
+    }
+
     /// The content's height changed: the card follows it while shown.
-    private func resize() {
+    func resize() {
         guard popup.isShown, let window = anchor?.window else { return }
         _ = place(in: window, makeKey: popup.panel.isKeyWindow)
     }
@@ -73,7 +127,14 @@ public final class TerminalConnectedDevicesPopover {
         let local = anchorRect ?? anchor.bounds
         let screenRect = window.convertToScreen(anchor.convert(local, to: nil))
         let size = CGSize(width: TerminalConnectedDevicesView.width, height: content.fittingHeight())
-        return popup.show(size: size, anchor: screenRect, in: window, preferred: .below, trailing: true, makeKey: makeKey) != nil
+        let key = PlacementKey(anchorScreenRect: screenRect, size: size, windowNumber: window.windowNumber)
+        if popup.isShown, lastPlacementKey == key, (!makeKey || popup.panel.isKeyWindow) { return true }
+        let shown = popup.show(size: size, anchor: screenRect, in: window, preferred: .below, trailing: true, makeKey: makeKey) != nil
+        if shown {
+            lastPlacementKey = key
+            onPlacePopup?()
+        }
+        return shown
     }
 
     /// The card's frame on screen while shown (tests).

@@ -28,6 +28,10 @@ public final class AppWidgetAreaView: NSView {
     /// The window whose occlusion the area follows (through the app's one sight observer).
     private weak var sightWindow: NSWindow?
     private(set) var cachedGridLayout: (sizes: [AppWidgetSize], width: CGFloat, frames: [CGRect], height: CGFloat)?
+    private var cachedAddButtonHeight: (font: NSFont?, height: CGFloat)?
+    var onMeasureAddButton: (@MainActor () -> Void)?
+    var onFollowSightRegistration: (@MainActor () -> Void)?
+    var onVisibilityUpdate: (@MainActor () -> Void)?
 
     public init(area: AppWidgetArea) {
         self.area = area
@@ -104,8 +108,17 @@ public final class AppWidgetAreaView: NSView {
         return frames.indices.contains(index) ? frames[index] : nil
     }
 
+    private func measuredAddButtonHeight() -> CGFloat {
+        let font = addButton.font
+        if let cached = cachedAddButtonHeight, cached.font == font { return cached.height }
+        let height = ceil(addButton.fittingSize.height)
+        cachedAddButtonHeight = (font, height)
+        onMeasureAddButton?()
+        return height
+    }
+
     /// The edit bar's height when it shows.
-    private var editBarHeight: CGFloat { area.isEditing ? ceil(addButton.fittingSize.height) + Metrics.space2 : 0 }
+    private var editBarHeight: CGFloat { area.isEditing ? measuredAddButtonHeight() + Metrics.space2 : 0 }
 
     public func preferredHeight(width: CGFloat) -> CGFloat {
         let tiles = resolvedGridLayout(for: area.tiles, width: width).height
@@ -136,7 +149,7 @@ public final class AppWidgetAreaView: NSView {
         if !editBar.isHidden {
             let barTop = layout.height + (layout.height > 0 ? Metrics.space2 : 0)
             let barFrame = CGRect(x: grid.inset, y: barTop, width: max(0, bounds.width - 2 * grid.inset),
-                                  height: ceil(addButton.fittingSize.height))
+                                  height: measuredAddButtonHeight())
             if editBar.frame != barFrame { editBar.frame = barFrame }
         }
     }
@@ -184,9 +197,14 @@ public final class AppWidgetAreaView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let sightWindow, sightWindow !== window { FrameScheduler.unfollowSight(of: sightWindow, owner: self) }
-        sightWindow = window
-        if let window { FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.updateVisibility() } }
+        if sightWindow !== window {
+            if let sightWindow { FrameScheduler.unfollowSight(of: sightWindow, owner: self) }
+            sightWindow = window
+            if let window {
+                FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.updateVisibility() }
+                onFollowSightRegistration?()
+            }
+        }
         if window != nil, galleryPending { openGallery() }
         updateVisibility()
     }
@@ -202,8 +220,9 @@ public final class AppWidgetAreaView: NSView {
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
+        let previous = frame.size
         super.setFrameSize(newSize)
-        updateVisibility()
+        if frame.size != previous { updateVisibility() }
     }
 
     /// Reports each tile shown or hidden to the area (which sends only changes).
@@ -213,5 +232,6 @@ public final class AppWidgetAreaView: NSView {
         for (instance, view) in tileViews {
             area.setVisible(shows && !view.visibleRect.isEmpty, instance: instance)
         }
+        onVisibilityUpdate?()
     }
 }
