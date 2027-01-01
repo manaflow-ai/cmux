@@ -691,9 +691,11 @@ export function paneSnapshotEffect({
         if ((directClient.current?.selectedSession ?? "") !== cloudTool.sessionId) return;
         const rendered = paletteCommands.current;
         if (rendered.sessionId !== cloudTool.sessionId) return;
-        // One argument: a browser's address, or the command a terminal runs first.
-        const open = rendered.commands[CLOUD_V2_TOOL_COMMANDS[cloudTool.tool]] as ((arg?: string) => void) | undefined;
-        open?.(cloudTool.tool === "terminal" ? cloudTool.run : cloudTool.url);
+        // Keep the native request ID separate from the terminal command or browser address.
+        const open = rendered.commands[CLOUD_V2_TOOL_COMMANDS[cloudTool.tool]] as
+          | ((arg?: string, requestID?: string) => void)
+          | undefined;
+        open?.(cloudTool.tool === "terminal" ? cloudTool.run : cloudTool.url, cloudTool.requestID);
         return;
       }
       // Native palette rows carry the session id focused when queued. Handle them after the render

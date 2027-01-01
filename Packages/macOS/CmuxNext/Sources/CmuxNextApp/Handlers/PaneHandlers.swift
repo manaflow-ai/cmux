@@ -172,7 +172,7 @@ enum PaneHandlers {
         // (`WorkspaceContentController.createInKeysTurn`): it goes out once the create before it is in the store, so a
         // quick second Cmd-D on the first one's stand-in names the daemon's pane (P0 2026-10-30).
         let previous = intended == nil ? nil : content?.pendingCreate
-        let work: ActionWork = Task {
+        let work: ActionWork = Task { [header = ctx.services.agentTabs.headerRequests.current] in
             var landed = false
             defer { ctx.services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) }
             defer { content?.layoutModel.settleSplitSizing(shownSizing, landed: landed) } // sent once the split landed, else dropped
@@ -184,6 +184,7 @@ enum PaneHandlers {
                     try await command.send(on: daemon)
                 }
                 BenchSpans.mark(provisional == nil ? "split.reply" : "split.reply.optimistic")
+                header?.created(created.surface, in: daemon.store)
                 if provisional == nil { content?.expectFocus(on: created.surface, generation: intent) }
                 landed = true
                 return nil

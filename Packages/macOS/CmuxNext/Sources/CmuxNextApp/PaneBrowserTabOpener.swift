@@ -123,7 +123,7 @@ struct PaneBrowserTabOpener {
             }
             let linkOpener = services.linkOpener
             let intent = background || beside ? nil : controller.workspace?.beginFocusIntent()
-            services.registry.track(Task {
+            services.registry.track(Task { [header = controller.services.agentTabs.headerRequests.current] in
                 do {
                     // A new tab the user asked for opens the New Tab page; an
                     // adopted page (popup, extension tab) keeps its own.
@@ -136,6 +136,7 @@ struct PaneBrowserTabOpener {
                     // A tab that stays here in the background loads now; one a placement moves (`beside`, `placementOwner`:
                     // opened in the background only until it lands) shows where it lands, as any shown tab.
                     let daemon = services.daemon(for: model), staysBehind = background && !beside && !placementOwner
+                    header?.created(surface, in: daemon.store)
                     if let child { pageRequests.adopt(child, surface: surface, on: daemon) } else if staysBehind { pageRequests.mountPage(on: surface, daemon: daemon) }
                     if beside {
                         linkOpener.moveBeside(surface, from: controller, focus: !background, target: url == nil ? .addressBar : .content,
@@ -223,10 +224,12 @@ extension PaneBrowserTabOpener {
         }
         BenchSpans.measure("split.layout") { controller.workspace?.applyCurrent() } // the split draws in the click's frame
         let content = controller.workspace, previous = content?.pendingCreate
-        let work: ActionWork = Task { _ = await previous?.value
+        let work: ActionWork = Task { [header = controller.services.agentTabs.headerRequests.current] in
+            _ = await previous?.value
             do {
                 let made = try await send { try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice, split: $0) }
                 if let made, !split.keepsFocus { controller.workspace?.expectFocus(on: made, target: focusesAddressBar ? .addressBar : .content, generation: intent) }
+                if let made { header?.created(made, in: controller.daemon.store) }
                 split.finished(made)
                 return nil
             } catch {
@@ -264,7 +267,7 @@ extension PaneBrowserTabOpener {
             CATransaction.begin(); CATransaction.setDisableActions(true); controller.selectWhenReported(surface: pending.surface); CATransaction.commit()
             if focusesAddressBar { controller.workspace?.expectFocus(on: pending.surface, target: .addressBar, generation: intent) }
         }
-        services.registry.track(Task {
+        services.registry.track(Task { [header = controller.services.agentTabs.headerRequests.current] in
             var landed = false; defer { if let keys { services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
             do {
                 var moved = false
@@ -277,6 +280,7 @@ extension PaneBrowserTabOpener {
                 let target = controller.successor ?? controller, selected = target.stripModel.selectedID?.rawValue
                 if !background { controller.workspace?.expectFocus(on: surface, target: focusesAddressBar ? .addressBar : .content, generation: intent) }
                 if selected == pending.tab || (!background && (selected == nil || target.pendingSelect.surface == pending.surface)) { controller.selectWhenReported(surface: surface) }
+                header?.created(surface, in: controller.daemon.store)
                 landed = true; then?(surface); return nil
             } catch {
                 if !(error is NewBrowserTabCancelled) { pending.reject() }

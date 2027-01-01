@@ -237,9 +237,10 @@ enum AgentBesidePlacement {
         }
         if waitsForExisting { services.registry.trackRollingBack("openDiffViewer", work) } else { services.registry.track(work) }
         }
-        return Opening(created: { [weak services, weak controller, weak clicked] surface in
+        return Opening(created: { [weak services, weak controller, weak clicked, header = services.agentTabs.headerRequests.current] surface in
             guard !finished else { return }
             finished = true
+            header?.created(surface, in: store)
             outbound?.made(surface)
             then?(surface)
             if !invocation.newColumnBeside, let services {

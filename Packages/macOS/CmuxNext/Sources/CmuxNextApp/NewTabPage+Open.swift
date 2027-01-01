@@ -210,11 +210,11 @@ extension NewTabPage {
         let services = pane.services, chat = (machine: pane.daemon.machineID, key: key) // chat: the Cloud v2 chat a machine terminal opens from
         let closePage = closesPage ? closingPage(key, in: pane) : {}
         // `after`: a kept place's own follow-up (its New Tab page closing), once the tab is in the pane.
+        let header = request.cloudTerminal == nil ? nil : services.agentTabs.headerRequests.take(request.cloudToolRequestID, chat: key, store: pane.daemon.store, browser: false, address: nil)
         let makeTab: CloudChatFocus.HeldMake = { target, placed, after in
             let landed: @MainActor (SurfaceID) -> Void = { surface in
-                placed?(surface)
-                closePage()
-                after?()
+                header?.created(surface, in: target.daemon.store)
+                placed?(surface); closePage(); after?()
             }
             switch request.kind {
             case .terminal where !request.run:

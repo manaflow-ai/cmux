@@ -131,7 +131,7 @@ extension PaneController {
         let ownsPlacement = placementOwner || (then == nil && homePlacement)
         let selectHere = !ownsPlacement
         // Nothing opens in Home's dock: without a placement of the caller's, the tab moves beside it.
-        let then = then ?? HomeDockOpens.placing(pane, services: services, focus: true, then: nil)
+        let then = services.agentTabs.headerRequests.recording(in: daemon.store, then: then ?? HomeDockOpens.placing(pane, services: services, focus: true, then: nil))
         let handle = pane.handle
         // From an agent tab, the agent's cwd (#16620), asked when the tab is made.
         let agent = cwd == nil && fromSelectedTab && !daemonResolvesCwd ? selectedAgentView : nil
