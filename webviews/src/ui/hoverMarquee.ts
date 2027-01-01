@@ -21,8 +21,33 @@ import "./hoverMarquee.css";
 /** Ambient: never holds a gallery step (gallery/frame/experimentRunner.ts), as the tree's marquee. */
 export const HOVER_MARQUEE_ID = "cmux-ambient:marquee";
 
+const MOTION_ATTRS = ["data-agent-motion"] as const;
 const reducedMotion = (doc: Document) => prefersReducedMotion(doc.defaultView);
 const motionOff = (doc: Document) => doc.documentElement.dataset.agentMotion === "off";
+
+function removeRunning(list: { line: HTMLElement; animation: Animation }[], target: Animation): void {
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i]!.animation === target) {
+      list.splice(i, 1);
+      return;
+    }
+  }
+}
+
+function toTextIndentKeyframes(keyframes: Keyframe[]): Keyframe[] {
+  const out: Keyframe[] = [];
+  for (let i = 0; i < keyframes.length; i += 1) {
+    const src = keyframes[i]!;
+    const tr = String(src.translate);
+    const space = tr.indexOf(" ");
+    const dst: Keyframe = { textIndent: space < 0 ? tr : tr.slice(0, space) };
+    for (const key in src) {
+      if (key !== "translate" && Object.hasOwn(src, key)) dst[key] = src[key];
+    }
+    out.push(dst);
+  }
+  return out;
+}
 
 /** How far `line`'s words run past its box, in px (0 when they fit). */
 export function marqueeTravel(line: HTMLElement): number {
@@ -72,7 +97,7 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
       );
       running.push({ line, animation: back });
       back.onfinish = () => {
-        running = running.filter((entry) => entry.animation !== back);
+        removeRunning(running, back);
         delete line.dataset.marquee;
       };
     }
@@ -98,10 +123,7 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
       const { keyframes, duration } = marqueeKeyframes(travel, timing);
       plans.push({
         line,
-        keyframes: keyframes.map(({ translate, ...rest }) => ({
-          ...rest,
-          textIndent: String(translate).split(" ")[0],
-        })),
+        keyframes: toTextIndentKeyframes(keyframes),
         duration,
         delayMs: timing.delayMs,
       });
@@ -112,7 +134,7 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
       line.dataset.marquee = "";
       const animation = line.animate(keyframes, { duration, delay: delayMs, id: HOVER_MARQUEE_ID });
       animation.onfinish = () => {
-        running = running.filter((entry) => entry.animation !== animation);
+        removeRunning(running, animation);
         delete line.dataset.marquee;
       };
       running.push({ line, animation });
@@ -143,7 +165,7 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
     if (attached) return;
     attached = true;
     // A policy change mid-scroll (`ui.animationSpeed: off`) stops it at once.
-    stopPolicy = observeRootAttributes(doc, ["data-agent-motion"], () => {
+    stopPolicy = observeRootAttributes(doc, MOTION_ATTRS, () => {
       if (motionOff(doc)) stop(false);
     });
     target.addEventListener("pointerenter", onEnter);

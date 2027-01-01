@@ -69,12 +69,15 @@ export function PlainCode({
 /// appends to its tail, so React skips reconciling every finished line chunk on each token with
 /// zero extra DOM wrapper elements.
 const CODE_CHUNK_LINES = 32;
+const WRAP_STYLE = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
+const MOTION_ATTRS = ["data-agent-motion"] as const;
 
 const PlainCodeChunk = memo(function PlainCodeChunk({ text, baseIndex }: { text: string; baseIndex: number }) {
   const lines = useMemo(() => text.split("\n"), [text]);
+  const visible = lines.length > CODE_CHUNK_LINES ? lines.slice(0, CODE_CHUNK_LINES) : lines;
   return (
     <>
-      {lines.slice(0, CODE_CHUNK_LINES).map((line, i) => (
+      {visible.map((line, i) => (
         <div key={baseIndex + i} className="cv-code-plain__line">
           {line || "​"}
         </div>
@@ -125,7 +128,10 @@ export function PlainCodeLines({
   wrap?: boolean;
   lineWindow?: LineWindow;
 }) {
-  const trimmed = useMemo(() => (trimTrailingLine ? code.replace(/\n$/, "") : code), [code, trimTrailingLine]);
+  const trimmed = useMemo(
+    () => (trimTrailingLine && code.endsWith("\n") ? code.slice(0, -1) : code),
+    [code, trimTrailingLine],
+  );
   const lines = useMemo(() => (lineWindow ? trimmed.split("\n") : undefined), [trimmed, lineWindow]);
   const chunks = useMemo(() => (lineWindow ? undefined : splitCodeChunks(trimmed)), [trimmed, lineWindow]);
   // Read off the window once: `ref={lineWindow.top}` makes the compiler treat `lineWindow` as a ref.
@@ -135,10 +141,7 @@ export function PlainCodeLines({
   const from = lineWindow?.from ?? 0;
   const drawn = lineWindow && lines ? lines.slice(from, lineWindow.to) : undefined;
   return (
-    <pre
-      className="cv-code-plain selectable"
-      style={wrap ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } : undefined}
-    >
+    <pre className="cv-code-plain selectable" style={wrap ? WRAP_STYLE : undefined}>
       {lineWindow && (
         <div ref={top} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.before }} />
       )}
@@ -214,7 +217,7 @@ function CodeHandoffFade({ code, lang, actions, artifactIdentity, artifactRevisi
   // data-agent-motion changes), so the plain card does not stay mounted under the highlighted one.
   useEffect(() => {
     if (stage !== "fading") return;
-    return observeRootAttributes(document, ["data-agent-motion"], () => {
+    return observeRootAttributes(document, MOTION_ATTRS, () => {
       if (isAgentMotionOff()) setStage("done");
     });
   }, [stage]);

@@ -41,11 +41,18 @@ function rowValue(inline: string, nested: string[]): string | string[] {
   const value = stripComment(inline);
   // A block scalar (`|`, `>`): its lines, folded to one.
   if (BLOCK_SCALAR_RE.test(value)) {
-    const folded: string[] = [];
-    for (const line of nested) folded.push(line.trim());
-    return folded.join(" ");
+    let folded = "";
+    for (let i = 0; i < nested.length; i += 1) {
+      if (i > 0) folded += " ";
+      folded += nested[i]!.trim();
+    }
+    return folded;
   }
-  if (value.startsWith("[") && value.endsWith("]")) return splitFlow(value.slice(1, -1)).map(unquote);
+  if (value.startsWith("[") && value.endsWith("]")) {
+    const items = splitFlow(value.slice(1, -1));
+    for (let i = 0; i < items.length; i += 1) items[i] = unquote(items[i]!);
+    return items;
+  }
   if (value.startsWith("{") && value.endsWith("}")) return splitFlow(value.slice(1, -1)).join(", ");
   if (value) return unquote(value);
   if (!nested.length) return "";
@@ -64,12 +71,12 @@ function rowValue(inline: string, nested: string[]): string | string[] {
     return items;
   }
   // A nested map: `key: value` pairs on one row.
-  const pairs: string[] = [];
-  for (const line of nested) {
-    const pair = stripComment(line.trim());
-    if (pair) pairs.push(pair);
+  let pairs = "";
+  for (let i = 0; i < nested.length; i += 1) {
+    const pair = stripComment(nested[i]!.trim());
+    if (pair) pairs = pairs ? `${pairs}; ${pair}` : pair;
   }
-  return pairs.join("; ");
+  return pairs;
 }
 
 /** The items of a flow collection's inside, split at top-level commas. */
@@ -86,17 +93,19 @@ function splitFlow(inside: string): string[] {
     else if (char === "[" || char === "{") depth++;
     else if (char === "]" || char === "}") depth--;
     else if (char === "," && depth === 0) {
-      items.push(inside.slice(start, index).trim());
+      const part = inside.slice(start, index).trim();
+      if (part) items.push(part);
       start = index + 1;
     }
   }
-  items.push(inside.slice(start).trim());
-  return items.filter(Boolean);
+  const tail = inside.slice(start).trim();
+  if (tail) items.push(tail);
+  return items;
 }
 
 function stripComment(value: string): string {
-  if (value.startsWith('"') || value.startsWith("'")) return value;
-  return value.replace(INLINE_COMMENT_RE, "").trim();
+  if (!value || value.startsWith('"') || value.startsWith("'")) return value;
+  return value.includes("#") ? value.replace(INLINE_COMMENT_RE, "").trim() : value.trim();
 }
 
 function unquote(value: string): string {
@@ -106,7 +115,13 @@ function unquote(value: string): string {
 }
 
 function indentOf(line: string): number {
-  return line.length - line.trimStart().length;
+  let i = 0;
+  while (i < line.length) {
+    const c = line.charCodeAt(i);
+    if (c !== 32 && c !== 9) break;
+    i += 1;
+  }
+  return i;
 }
 
 /** The table for `rows`: a key column and a value column; a list's items as small chips. */

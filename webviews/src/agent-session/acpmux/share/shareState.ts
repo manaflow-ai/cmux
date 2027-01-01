@@ -74,6 +74,9 @@ export interface ShareView {
   requests: ShareAccessRequest[];
 }
 
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const EMPTY_SHARES: readonly ChatShare[] = [];
+const INVITE_RESULT: { kind: "invite" } = { kind: "invite" };
 const live = (share: ChatShare) => share.state === "active" || share.state === "provisioning";
 
 /** The dialog's rows from the chat's shares: invitees across live shares (oldest first, one row per
@@ -134,17 +137,18 @@ export function shareView(shares: readonly ChatShare[]): ShareView {
 
   // One row per account (it may have asked on two live shares of the chat; the host approves or
   // declines every one), and none for an account that has access by now.
-  const requests = new Map<string, ShareAccessRequest>();
+  let requests: Map<string, ShareAccessRequest> | undefined;
   for (let i = 0; i < open.length; i += 1) {
     const shareRequests = open[i]!.requests;
     if (!shareRequests?.length) continue;
     for (let j = 0; j < shareRequests.length; j += 1) {
       const request = shareRequests[j]!;
-      if (people.has(request.account) || requests.has(request.account)) continue;
+      if (people.has(request.account) || requests?.has(request.account)) continue;
+      if (!requests) requests = new Map<string, ShareAccessRequest>();
       requests.set(request.account, request);
     }
   }
-  const sortedRequests = requests.size > 0 ? [...requests.values()] : [];
+  const sortedRequests = requests && requests.size > 0 ? [...requests.values()] : [];
   if (sortedRequests.length > 1) sortedRequests.sort((a, b) => a.requestedAt - b.requestedAt);
 
   return {
@@ -160,7 +164,7 @@ export function shareView(shares: readonly ChatShare[]): ShareView {
 /** The host's `share.op`; tests and the gallery replace it. */
 export type ShareCall = (op: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-export const nativeShareCall: ShareCall = (op, params = {}) => postNative("share.op", { op, ...params });
+export const nativeShareCall: ShareCall = (op, params = EMPTY_PARAMS) => postNative("share.op", { op, ...params });
 
 /** Cap on in-memory viewer links retained per session in LRU order. */
 export const MAX_MADE_LINKS = 128;
@@ -191,11 +195,11 @@ const RESTRICT_ROUNDS = 5;
 export function shareClient(sessionId: string, host: ShareCall = nativeShareCall) {
   // Every op names the chat it is for: the host refuses one whose tab shows another chat by now, so
   // a step never lands on a chat the person did not share.
-  const call: ShareCall = (op, params = {}) => host(op, { ...params, session: sessionId });
+  const call: ShareCall = (op, params = EMPTY_PARAMS) => host(op, { ...params, session: sessionId });
   return {
     async state(): Promise<ShareView> {
       const answer = (await call("state")) as { shares?: ChatShare[] } | undefined;
-      return shareView(answer?.shares ?? []);
+      return shareView(answer?.shares ?? EMPTY_SHARES);
     },
     invite: (account: string, role: ShareRole) => call("invite", { account, role }),
     remove: (account: string) => call("uninvite", { account }),
@@ -205,10 +209,19 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
     /** The viewer link Copy link hands out: the one this page made while it is live, else a new one. */
     async viewerLink(view: ShareView): Promise<string> {
       const kept = madeLinks.get(sessionId);
-      if (kept && view.links.some((share) => share.shareId === kept.shareId)) {
-        madeLinks.delete(sessionId);
-        madeLinks.set(sessionId, kept);
-        return kept.url;
+      if (kept) {
+        let stillLive = false;
+        for (let i = 0; i < view.links.length; i += 1) {
+          if (view.links[i]!.shareId === kept.shareId) {
+            stillLive = true;
+            break;
+          }
+        }
+        if (stillLive) {
+          madeLinks.delete(sessionId);
+          madeLinks.set(sessionId, kept);
+          return kept.url;
+        }
       }
       const made = (await call("link", { role: "view" })) as { shareId?: string; url?: string | null } | undefined;
       if (!made?.shareId || !made.url) {
@@ -229,7 +242,7 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
       for (let round = 0; round < RESTRICT_ROUNDS; round += 1) {
         for (const share of links) await call("revoke", { shareId: share.shareId });
         const answer = (await call("state")) as { shares?: ChatShare[] } | undefined;
-        links = shareView(answer?.shares ?? []).links;
+        links = shareView(answer?.shares ?? EMPTY_SHARES).links;
         if (links.length === 0) return;
       }
       throw new Error("share.restrict_raced");
@@ -260,9 +273,11 @@ export function inviteStep(
   role: ShareRole,
 ): { kind: "invite" } | { kind: "already" | "role"; account: string } {
   const target = normalAccount(account);
-  const known = view.people.find((person) => person.account === target);
-  if (!known) return { kind: "invite" };
-  return { kind: known.role === role ? "already" : "role", account: known.account };
+  for (let i = 0; i < view.people.length; i += 1) {
+    const known = view.people[i]!;
+    if (known.account === target) return { kind: known.role === role ? "already" : "role", account: known.account };
+  }
+  return INVITE_RESULT;
 }
 
 /** Whether `text` reads as an account the daemon takes: an email address or a cmux `@handle`. */

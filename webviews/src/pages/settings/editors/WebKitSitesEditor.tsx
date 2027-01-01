@@ -11,6 +11,7 @@ import { webKitSiteHost } from "./webKitSiteHost";
 
 export const WEBKIT_SITES_KEY = "browser.learnedWebKitSites";
 const NO_SITES: WebKitRuleSite[] = [];
+const EMPTY_HOSTS: string[] = [];
 
 /** A host-only rule covers its host and every subdomain (`spotify.com` covers `open.spotify.com`). */
 function coveredBy(host: string, pattern: string): boolean {
@@ -27,7 +28,7 @@ function coveredBy(host: string, pattern: string): boolean {
 export function WebKitSitesEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
   const ruleSites = useSettingsSelector((state) => state.host?.browser_webkit_sites) ?? NO_SITES;
-  const hosts = Array.isArray(value) ? value.map(String) : [];
+  const hosts = Array.isArray(value) && value.length > 0 ? value.map(String) : EMPTY_HOSTS;
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<"invalid" | "listed" | null>(null);
   const write = (next: string[]) => void store.set(row.key, next);
@@ -35,23 +36,24 @@ export function WebKitSitesEditor({ row, value, disabled, labelId }: EditorProps
     if (draft.trim() === "") return;
     const host = webKitSiteHost(draft);
     if (host === null) return setProblem("invalid");
-    if (ruleSites.some((site) => coveredBy(host, site.site))) return setProblem("listed");
+    for (let i = 0; i < ruleSites.length; i += 1) {
+      if (coveredBy(host, ruleSites[i]!.site)) return setProblem("listed");
+    }
     setProblem(null);
     setDraft("");
     if (!hosts.includes(host)) write([...hosts, host]);
   };
-  const siteEnginesTitle = rowsByKey.get("browser.siteEngines")?.title;
+  const siteEnginesTitle = ruleSites.length > 0 ? rowsByKey.get("browser.siteEngines")?.title : undefined;
+  const builtInLabel = ruleSites.length > 0 ? t("settingsPage.webKitSites.builtIn") : "";
+  const enginesLabel = ruleSites.length > 0 ? (siteEnginesTitle ? text(siteEnginesTitle) : "browser.siteEngines") : "";
+  const removeLabel = hosts.length > 0 ? t("settingsPage.remove") : "";
   return (
     <span className="string-map" data-webkit-sites="">
       {ruleSites.map((site) => (
         <span key={`rule:${site.site}`} className="string-map-item" data-webkit-rule={site.site}>
           <span className="string-map-key selectable">{site.site}</span>
           <span className="badge" data-webkit-built-in={site.built_in ? "" : undefined}>
-            {site.built_in
-              ? t("settingsPage.webKitSites.builtIn")
-              : siteEnginesTitle
-                ? text(siteEnginesTitle)
-                : "browser.siteEngines"}
+            {site.built_in ? builtInLabel : enginesLabel}
           </span>
         </span>
       ))}
@@ -64,7 +66,7 @@ export function WebKitSitesEditor({ row, value, disabled, labelId }: EditorProps
             size="sm"
             variant="ghost"
             className="icon-button"
-            aria-label={`${t("settingsPage.remove")} ${host}`}
+            aria-label={`${removeLabel} ${host}`}
             disabled={disabled}
             onClick={() => write(hosts.filter((item) => item !== host))}
           >

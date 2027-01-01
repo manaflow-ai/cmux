@@ -145,10 +145,17 @@ export function captureThemes(state: SettingsState): ThemeState[] {
 
 /** The state of every appearance target: the opened-with snapshot and Reset's starting point. */
 export function captureAppearance(state: SettingsState): TargetState[] {
-  const out: TargetState[] = captureKeys(state, appearanceKeys());
+  const out: TargetState[] = [];
+  for (const key of trackedKeys()) {
+    const row = state.rows.get(key);
+    if (row) out.push({ kind: "setting", key, value: row.value, customized: row.customized });
+  }
   const theme = state.host?.theme;
   if (theme?.levels) {
-    for (const level of theme.levels) out.push({ kind: "theme", level, spec: theme.current[level] ?? null });
+    for (let i = 0; i < theme.levels.length; i += 1) {
+      const level = theme.levels[i]!;
+      out.push({ kind: "theme", level, spec: theme.current[level] ?? null });
+    }
   }
   return out;
 }
@@ -181,11 +188,21 @@ function defaultText(state: SettingsState, key: string, value: unknown): string 
 
 function valueTitle(state: SettingsState, key: string, value: unknown): string {
   const row = rowsByKey.get(key);
-  const choice = row?.choices?.find((item) => item.value === value);
-  if (choice) return text(choice.title);
+  const choices = row?.choices;
+  if (choices) {
+    for (let i = 0; i < choices.length; i += 1) {
+      if (choices[i]!.value === value) return text(choices[i]!.title);
+    }
+  }
   // A background the schema lists no choice for: a picture of the host's grid, by its title.
-  const backdrop = typeof value === "string" ? state.host?.backdrops?.find((item) => item.id === value) : undefined;
-  if (backdrop) return backdrop.title;
+  if (typeof value === "string") {
+    const backdrops = state.host?.backdrops;
+    if (backdrops) {
+      for (let i = 0; i < backdrops.length; i += 1) {
+        if (backdrops[i]!.id === value) return backdrops[i]!.title;
+      }
+    }
+  }
   if (typeof value === "number") {
     const unit = unitLabel(row?.range);
     return unit ? `${displayNumber(value, row?.range)} ${unit}` : displayNumber(value, row?.range);
@@ -233,8 +250,14 @@ function originText(origin: string): string {
 /** "Opacity (by an agent)": a durable history change the page did not make, by its first row's
  * title and who made it. */
 export function durableLabel(entry: { keys: readonly string[]; origin: string }): string {
-  const key = entry.keys.find((item) => rowsByKey.has(item)) ?? entry.keys[0];
-  const row = key ? rowsByKey.get(key) : undefined;
-  const title = row ? text(row.title) : (key ?? t("settingsPage.history.settingsChange"));
+  let row;
+  for (let i = 0; i < entry.keys.length; i += 1) {
+    const candidate = rowsByKey.get(entry.keys[i]!);
+    if (candidate) {
+      row = candidate;
+      break;
+    }
+  }
+  const title = row ? text(row.title) : (entry.keys[0] ?? t("settingsPage.history.settingsChange"));
   return t("settingsPage.history.changeBy", title, originText(entry.origin));
 }

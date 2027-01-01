@@ -81,7 +81,6 @@ export function sendPromptAgainMenu(state: SendPromptAgainState, t: Translate): 
       }
     }
   }
-  const rows = (items: readonly RetryModel[]) => items.map(({ id, name }) => ({ id, name }));
   const menu: { -readonly [K in keyof SendPromptAgainMenu]: SendPromptAgainMenu[K] } = {
     sessionId: target.sessionId,
     rowId: target.footerId,
@@ -92,10 +91,50 @@ export function sendPromptAgainMenu(state: SendPromptAgainState, t: Translate): 
   };
   if (state.currentModel) menu.currentModel = current?.id ?? state.currentModel;
   if (sections.latest.length + sections.more.length > 1) {
-    menu.latestModels = rows(sections.latest);
-    menu.moreModels = rows(sections.more);
+    menu.latestModels = toMenuModels(sections.latest);
+    menu.moreModels = toMenuModels(sections.more);
   }
   return menu;
+}
+
+function toMenuModels(items: readonly RetryModel[]): { id: string; name: string }[] {
+  const out: { id: string; name: string }[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    out.push({ id: item.id, name: item.name });
+  }
+  return out;
+}
+
+function findModelInSections(
+  latest: readonly RetryModel[],
+  more: readonly RetryModel[],
+  id: string | undefined,
+): RetryModel | undefined {
+  if (id === undefined) return undefined;
+  for (let i = 0; i < latest.length; i += 1) {
+    if (latest[i]!.id === id) return latest[i]!;
+  }
+  for (let i = 0; i < more.length; i += 1) {
+    if (more[i]!.id === id) return more[i]!;
+  }
+  return undefined;
+}
+
+function hasIdentityInSections(
+  latest: readonly RetryModel[],
+  more: readonly RetryModel[],
+  identity: string | undefined,
+): boolean {
+  for (let i = 0; i < latest.length; i += 1) {
+    const model = latest[i]!;
+    if ((model.release ?? model.id) === identity) return true;
+  }
+  for (let i = 0; i < more.length; i += 1) {
+    const model = more[i]!;
+    if ((model.release ?? model.id) === identity) return true;
+  }
+  return false;
 }
 
 export type SendPromptAgainRequest = { sessionId: string; rowId: string; model?: string };
@@ -112,9 +151,7 @@ export async function sendPromptAgain<Draft>(
   const initial = deps.read();
   const target = sendPromptAgainTarget(initial);
   const initialSections = retryModelSections(initial.models, initial.currentModel, initial.harness, initial.top);
-  const selectedModel = [...initialSections.latest, ...initialSections.more].find(
-    (model) => model.id === request.model,
-  );
+  const selectedModel = findModelInSections(initialSections.latest, initialSections.more, request.model);
   if (request.model !== undefined && !selectedModel) return false;
   const selectedIdentity = selectedModel ? (selectedModel.release ?? selectedModel.id) : undefined;
   const matches = (requireSelectedModel = false) => {
@@ -130,13 +167,16 @@ export async function sendPromptAgain<Draft>(
       return false;
     if (request.model !== undefined) {
       const sections = retryModelSections(state.models, state.currentModel, state.harness, state.top);
-      const offered = [...sections.latest, ...sections.more].some(
-        (model) => (model.release ?? model.id) === selectedIdentity,
-      );
+      const offered = hasIdentityInSections(sections.latest, sections.more, selectedIdentity);
       if (!offered || !requireSelectedModel) return offered;
-      const currentModel = state.models.find(
-        (model) => model.id === state.currentModel || model.release === state.currentModel,
-      );
+      let currentModel: RetryModel | undefined;
+      for (let i = 0; i < state.models.length; i += 1) {
+        const model = state.models[i]!;
+        if (model.id === state.currentModel || model.release === state.currentModel) {
+          currentModel = model;
+          break;
+        }
+      }
       return (currentModel?.release ?? state.currentModel) === selectedIdentity;
     }
     return state.currentModel === initial.currentModel;
