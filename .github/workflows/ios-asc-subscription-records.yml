@@ -30,6 +30,11 @@ on:
         type: choice
         options: [plan, apply]
         default: plan
+      app:
+        description: production is IOS_APPSTORE_APP_ID (com.cmux.app.*); internal is IOS_INTERNAL_APP_ID (dev.cmux.app.internal.*), the same records under its product ids
+        type: choice
+        options: [production, internal]
+        default: production
       ref:
         description: Branch or SHA whose records.json and images to use
         required: false
@@ -39,7 +44,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-asc-subscription-records
+  group: ios-asc-subscription-records-${{ inputs.app }}
   cancel-in-progress: false
 
 env:
@@ -64,6 +69,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           MODE: ${{ inputs.mode }}
+          APP: ${{ inputs.app }}
           RECORDS_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
@@ -74,14 +80,14 @@ jobs:
               exit 0 ;;
           esac
           echo "here=false" >> "$GITHUB_OUTPUT"
-          gh workflow run ios-asc-subscription-records.yml --ref main -f mode="$MODE" -f ref="$RECORDS_REF"
+          gh workflow run ios-asc-subscription-records.yml --ref main -f mode="$MODE" -f app="$APP" -f ref="$RECORDS_REF"
           msg="dispatched from $REF, which the release environment (App Store Connect key) does not serve: forwarded to main, mode $MODE, records from $RECORDS_REF. Its run: https://github.com/$GH_REPO/actions/workflows/ios-asc-subscription-records.yml?query=branch%3Amain"
           echo "::notice::$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
   records:
     needs: route
-    name: Subscription records (${{ inputs.mode }})
+    name: Subscription records (${{ inputs.app }} ${{ inputs.mode }})
     if: github.repository == 'manaflow-ai/cmux' && needs.route.outputs.here == 'true'
     environment: release
     # It holds the App Store Connect key, so it takes an ephemeral Linux
@@ -89,7 +95,8 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }} # ephemeral-required: holds the App Store Connect key
     timeout-minutes: 15
     env:
-      ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
+      ASC_APP_ID: ${{ inputs.app == 'internal' && vars.IOS_INTERNAL_APP_ID || vars.IOS_APPSTORE_APP_ID }}
+      APP: ${{ inputs.app }}
       MODE: ${{ inputs.mode }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -110,7 +117,7 @@ jobs:
           set -euo pipefail
           case "$MODE" in plan|apply) ;; *) echo "mode is plan or apply, not $MODE"; exit 2 ;; esac
           if ! [[ "$ASC_APP_ID" =~ ^[0-9]+$ ]]; then
-            echo "no App Store Connect app id (repository variable IOS_APPSTORE_APP_ID)"; exit 1
+            echo "no App Store Connect app id for the $APP app (repository variable IOS_APPSTORE_APP_ID or IOS_INTERNAL_APP_ID)"; exit 1
           fi
           key="$RUNNER_TEMP/AuthKey.p8"
           trap 'rm -f "$key"' EXIT
@@ -119,7 +126,9 @@ jobs:
           unset ASC_API_KEY_P8_BASE64
           export ASC_API_KEY_PATH="$key"
           mkdir -p out
-          python3 -I cmux-next-ios/scripts/asc_subscription_records.py "$MODE" --app "$ASC_APP_ID" \
+          rename=()
+          if [ "$APP" = internal ]; then rename=(--rename com.cmux.app.=dev.cmux.app.internal.); fi
+          python3 -I cmux-next-ios/scripts/asc_subscription_records.py "$MODE" --app "$ASC_APP_ID" "${rename[@]}" \
             --json out/subscription-records.json | tee out/subscription-records.txt
           { echo '```'; cat out/subscription-records.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
