@@ -1,0 +1,19 @@
+# The daemon refuses every command it was not told to take over the link to a person's own remote machine. The Rust
+# test that asked for a decision on each app command ran in no pull request job when only the app's Swift changed.
+[step.owner-link-commands]
+job = "linux"
+timeout = 60
+# reads_diff = false: compares the app's commands with two lists on the tree, never the diff.
+reads_diff = false
+title = "App commands decided for a person's own remote machine"
+about = "every command the app sends its daemon is on exactly one list: taken over the owner link, or refused on purpose"
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/**/*.swift",
+  "cmux-tui/bindings/codegen/swift_app/bindings.json",
+  "cmux-tui/crates/cmux-tui-core/src/server/native_owner.rs",
+  "cmux-tui/crates/cmux-tui-core/src/server/remote_entry_native_dispatch_tests.rs",
+  "scripts/cmux-next/check-owner-link-commands.py",
+  "tests/test_cmux_next_owner_link_commands.py",
+  "ci/steps.d/owner-link-commands.toml",
+]
+run = "python3 tests/test_cmux_next_owner_link_commands.py"
