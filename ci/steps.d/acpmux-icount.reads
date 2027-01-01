@@ -60,10 +60,14 @@ cmux-tui/crates/acpmux-hot/src/**
 cmux-tui/crates/acpmux-hot/wit/**
 cmux-tui/crates/acpmux-list-types/Cargo.toml
 cmux-tui/crates/acpmux-list-types/src/**
+cmux-tui/crates/acpmux-placement/Cargo.toml
+cmux-tui/crates/acpmux-placement/src/**
 cmux-tui/crates/acpmux-rpc/Cargo.toml
 cmux-tui/crates/acpmux-rpc/src/**
 cmux-tui/crates/acpmux-sandbox/Cargo.toml
 cmux-tui/crates/acpmux-sandbox/src/**
+cmux-tui/crates/acpmux-session/Cargo.toml
+cmux-tui/crates/acpmux-session/src/**
 cmux-tui/crates/acpmux-store/**
 cmux-tui/crates/acpmux-tui/src/**
 cmux-tui/crates/acpmux/**

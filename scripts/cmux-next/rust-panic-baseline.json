@@ -32,11 +32,11 @@
    "unreachable": 2,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 834,
-   "string_slice": 94,
+   "indexing_slicing": 820,
+   "string_slice": 84,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2363,
-   "cast_possible_truncation": 315
+   "arithmetic_side_effects": 2137,
+   "cast_possible_truncation": 295
   },
   "acpmux-book": {
    "unwrap_used": 0,
@@ -154,6 +154,19 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 5,
    "cast_possible_truncation": 1
+  },
+  "acpmux-session": {
+   "unwrap_used": 0,
+   "expect_used": 0,
+   "panic": 0,
+   "unreachable": 0,
+   "todo": 0,
+   "unimplemented": 0,
+   "indexing_slicing": 14,
+   "string_slice": 10,
+   "panic_in_result_fn": 0,
+   "arithmetic_side_effects": 226,
+   "cast_possible_truncation": 20
   },
   "acpmux-standalone": {
    "unwrap_used": 0,

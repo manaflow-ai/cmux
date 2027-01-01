@@ -5,7 +5,8 @@
 #![cfg(target_os = "linux")]
 
 use super::*;
-use serde_json::json;
+use crate::store::EventRecord;
+use serde_json::{Value, json};
 
 const TURNS: u64 = 128;
 const SEGMENTS: u64 = 8;
@@ -53,7 +54,7 @@ fn a_full_span_window_holds_under_its_budget() {
         let state = full_window();
         let _ = thread_peak_take();
         let held = thread_peak_take().unwrap_or(0);
-        (state.reducer.spans.len(), held)
+        (state.span_count(), held)
     });
     println!("time-breakdown-memory spans={spans} held={held} per_span={}", held / spans.max(1));
     assert_eq!(spans, MAX_SPANS);

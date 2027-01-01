@@ -4,6 +4,7 @@
 use super::*;
 use crate::recovery::{annotate, kind};
 use crate::rpc::RpcError;
+use serde_json::json;
 
 #[test]
 fn antigravity_individual_quota_reached_classifies_as_usage_limit_with_switch_account_hint() {

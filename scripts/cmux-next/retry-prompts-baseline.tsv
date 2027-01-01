@@ -175,7 +175,7 @@ cmux-tui/crates/acpmux/src/server/mesh_send.rs	1
 cmux-tui/crates/acpmux/src/server/requests/workflow_dispatch.rs	2
 cmux-tui/crates/acpmux/src/share_host/link.rs	1
 cmux-tui/crates/acpmux/src/subsession_mcp.rs	1
-cmux-tui/crates/acpmux/src/usage_limit.rs	1
+cmux-tui/crates/acpmux-session/src/usage_limit.rs	1
 cmux-tui/crates/cmux-automations/src/webhook.rs	2
 cmux-tui/crates/cmux-git/src/native_hook.rs	1
 cmux-tui/crates/cmux-git/src/sync_barrier.rs	2

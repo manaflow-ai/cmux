@@ -50,10 +50,7 @@ pub struct ContextPromptOverrideView {
     pub project: Option<String>,
 }
 
-/// Approximate tokens for text we own. A harness-reported count is always preferred.
-pub fn estimated_tokens(text: &str) -> u64 {
-    text.chars().count().saturating_add(3).checked_div(4).unwrap_or(0) as u64
-}
+pub use acpmux_session::estimated_tokens;
 
 fn push_breakdown(parts: &mut Vec<ContextPart>, breakdown: &Value) {
     for (index, category) in
