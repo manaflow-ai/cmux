@@ -8,6 +8,7 @@ extension DockSidebarSeed {
         guard let connection = daemon.connection else { throw DaemonError.notConnected }
         home.expectPinBeforeCreate(session: daemon.store.registryID, key: key, room: room)
         _ = try await home.connection?.pinWorkspaceBeforeCreate(session: daemon.store.registryID, key: key, to: home.store.profile(room)?.id)
-        _ = try await connection.createWorkspaceWaitingForReply(name: RefusalStrings.dockWorkspaceName, key: key)
+        // Kind `dock`: the phone, the CLI and Cloud list no Dock as a workspace (cmux iOS showed a "Dock" row).
+        _ = try await connection.createWorkspaceWaitingForReply(name: RefusalStrings.dockWorkspaceName, key: key, dock: true)
     }
 }

@@ -478,15 +478,15 @@ fn dispatch_command(
         Command::NewWorkspace { name, cols, rows } => {
             cmd_workspaces::new_workspace(mux, actor, name, cols, rows)
         }
-        Command::CreateWorkspace { name, key, first_tab, name_source, mutation } => {
-            let explicit_name = name_source == Some(crate::resource_name::NameSource::User);
+        Command::CreateWorkspace { name, key, first_tab, name_source, kind, mutation } => {
             cmd_workspaces::create_workspace(
                 mux,
                 client,
                 name,
                 key,
                 first_tab,
-                explicit_name,
+                name_source == Some(crate::resource_name::NameSource::User),
+                kind,
                 mutation,
             )
         }

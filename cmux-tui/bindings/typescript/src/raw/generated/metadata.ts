@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8" as const;
+export const SDK_IR_SHA256 = "b9b4b94d0e5ee1fc291a3381ebebd99bcbd7a1a74f09f4acb0ef3ca0dced140d" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1353,6 +1353,10 @@ export const COMMAND_METADATA = {
       "first_tab": {
         "since": null,
         "capability": "workspace-first-tab-v1"
+      },
+      "kind": {
+        "since": null,
+        "capability": "workspace-kind-dock-v1"
       }
     },
     "stream": null,
@@ -17960,7 +17964,7 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         }
       },
       "kind": {
-        "description": "What the workspace is.",
+        "description": "What the workspace is. dock (workspace-kind-dock-v1): a window's Dock panel, which no list of workspaces shows.",
         "nullable": false,
         "presence": "optional",
         "since": 12,
@@ -17969,7 +17973,8 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "values": [
             "normal",
             "home",
-            "app"
+            "app",
+            "dock"
           ]
         }
       },
@@ -24122,6 +24127,20 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "scalar",
             "name": "string"
+          }
+        },
+        "kind": {
+          "capability": "workspace-kind-dock-v1",
+          "default": null,
+          "description": "dock: the workspace behind a window's Dock panel (Toggle Right Dock), kind dock in every read and in no list of workspaces. Absent or normal: an ordinary workspace.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "normal",
+              "dock"
+            ]
           }
         },
         "mutation_id": {

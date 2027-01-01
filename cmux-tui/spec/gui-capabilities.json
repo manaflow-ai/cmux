@@ -165,6 +165,10 @@
       "`create-workspace {first_tab}`: a workspace and its first browser tab in one request (a new",
       "browser workspace never holds a terminal first)."
     ]},
+    {"case": "workspaceKindDock", "wire": "workspace-kind-dock-v1", "tier": "optional", "doc": [
+      "`create-workspace {kind: \"dock\"}`: the workspace behind a window's Dock panel has kind `dock`, which",
+      "no list of workspaces shows (the phone's, the CLI's); a window record's `docks[].sidebar_panel` marks one made before."
+    ]},
     {"case": "frontendBrowserTabWorkspace", "wire": "frontend-browser-tab-workspace-v1", "tier": "optional", "doc": [
       "`new-frontend-browser-tab {workspace}`: a browser tab sent to a workspace itself, not to a pane."
     ]},

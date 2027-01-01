@@ -38,6 +38,12 @@ class WorkspaceDaemonTest {
         assertFalse(legacy.address().has("key"))
     }
 
+    /** A Mac window's Dock panel (kind `dock`, workspace-kind-dock-v1) is no workspace row. */
+    @Test fun dockPanelNotAWorkspace() {
+        assertNull(daemonWorkspace(workspace(shell).put("kind", "dock")))
+        assertEquals("Chief", requireNotNull(daemonWorkspace(workspace(shell).put("kind", "normal"))).name)
+    }
+
     @Test fun windowHomeNotAWorkspace() {
         val real = requireNotNull(daemonWorkspace(workspace(shell)))
         assertEquals("Chief", real.name)

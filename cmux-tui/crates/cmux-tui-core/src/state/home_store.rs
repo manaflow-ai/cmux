@@ -1,13 +1,17 @@
 //! `workspace-kind-v1`: the home workspace record (plans/cmux-next/home.md
 //! section 7). A workspace is `normal` unless a row here marks it `home`, or
 //! `app` with its `app_id` (`app-screens-v1`, state/app_workspaces.rs: one
-//! live app workspace per app).
+//! live app workspace per app), or `dock` (`workspace-kind-dock-v1`: the
+//! workspace behind a window's Dock panel, Toggle Right Dock; every list of
+//! workspaces leaves it out, see `dock_kind.rs`).
 //!
 //! Owner rules, all enforced in the store:
 //! - At most one home per store: a unique index on `kind`, and
 //!   `workspace.ensure_home` replays the existing home.
 //! - `kind` is written only in the commit that creates the workspace, and
-//!   never changes after.
+//!   never changes after. The one exception is `dock`: a normal workspace
+//!   that a window record names as its Dock panel (`docks[].sidebar_panel`)
+//!   is marked once (`dock_kind.rs`), for Docks made before the kind.
 //! - The home workspace is never closed: every close path refuses it with
 //!   `home.not_closable` before it ends a terminal, and the tombstone of
 //!   the durable row refuses it too.
@@ -34,6 +38,8 @@ pub(crate) const WORKSPACE_KIND_CAPABILITY: &str = "workspace-kind-v1";
 /// not a workspace the person made.
 pub(crate) const WORKSPACE_RECOVERED_CAPABILITY: &str = "workspace-recovered-v1";
 pub(crate) const HOME_KIND: &str = "home";
+/// `workspace-kind-dock-v1`: the kind of a Dock panel's workspace.
+pub(crate) const DOCK_KIND: &str = "dock";
 /// The fixed idempotency key and correlation key of the home creation.
 pub(crate) const HOME_CREATION_KEY: &str = "home";
 
@@ -41,13 +47,13 @@ pub(crate) fn create_home_schema(transaction: &Transaction<'_>) -> anyhow::Resul
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_kind (
            workspace_id TEXT PRIMARY KEY NOT NULL,
-           kind TEXT NOT NULL CHECK(kind IN ('home', 'app')),
+           kind TEXT NOT NULL CHECK(kind IN ('home', 'app', 'dock')),
            app_id TEXT,
            workspace_key TEXT,
            CHECK((kind = 'app') = (app_id IS NOT NULL))
          );",
     )?;
-    rebuild_home_only_kind_table(transaction)?;
+    rebuild_kind_table(transaction)?;
     transaction.execute_batch(
         "CREATE UNIQUE INDEX IF NOT EXISTS workspace_kind_one_home
            ON workspace_kind(kind) WHERE kind = 'home';
@@ -57,12 +63,14 @@ pub(crate) fn create_home_schema(transaction: &Transaction<'_>) -> anyhow::Resul
     Ok(())
 }
 
-/// The kind table of builds before `app-screens-v1` allows only `home`
-/// (`CHECK(kind = 'home')`, a unique index on `kind`). SQLite cannot change
-/// a CHECK, so the table is rebuilt once with the `app` kind and `app_id`;
-/// the home row keeps its workspace id. Older builds read the new table
-/// unchanged: their queries name `kind = 'home'` only.
-fn rebuild_home_only_kind_table(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+/// The kind table of older builds allows fewer kinds: only `home` before
+/// `app-screens-v1` (`CHECK(kind = 'home')`, no `app_id` or `workspace_key`),
+/// `home` and `app` before `workspace-kind-dock-v1`. SQLite cannot change a
+/// CHECK, so the table is rebuilt once with every kind; each row keeps its
+/// workspace id and fields. Older builds read the new table unchanged: their
+/// queries name `kind = 'home'` and `kind = 'app'` only, so a `dock` row reads
+/// as a normal workspace there.
+fn rebuild_kind_table(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let sql: Option<String> = transaction
         .query_row(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace_kind'",
@@ -70,23 +78,30 @@ fn rebuild_home_only_kind_table(transaction: &Transaction<'_>) -> anyhow::Result
             |row| row.get(0),
         )
         .optional()?;
-    if sql.as_deref().is_none_or(|sql| sql.contains("app_id")) {
+    let Some(sql) = sql else { return Ok(()) };
+    if sql.contains("'dock'") {
         return Ok(());
     }
-    transaction.execute_batch(
+    let copied = if sql.contains("app_id") {
+        "workspace_id, kind, app_id, workspace_key"
+    } else {
+        "workspace_id, kind"
+    };
+    transaction.execute_batch(&format!(
         "DROP INDEX IF EXISTS workspace_kind_one_home;
-         CREATE TABLE workspace_kind_app_screens (
+         DROP INDEX IF EXISTS workspace_kind_one_app;
+         CREATE TABLE workspace_kind_rebuilt (
            workspace_id TEXT PRIMARY KEY NOT NULL,
-           kind TEXT NOT NULL CHECK(kind IN ('home', 'app')),
+           kind TEXT NOT NULL CHECK(kind IN ('home', 'app', 'dock')),
            app_id TEXT,
            workspace_key TEXT,
            CHECK((kind = 'app') = (app_id IS NOT NULL))
          );
-         INSERT INTO workspace_kind_app_screens(workspace_id, kind)
-           SELECT workspace_id, kind FROM workspace_kind;
+         INSERT INTO workspace_kind_rebuilt({copied})
+           SELECT {copied} FROM workspace_kind;
          DROP TABLE workspace_kind;
-         ALTER TABLE workspace_kind_app_screens RENAME TO workspace_kind;",
-    )?;
+         ALTER TABLE workspace_kind_rebuilt RENAME TO workspace_kind;"
+    ))?;
     Ok(())
 }
 
@@ -99,11 +114,31 @@ pub(crate) enum EmptyWorkspaceMark {
     Home,
     /// The app workspace of this app (`app-screens-v1`).
     App(String),
+    /// A window's Dock panel (`workspace-kind-dock-v1`).
+    Dock,
 }
 
 impl EmptyWorkspaceMark {
     pub(crate) fn ephemeral(ephemeral: bool) -> Self {
         if ephemeral { Self::Ephemeral } else { Self::None }
+    }
+
+    /// The mark a `workspace.create` asks for: `ephemeral: true`, or
+    /// `kind: "dock"` (`workspace-kind-dock-v1`), never both (a Dock outlives
+    /// a restart). `kind: "normal"` and no field are no mark. The router
+    /// refuses a request this refuses before it commits anything, so the
+    /// stored intent of a terminal creation always reads back.
+    pub(crate) fn of_create(
+        fields: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, &'static str> {
+        let ephemeral =
+            fields.get("ephemeral").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        match fields.get("kind").and_then(serde_json::Value::as_str) {
+            None | Some("normal") => Ok(Self::ephemeral(ephemeral)),
+            Some(DOCK_KIND) if ephemeral => Err("a dock workspace cannot be ephemeral"),
+            Some(DOCK_KIND) => Ok(Self::Dock),
+            Some(_) => Err("kind must be normal or dock"),
+        }
     }
 
     pub(crate) fn writes(&self) -> bool {
@@ -116,7 +151,7 @@ impl EmptyWorkspaceMark {
     /// (`workspace-kind-v1`, `app-screens-v1`): a home announced as `normal` showed as an
     /// ordinary workspace row until the next tree read.
     pub(crate) fn shows_in_tree(&self) -> bool {
-        matches!(self, Self::Home | Self::App(_))
+        matches!(self, Self::Home | Self::App(_) | Self::Dock)
     }
 
     /// The field the creation fingerprint carries for this mark.
@@ -126,6 +161,7 @@ impl EmptyWorkspaceMark {
             Self::Ephemeral => Some(("ephemeral", serde_json::Value::Bool(true))),
             Self::Home => Some(("kind", serde_json::Value::String(HOME_KIND.to_string()))),
             Self::App(app) => Some(("app", serde_json::Value::String(app.clone()))),
+            Self::Dock => Some(("kind", serde_json::Value::String(DOCK_KIND.to_string()))),
         }
     }
 
@@ -147,6 +183,7 @@ impl EmptyWorkspaceMark {
                 place_home_first(transaction, workspace_key)
             }
             Self::App(app) => mark_workspace_app(transaction, workspace_id, workspace_key, app),
+            Self::Dock => mark_workspace_dock(transaction, workspace_id, workspace_key).map(|_| ()),
         }
     }
 }
@@ -207,6 +244,36 @@ pub(crate) fn live_app_workspaces(
     let rows = statement
         .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
         .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// The kind row of a Dock panel's workspace. A workspace that has a kind
+/// already keeps it (a home or an app workspace is never a Dock). Answers
+/// whether it wrote the row.
+pub(crate) fn mark_workspace_dock(
+    transaction: &Transaction<'_>,
+    workspace_id: &str,
+    workspace_key: &str,
+) -> anyhow::Result<bool> {
+    Ok(transaction.execute(
+        "INSERT OR IGNORE INTO workspace_kind(workspace_id, kind, workspace_key)
+         VALUES(?1, 'dock', ?2)",
+        [workspace_id, workspace_key],
+    )? > 0)
+}
+
+/// The key of every live Dock panel workspace (the raw tree's presentation
+/// snapshot), read as [`live_app_workspaces`] reads apps.
+pub(crate) fn live_dock_workspaces(
+    connection: &Connection,
+) -> anyhow::Result<std::collections::HashSet<String>> {
+    let mut statement = connection.prepare(
+        "SELECT k.workspace_key
+         FROM workspace_kind AS k
+         JOIN workspaces AS w ON w.workspace_key = k.workspace_key
+         WHERE k.kind = 'dock' AND w.tombstoned = 0",
+    )?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<_, _>>()?;
     Ok(rows)
 }
 

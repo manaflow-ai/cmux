@@ -258,6 +258,12 @@ the shortcut to open the right sidebar (with just the dock)".
   2. Classic's `~/.config/cmux/dock.json` (read-only; isolated via `CMUX_NEXT_CLASSIC_IMPORT_DIR` on DEV builds),
   3. Classic's newest `session-<bundle>.json` (`window.dock` split/pane layout),
   4. One plain terminal, as before.
+- The Dock's workspace has kind `dock` (`workspace-kind-dock-v1`, cmux-tui `state/dock_kind.rs`): it is window chrome,
+  not one of the person's workspaces, so no list shows it — the Mac's sidebar (`SidebarMapping`, beside
+  `WindowState.sidebarMembers`), the phone's Workspaces list, `workspace.list` (CLI, MCP, SDKs) and the Cloud host
+  replica. The empty Dock page's create sends `create-workspace {kind: "dock"}`; the window record mirror sends
+  `docks[].sidebar_panel`, which marks a Dock made before the kind (or seeded with terminals) once, in the record's
+  commit. A workspace docked by hand (Dock Workspace Left/Right/Top/Bottom) stays a normal, listed workspace (W3).
 - Code: `DockConfig`, `ClassicDockSnapshot`, `DockSidebarSeed`, `WorkspaceBlueprintBuilder`
   (`CmuxNextDaemonService/WindowDock`), `WindowDockFrame`, `WindowDockFrame+Operations`, `WindowDockActions`,
   `WindowController+MultiView`, `cmux-classic-import` (`decode.rs`, `plan.rs`).

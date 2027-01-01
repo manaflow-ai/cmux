@@ -2742,7 +2742,7 @@ class Workspace:
     icon: Union[str, None, MissingType] = field(default=MISSING)
     keep_awake: Union[bool, MissingType] = field(default=MISSING)
     key: Union[str, MissingType] = field(default=MISSING)
-    kind: Union[Literal['normal', 'home', 'app'], MissingType] = field(default=MISSING)
+    kind: Union[Literal['normal', 'home', 'app', 'dock'], MissingType] = field(default=MISSING)
     label: Union[str, None, MissingType] = field(default=MISSING)
     marked_unread: Union[bool, MissingType] = field(default=MISSING)
     name_revision: Union[str, MissingType] = field(default=MISSING)
@@ -4028,6 +4028,7 @@ class CreateWorkspaceRequest:
     origin: Union[str, None, MissingType] = field(default=MISSING)
     mutation_id: Union[str, None, MissingType] = field(default=MISSING)
     first_tab: Union[WorkspaceFirstTab, None, MissingType] = field(default=MISSING)
+    kind: Union[Literal['normal', 'dock'], None, MissingType] = field(default=MISSING)
     name_source: Union[NameSource, None, MissingType] = field(default=MISSING)
 
 

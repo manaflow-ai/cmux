@@ -1,6 +1,8 @@
 //! `workspace-kind-v1` in the raw tree: `Workspace.kind` is `"home"` for the
 //! store's home workspace, `"app"` for an app workspace (`app-screens-v1`,
-//! with `Workspace.app`), and `"normal"` otherwise.
+//! with `Workspace.app`), `"dock"` for a window's Dock panel
+//! (`workspace-kind-dock-v1`: no list of workspaces shows it), and
+//! `"normal"` otherwise.
 
 use crate::workspace_registry::PresentationSnapshot;
 
@@ -9,6 +11,8 @@ pub(crate) fn raw_workspace_kind(presentation: &PresentationSnapshot, key: &str)
         "home"
     } else if presentation.app_workspaces.contains_key(key) {
         "app"
+    } else if presentation.dock_workspaces.contains(key) {
+        crate::state::home_store::DOCK_KIND
     } else {
         "normal"
     }

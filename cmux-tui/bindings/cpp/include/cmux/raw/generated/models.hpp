@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+inline constexpr std::string_view kProtocolIrSha256 = "b9b4b94d0e5ee1fc291a3381ebebd99bcbd7a1a74f09f4acb0ef3ca0dced140d";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -803,6 +803,7 @@ enum class BrowserMouseGuardedRequestKind;
 struct CloudAttachmentUploadResultStored;
 struct ConversationAttachmentUploadResultStored;
 enum class CopyRequestMode;
+enum class CreateWorkspaceRequestKind;
 enum class IdsRequestKind;
 enum class SubscribeRequestTreeEvents;
 enum class ZoomPaneRequestMode;
@@ -3010,6 +3011,11 @@ struct CreateWorkspaceGroupRequest {
     friend bool operator==(const CreateWorkspaceGroupRequest&, const CreateWorkspaceGroupRequest&) = default;
 };
 
+enum class CreateWorkspaceRequestKind {
+    normal,
+    dock,
+};
+
 enum class NameSource {
     user,
     auto_,
@@ -3040,6 +3046,7 @@ struct CreateWorkspaceRequest {
     Field<std::uint64_t> expected_revision{};
     Field<WorkspaceFirstTab> first_tab{};
     Field<std::string> key{};
+    Field<CreateWorkspaceRequestKind> kind{};
     Field<std::string> mutation_id{};
     Field<std::string> name{};
     Field<NameSource> name_source{};
@@ -6835,6 +6842,7 @@ enum class WorkspaceKind {
     normal,
     home,
     app,
+    dock,
 };
 
 struct Workspace {
@@ -11956,6 +11964,12 @@ template <>
 struct Codec<CopyRequestMode> {
     static Result<Json> encode(const CopyRequestMode& value);
     static Result<CopyRequestMode> decode(const Json& value);
+};
+
+template <>
+struct Codec<CreateWorkspaceRequestKind> {
+    static Result<Json> encode(const CreateWorkspaceRequestKind& value);
+    static Result<CreateWorkspaceRequestKind> decode(const Json& value);
 };
 
 template <>

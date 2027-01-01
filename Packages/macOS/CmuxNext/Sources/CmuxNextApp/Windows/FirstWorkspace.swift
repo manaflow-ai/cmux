@@ -43,7 +43,7 @@ struct FirstWorkspaceLaunch {
         let services = manager.services
         func usable(_ id: String) -> Bool {
             guard let workspace = services.workspace(id: id) else { return false }
-            return !workspace.isAnyHome && !workspace.ephemeral
+            return !workspace.isAnyHome && !workspace.isDockPanel && !workspace.ephemeral
                 && (services.home.homeWorkspaceID == nil || workspace.resourceID != services.home.homeWorkspaceID)
         }
         if let id = state.workspaceID, usable(id) { return id }

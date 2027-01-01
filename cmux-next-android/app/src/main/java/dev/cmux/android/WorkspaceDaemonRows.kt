@@ -34,7 +34,10 @@ private data class ListedTab(
 /** Decode the list-workspaces view used by DaemonTree.swift. A public workspace
  * resource, its stable key, and an integer surface are distinct address spaces. */
 internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMillis()): WsItem? {
-    if (row.text("kind") == "home") return null
+    // The Mac's home workspace and a Mac window's Dock panel (kind `dock`, workspace-kind-dock-v1)
+    // are never workspace rows, as on the Mac's sidebar and the iPhone.
+    val kind = row.text("kind")
+    if (kind == "home" || kind == "dock") return null
     val macId = row.text("macId") ?: return null
     val key = row.text("key")
     val legacy = if (key == null) row.numberText("id")?.toLong() ?: return null else null

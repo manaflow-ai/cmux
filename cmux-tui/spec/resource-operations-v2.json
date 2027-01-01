@@ -46459,6 +46459,17 @@
             },
             "description": "An ephemeral workspace is closed by the daemon at its next start."
           },
+          "kind": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "normal",
+                "dock"
+              ]
+            },
+            "description": "workspace-kind-dock-v1. dock: the workspace behind a window's Dock panel (Toggle Right Dock). Its kind is `dock` in every read, and workspace.list and the sidebars leave it out. Not with ephemeral. Default normal."
+          },
           "focus": {
             "required": false,
             "type": {

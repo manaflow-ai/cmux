@@ -12920,20 +12920,65 @@ func (value *CreateTerminalOptions) UnmarshalJSON(data []byte) error {
 }
 
 // CreateWorkspaceRequest is the exact create-workspace wire payload.
+type CreateWorkspaceRequestKind string
+
+const (
+	CreateWorkspaceRequestKindNormal CreateWorkspaceRequestKind = "normal"
+	CreateWorkspaceRequestKindDock   CreateWorkspaceRequestKind = "dock"
+)
+
+func (value CreateWorkspaceRequestKind) valid() bool {
+	switch value {
+	case CreateWorkspaceRequestKindNormal, CreateWorkspaceRequestKindDock:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value CreateWorkspaceRequestKind) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "CreateWorkspaceRequestKind", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *CreateWorkspaceRequestKind) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := CreateWorkspaceRequestKind(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "CreateWorkspaceRequestKind", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
 type CreateWorkspaceRequest struct {
 	ExpectedGeneration Presence[string] `json:"-"`
 	ExpectedRevision   Presence[uint64] `json:"-"`
 	// The workspace's first tab, made in the same request: {kind: "browser"} with the fields of new-frontend-browser-tab except pane, workspace, split and after. A first tab that cannot be made takes the workspace back; a replayed create replays a keyed tab and makes no second unkeyed one. The reply's first_tab is new-frontend-browser-tab's reply.
-	FirstTab   Presence[WorkspaceFirstTab] `json:"-"`
-	Key        Presence[string]            `json:"-"`
-	MutationID Presence[string]            `json:"-"`
-	Name       Presence[string]            `json:"-"`
+	FirstTab Presence[WorkspaceFirstTab] `json:"-"`
+	Key      Presence[string]            `json:"-"`
+	// dock: the workspace behind a window's Dock panel (Toggle Right Dock), kind dock in every read and in no list of workspaces. Absent or normal: an ordinary workspace.
+	Kind       Presence[CreateWorkspaceRequestKind] `json:"-"`
+	MutationID Presence[string]                     `json:"-"`
+	Name       Presence[string]                     `json:"-"`
 	// user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace.
 	NameSource Presence[NameSource] `json:"-"`
 	Origin     Presence[string]     `json:"-"`
 }
 
 func (value CreateWorkspaceRequest) MarshalJSON() ([]byte, error) {
+	if fieldValue, ok := value.Kind.Get(); ok {
+		switch fieldValue {
+		case "normal", "dock":
+		default:
+			return nil, fmt.Errorf("encode CreateWorkspaceRequest.Kind: invalid value %v", fieldValue)
+		}
+	}
 	type wire CreateWorkspaceRequest
 	encoded, err := json.Marshal(wire(value))
 	if err != nil {
@@ -12991,6 +13036,18 @@ func (value CreateWorkspaceRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["key"] = encodedField
 	}
+	if value.Kind.IsAbsent() {
+		delete(object, "kind")
+	} else if value.Kind.IsNull() {
+		object["kind"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Kind.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CreateWorkspaceRequest.Kind: %w", err)
+		}
+		object["kind"] = encodedField
+	}
 	if value.MutationID.IsAbsent() {
 		delete(object, "mutation_id")
 	} else if value.MutationID.IsNull() {
@@ -13047,14 +13104,15 @@ func (value *CreateWorkspaceRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CreateWorkspaceRequest: expected object")
 	}
 	var fields struct {
-		ExpectedGeneration Presence[string]            `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
-		FirstTab           Presence[WorkspaceFirstTab] `json:"first_tab"`
-		Key                Presence[string]            `json:"key"`
-		MutationID         Presence[string]            `json:"mutation_id"`
-		Name               Presence[string]            `json:"name"`
-		NameSource         Presence[NameSource]        `json:"name_source"`
-		Origin             Presence[string]            `json:"origin"`
+		ExpectedGeneration Presence[string]                     `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]                     `json:"expected_revision"`
+		FirstTab           Presence[WorkspaceFirstTab]          `json:"first_tab"`
+		Key                Presence[string]                     `json:"key"`
+		Kind               Presence[CreateWorkspaceRequestKind] `json:"kind"`
+		MutationID         Presence[string]                     `json:"mutation_id"`
+		Name               Presence[string]                     `json:"name"`
+		NameSource         Presence[NameSource]                 `json:"name_source"`
+		Origin             Presence[string]                     `json:"origin"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CreateWorkspaceRequest: %w", err)
@@ -13065,6 +13123,7 @@ func (value *CreateWorkspaceRequest) UnmarshalJSON(data []byte) error {
 	decoded.ExpectedRevision = fields.ExpectedRevision
 	decoded.FirstTab = fields.FirstTab
 	decoded.Key = fields.Key
+	decoded.Kind = fields.Kind
 	decoded.MutationID = fields.MutationID
 	decoded.Name = fields.Name
 	decoded.NameSource = fields.NameSource
@@ -13075,20 +13134,65 @@ func (value *CreateWorkspaceRequest) UnmarshalJSON(data []byte) error {
 
 type CreateWorkspaceResult = WorkspaceMutationResult
 
+type CreateWorkspaceOptionsKind string
+
+const (
+	CreateWorkspaceOptionsKindNormal CreateWorkspaceOptionsKind = "normal"
+	CreateWorkspaceOptionsKindDock   CreateWorkspaceOptionsKind = "dock"
+)
+
+func (value CreateWorkspaceOptionsKind) valid() bool {
+	switch value {
+	case CreateWorkspaceOptionsKindNormal, CreateWorkspaceOptionsKindDock:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value CreateWorkspaceOptionsKind) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "CreateWorkspaceOptionsKind", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *CreateWorkspaceOptionsKind) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := CreateWorkspaceOptionsKind(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "CreateWorkspaceOptionsKind", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
 type CreateWorkspaceOptions struct {
 	ExpectedGeneration Presence[string] `json:"-"`
 	ExpectedRevision   Presence[uint64] `json:"-"`
 	// The workspace's first tab, made in the same request: {kind: "browser"} with the fields of new-frontend-browser-tab except pane, workspace, split and after. A first tab that cannot be made takes the workspace back; a replayed create replays a keyed tab and makes no second unkeyed one. The reply's first_tab is new-frontend-browser-tab's reply.
-	FirstTab   Presence[WorkspaceFirstTab] `json:"-"`
-	Key        Presence[string]            `json:"-"`
-	MutationID Presence[string]            `json:"-"`
-	Name       Presence[string]            `json:"-"`
+	FirstTab Presence[WorkspaceFirstTab] `json:"-"`
+	Key      Presence[string]            `json:"-"`
+	// dock: the workspace behind a window's Dock panel (Toggle Right Dock), kind dock in every read and in no list of workspaces. Absent or normal: an ordinary workspace.
+	Kind       Presence[CreateWorkspaceOptionsKind] `json:"-"`
+	MutationID Presence[string]                     `json:"-"`
+	Name       Presence[string]                     `json:"-"`
 	// user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace.
 	NameSource Presence[NameSource] `json:"-"`
 	Origin     Presence[string]     `json:"-"`
 }
 
 func (value CreateWorkspaceOptions) MarshalJSON() ([]byte, error) {
+	if fieldValue, ok := value.Kind.Get(); ok {
+		switch fieldValue {
+		case "normal", "dock":
+		default:
+			return nil, fmt.Errorf("encode CreateWorkspaceOptions.Kind: invalid value %v", fieldValue)
+		}
+	}
 	type wire CreateWorkspaceOptions
 	encoded, err := json.Marshal(wire(value))
 	if err != nil {
@@ -13146,6 +13250,18 @@ func (value CreateWorkspaceOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["key"] = encodedField
 	}
+	if value.Kind.IsAbsent() {
+		delete(object, "kind")
+	} else if value.Kind.IsNull() {
+		object["kind"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Kind.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CreateWorkspaceOptions.Kind: %w", err)
+		}
+		object["kind"] = encodedField
+	}
 	if value.MutationID.IsAbsent() {
 		delete(object, "mutation_id")
 	} else if value.MutationID.IsNull() {
@@ -13202,14 +13318,15 @@ func (value *CreateWorkspaceOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CreateWorkspaceOptions: expected object")
 	}
 	var fields struct {
-		ExpectedGeneration Presence[string]            `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
-		FirstTab           Presence[WorkspaceFirstTab] `json:"first_tab"`
-		Key                Presence[string]            `json:"key"`
-		MutationID         Presence[string]            `json:"mutation_id"`
-		Name               Presence[string]            `json:"name"`
-		NameSource         Presence[NameSource]        `json:"name_source"`
-		Origin             Presence[string]            `json:"origin"`
+		ExpectedGeneration Presence[string]                     `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]                     `json:"expected_revision"`
+		FirstTab           Presence[WorkspaceFirstTab]          `json:"first_tab"`
+		Key                Presence[string]                     `json:"key"`
+		Kind               Presence[CreateWorkspaceOptionsKind] `json:"kind"`
+		MutationID         Presence[string]                     `json:"mutation_id"`
+		Name               Presence[string]                     `json:"name"`
+		NameSource         Presence[NameSource]                 `json:"name_source"`
+		Origin             Presence[string]                     `json:"origin"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CreateWorkspaceOptions: %w", err)
@@ -13220,6 +13337,7 @@ func (value *CreateWorkspaceOptions) UnmarshalJSON(data []byte) error {
 	decoded.ExpectedRevision = fields.ExpectedRevision
 	decoded.FirstTab = fields.FirstTab
 	decoded.Key = fields.Key
+	decoded.Kind = fields.Kind
 	decoded.MutationID = fields.MutationID
 	decoded.Name = fields.Name
 	decoded.NameSource = fields.NameSource

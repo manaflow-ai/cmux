@@ -113,10 +113,10 @@ extension DaemonConnection {
 
     /// `create-workspace` for workspace `key` that waits through late replies under one mutation identity
     /// (the daemon replays it), with no budget: it ends on the reply, the daemon's refusal, the connection's
-    /// end or cancellation (``waitingThroughLateReplies(_:_:)``). For a workspace with a first terminal.
+    /// end or cancellation (``waitingThroughLateReplies(_:_:)``). `dock`: a Dock panel's, `kind: "dock"` when served.
     @discardableResult
-    public func createWorkspaceWaitingForReply(name: String? = nil, key: WorkspaceKey) async throws -> WorkspaceMutationResult {
-        let request = CreateWorkspaceRequest(name: name, key: key, mutation: mutation())
+    public func createWorkspaceWaitingForReply(name: String? = nil, key: WorkspaceKey, dock: Bool = false) async throws -> WorkspaceMutationResult {
+        let request = CreateWorkspaceRequest(name: name, key: key, kind: dock && identity?.supports(DaemonCapability.workspaceKindDock.rawValue) == true ? "dock" : nil, mutation: mutation())
         do {
             return try await Self.waitingThroughLateReplies(CreateWorkspaceRequest.command) { try await self.request(request) }
         } catch {

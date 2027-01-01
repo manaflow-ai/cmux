@@ -3723,6 +3723,8 @@ pub enum WorkspaceKind {
     Home,
     #[serde(rename = "app")]
     App,
+    #[serde(rename = "dock")]
+    Dock,
 }
 
 #[rustfmt::skip]
@@ -3750,7 +3752,7 @@ pub struct Workspace {
     pub keep_awake: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// What the workspace is.
+    /// What the workspace is. dock (workspace-kind-dock-v1): a window's Dock panel, which no list of workspaces shows.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub kind: Option<WorkspaceKind>,
     /// workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.

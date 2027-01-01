@@ -270,6 +270,7 @@ pub(super) fn create_workspace(
     key: Option<String>,
     first_tab: Option<frontend_browser_history::FirstTabParams>,
     explicit_name: bool,
+    kind: Option<String>,
     mutation: MutationRequest,
 ) -> anyhow::Result<Value> {
     if let Some(key) = key.as_deref()
@@ -277,17 +278,26 @@ pub(super) fn create_workspace(
     {
         anyhow::bail!("workspace key must be a lowercase UUID");
     }
+    // `workspace-kind-dock-v1`: the kind row is written in the creation commit.
+    let mark = match kind.as_deref() {
+        None | Some("normal") => crate::state::home_store::EmptyWorkspaceMark::None,
+        Some(crate::state::home_store::DOCK_KIND) => {
+            crate::state::home_store::EmptyWorkspaceMark::Dock
+        }
+        Some(other) => anyhow::bail!("bad request: kind must be normal or dock, not {other}"),
+    };
     if let Some(first_tab) = &first_tab {
         first_tab.validate()?;
     }
     let workspace_mutation = workspace_mutation(mux, client, &mutation)?;
-    let placement = mux.create_empty_workspace_with_mutation(
+    let placement = mux.create_empty_workspace_with_mutation_marked(
         name,
         key,
         mutation.expected_generation.as_deref(),
         mutation.expected_revision,
         &workspace_mutation,
         explicit_name,
+        mark,
     )?;
     // `workspace-first-tab-v1`: the first tab in the same request. A replayed
     // create replays a keyed tab and makes no second unkeyed one; a tab that
@@ -729,3 +739,7 @@ fn with_provider_workspace_authority<T>(
     zeroize_string(&mut authority);
     result
 }
+
+#[cfg(test)]
+#[path = "create_workspace_dock_kind_tests.rs"]
+mod create_workspace_dock_kind_tests;

@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+pub const ir_sha256 = "b9b4b94d0e5ee1fc291a3381ebebd99bcbd7a1a74f09f4acb0ef3ca0dced140d";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -4018,11 +4018,13 @@ pub const WorkspaceKind = enum {
     normal,
     home,
     app,
+    dock,
 
     pub fn fromWire(value: []const u8) !@This() {
         if (std.mem.eql(u8, value, "normal")) return .normal;
         if (std.mem.eql(u8, value, "home")) return .home;
         if (std.mem.eql(u8, value, "app")) return .app;
+        if (std.mem.eql(u8, value, "dock")) return .dock;
         return error.UnknownEnumValue;
     }
 
@@ -4031,6 +4033,7 @@ pub const WorkspaceKind = enum {
             .normal => "normal",
             .home => "home",
             .app => "app",
+            .dock => "dock",
         };
     }
 };
@@ -4051,7 +4054,7 @@ pub const Workspace = struct {
     /// workspace-keep-awake-v1: the freeing timer never ends this workspace's shells.
     keep_awake: ?bool = null,
     key: ?[]const u8 = null,
-    /// What the workspace is.
+    /// What the workspace is. dock (workspace-kind-dock-v1): a window's Dock panel, which no list of workspaces shows.
     kind: ?WorkspaceKind = null,
     /// workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.
     label: wire.Field([]const u8) = .absent,
@@ -6815,12 +6818,32 @@ pub fn createTerminal(client: anytype, request: CreateTerminalRequest) !wire.Dec
     );
 }
 
+pub const CreateWorkspaceRequestKind = enum {
+    normal,
+    dock,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "normal")) return .normal;
+        if (std.mem.eql(u8, value, "dock")) return .dock;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .normal => "normal",
+            .dock => "dock",
+        };
+    }
+};
+
 pub const CreateWorkspaceRequest = struct {
     expected_generation: wire.Field([]const u8) = .absent,
     expected_revision: wire.Field(u64) = .absent,
     /// The workspace's first tab, made in the same request: {kind: "browser"} with the fields of new-frontend-browser-tab except pane, workspace, split and after. A first tab that cannot be made takes the workspace back; a replayed create replays a keyed tab and makes no second unkeyed one. The reply's first_tab is new-frontend-browser-tab's reply.
     first_tab: wire.Field(WorkspaceFirstTab) = .absent,
     key: wire.Field([]const u8) = .absent,
+    /// dock: the workspace behind a window's Dock panel (Toggle Right Dock), kind dock in every read and in no list of workspaces. Absent or normal: an ordinary workspace.
+    kind: wire.Field(CreateWorkspaceRequestKind) = .absent,
     mutation_id: wire.Field([]const u8) = .absent,
     name: wire.Field([]const u8) = .absent,
     /// user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace.
@@ -6840,6 +6863,7 @@ pub fn createWorkspace(client: anytype, request: CreateWorkspaceRequest) !wire.D
             .capability = "workspace-registry-v1",
             .fields = &.{
                 .{ .name = "first_tab", .since = null, .capability = "workspace-first-tab-v1" },
+                .{ .name = "kind", .since = null, .capability = "workspace-kind-dock-v1" },
             },
         },
         request,

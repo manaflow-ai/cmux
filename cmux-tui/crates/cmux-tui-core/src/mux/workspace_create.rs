@@ -35,6 +35,31 @@ impl Mux {
         mutation: &WorkspaceMutation,
         explicit_name: bool,
     ) -> anyhow::Result<WorkspacePlacement> {
+        self.create_empty_workspace_with_mutation_marked(
+            name,
+            requested_key,
+            expected_generation,
+            expected_revision,
+            mutation,
+            explicit_name,
+            crate::state::home_store::EmptyWorkspaceMark::None,
+        )
+    }
+
+    /// [`Self::create_empty_workspace_with_mutation`] with the state row
+    /// `mark` written in the creation commit (`create-workspace {kind:
+    /// "dock"}`, `workspace-kind-dock-v1`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_empty_workspace_with_mutation_marked(
+        &self,
+        name: Option<String>,
+        requested_key: Option<String>,
+        expected_generation: Option<&str>,
+        expected_revision: Option<u64>,
+        mutation: &WorkspaceMutation,
+        explicit_name: bool,
+        mark: crate::state::home_store::EmptyWorkspaceMark,
+    ) -> anyhow::Result<WorkspacePlacement> {
         use crate::state::created_by::{CreatedBy, CreatorKind};
 
         // Chief uses the raw create so a subagent or an adopted chat keeps
@@ -51,7 +76,7 @@ impl Mux {
                 expected_revision,
                 mutation,
                 true,
-                crate::state::home_store::EmptyWorkspaceMark::None,
+                mark.clone(),
                 focus,
                 explicit_name,
             )
@@ -235,6 +260,15 @@ impl Mux {
                 desired.push(created.clone());
                 desired
             });
+            // The creation's state row (ephemeral, a kind) in its own transaction, on every path:
+            // a raw `create-workspace {kind: "dock"}` projects the resource here and writes it too.
+            let marked = workspace_public_id.as_str().to_string();
+            let marked_key = key.clone();
+            let writes = mark.writes();
+            let write_mark =
+                move |tx: &rusqlite::Transaction<'_>| mark.write(tx, &marked, &marked_key);
+            let extra = writes
+                .then_some(&write_mark as crate::workspace_registry::RegistryTransactionWrite<'_>);
             let commit = match (project_resource, desired.as_deref()) {
                 (true, None) => registry.commit_workspace_insert(
                     mutation,
@@ -246,9 +280,9 @@ impl Mux {
                     Some(&active_public_id),
                     &result,
                     true,
-                    None,
+                    extra,
                 )?,
-                (true, Some(desired)) => registry.commit_with_active_workspace(
+                (true, Some(desired)) => registry.commit_workspace_registry(
                     mutation,
                     &fingerprint,
                     expected_generation,
@@ -258,44 +292,34 @@ impl Mux {
                     desired,
                     Some(&active_public_id),
                     &result,
+                    true,
+                    extra,
                 )?,
-                (false, desired) => {
-                    let marked = workspace_public_id.as_str().to_string();
-                    let marked_key = key.clone();
-                    let writes = mark.writes();
-                    let write_mark =
-                        move |tx: &rusqlite::Transaction<'_>| mark.write(tx, &marked, &marked_key);
-                    let extra = writes.then_some(
-                        &write_mark as crate::workspace_registry::RegistryTransactionWrite<'_>,
-                    );
-                    match desired {
-                        // Staged for the resource effect, as `commit_for_resource_effect_with`.
-                        None => registry.commit_workspace_insert(
-                            mutation,
-                            &fingerprint,
-                            expected_generation,
-                            expected_revision,
-                            "workspace-added",
-                            insert,
-                            Some(&active_public_id),
-                            &result,
-                            false,
-                            extra,
-                        )?,
-                        Some(desired) => registry.commit_for_resource_effect_with(
-                            mutation,
-                            &fingerprint,
-                            expected_generation,
-                            expected_revision,
-                            "workspace-added",
-                            &key,
-                            desired,
-                            Some(&active_public_id),
-                            &result,
-                            extra,
-                        )?,
-                    }
-                }
+                // Staged for the resource effect, as `commit_for_resource_effect_with`.
+                (false, None) => registry.commit_workspace_insert(
+                    mutation,
+                    &fingerprint,
+                    expected_generation,
+                    expected_revision,
+                    "workspace-added",
+                    insert,
+                    Some(&active_public_id),
+                    &result,
+                    false,
+                    extra,
+                )?,
+                (false, Some(desired)) => registry.commit_for_resource_effect_with(
+                    mutation,
+                    &fingerprint,
+                    expected_generation,
+                    expected_revision,
+                    "workspace-added",
+                    &key,
+                    desired,
+                    Some(&active_public_id),
+                    &result,
+                    extra,
+                )?,
             };
             let committed_workspace = commit.result["workspace"]
                 .as_u64()

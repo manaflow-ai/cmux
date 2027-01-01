@@ -19861,11 +19861,12 @@ const (
 	WorkspaceKindNormal WorkspaceKind = "normal"
 	WorkspaceKindHome   WorkspaceKind = "home"
 	WorkspaceKindApp    WorkspaceKind = "app"
+	WorkspaceKindDock   WorkspaceKind = "dock"
 )
 
 func (value WorkspaceKind) valid() bool {
 	switch value {
-	case WorkspaceKindNormal, WorkspaceKindHome, WorkspaceKindApp:
+	case WorkspaceKindNormal, WorkspaceKindHome, WorkspaceKindApp, WorkspaceKindDock:
 		return true
 	default:
 		return false
@@ -19908,7 +19909,7 @@ type Workspace struct {
 	// workspace-keep-awake-v1: the freeing timer never ends this workspace's shells.
 	KeepAwake *bool   `json:"keep_awake,omitempty"`
 	Key       *string `json:"key,omitempty"`
-	// What the workspace is.
+	// What the workspace is. dock (workspace-kind-dock-v1): a window's Dock panel, which no list of workspaces shows.
 	Kind *WorkspaceKind `json:"kind,omitempty"`
 	// workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.
 	Label Presence[string] `json:"-"`
@@ -19936,7 +19937,7 @@ type Workspace struct {
 func (value Workspace) MarshalJSON() ([]byte, error) {
 	if value.Kind != nil {
 		switch *value.Kind {
-		case "normal", "home", "app":
+		case "normal", "home", "app", "dock":
 		default:
 			return nil, fmt.Errorf("encode Workspace.Kind: invalid value %v", *value.Kind)
 		}
@@ -20107,7 +20108,7 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 	if fields.Kind.set {
 		decoded.Kind = &fields.Kind.value
 		switch *decoded.Kind {
-		case "normal", "home", "app":
+		case "normal", "home", "app", "dock":
 		default:
 			return fmt.Errorf("decode Workspace.Kind: invalid value %v", *decoded.Kind)
 		}
