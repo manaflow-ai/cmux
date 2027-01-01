@@ -137,7 +137,17 @@ impl Hub {
         init_result: Result<(), RpcError>,
     ) -> Result<Arc<ChildAgent>, ColdStartFailure> {
         match init_result {
-            Ok(()) => Ok(child),
+            Ok(()) => {
+                // From here this child can take a prompt. A failed start keeps its marker
+                // until replacement so even an exit received after teardown is recognized.
+                let _ = session.starting_generation.compare_exchange(
+                    child.generation,
+                    0,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+                Ok(child)
+            }
             Err(error) => {
                 let still_installed = session
                     .child

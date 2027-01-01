@@ -400,6 +400,7 @@ impl Hub {
                 }
                 return Err(ColdStartFailure::before_child(super::shutdown::shutting_down_error()));
             }
+            session.starting_generation.store(child.generation, Ordering::SeqCst);
             session.set_child(&mut slot, child.clone());
         }
         // Every post-install step runs inside this block so ANY early `Err` (including `?`)

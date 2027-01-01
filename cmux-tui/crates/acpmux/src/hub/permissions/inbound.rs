@@ -426,6 +426,12 @@ impl Hub {
                         }
                         #[cfg(unix)]
                         crate::agent::copilot_auth::remove_legacy_session(&session.id);
+                        // Cold-start cleanup takes the child before terminating it. Its exit
+                        // can arrive before the session returns to Idle. A child that dies
+                        // on its own during startup can still log an exit without cutting a turn.
+                        let starting = agent != 0
+                            && session.starting_generation.load(Ordering::SeqCst) == agent;
+                        let ended_start = starting && slot.is_none();
                         *slot = None;
                         // Hold `session.child` across all synchronous exit teardown so no
                         // replacement child can be installed before teardown finishes and have
@@ -459,7 +465,8 @@ impl Hub {
                         // The idle exit marked it before it ended the harness (`idle.rs`); a stop clears the mark.
                         let hibernating = session.hibernated_at.load(Ordering::SeqCst) != 0
                             && session.status() != SessionStatus::Closed;
-                        let intentional = hibernating
+                        let intentional = ended_start
+                            || hibernating
                             || matches!(
                                 session.status(),
                                 SessionStatus::Idle | SessionStatus::Closed
@@ -488,9 +495,10 @@ impl Hub {
                             self.set_status(&session, NotWaiting::Disconnected);
                             // The agent's next prompt says its process ended on its own, not that the
                             // person stopped it (`cut_cause.rs`), unless the person was stopping it.
-                            if !session
-                                .turn()
-                                .is_some_and(|t| super::cancel::is_stopping(&session, &t.turn_id))
+                            if !starting
+                                && !session.turn().is_some_and(|t| {
+                                    super::cancel::is_stopping(&session, &t.turn_id)
+                                })
                             {
                                 let cause = super::cut_cause::harness_exited(code, last.as_deref());
                                 super::cut_cause::set_unless_said(&session, cause);
