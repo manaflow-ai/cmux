@@ -1583,15 +1583,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-motion": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 8,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
+   "deny": "yes",
    "arithmetic_side_effects": 18,
    "cast_possible_truncation": 12
   },
@@ -1992,15 +1984,7 @@
    "cast_possible_truncation": 2
   },
   "cmux-server-core": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 25,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
+   "deny": "yes",
    "arithmetic_side_effects": 30,
    "cast_possible_truncation": 5
   },
