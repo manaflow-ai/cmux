@@ -29,7 +29,10 @@ nonisolated struct SidebarDocProjectionCache {
     func answers(version: UInt64, live: [SidebarDocWorkspaceRef]) -> Bool {
         guard version == self.version, live.count == self.live.count else { return false }
         if live == self.live { return true }
-        return Set(live) == liveSet && Self.unplaced(live, in: projection) == unplacedOrder
+        guard Set(live) == liveSet else { return false }
+        // The same live set is fully placed when the cached unplaced order is empty.
+        if unplacedOrder.isEmpty { return true }
+        return Self.unplaced(live, in: projection) == unplacedOrder
     }
 
     private static func unplaced(_ live: [SidebarDocWorkspaceRef], in projection: SidebarDocProjection) -> [SidebarDocWorkspaceRef] {
