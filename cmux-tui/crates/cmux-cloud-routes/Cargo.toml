@@ -1,0 +1,17 @@
+[package]
+name = "cmux-cloud-routes"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Every route of cmux-platform's spec as its method and path, for callers with a transport of their own"
+
+[lib]
+doctest = false
+
+[build-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
