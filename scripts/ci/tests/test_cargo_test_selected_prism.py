@@ -119,7 +119,7 @@ class _FakePrismd:
                 self.end_headers()
 
         self._server = _UnixThreadingHTTPServer(str(sock_path), Handler)
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
 
     def start(self) -> None:
         self._thread.start()

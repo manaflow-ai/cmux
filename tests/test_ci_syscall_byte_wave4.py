@@ -643,7 +643,7 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
                 self.wfile.write(xml_body)
 
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
         t.start()
         try:
             got_xml = feed_mod.fetch_feed(f"http://127.0.0.1:{srv.server_port}/feed.xml")

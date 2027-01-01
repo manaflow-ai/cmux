@@ -139,7 +139,7 @@ class BunPrismCacheTest(unittest.TestCase):
             p = Path(td)
             sock_path = str(p / "prismd.sock")
             srv = _FakePrismdServer(sock_path)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
 
             dist = _FakeBunDistServer(
@@ -148,7 +148,7 @@ class BunPrismCacheTest(unittest.TestCase):
                     f"/bun-v{self.VERSION}/SHASUMS256.txt": shasums,
                 }
             )
-            dt = threading.Thread(target=dist.serve_forever, daemon=True)
+            dt = threading.Thread(target=dist.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             dt.start()
             port = dist.server_address[1]
             try:

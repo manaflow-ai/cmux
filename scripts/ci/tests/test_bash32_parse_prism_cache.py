@@ -84,7 +84,7 @@ class Bash32ParsePrismCacheTest(unittest.TestCase):
 
             sock = str(p / "prismd.sock")
             srv = _FakePrismdServer(sock)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, daemon=True, kwargs={"poll_interval": 0.01})
             t.start()
             try:
                 run_env = {
