@@ -21,6 +21,10 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::Arc;
 
+#[path = "host_probe.rs"]
+mod host_probe;
+use host_probe::{APP_RUNS_CHECK, Probe, unless_app};
+pub(crate) use host_probe::{LeftToApp, leave_app_check};
 #[path = "host_self_update.rs"]
 mod host_self_update;
 pub(crate) use host_self_update::watch::run as watch_channel;
@@ -232,7 +236,7 @@ if [ -z "$acpmux_app" ] && [ ! -e "$HOME/Library/LaunchAgents/com.acpmux.daemon.
 /// Starts [`APP_HELD_CHECK`]'s line, then the cmux app's acpmux the LaunchAgent runs.
 const APP_HELD: &str = "ACPMUX_APP_HELD=";
 /// The `reason` of a `current` update on such a Mac.
-const APP_HELD_REASON: &str = "appHeld";
+pub(crate) const APP_HELD_REASON: &str = "appHeld";
 
 /// Shell that prints [`APP_HELD`] on a Mac whose own `com.acpmux.daemon` LaunchAgent runs a cmux
 /// app's bundled acpmux that is there (`daemon service install` from the app, or the app's
@@ -259,7 +263,7 @@ fn probe_script(if_idle: bool, now: bool) -> String {
         ":"
     };
     format!(
-        "echo \"{UNAME}$(uname -sm)\"\nacpmux_nw={}\n{}if acpmux_window; then echo \"{WINDOW}$acpmux_why\"; fi\n{}[ -z \"$acpmux_cloud\" ] || echo {CLOUD_VM}\n{APP_MANAGED_CHECK}{APP_HELD_CHECK}echo; echo {PROBE_SPLIT}\ns=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); printf '%s\\n' \"$s\"; echo; echo {PROBE_SPLIT}\n{ls}\necho; echo {PROBE_SPLIT}\n{}{}",
+        "echo \"{UNAME}$(uname -sm)\"\nacpmux_nw={}\n{}if acpmux_window; then echo \"{WINDOW}$acpmux_why\"; fi\n{}[ -z \"$acpmux_cloud\" ] || echo {CLOUD_VM}\n{APP_MANAGED_CHECK}{APP_HELD_CHECK}{APP_RUNS_CHECK}echo; echo {PROBE_SPLIT}\ns=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); printf '%s\\n' \"$s\"; echo; echo {PROBE_SPLIT}\n{ls}\necho; echo {PROBE_SPLIT}\n{}{}",
         u8::from(now),
         restart_window_check(),
         cloud_vm_check(),
@@ -350,81 +354,6 @@ acpmux_window_refuses() {{
 pub(crate) fn stamp_restart() -> String {
     let stamp = format!("{REMOTE_HOME}/{RESTART_STAMP}");
     format!("(umask 077 && date +%s > {stamp}.$$ && mv -f {stamp}.$$ {stamp})")
-}
-
-/// A peer as [`probe_script`] found it.
-#[derive(Debug)]
-struct Probe {
-    /// `uname -sm`, e.g. `Linux x86_64`.
-    uname: String,
-    /// The host is a cmux Cloud VM ([`CLOUD_VM_MARK`]).
-    cloud_vm: bool,
-    /// Why the cmux app owns the host's acpmux ([`APP_MANAGED_CHECK`]).
-    app_managed: Option<String>,
-    /// The cmux app's acpmux the LaunchAgent runs ([`APP_HELD_CHECK`]).
-    app_held: Option<String>,
-    /// The running daemon's build; None when none answers.
-    build: Option<String>,
-    /// Its own sessions that run a turn or wait on a permission (asked
-    /// for), but the caller's turn; None when they could not be read.
-    busy: Option<Vec<String>>,
-    /// Why its hand-written unit cannot be moved: a reason code and a message.
-    refused: Option<(String, String)>,
-    /// Why the host's restart window holds its daemon ([`restart_window_check`]).
-    window: Option<String>,
-}
-
-impl Probe {
-    /// None when the script did not run (ssh failed). The `caller`'s turn
-    /// counts only on another daemon than the caller's.
-    fn parse(out: &RemoteOut, caller: Option<&Caller>) -> Option<Probe> {
-        let mut parts = vec![String::new()];
-        for line in out.stdout.lines() {
-            if line == PROBE_SPLIT {
-                parts.push(String::new());
-            } else if let Some(part) = parts.last_mut() {
-                part.push_str(line);
-                part.push('\n');
-            }
-        }
-        if parts.len() < 4 {
-            return None;
-        }
-        let build = answering_build(&parts[1]);
-        let replied = serde_json::from_str::<Value>(parts[1].trim()).is_ok();
-        let busy = match (&build, replied) {
-            (Some(_), _) => {
-                let instance = serde_json::from_str::<Value>(parts[1].trim())
-                    .ok()
-                    .and_then(|v| v.get("personInstance")?.as_str().map(str::to_owned));
-                let own = caller
-                    .filter(|c| instance.as_deref() == Some(c.daemon.as_str()))
-                    .map(|c| c.session.as_str());
-                busy_sessions(&parts[2], own)
-            }
-            // A daemon that is not running runs no turn.
-            (None, true) => Some(Vec::new()),
-            (None, false) => None,
-        };
-        let refused = parts[3].lines().find_map(|l| l.strip_prefix(REFUSED)).map(|code| {
-            let why = out.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(code);
-            (code.to_owned(), why.trim().to_owned())
-        });
-        let cloud_vm = parts[0].lines().any(|l| l == CLOUD_VM);
-        let app_managed =
-            parts[0].lines().find_map(|l| l.strip_prefix(APP_MANAGED)).map(str::to_owned);
-        let uname = parts[0].lines().find_map(|l| l.strip_prefix(UNAME)).unwrap_or_default();
-        let uname = uname.trim().to_owned();
-        let window = parts
-            .first()
-            .and_then(|p| p.lines().find_map(|l| l.strip_prefix(WINDOW)))
-            .map(str::to_owned);
-        let app_held = parts
-            .first()
-            .and_then(|p| p.lines().find_map(|l| l.strip_prefix(APP_HELD)))
-            .map(str::to_owned);
-        Some(Probe { uname, cloud_vm, app_managed, app_held, build, busy, refused, window })
-    }
 }
 
 /// The build of the daemon that answered a `--json daemon status` (a live
@@ -890,6 +819,12 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         );
         return up.end(Outcome::Failed, "appManaged", why);
     }
+    // An automatic push: the person on that Mac updates it, with the app. An older app takes this
+    // answer for `current`.
+    if opts.keep_newer && probe.app_runs {
+        let why = format!("{} runs the cmux app; its acpmux is updated on that Mac", remote.host());
+        return up.end(Outcome::Current, APP_HELD_REASON, why);
+    }
     let Some(target) = up.target else {
         let why = format!("no acpmux build runs on {} ({})", remote.host(), probe.uname);
         return up.end(Outcome::Failed, "unsupportedPlatform", why);
@@ -982,7 +917,14 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     let asker = crate::update_caller::of(remote.host(), (&probe.build, &binary_build));
     let _ = run(remote, &asker.stamp_script());
     let running = probe.build.as_deref().and_then(build_commit);
-    let version = match push_update(remote, &binary, running, opts.allow_downgrade, opts.now) {
+    let version = match push_update(
+        remote,
+        &binary,
+        running,
+        opts.allow_downgrade,
+        opts.now,
+        opts.keep_newer,
+    ) {
         Ok(version) => version,
         // The host's install step kept its restart window: nothing changed.
         Err(e) if e.is::<RestartWindow>() => {
@@ -992,6 +934,10 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         // nothing changed, as `--keep-newer` leaves one.
         Err(e) if e.is::<NewerInstalled>() => {
             return up.end(Outcome::Current, NEWER_INSTALLED, e.to_string());
+        }
+        // The app started there during the copy: nothing changed.
+        Err(e) if e.is::<LeftToApp>() => {
+            return up.end(Outcome::Current, APP_HELD_REASON, e.to_string());
         }
         // The install checks the pushed binary runs before it replaces
         // anything, so the installed one is still the old one.
@@ -1055,6 +1001,7 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     }
     let linux = probe.uname.starts_with("Linux");
     let restart = if linux { linux_restart(false, true) } else { launchd_restart() };
+    let restart = unless_app(restart, opts.keep_newer);
     let restarted = restart_checked(remote, &restart, pushed.as_deref());
     // The daemon was stopped (a refusal stops nothing): the window starts now, whether it came
     // back on the new build, needs a rollback, or the link dropped; the host's ledger names who
@@ -1115,6 +1062,9 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         let mut why = why;
         if let Err(e) = run(remote, RESTORE_PREV) {
             why.push_str(&format!("; putting the previous binary back failed: {e}"));
+        } else if reason == APP_HELD_REASON {
+            up.version = None;
+            return up.end(Outcome::Current, &reason, why);
         }
         return up.end(Outcome::Failed, &reason, why);
     }
@@ -1371,7 +1321,8 @@ fn cut(mut text: String, max: usize) -> String {
 ///   `newerInstalled`, the host's install step kept its binary of a newer
 ///   commit, unless `--allow-downgrade`; or, reason `appHeld`, the Mac's
 ///   `com.acpmux.daemon` runs a cmux app's acpmux that updates with the app: the
-///   pushed binary is installed as its fallback and the daemon is not restarted), `busy`
+///   pushed binary is installed as its fallback and the daemon is not restarted; with
+///   `--keep-newer` also a Mac that runs the cmux app at all, where nothing changes), `busy`
 ///   (`--if-idle`), `held` (`host hold`: not reached at all),
 ///   `needsBinary` (`--binary-dir` lacks `acpmux-<target>`, or without it
 ///   this binary is for another target),

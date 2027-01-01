@@ -712,7 +712,7 @@ const FAKE_PLUTIL: &str = "#!/bin/sh\n[ -f \"$2\" ] && ! grep -q BROKEN \"$2\" &
 
 /// `ps -p`: the old daemon is still there once after a `bootout`.
 #[cfg(unix)]
-const FAKE_PS: &str = "#!/bin/sh\necho \"ps $*\" >> \"$HOME/calls\"\n[ -f \"$HOME/exiting\" ] || exit 1\nrm -f \"$HOME/exiting\"\n";
+const FAKE_PS: &str = "#!/bin/sh\ncase \" $* \" in *\" -U \"*) [ ! -f \"$HOME/ps-fails\" ] || exit 1; echo /sbin/launchd; cat \"$HOME/processes\" 2>/dev/null; exit 0;; esac\necho \"ps $*\" >> \"$HOME/calls\"\n[ -f \"$HOME/exiting\" ] || exit 1\nrm -f \"$HOME/exiting\"\n";
 
 #[cfg(unix)]
 impl FakePeer {
@@ -1228,6 +1228,126 @@ fn a_mac_whose_acpmux_the_cmux_app_runs_is_left_as_it_was() {
         }
         assert!(peer.exists("loaded"), "{shape}: launchd was not touched");
         peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
+    }
+}
+
+/// A Mac that runs the cmux app: an automatic push from another machine (`--keep-newer`) changes
+/// nothing there, mid-turn or idle, whatever starts its daemon. A Mac without the app, and a
+/// `host update` a person types, update as before.
+#[test]
+#[cfg(unix)]
+fn an_automatic_push_leaves_a_mac_that_runs_the_cmux_app_as_it_was() {
+    let bin = "/Applications/cmux NIGHTLY.app/Contents/";
+    for (shape, processes) in [
+        ("app-runs", format!("{bin}MacOS/cmux\n")),
+        ("app-acpmux", format!("{bin}Resources/bin/acpmux\n")),
+        ("app-session", "/tmp/cmux-tui --headless --session cmux-app-dev --socket /tmp/s\n".into()),
+        ("ps-unread", String::new()),
+    ] {
+        let peer = FakePeer::new(shape);
+        peer.under_launchd();
+        peer.write("processes", &processes);
+        if processes.is_empty() {
+            peer.write("ps-fails", "");
+        }
+        peer.exe(&format!("binaries/acpmux-{MAC_TARGET}"), &fake_acpmux(NEW, Some(NEW)));
+        peer.take_calls();
+        for if_idle in [true, false] {
+            let up = peer.update_with(if_idle, true);
+            assert_eq!(
+                (up.outcome, up.reason.as_deref()),
+                (Outcome::Current, Some("appHeld")),
+                "{shape}: {up:?}"
+            );
+            assert!(peer.exists("loaded"), "{shape}: launchd was not touched");
+            peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
+        }
+        assert_eq!(peer.update_with(false, false).outcome, Outcome::Updated, "{shape}: typed");
+    }
+    let peer = FakePeer::new("no-app");
+    peer.under_launchd();
+    peer.write("processes", "/opt/bin/cmux-tui --headless --session main\nvim cmux-app\n");
+    peer.exe(&format!("binaries/acpmux-{MAC_TARGET}"), &fake_acpmux(NEW, Some(NEW)));
+    assert_eq!(peer.update_with(false, true).outcome, Outcome::Updated);
+}
+
+/// A Mac where the cmux app starts once a script that holds `after` ran (`push`: once the copy came).
+#[cfg(unix)]
+struct AppStarts<'a> {
+    peer: &'a FakePeer,
+    after: &'a str,
+}
+
+#[cfg(unix)]
+impl AppStarts<'_> {
+    fn start(&self) {
+        self.peer.write("processes", "/Applications/cmux.app/Contents/MacOS/cmux\n");
+    }
+}
+
+#[cfg(unix)]
+impl Remote for AppStarts<'_> {
+    fn host(&self) -> &str {
+        self.peer.host()
+    }
+
+    fn exec(&self, script: &str, stdin: Option<&[u8]>) -> Result<RemoteOut> {
+        let out = self.peer.exec(script, stdin);
+        if script.contains(self.after) {
+            self.start();
+        }
+        out
+    }
+
+    fn push(&self, local: &Path, remote: &str) -> Result<()> {
+        let pushed = self.peer.push(local, remote);
+        if self.after == "push" {
+            self.start();
+        }
+        pushed
+    }
+
+    fn spawn(&self, script: &str) -> Result<std::process::Child> {
+        self.peer.spawn(script)
+    }
+}
+
+/// The app starts on that Mac after the update asked about it: the check right before the binary is
+/// replaced, or right before the restart, still leaves the Mac as it was.
+#[test]
+#[cfg(unix)]
+fn an_app_that_starts_during_an_automatic_push_is_left_alone() {
+    for after in ["push", INSTALL_PUSHED] {
+        for if_idle in [true, false] {
+            let peer =
+                FakePeer::new(if after == "push" { "app-at-push" } else { "app-at-restart" });
+            peer.under_launchd();
+            peer.write("processes", "");
+            peer.exe(&format!("binaries/acpmux-{MAC_TARGET}"), &fake_acpmux(NEW, Some(NEW)));
+            peer.take_calls();
+            let up = update_peer(
+                &AppStarts { peer: &peer, after },
+                &UpdateOptions {
+                    binary_dir: Some(peer.home.join("binaries")),
+                    if_idle,
+                    keep_newer: true,
+                    allow_downgrade: false,
+                    caller: None,
+                    now: true,
+                    same_build_installed: false,
+                },
+            );
+            assert_eq!(
+                (up.outcome, up.reason.as_deref(), up.version.as_deref()),
+                (Outcome::Current, Some("appHeld"), None),
+                "{up:?}"
+            );
+            assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(OLD, Some(OLD)));
+            assert!(!peer.exists(".local/bin/.acpmux-new"));
+            assert_eq!(peer.daemon(), OLD);
+            assert!(peer.exists("loaded") && peer.exists("agents"));
+            assert_eq!(peer.take_launchd_calls(), Vec::<String>::new());
+        }
     }
 }
 

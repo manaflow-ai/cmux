@@ -68,7 +68,7 @@ enum RemoteStrings {
 
     // MARK: Failures
 
-    static func installFailure(_ error: any Error) -> String {
+    static func installFailure(_ error: any Error, at binary: String = SSHHost.defaultRemoteBinary) -> String {
         if let failure = error as? SSHFailure { return sshFailed(failure.message) }
         guard let install = error as? RemoteInstallError else {
             return String(format: String(localized: "remote.install.failed", defaultValue: "The install failed: %@", table: "Remote", bundle: .module.inAppLanguage), String(describing: error))
@@ -78,6 +78,8 @@ enum RemoteStrings {
             return String(localized: "remote.install.checksum", defaultValue: "The download did not match its SHA-256 checksum. Nothing was replaced.", table: "Remote", bundle: .module.inAppLanguage)
         case .noChecksumTool:
             return String(localized: "remote.install.noChecksumTool", defaultValue: "The machine has no sha256sum or shasum, so the download cannot be checked.", table: "Remote", bundle: .module.inAppLanguage)
+        case .appRunsThere:
+            return String(format: String(localized: "remote.install.appRunsThere", defaultValue: "cmux runs on that Mac, so nothing there is replaced or restarted from here. To install a newer cmux-tui there, rename %@ on that Mac, then reconnect and choose Install.", table: "Remote", bundle: .module.inAppLanguage), binary)
         case .downloadFailed(let detail):
             return String(format: String(localized: "remote.install.download", defaultValue: "The download failed: %@", table: "Remote", bundle: .module.inAppLanguage), detail)
         case .treeNotPublished(let key):
@@ -98,7 +100,7 @@ enum RemoteStrings {
     // MARK: Status details (sidebar header tooltip, remote.machines)
 
     static var staticInstallStaged: String { String(localized: "remote.status.staticInstallStaged", defaultValue: "A newer cmux build is staged for ~/.cmux/bin/cmux on this machine. It is installed the next time its session server starts; nothing running there was stopped.", table: "Remote", bundle: .module.inAppLanguage) }
-    /// Why the machine is in its state, or nil when nothing needs saying.
+    /// Why the machine is in its state, or nil when nothing needs saying. A refused install says what to do there: shown as it is.
     static func detail(_ session: SSHMachineSession) -> String? {
         switch session.linkStatus {
         case .offline:
@@ -119,7 +121,7 @@ enum RemoteStrings {
         case .installing:
             return String(localized: "remote.status.installing", defaultValue: "Installing cmux-tui…", table: "Remote", bundle: .module.inAppLanguage)
         case .installFailed(let message), .failed(let message):
-            return plainFailure(message, machine: session.host.label)
+            return message == installFailure(RemoteInstallError.appRunsThere, at: session.host.remoteBinary) ? message : plainFailure(message, machine: session.host.label)
         }
     }
 

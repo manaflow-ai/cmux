@@ -17,6 +17,8 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
     case unrunnable(String)
     case notWritable(String)
     case noChecksumTool
+    /// The machine runs the cmux app, which the person there updates (``RemoteAppMac``).
+    case appRunsThere
     case remote(status: Int32, message: String)
 
     /// Exit codes of ``RemoteInstallPlan/fetchScript`` and ``RemoteInstallPlan/uploadScript``.
@@ -31,6 +33,8 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
         static let busy: Int32 = 18
         /// The machine's binary is no longer the build the update was decided for (cx-3r9mt).
         static let changed: Int32 = 19
+        /// The machine runs the cmux app and has a cmux-tui already (``RemoteAppMac``).
+        static let appRunsThere: Int32 = 20
     }
 
     /// The status of a refusal because another install holds the machine (cx-3r9mt).
@@ -50,6 +54,7 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
             return .checksumMismatch(expected: expected, actual: actual)
         case Code.unrunnable: return .unrunnable(last)
         case Code.notWritable: return .notWritable(last)
+        case Code.appRunsThere: return .appRunsThere
         default: return .remote(status: status, message: last)
         }
     }
@@ -158,6 +163,10 @@ public struct RemoteInstallPlan: Hashable, Sendable {
         dir=$(dirname "$dest")
         stage="$dir/.cmux-tui-\(commit.prefix(12)).partial"
         want='\(sha256)'
+        \(RemoteAppMac.function)
+        # Asked again right before each replace: the app may start during the download.
+        leave_app() { if [ -e "$dest" ] && cmux_app_here; then rm -f "$@"; echo "cmux-install-app the cmux app runs on this Mac" >&2; exit \(RemoteInstallError.Code.appRunsThere); fi; }
+        leave_app
         mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] || { echo "cmux-install-notwritable cannot write $dir" >&2; exit \(RemoteInstallError.Code.notWritable); }
         lock="\(Self.lockPath(remoteBinary: remoteBinary))"
         token='\(lockToken)'
@@ -194,6 +203,7 @@ public struct RemoteInstallPlan: Hashable, Sendable {
           echo "cmux-install-unrunnable $out" >&2
           exit \(RemoteInstallError.Code.unrunnable)
         fi
+        leave_app "$stage"
         \(stageOnly ? Self.stageAndSwapWhenIdle : "mv -f \"$stage\" \"$dest\"\n")echo "cmux-install-ok \(commit)"
 
         """
@@ -221,6 +231,7 @@ public struct RemoteInstallPlan: Hashable, Sendable {
             busy=1
           fi
         fi
+        leave_app "$dest.staged"
         if [ -z "$busy" ]; then
           [ -e "$dest" ] && { rm -f "$dest.prev"; ln -f "$dest" "$dest.prev" 2>/dev/null || cp -p "$dest" "$dest.prev"; }
           mv -f "$dest.staged" "$dest"
@@ -291,7 +302,8 @@ public struct RemoteInstallPlan: Hashable, Sendable {
     /// and the next link starts the new build, which adopts them. Terminal
     /// hosts are never signalled; `--end-terminals` is never used. The
     /// machine's acpmux is handed over by the app after this script
-    /// (`SSHService.handOffAgentDaemonAfterInstall`).
+    /// (`SSHService.handOffAgentDaemonAfterInstall`). On a Mac that runs the cmux app it stops
+    /// nothing (``RemoteAppMac/unlessAppRuns(_:)``).
     public static func restartScript(host: SSHHost, daemonPID: Int32?) -> String {
         var script = """
         B=\(RemotePath.shellWord(host.remoteBinary))
@@ -300,6 +312,7 @@ public struct RemoteInstallPlan: Hashable, Sendable {
         """
         if let daemonPID, daemonPID > 1 {
             script += """
+            if cmux_app_here; then echo \(RemoteAppMac.skipped); exit 0; fi # it started since
             args=$(ps -o args= -p \(daemonPID) 2>/dev/null || true)
             # A daemon that re-executed itself shows `/proc/self/exe` as its argv[0]: its
             # executable (Linux /proc, else lsof's text file) names cmux-tui, also once replaced
@@ -311,7 +324,7 @@ public struct RemoteInstallPlan: Hashable, Sendable {
 
             """
         }
-        return script + "echo cmux-restart-ok\n"
+        return RemoteAppMac.unlessAppRuns(script + "echo cmux-restart-ok\n")
     }
 
     static func isHex(_ text: String, count: Int) -> Bool {

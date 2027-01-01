@@ -79,13 +79,15 @@ public struct RemoteInstaller: Sendable {
     }
 
     /// Installs `plan` on `host`, then restarts its session's daemon
-    /// (`daemonPID` from its `identify`, nil when none runs).
+    /// (`daemonPID` from its `identify`, nil when none runs). False when the machine runs the cmux
+    /// app: nothing there was restarted, and nothing may be (``RemoteAppMac``).
     public func install(_ plan: RemoteInstallPlan, on host: SSHHost, daemonPID: Int32?, environment: [String: String],
-                        progress: @Sendable (Phase) -> Void) async throws {
+                        progress: @Sendable (Phase) -> Void) async throws -> Bool {
         _ = try await put(plan, on: host, environment: environment, progress: progress)
         progress(.restart)
-        _ = try await ssh(host, script: RemoteInstallPlan.restartScript(host: host, daemonPID: daemonPID), environment: environment,
-                          label: "restart cmux-tui", deadline: .seconds(60))
+        let restart = try await ssh(host, script: RemoteInstallPlan.restartScript(host: host, daemonPID: daemonPID), environment: environment,
+                                    label: "restart cmux-tui", deadline: .seconds(60))
+        return !restart.stdout.contains(RemoteAppMac.skipped)
     }
 
     /// Stages `plan` (``RemoteInstallPlan/stageOnly``) on `host` without a restart: no session

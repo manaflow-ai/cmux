@@ -110,6 +110,9 @@ import Testing
             state.update(state='disconnected', reason=REFUSED)
         print('remote connect: ' + REFUSED + '; redialing', file=sys.stderr, flush=True)
     while not reachable():
+        if os.path.exists(p('dial-again')):
+            os.unlink(p('dial-again'))
+            print('remote connect: ' + REFUSED + '; redialing', file=sys.stderr, flush=True)
         time.sleep(0.05)
     serve(local, daemon)
     with lock:
@@ -248,6 +251,30 @@ import Testing
             return
         }
         #expect(text.contains("remote mux owner exited"))
+    }
+
+    /// An older cmux-tui there that nothing may replace (the cmux app runs on that Mac): the machine says what
+    /// to do, and the link goes on redialing, so it still connects by itself once it can.
+    @Test func aRemoteLeftToItsAppSaysWhatToDoAndStillConnects() async throws {
+        let fixture = try Fixture(["remote-fails"])
+        defer { fixture.close() }
+        let binary = fixture.session.host.remoteBinary, link = fixture.session.link
+        let text = RemoteStrings.installFailure(RemoteInstallError.appRunsThere, at: binary)
+        #expect(text.contains(binary), "it names the file to move: \(text)")
+        await link.onRemoteFailure { await link.refuseInstallToConnect(text) }
+        await fixture.open()
+        try await Self.waitUntil("the reason shows") { fixture.session.linkStatus == .failed(text) }
+        #expect(RemoteStrings.detail(fixture.session) == text, "the card shows the whole instruction")
+        // The next dial fails as the first did: the reason stays, not the older build's own words.
+        let asked = fixture.lines("admin.log").count
+        fixture.mark("dial-again")
+        try await Self.waitUntil("the next failure was read") { fixture.lines("admin.log").count > asked }
+        #expect(await !Self.respawns(fixture, within: .milliseconds(300)))
+        #expect(fixture.session.linkStatus == .failed(text), "\(fixture.session.linkStatus)")
+        fixture.mark("reachable")
+        try await Self.waitUntil("the link connected by itself") { fixture.connected && fixture.session.linkStatus == .connected }
+        #expect(await !link.refuseInstallToConnect(text), "a connected machine keeps its link")
+        #expect(fixture.spawns == 1)
     }
 
     /// A session in use ends the link and waits for the person, also when the link's output still holds

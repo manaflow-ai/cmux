@@ -393,7 +393,7 @@ extension AgentTabStore {
             if let link = services.machines.sshSession(daemon.machineID) ?? services.machines.server(daemon.machineID)?.link {
                 host.approvals = AgentPaneRemoteApprovals(machineID: link.machineID, label: link.host.label, restart: { [weak services, weak link] in
                     guard let services, let link else { return .failed("") }
-                    return await services.ssh.restartWithApprovals(link)
+                    return await services.ssh.restartWithApprovals(link, byPerson: true)
                 }, prepare: { [weak services, weak link] preparation in
                     guard let services, let link else { return false }
                     return await services.ssh.restartWithApprovalsIfIdle(link, preparation)

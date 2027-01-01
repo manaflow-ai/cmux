@@ -120,12 +120,15 @@ public struct RemotePersonHoldsReply: Sendable {
 extension SSHHost {
     /// Stops the machine's agent daemon for a handoff and starts it with the key `writeKey` writes to the
     /// start command's stdin (never argv, env, a file or a log). `instance`: the run that took it, else nil
-    /// and the start's last error line.
-    @concurrent public func restartAgentDaemonKeyed(environment: [String: String],
+    /// and the start's last error line. Unless a click asked for it (`byPerson`), it stops nothing on a
+    /// Mac that runs the cmux app (``RemoteAppMac``): it throws ``RemoteInstallError/appRunsThere``.
+    @concurrent public func restartAgentDaemonKeyed(byPerson: Bool, environment: [String: String],
                                                     writeKey: @escaping @Sendable (Int32) -> Void) async throws -> (instance: String?, error: String?) {
         let commandLine = SSHCommandLine()
-        _ = try await SSHProcessRunner.run(commandLine.script(self), input: .data(Data(RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: remoteBinary).utf8)),
-                                           environment: environment, deadline: .seconds(60), label: "acpmux shutdown \(destination)")
+        let shutdown = RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: remoteBinary)
+        let stopped = try await SSHProcessRunner.run(commandLine.script(self), input: .data(Data((byPerson ? shutdown : RemoteAppMac.unlessAppRuns(shutdown)).utf8)),
+                                                     environment: environment, deadline: .seconds(60), label: "acpmux shutdown \(destination)")
+        if stopped.stdout.contains(RemoteAppMac.skipped) { throw RemoteInstallError.appRunsThere }
         let started = try await SSHProcessRunner.run(
             commandLine.command(self, "\(remoteBinary) acp --json daemon start --person-key-fd 0"),
             input: .writer(writeKey), environment: environment, deadline: .seconds(60), label: "acpmux keyed start \(destination)")
@@ -321,6 +324,15 @@ public struct RemoteAutoUpdateLedger: Sendable {
         guard let entry = entries[key] else { return true }
         guard let retry = entry else { return false }
         return now >= retry
+    }
+    /// Notes the answer `update` for `key`; the `build_identity` to update from when the update runs by
+    /// itself. That is also while agents run (it never waits for idle), and never on a machine whose
+    /// agent daemon holds another client's person key (left to the person: Update available) or that
+    /// runs the cmux app (left to the person there). An unreadable machine is asked again.
+    public mutating func identityToInstall(_ update: RemoteAutomaticUpdate, for key: String) -> String? {
+        if update != .none, update != .unreadable { done(key) }
+        if case .install(let identity) = update { return identity }
+        return nil
     }
     public mutating func done(_ key: String) { entries[key] = .some(nil) }
     public mutating func retry(_ key: String, after delay: Duration) { entries[key] = .some(ContinuousClock.now.advanced(by: delay)) }

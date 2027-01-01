@@ -31,6 +31,19 @@ import Testing
     }
 }
 
+/// Which answers of the check install, and which are asked again on the next connect.
+@Suite struct RemoteAutoUpdateLedgerTests {
+    @Test(arguments: [
+        (RemoteAutomaticUpdate.install("build"), "build" as String?, false), (.leftToThatMac, nil, false), (.offer, nil, false),
+        (.none, nil, true), (.unreadable, nil, true),
+    ])
+    func onlyAnInstallAnswerInstalls(_ update: RemoteAutomaticUpdate, _ installs: String?, _ askedAgain: Bool) {
+        var ledger = RemoteAutoUpdateLedger()
+        #expect(ledger.identityToInstall(update, for: "machine|commit") == installs)
+        #expect(ledger.mayTry("machine|commit") == askedAgain)
+    }
+}
+
 /// A new chat's start on a machine that runs agents: they are handed over to a run with this app's key,
 /// never one that takes another client's key away or ends a peer's session.
 @Suite struct RemoteNewChatHandoffRuleTests {

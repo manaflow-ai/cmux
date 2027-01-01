@@ -1,5 +1,5 @@
 //! The host's refusal of an older build ([`downgrade_check`]) and the errors a push refused with.
-use super::REFUSED;
+use super::{APP_HELD_REASON, LeftToApp, REFUSED, RESTART_WINDOW, RemoteOut};
 
 /// The reason code [`downgrade_check`] refuses a push with.
 pub(crate) const NEWER_INSTALLED: &str = "newerInstalled";
@@ -58,3 +58,22 @@ impl std::fmt::Display for RestartWindow {
 }
 
 impl std::error::Error for RestartWindow {}
+
+/// Why the host refused a push (`push_update`): its restart window, the cmux app there, a newer
+/// build installed, or the script's own failure. Nothing was changed.
+pub(crate) fn push_refused(host: &str, out: &RemoteOut) -> anyhow::Error {
+    let said = |code: &str| {
+        let line = format!("{REFUSED}{code}");
+        out.stdout.lines().any(|l| l.trim() == line)
+    };
+    let why = out.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
+    if said(RESTART_WINDOW) {
+        RestartWindow(why.to_owned()).into()
+    } else if said(APP_HELD_REASON) {
+        LeftToApp(format!("{host}: {why}")).into()
+    } else if said(NEWER_INSTALLED) {
+        NewerInstalled(format!("{host}: {why}")).into()
+    } else {
+        anyhow::anyhow!("ssh {host} failed: {}", out.stderr.trim())
+    }
+}

@@ -9,16 +9,15 @@ import Foundation
 /// goes only to the stdin of `acp daemon start --person-key-fd 0` (never argv, env, a file or a
 /// log); the remote cmux-tui session daemon never holds it.
 extension SSHService {
-    /// Restarts `session`'s acpmux with a new key; nil on success, else what failed.
-    func restartWithApprovals(_ session: SSHMachineSession) async -> AgentPaneRemoteApprovals.Failure? {
+    /// Restarts `session`'s acpmux with a new key; nil on success, else what failed. Without a click (`byPerson`), never on a Mac that runs the cmux app.
+    func restartWithApprovals(_ session: SSHMachineSession, byPerson: Bool = false) async -> AgentPaneRemoteApprovals.Failure? {
         let host = session.host, machine = session.machineID
         let environment = await Self.environment()
-        AcpmuxRemotePersonKeys.shared.drop(machine: machine)
         guard let key = AcpmuxSecretKey() else { return .noRandomness }
         do {
-            // A running daemon holds another key or none: hand its agents off and stop it first, as an
-            // update restart (agents and pending retries carry over; their prompts get new nonces).
-            let started = try await host.restartAgentDaemonKeyed(environment: environment) { descriptor in key.writeLine(to: descriptor) }
+            // A running daemon holds another key or none: hand its agents off and stop it first, as an update restart (they and pending retries carry over; prompts get new nonces).
+            let started = try await host.restartAgentDaemonKeyed(byPerson: byPerson, environment: environment) { descriptor in key.writeLine(to: descriptor) }
+            AcpmuxRemotePersonKeys.shared.drop(machine: machine)
             guard let instance = started.instance else { return .daemonTookNoKey(started.error) }
             // The answer only a run that holds this key can give; whatever else answers on the
             // socket path cannot (a `person_prove` reply alone would prove nothing). A dropped ssh
@@ -40,6 +39,7 @@ extension SSHService {
             logger.info("remote approvals on for \(host.destination.description, privacy: .public)")
             return nil
         } catch {
+            if error as? RemoteInstallError != .appRunsThere { AcpmuxRemotePersonKeys.shared.drop(machine: machine) } // else the run and its key stay
             return .failed(error.localizedDescription)
         }
     }
@@ -96,21 +96,38 @@ extension SSHService {
         return handed
     }
 
-    /// cx-3r9mt: the update the machine may get by itself, with this app's own person key known.
-    func automaticUpdate(_ session: SSHMachineSession, binary: URL) async -> RemoteAutomaticUpdate {
-        await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
+    /// cx-3r9mt: on connect, an older remote build gets this app's, daemons handed over; any other answer or a failure leaves the machine as it was.
+    func updateIfOlder(_ session: SSHMachineSession) async {
+        guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await Self.environment())?.binary,
+              let commit = await BundledCmuxTUI.commit(binary: binary) else { return }
+        let tried = session.machineID + "|" + commit
+        guard autoUpdated.mayTry(tried), !installing.contains(session.machineID) else { return }
+        let update = await automaticUpdate(session, binary: binary)
+        if update != .unreadable { session.updateOffered = update == .offer }
+        guard let identity = autoUpdated.identityToInstall(update, for: tried) else { return }
+        do { try await install(session, automatic: identity) } catch {
+            autoUpdated.retry(tried, after: .seconds(120))
+            logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+        }
     }
 
-    /// The same update for a machine whose older cmux-tui cannot start the link (it refuses a session
-    /// another daemon there holds; newer builds keep the link's own session beside it): without it
-    /// the machine never connects, so ``updateIfOlder(_:)`` never runs. It has no connection to keep,
-    /// so the install shows. False: nothing to update, or the update is left to the person.
+    /// cx-3r9mt: the update the machine may get by itself, with this app's own person key known.
+    func automaticUpdate(_ session: SSHMachineSession, binary: URL) async -> RemoteAutomaticUpdate {
+        let update = await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
+        logger.info("update check for \(session.host.destination.description, privacy: .public): \(String(describing: update), privacy: .public)")
+        return update
+    }
+
+    /// The same update for a machine whose older cmux-tui cannot start the link (it refuses a session another daemon
+    /// there holds): the machine never connects, so ``updateIfOlder(_:)`` never runs. It has no connection to keep, so
+    /// the install, or why there is none, shows. False: nothing to update, or it is left to the person.
     func updateToConnect(_ session: SSHMachineSession) async -> Bool {
         guard !policyDisabled, let binary, !installing.contains(session.machineID) else { return false }
         // task-owner: one update check, turned away while this one planned: the link redials and may connect by itself
         defer { if session.linkStatus == .connected { Task { await updateIfOlder(session) } } }
         switch await automaticUpdate(session, binary: binary) {
         case .none, .unreadable: return false
+        case .leftToThatMac: return await session.link.refuseInstallToConnect(RemoteStrings.installFailure(RemoteInstallError.appRunsThere, at: session.host.remoteBinary))
         case .offer: session.updateOffered = true; return false
         case .install(let identity):
             // A failed install shows its own reason; one refused before it began shows none.

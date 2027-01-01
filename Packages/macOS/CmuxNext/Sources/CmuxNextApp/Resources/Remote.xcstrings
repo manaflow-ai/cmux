@@ -3802,6 +3802,137 @@
         }
       }
     },
+    "remote.install.appRunsThere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux runs on that Mac, so nothing there is replaced or restarted from here. To install a newer cmux-tui there, rename %@ on that Mac, then reconnect and choose Install."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يعمل cmux على جهاز Mac ذاك، لذا لا يُستبدل أي شيء هناك ولا يُعاد تشغيله من هنا. لتثبيت cmux-tui أحدث هناك، أعد تسمية %@ على جهاز Mac ذاك، ثم أعد الاتصال واختر التثبيت."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux radi na tom Macu, pa se odavde tamo ništa ne zamjenjuje niti ponovo pokreće. Da tamo instalirate noviji cmux-tui, preimenujte %@ na tom Macu, zatim se ponovo povežite i odaberite Instaliraj."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kører på den Mac, så intet dér erstattes eller genstartes herfra. Hvis du vil installere en nyere cmux-tui dér, skal du omdøbe %@ på den Mac, oprette forbindelse igen og vælge Installér."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Auf diesem Mac läuft cmux, daher wird dort von hier aus nichts ersetzt oder neu gestartet. Um dort ein neueres cmux-tui zu installieren, benenne %@ auf jenem Mac um, verbinde dich erneut und wähle „Installieren“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux se está ejecutando en ese Mac, así que desde aquí no se reemplaza ni se reinicia nada allí. Para instalar allí un cmux-tui más reciente, cambia el nombre de %@ en ese Mac, vuelve a conectarte y elige Instalar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux est en cours d’exécution sur ce Mac distant ; rien n’y est donc remplacé ni redémarré d’ici. Pour y installer un cmux-tui plus récent, renommez %@ sur ce Mac distant, puis reconnectez-vous et choisissez Installer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux è in esecuzione su quel Mac, quindi da qui non viene sostituito né riavviato nulla. Per installarvi un cmux-tui più recente, rinomina %@ su quel Mac, poi riconnettiti e scegli Installa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "その Mac では cmux が動作しているため、ここから置き換えや再起動は行いません。新しい cmux-tui をインストールするには、その Mac で %@ の名前を変更してから、再接続して「インストール」を選択してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux កំពុងដំណើរការនៅលើ Mac នោះ ដូច្នេះគ្មានអ្វីនៅទីនោះត្រូវបានជំនួស ឬចាប់ផ្ដើមឡើងវិញពីទីនេះទេ។ ដើម្បីដំឡើង cmux-tui ថ្មីជាងនៅទីនោះ សូមប្ដូរឈ្មោះ %@ នៅលើ Mac នោះ បន្ទាប់មកភ្ជាប់ឡើងវិញ ហើយជ្រើសរើស ដំឡើង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "해당 Mac에서 cmux가 실행 중이므로 여기서는 아무것도 교체하거나 재시동하지 않습니다. 그곳에 최신 cmux-tui를 설치하려면 해당 Mac에서 %@의 이름을 바꾼 다음 다시 연결하고 설치를 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kjører på den Mac-en, så ingenting der erstattes eller startes på nytt herfra. For å installere en nyere cmux-tui der må du gi %@ et nytt navn på den Mac-en, koble til igjen og velge Installer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Na tamtym Macu działa cmux, więc stąd nic tam nie jest zastępowane ani uruchamiane ponownie. Aby zainstalować tam nowszy cmux-tui, zmień nazwę %@ na tamtym Macu, a potem połącz się ponownie i wybierz Zainstaluj."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux está em execução naquele Mac, então nada lá é substituído ou reiniciado daqui. Para instalar um cmux-tui mais recente lá, renomeie %@ naquele Mac, reconecte e escolha Instalar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На том Mac работает cmux, поэтому отсюда там ничего не заменяется и не перезапускается. Чтобы установить там более новый cmux-tui, переименуйте %@ на том Mac, затем подключитесь снова и выберите «Установить»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux กำลังทำงานอยู่บน Mac เครื่องนั้น จึงไม่มีการแทนที่หรือเริ่มสิ่งใดใหม่จากที่นี่ หากต้องการติดตั้ง cmux-tui รุ่นใหม่กว่าที่นั่น ให้เปลี่ยนชื่อ %@ บน Mac เครื่องนั้น แล้วเชื่อมต่อใหม่และเลือกติดตั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Mac'te cmux çalışıyor, bu yüzden buradan orada hiçbir şey değiştirilmez veya yeniden başlatılmaz. Oraya daha yeni bir cmux-tui kurmak için o Mac'te %@ dosyasını yeniden adlandırın, ardından yeniden bağlanıp Kur'u seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На тому Mac працює cmux, тому звідси там нічого не замінюється й не перезапускається. Щоб установити там новіший cmux-tui, перейменуйте %@ на тому Mac, потім підключіться знову й виберіть «Установити»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux đang chạy trên máy Mac đó, nên không có gì ở đó bị thay thế hay khởi động lại từ đây. Để cài cmux-tui mới hơn ở đó, hãy đổi tên %@ trên máy Mac đó, rồi kết nối lại và chọn Cài đặt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "那台 Mac 上正在运行 cmux，因此不会从此处替换或重新启动那里的任何内容。要在那里安装较新的 cmux-tui，请在那台 Mac 上重命名 %@，然后重新连接并选择“安装”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "那台 Mac 上正在執行 cmux，因此不會從這裡取代或重新啟動那裡的任何內容。若要在那裡安裝較新的 cmux-tui，請在那台 Mac 上重新命名 %@，然後重新連線並選擇「安裝」。"
+          }
+        }
+      }
+    },
     "remote.install.checksum": {
       "extractionState": "manual",
       "localizations": {

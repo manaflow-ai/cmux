@@ -42,7 +42,7 @@ final class SSHService {
     /// Machines with an install (and its handoffs) running from this app: one at a time (cx-3r9mt).
     @ObservationIgnored var installing: Set<String> = []
     /// Automatic updates tried in this app run (``RemoteAutoUpdateLedger``).
-    @ObservationIgnored private var autoUpdated = RemoteAutoUpdateLedger()
+    @ObservationIgnored var autoUpdated = RemoteAutoUpdateLedger()
 
     /// The app's main-thread scheduler, passed by the composition root: every SSH machine's event batches run on it.
     @ObservationIgnored private let mainWork: MainWorkScheduler
@@ -358,27 +358,6 @@ final class SSHService {
         }
     }
 
-    /// cx-3r9mt: on connect, an older remote build (`cmux-tui remote update-need`) gets this app's
-    /// build, daemons handed over; any other answer or a failure leaves the machine as it was.
-    func updateIfOlder(_ session: SSHMachineSession) async {
-        guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await Self.environment())?.binary,
-              let commit = await BundledCmuxTUI.commit(binary: binary) else { return }
-        let tried = session.machineID + "|" + commit
-        guard autoUpdated.mayTry(tried), !installing.contains(session.machineID) else { return }
-        // By itself also while agents run (the daemon update never waits for idle); a machine whose
-        // agent daemon holds another client's person key is left to the person (Update available).
-        let update = await automaticUpdate(session, binary: binary)
-        logger.info("update check for \(session.host.destination.description, privacy: .public): \(String(describing: update), privacy: .public)")
-        if update == .unreadable { return }
-        session.updateOffered = update == .offer
-        if update != .none { autoUpdated.done(tried) }
-        guard case .install(let identity) = update else { return }
-        do { try await install(session, automatic: identity) } catch {
-            autoUpdated.retry(tried, after: .seconds(120))
-            logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
     // MARK: Install
 
     /// Installs the app's cmux-tui build on the machine and reconnects.
@@ -405,6 +384,7 @@ final class SSHService {
         defer { installing.remove(session.machineID) }
         var lockedPlan: RemoteInstallPlan?
         if automatic == nil {
+            if case .installed? = report?.binary, await RemoteAppMac.answers(host, environment: environment) == true { throw ActionFailure(message: RemoteStrings.installFailure(RemoteInstallError.appRunsThere, at: host.remoteBinary)) } // before the link shows an install
             await link.handle(.installStarted)
             session.lastError = nil
         }
@@ -427,7 +407,7 @@ final class SSHService {
             // Turned off while planning: refuse before the remote work starts (never mid-install).
             if policyDisabled { throw ActionFailure(message: RefusalStrings.turnedOffByOrganization) }
             lockedPlan = plan
-            try await installer.install(plan, on: host, daemonPID: daemonPID, environment: environment) { phase in
+            let restarted = try await installer.install(plan, on: host, daemonPID: daemonPID, environment: environment) { phase in
                 // task-owner: one main-actor hop per install step
                 Task { @MainActor in session.installPhase = phase }
             }
@@ -437,7 +417,7 @@ final class SSHService {
             if !quiet { await link.handle(.installFinished(.success)) }
             // The machine's agent daemon still runs the replaced binary (cx-brq9m): hand it over to
             // the new one, keeping its agents, before the next chat needs it.
-            await handOffAgentDaemonAfterInstall(session)
+            if restarted { await handOffAgentDaemonAfterInstall(session) }
             await installer.releaseLock(plan, on: host, environment: environment)
             // Disconnected, forgotten or replaced while its update to connect ran: it stays so.
             if !toConnect || (session.autoConnect && machines.sshSession(session.machineID) === session) { reconnect(session) }
@@ -451,7 +431,7 @@ final class SSHService {
                 throw error
             }
             if toConnect, await link.status != .installing { throw error } // never began: the link goes on redialing
-            let message = RemoteStrings.installFailure(error)
+            let message = RemoteStrings.installFailure(error, at: host.remoteBinary)
             session.lastError = message
             await link.handle(.installFinished(.failure(message)))
             throw ActionFailure(message: message)
