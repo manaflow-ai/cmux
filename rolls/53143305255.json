@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/53143305255",
+  "recorded_at": "2027-01-01T13:18:40Z",
+  "reason": "cmux-tui 8071891d09ff changes the image's cmux-tui (pinned 23c486d0ead7)",
+  "dry_run": false,
+  "cmux_tui": "8071891d09ffd345a64d3bb29570e4896bcda557",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2027-01-01T13:18:40Z",
+    "smoke_failure": "Failed checks:\n- vm-agent-bind-probe: FAIL bind-file-consumed | cmux-host: cloud: bind: retry refused auth.forbidden after an unanswered try | cmux-host: cloud: bind: retry refused auth.forbidden after an unanswered try | cmux-host: announce | cmux-host: arm-announce | cmux projection held: 0 logical bytes (0 stored, 0 duplicate) in 0 blobs (0 cold) over 0 projections, in 0 ms\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/53143305255#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
