@@ -320,6 +320,27 @@ private final class CallCounter: @unchecked Sendable {
         #expect(!driver.relaunchGate.isWaiting)
     }
 
+    /// The staged-update refresh asks the controller whether the install waits (a busy agent here; the host's
+    /// moment hold is the other cause): true while the gate waits, false once the agents finish and it installs.
+    @Test func theControllerReportsAHeldInstallWhileABusyAgentWaitsAndNotAfter() async {
+        let controller = UpdateController(
+            log: NoopUpdateLog(),
+            clock: clock,
+            isDevLikeBundle: false,
+            updaterFactory: { _, _ in FakeUpdater() }
+        )
+        controller.actionDelegate = host
+        #expect(!controller.isHoldingAutomaticInstall)
+        let installs = CallCounter()
+        host.blockers = UpdateRelaunchBlockers(busyAgentCount: 1, runningCommandCount: 0)
+        #expect(controller.driver.handleShouldPostponeRelaunch(installHandler: { installs.count += 1 }))
+        #expect(controller.isHoldingAutomaticInstall, "a busy agent holds the install, but the controller says it does not")
+
+        host.blockers = .empty
+        await recheck { installs.count == 1 }
+        #expect(!controller.isHoldingAutomaticInstall, "the install ran, but the controller still reports a hold")
+    }
+
     @Test func menuInstallWhileWaitingMeansInstallNow() {
         let controller = UpdateController(
             log: NoopUpdateLog(),

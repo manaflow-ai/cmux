@@ -153,6 +153,28 @@ import CmuxNextWakeupsTestSupport
         #expect(h.sparkle.backgroundChecks == 1, "nothing asked Sparkle to download the newer build")
     }
 
+    /// A staged build whose install waits on a busy person or agent keeps its installer when a
+    /// newer build is out: cancelling it downloads the whole newer dmg again each release while
+    /// the hold lasts (five 300 MB archives in 2.5 h on one Mac). The person's own check still swaps.
+    @Test func aStagedBuildWhoseInstallIsHeldIsNotReplacedByAScheduledCheck() async throws {
+        let h = Self.make(ring: "dev")
+        var busy: UpdateRelaunchMoment.Interruption? = .composing
+        h.updater.relaunchMomentHold.idleGate = { busy }
+        #expect(h.updater.relaunchMomentHold.hold {})
+        try await probeArmed(h, at: Self.interval)
+        h.clock.advance(by: .seconds(Self.interval))
+        try await settle(h, fetches: 1)
+        #expect(h.sparkle.cancels == 0, "the held staged build was cancelled and its newer build downloaded again")
+        #expect(h.sparkle.backgroundChecks == 0)
+        busy = nil
+        h.updater.relaunchMomentHold.cancel()
+        try await probeArmed(h, at: Self.interval * 2)
+        h.clock.advance(by: .seconds(Self.interval))
+        try await settle(h, fetches: 2)
+        #expect(h.sparkle.cancels == 1, "the newer build was not fetched once the hold ended")
+        #expect(h.sparkle.backgroundChecks == 1)
+    }
+
     /// The staged probe's deadline sleeps on the clock at `offset`: other timers (the release
     /// push's ping, say) sleep on it too, so any sleeper is not the signal that this one is set.
     func probeArmed(_ h: Harness, at offset: TimeInterval) async throws {
