@@ -12,6 +12,8 @@ import SwiftUI
     private let title: String
     private let export: TuningPanelExport
     private let activeLook: ActiveLookScope?
+    private weak var adoptedScope: ThemeScope?
+    var scopeAdoptCount = 0
 
     /// Creates the panel's owner; nothing draws until ``show()``.
     /// - Parameters:
@@ -35,9 +37,16 @@ import SwiftUI
     public func show(scope: ThemeScope = .app) {
         let window = window ?? makeWindow(scope: scope)
         self.window = window
-        SettingsTheme.shared.follow(scope)
-        scope.adopt(window)
+        adoptScopeIfNeeded(scope, window: window)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    private func adoptScopeIfNeeded(_ scope: ThemeScope, window: NSWindow) {
+        if SettingsTheme.shared.scope !== scope { SettingsTheme.shared.follow(scope) }
+        guard adoptedScope !== scope else { return }
+        adoptedScope = scope
+        scopeAdoptCount += 1
+        scope.adopt(window)
     }
 
     /// Closes the panel.
@@ -56,6 +65,8 @@ import SwiftUI
         panel.identifier = NSUserInterfaceItemIdentifier("cmux.tuningPanel")
         panel.setFrameAutosaveName("cmux.tuningPanel.\(title)")
         SettingsTheme.shared.follow(scope)
+        adoptedScope = scope
+        scopeAdoptCount += 1
         panel.install(kind: .debugSettings, content: NSHostingView(rootView: TuningPanelView(model: model, title: title, export: export)),
                       scope: scope, activeLook: activeLook)
         if !panel.setFrameUsingName("cmux.tuningPanel.\(title)") { panel.center() }
