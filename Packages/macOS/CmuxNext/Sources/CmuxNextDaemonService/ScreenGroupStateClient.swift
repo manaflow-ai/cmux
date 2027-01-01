@@ -1,5 +1,6 @@
 public import CmuxNextCompat
 import Foundation
+public import CmuxNextDaemon
 
 /// Screen group changes as protocol-v2 state operations (`state-resources-v1`,
 /// `screen_group.*`): each carries the client's idempotency key (a request
@@ -9,7 +10,7 @@ import Foundation
 /// (cmux-tui `mux/state_screens.rs`). Screens and groups are named by their
 /// public ids (`ScreenModel.id`, `ScreenGroupID`). Its own type, not a
 /// `DaemonConnection` extension (that type's line budget is frozen).
-public struct ScreenGroupStateClient: Sendable {
+public nonisolated struct ScreenGroupStateClient: Sendable {
     public let connection: DaemonConnection
 
     public init(connection: DaemonConnection) {
@@ -17,7 +18,7 @@ public struct ScreenGroupStateClient: Sendable {
     }
 
     /// A `screen_group.*` mutation the app sends.
-    public enum Operation: Sendable, Equatable {
+    public nonisolated enum Operation: Sendable, Equatable {
         case create(screens: [String], name: String?, color: String?)
         case addScreens(group: String, screens: [String])
         case removeScreens([String])
@@ -54,7 +55,11 @@ public struct ScreenGroupStateClient: Sendable {
                 if let name { params["name"] = .string(name) }
                 if let color { params["color"] = .string(color) }
                 if let collapsed { params["collapsed"] = .bool(collapsed) }
-                StateResourceClient.field(icon, into: &params, "icon") { .string($0) }
+                switch icon {
+                case .unchanged: break
+                case .clear: params["icon"] = .null
+                case .set(let new): params["icon"] = .string(new)
+                }
             case .ungroup(let group):
                 params["screen_group"] = .string(group)
             }

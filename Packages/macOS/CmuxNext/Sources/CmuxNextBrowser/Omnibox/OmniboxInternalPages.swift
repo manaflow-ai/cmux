@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 import Foundation
 
 /// Omnibar rows for Chromium internal page names (spec decision

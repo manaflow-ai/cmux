@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 import Foundation
 
 /// A page of the bubble.

@@ -1,5 +1,6 @@
 public import SwiftUI
 import CmuxNextCompat
+import CmuxNextDesign
 
 /// A one-point separator for SwiftUI chrome (use instead of
 /// `Divider()`, whose system color ignores the theme and the switch). It
