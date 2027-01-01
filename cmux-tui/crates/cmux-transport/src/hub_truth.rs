@@ -126,7 +126,7 @@ impl TruthTracker {
             || header.pos != opened.inner_pos
             || header.source != opened.inner_source
         {
-            self.stats.mismatches += 1;
+            self.stats.mismatches = self.stats.mismatches.saturating_add(1);
             return Err(TruthReject::HeaderMismatch);
         }
         if header.session != self.session {
@@ -135,15 +135,15 @@ impl TruthTracker {
         let (source, pos) = (header.source, header.pos);
         self.report_head(source, pos);
         if self.delivered.is_some_and(|done| pos <= done) {
-            self.stats.duplicates += 1;
+            self.stats.duplicates = self.stats.duplicates.saturating_add(1);
             return Err(TruthReject::Duplicate);
         }
         let mut out = Vec::new();
         if let Some(done) = self.delivered
             && done.epoch == pos.epoch
-            && pos.seq > done.seq + 1
+            && pos.seq > done.seq.saturating_add(1)
         {
-            self.stats.gaps += 1;
+            self.stats.gaps = self.stats.gaps.saturating_add(1);
             let ask = match (self.head(HubRole::Mac), self.head(HubRole::Vm)) {
                 (Some(mac), Some(vm)) if vm > mac => HubRole::Vm,
                 (Some(_), _) => HubRole::Mac,
@@ -151,8 +151,8 @@ impl TruthTracker {
             };
             out.push(TruthEvent::Gap {
                 epoch: pos.epoch,
-                from: done.seq + 1,
-                to: pos.seq - 1,
+                from: done.seq.saturating_add(1),
+                to: pos.seq.saturating_sub(1),
                 ask,
             });
         }
@@ -163,11 +163,11 @@ impl TruthTracker {
             && *slot(&self.flagged, ahead) != Some(head)
         {
             *slot_mut(&mut self.flagged, ahead) = Some(head);
-            self.stats.stale_picks += 1;
+            self.stats.stale_picks = self.stats.stale_picks.saturating_add(1);
             out.push(TruthEvent::StalePick { source, delivered: pos, ahead, head });
         }
         self.delivered = Some(pos);
-        self.stats.delivered += 1;
+        self.stats.delivered = self.stats.delivered.saturating_add(1);
         out.push(TruthEvent::Deliver { source, pos, event: opened.event });
         Ok(out)
     }

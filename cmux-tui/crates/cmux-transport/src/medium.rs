@@ -45,35 +45,30 @@ pub struct LocalNetwork {
     pub prefix: u8,
 }
 
-impl LocalNetwork {
-    fn contains(&self, ip: IpAddr) -> bool {
-        match (self.address, ip) {
-            (IpAddr::V4(net), IpAddr::V4(ip)) => {
-                let prefix = u32::from(self.prefix.min(32));
-                let mask = u32::MAX.checked_shl(32 - prefix).unwrap_or(0);
-                u32::from(net) & mask == u32::from(ip) & mask
-            }
-            (IpAddr::V6(net), IpAddr::V6(ip)) => {
-                let prefix = u32::from(self.prefix.min(128));
-                let mask = u128::MAX.checked_shl(128 - prefix).unwrap_or(0);
-                u128::from(net) & mask == u128::from(ip) & mask
-            }
-            _ => false,
-        }
-    }
-}
-
 /// The medium of an interface by its name, when the name says.
+#[inline]
 fn interface_medium(name: &str) -> Medium {
-    const LINK: [&str; 2] = ["bridge", "thunderbolt"];
-    const ROUTED: [&str; 9] =
-        ["utun", "tun", "tap", "wg", "tailscale", "ipsec", "ppp", "gif", "stf"];
-    if LINK.iter().any(|prefix| name.starts_with(prefix)) {
-        Medium::Link
-    } else if ROUTED.iter().any(|prefix| name.starts_with(prefix)) {
-        Medium::Routed
-    } else {
-        Medium::Lan
+    match name.as_bytes().first().copied() {
+        Some(b'b') if name.starts_with("bridge") => Medium::Link,
+        Some(b't') => {
+            if name.starts_with("thunderbolt") {
+                Medium::Link
+            } else if name.starts_with("tun")
+                || name.starts_with("tap")
+                || name.starts_with("tailscale")
+            {
+                Medium::Routed
+            } else {
+                Medium::Lan
+            }
+        }
+        Some(b'u') if name.starts_with("utun") => Medium::Routed,
+        Some(b'w') if name.starts_with("wg") => Medium::Routed,
+        Some(b'i') if name.starts_with("ipsec") => Medium::Routed,
+        Some(b'p') if name.starts_with("ppp") => Medium::Routed,
+        Some(b'g') if name.starts_with("gif") => Medium::Routed,
+        Some(b's') if name.starts_with("stf") => Medium::Routed,
+        _ => Medium::Lan,
     }
 }
 
@@ -119,22 +114,53 @@ pub fn medium_of(remote: IpAddr, networks: &[LocalNetwork]) -> Medium {
         return Medium::Routed;
     }
     let mut best: Option<(u8, Medium)> = None;
-    for network in networks {
-        if let Some((best_prefix, _)) = best
-            && network.prefix < best_prefix
-        {
-            continue;
-        }
-        if !network.contains(remote) {
-            continue;
-        }
-        let medium = interface_medium(&network.interface);
-        best = match best {
-            Some((best_prefix, best_medium)) if network.prefix == best_prefix => {
-                Some((best_prefix, best_medium.max(medium)))
+    match remote {
+        IpAddr::V4(remote_v4) => {
+            let target = u32::from(remote_v4);
+            for network in networks {
+                if let Some((best_prefix, _)) = best
+                    && network.prefix < best_prefix
+                {
+                    continue;
+                }
+                let IpAddr::V4(net) = network.address else { continue };
+                let shift = 32u32.saturating_sub(u32::from(network.prefix.min(32)));
+                let mask = u32::MAX.checked_shl(shift).unwrap_or(0);
+                if (u32::from(net) ^ target) & mask != 0 {
+                    continue;
+                }
+                let medium = interface_medium(&network.interface);
+                best = match best {
+                    Some((best_prefix, best_medium)) if network.prefix == best_prefix => {
+                        Some((best_prefix, best_medium.max(medium)))
+                    }
+                    _ => Some((network.prefix, medium)),
+                };
             }
-            _ => Some((network.prefix, medium)),
-        };
+        }
+        IpAddr::V6(remote_v6) => {
+            let target = u128::from(remote_v6);
+            for network in networks {
+                if let Some((best_prefix, _)) = best
+                    && network.prefix < best_prefix
+                {
+                    continue;
+                }
+                let IpAddr::V6(net) = network.address else { continue };
+                let shift = 128u32.saturating_sub(u32::from(network.prefix.min(128)));
+                let mask = u128::MAX.checked_shl(shift).unwrap_or(0);
+                if (u128::from(net) ^ target) & mask != 0 {
+                    continue;
+                }
+                let medium = interface_medium(&network.interface);
+                best = match best {
+                    Some((best_prefix, best_medium)) if network.prefix == best_prefix => {
+                        Some((best_prefix, best_medium.max(medium)))
+                    }
+                    _ => Some((network.prefix, medium)),
+                };
+            }
+        }
     }
     best.map_or(Medium::Routed, |(_, medium)| medium)
 }

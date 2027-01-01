@@ -186,7 +186,9 @@ impl Record {
 
     /// Bytes this record takes inside a DATA datagram.
     pub fn encoded_len(&self) -> usize {
-        4 + if self.tag.is_some() { 8 } else { 0 } + self.bytes.len()
+        4usize
+            .saturating_add(if self.tag.is_some() { 8 } else { 0 })
+            .saturating_add(self.bytes.len())
     }
 
     pub(crate) fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), HopError> {
@@ -449,10 +451,37 @@ pub(crate) fn validate_records(payload: &[u8]) -> Result<usize, HopError> {
     if payload.is_empty() {
         return Err(HopError::NoRecords);
     }
-    let mut r = Reader { rest: payload };
+    let mut rest = payload;
     let mut count = 0usize;
-    while !r.rest.is_empty() {
+    while !rest.is_empty() {
+        if let Some((&[class_byte, flags, b2, b3], after4)) = rest.split_first_chunk::<4>() {
+            if flags == 0 && class_byte <= 4 {
+                let len = usize::from(u16::from_be_bytes([b2, b3]));
+                if len != 0
+                    && let Some(next) = after4.get(len..)
+                {
+                    rest = next;
+                    count = count.saturating_add(1);
+                    continue;
+                }
+            } else if flags == FLAG_TAGGED
+                && class_byte == HopClass::Interactive as u8
+                && let Some((&[_, _, _, _, _, _, l0, l1], after12)) =
+                    after4.split_first_chunk::<8>()
+            {
+                let len = usize::from(u16::from_be_bytes([l0, l1]));
+                if len != 0
+                    && let Some(next) = after12.get(len..)
+                {
+                    rest = next;
+                    count = count.saturating_add(1);
+                    continue;
+                }
+            }
+        }
+        let mut r = Reader { rest };
         let _ = decode_borrowed_record(&mut r)?;
+        rest = r.rest;
         count = count.saturating_add(1);
     }
     Ok(count)
@@ -467,9 +496,44 @@ where
     if payload.is_empty() {
         return Err(HopError::NoRecords);
     }
-    let mut r = Reader { rest: payload };
-    while !r.rest.is_empty() {
+    let mut rest = payload;
+    while !rest.is_empty() {
+        if let Some((&[class_byte, flags, b2, b3], after4)) = rest.split_first_chunk::<4>() {
+            if flags == 0
+                && let Some(class) = HopClass::from_byte(class_byte)
+            {
+                let len = usize::from(u16::from_be_bytes([b2, b3]));
+                if len != 0
+                    && let Some((bytes, next)) = after4.split_at_checked(len)
+                {
+                    f(BorrowedRecord { class, tag: None, bytes });
+                    rest = next;
+                    continue;
+                }
+            } else if flags == FLAG_TAGGED
+                && class_byte == HopClass::Interactive as u8
+                && let Some((&[k0, k1, k2, k3, s0, s1, s2, s3], after12)) =
+                    after4.split_first_chunk::<8>()
+            {
+                let len = usize::from(u16::from_be_bytes([s2, s3]));
+                let key = u32::from_be_bytes([b2, b3, k0, k1]);
+                let seq = u32::from_be_bytes([k2, k3, s0, s1]);
+                if len != 0
+                    && let Some((bytes, next)) = after12.split_at_checked(len)
+                {
+                    f(BorrowedRecord {
+                        class: HopClass::Interactive,
+                        tag: Some(StreamTag { key, seq }),
+                        bytes,
+                    });
+                    rest = next;
+                    continue;
+                }
+            }
+        }
+        let mut r = Reader { rest };
         f(decode_borrowed_record(&mut r)?);
+        rest = r.rest;
     }
     Ok(())
 }
@@ -531,12 +595,40 @@ fn decode_borrowed_record<'a>(r: &mut Reader<'a>) -> Result<BorrowedRecord<'a>, 
     Ok(BorrowedRecord { class, tag, bytes })
 }
 
-/// Word-wide safe XOR (`dst[..n] ^= src[..n]` where `n = dst.len().min(src.len())`).
+/// SIMD-accelerated XOR (`dst[..n] ^= src[..n]` where `n = dst.len().min(src.len())`).
+/// Dispatches to 2x-unrolled AVX2 (64B/iter) on `x86_64`, NEON (32B/iter) on
+/// `aarch64`, and safe 8-byte SWAR otherwise.
 pub(crate) fn xor_into(dst: &mut [u8], src: &[u8]) {
     let n = dst.len().min(src.len());
     let (Some(dst), Some(src)) = (dst.get_mut(..n), src.get(..n)) else {
         return;
     };
+    #[cfg(target_arch = "x86_64")]
+    {
+        if n >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: `is_x86_feature_detected!("avx2")` verified AVX2 support,
+            // and `dst.len() == src.len() == n`.
+            unsafe {
+                xor_into_avx2(dst, src);
+            }
+            return;
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if n >= 16 {
+            // SAFETY: NEON is mandatory on aarch64 and `dst.len() == src.len() == n`.
+            unsafe {
+                xor_into_neon(dst, src);
+            }
+            return;
+        }
+    }
+    xor_into_swar(dst, src);
+}
+
+#[inline]
+pub(crate) fn xor_into_swar(dst: &mut [u8], src: &[u8]) {
     let (dst_chunks, dst_rem) = dst.as_chunks_mut::<8>();
     let (src_chunks, src_rem) = src.as_chunks::<8>();
     for (d, s) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
@@ -544,6 +636,77 @@ pub(crate) fn xor_into(dst: &mut [u8], src: &[u8]) {
     }
     for (d, s) in dst_rem.iter_mut().zip(src_rem.iter()) {
         *d ^= *s;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn xor_into_avx2(dst: &mut [u8], src: &[u8]) {
+    use std::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_storeu_si256, _mm256_xor_si256};
+    let n = dst.len().min(src.len());
+    let mut i = 0usize;
+    let d_ptr = dst.as_mut_ptr();
+    let s_ptr = src.as_ptr();
+    while n.saturating_sub(i) >= 64 {
+        // SAFETY: `i + 64 <= n <= dst.len()` and `i + 64 <= n <= src.len()`;
+        // unaligned load/store intrinsics accept any alignment.
+        unsafe {
+            let d0 = _mm256_loadu_si256(d_ptr.add(i).cast::<__m256i>());
+            let s0 = _mm256_loadu_si256(s_ptr.add(i).cast::<__m256i>());
+            let d1 = _mm256_loadu_si256(d_ptr.add(i.saturating_add(32)).cast::<__m256i>());
+            let s1 = _mm256_loadu_si256(s_ptr.add(i.saturating_add(32)).cast::<__m256i>());
+            _mm256_storeu_si256(d_ptr.add(i).cast::<__m256i>(), _mm256_xor_si256(d0, s0));
+            _mm256_storeu_si256(
+                d_ptr.add(i.saturating_add(32)).cast::<__m256i>(),
+                _mm256_xor_si256(d1, s1),
+            );
+        }
+        i = i.saturating_add(64);
+    }
+    if n.saturating_sub(i) >= 32 {
+        // SAFETY: `i + 32 <= n <= dst.len()` and `i + 32 <= n <= src.len()`.
+        unsafe {
+            let d0 = _mm256_loadu_si256(d_ptr.add(i).cast::<__m256i>());
+            let s0 = _mm256_loadu_si256(s_ptr.add(i).cast::<__m256i>());
+            _mm256_storeu_si256(d_ptr.add(i).cast::<__m256i>(), _mm256_xor_si256(d0, s0));
+        }
+        i = i.saturating_add(32);
+    }
+    if let (Some(dt), Some(st)) = (dst.get_mut(i..n), src.get(i..n)) {
+        xor_into_swar(dt, st);
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn xor_into_neon(dst: &mut [u8], src: &[u8]) {
+    use std::arch::aarch64::{veorq_u8, vld1q_u8, vst1q_u8};
+    let n = dst.len().min(src.len());
+    let mut i = 0usize;
+    let d_ptr = dst.as_mut_ptr();
+    let s_ptr = src.as_ptr();
+    while n.saturating_sub(i) >= 32 {
+        // SAFETY: `i + 32 <= n <= dst.len()` and `i + 32 <= n <= src.len()`.
+        unsafe {
+            let d0 = vld1q_u8(d_ptr.add(i));
+            let s0 = vld1q_u8(s_ptr.add(i));
+            let d1 = vld1q_u8(d_ptr.add(i.saturating_add(16)));
+            let s1 = vld1q_u8(s_ptr.add(i.saturating_add(16)));
+            vst1q_u8(d_ptr.add(i), veorq_u8(d0, s0));
+            vst1q_u8(d_ptr.add(i.saturating_add(16)), veorq_u8(d1, s1));
+        }
+        i = i.saturating_add(32);
+    }
+    if n.saturating_sub(i) >= 16 {
+        // SAFETY: `i + 16 <= n <= dst.len()` and `i + 16 <= n <= src.len()`.
+        unsafe {
+            let d0 = vld1q_u8(d_ptr.add(i));
+            let s0 = vld1q_u8(s_ptr.add(i));
+            vst1q_u8(d_ptr.add(i), veorq_u8(d0, s0));
+        }
+        i = i.saturating_add(16);
+    }
+    if let (Some(dt), Some(st)) = (dst.get_mut(i..n), src.get(i..n)) {
+        xor_into_swar(dt, st);
     }
 }
 

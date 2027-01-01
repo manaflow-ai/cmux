@@ -151,13 +151,11 @@ pub fn binding_success(transaction: TransactionId, reflexive: SocketAddr) -> Vec
             buf.to_vec()
         }
         IpAddr::V6(ip) => {
-            let mut addr = ip.octets();
-            let mut mask = [0u8; 16];
-            mask[0..4].copy_from_slice(&cookie);
-            mask[4..16].copy_from_slice(&transaction);
-            for (a, m) in addr.iter_mut().zip(mask) {
-                *a ^= m;
-            }
+            let [c0, c1, c2, c3] = cookie;
+            let [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11] = transaction;
+            let mask = [c0, c1, c2, c3, t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11];
+            let xored =
+                (u128::from_ne_bytes(ip.octets()) ^ u128::from_ne_bytes(mask)).to_ne_bytes();
             let mut buf = [0u8; STUN_HEADER_LEN + 4 + 20];
             buf[0..2].copy_from_slice(&BINDING_SUCCESS.to_be_bytes());
             buf[2..4].copy_from_slice(&24u16.to_be_bytes());
@@ -167,7 +165,7 @@ pub fn binding_success(transaction: TransactionId, reflexive: SocketAddr) -> Vec
             buf[22..24].copy_from_slice(&20u16.to_be_bytes());
             buf[25] = FAMILY_V6;
             buf[26..28].copy_from_slice(&port);
-            buf[28..44].copy_from_slice(&addr);
+            buf[28..44].copy_from_slice(&xored);
             buf.to_vec()
         }
     }

@@ -40,7 +40,7 @@ pub fn encode_candidates(addresses: &[SocketAddr]) -> Vec<u8> {
     });
     let mut bytes = Vec::with_capacity(total);
     bytes.extend_from_slice(&MAGIC);
-    bytes.push(addresses.len() as u8);
+    bytes.push(u8::try_from(addresses.len()).unwrap_or(u8::MAX));
     for address in addresses {
         match address.ip() {
             IpAddr::V4(ip) => {

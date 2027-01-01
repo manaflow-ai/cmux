@@ -420,7 +420,7 @@ impl Selector {
         };
         let regain = match path.demotions {
             0 => 0,
-            drops => self.config.regain_streak.saturating_mul(1 << (drops - 1).min(3)),
+            drops => self.config.regain_streak.saturating_mul(1 << drops.saturating_sub(1).min(3)),
         };
         path.answered >= first.max(regain)
     }

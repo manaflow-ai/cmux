@@ -162,7 +162,9 @@ impl Rx {
         match self.highest {
             None => Some((1u64 << 32).saturating_add(u64::from(seq))),
             Some(highest) => {
-                let delta = i64::from(seq.wrapping_sub(highest as u32) as i32);
+                let [b0, b1, b2, b3, ..] = highest.to_le_bytes();
+                let delta =
+                    i64::from(seq.wrapping_sub(u32::from_le_bytes([b0, b1, b2, b3])) as i32);
                 u64::try_from(i64::try_from(highest).ok()?.checked_add(delta)?).ok()
             }
         }
@@ -274,11 +276,22 @@ impl Rx {
     fn note_expected(&mut self, count: u64) {
         self.expected = self.expected.saturating_add(count);
         if self.expected >= LOSS_SAMPLE {
-            let sample = (self.lost.min(self.expected).saturating_mul(1000) / self.expected) as u16;
+            let sample = u16::try_from(
+                self.lost
+                    .min(self.expected)
+                    .saturating_mul(1000)
+                    .checked_div(self.expected)
+                    .unwrap_or(0),
+            )
+            .unwrap_or(1000);
             self.loss_permille = if self.loss_permille == 0 && self.lost > 0 {
                 sample
             } else {
-                ((u32::from(self.loss_permille) * 3 + u32::from(sample)) / 4) as u16
+                let ewma = u32::from(self.loss_permille)
+                    .saturating_mul(3)
+                    .saturating_add(u32::from(sample))
+                    >> 2;
+                u16::try_from(ewma).unwrap_or(1000)
             };
             self.expected = 0;
             self.lost = 0;
