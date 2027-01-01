@@ -158,6 +158,7 @@ export class CloudV3WebviewAdapter {
   private readonly ownsController: boolean
   private readonly onViewModelChange?: (viewModel: CloudV3WebviewViewModel) => void
   private readonly listeners = new Set<() => void>()
+  private unsubscribeResume?: () => void
   private unsubscribeController: (() => void) | null = null
   private cachedViewModel: CloudV3WebviewViewModel
   private disposed = false
@@ -173,6 +174,26 @@ export class CloudV3WebviewAdapter {
     } else {
       this.controller = new CloudV3ConnectionController(controllerOrOptions)
       this.ownsController = true
+      const doc = globalThis.document
+      if (
+        this.controller.transport.resilientEnabled && !controllerOrOptions.networkMonitor &&
+        typeof doc?.addEventListener === "function" && typeof doc.removeEventListener === "function" &&
+        typeof globalThis.addEventListener === "function" && typeof globalThis.removeEventListener === "function"
+      ) {
+        // WKWebView can suspend before "online" fires. Re-sample only on a visible
+        // return. The controller ignores unchanged state and owns reconnect/flush.
+        const resume = () => {
+          if (doc.visibilityState === "visible" && typeof globalThis.navigator?.onLine === "boolean") {
+            this.controller.refreshNetworkStatus()
+          }
+        }
+        doc.addEventListener("visibilitychange", resume)
+        globalThis.addEventListener("pageshow", resume)
+        this.unsubscribeResume = () => {
+          doc.removeEventListener("visibilitychange", resume)
+          globalThis.removeEventListener("pageshow", resume)
+        }
+      }
       this.onViewModelChange = controllerOrOptions.onViewModelChange ?? options?.onViewModelChange
     }
 
@@ -261,6 +282,8 @@ export class CloudV3WebviewAdapter {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.unsubscribeResume?.()
+    this.unsubscribeResume = undefined
     this.unsubscribeController?.()
     this.unsubscribeController = null
     this.listeners.clear()

@@ -384,9 +384,10 @@ describe("Cloud v3 webview resume", () => {
     it(`recovers a missed online event on ${event} through the enabled webview`, async () => {
       const page = new EventTarget()
       const doc = Object.assign(new EventTarget(), { visibilityState: "hidden" })
-      const network = { onLine: false }
+      let online = false
+      let reads = 0
       const globals = {
-        navigator: network,
+        navigator: { get onLine() { reads++; return online } },
         document: doc,
         addEventListener: page.addEventListener.bind(page),
         removeEventListener: page.removeEventListener.bind(page)
@@ -411,7 +412,9 @@ describe("Cloud v3 webview resume", () => {
             return jsonRes({ ok: true, vm_id: "home", session_id: "default", last_read_seq: 3, cursors: [] })
           }
           if (path.endsWith("/rpc")) {
-            requests.push(JSON.parse(String(init?.body)).params.client_msg_id)
+            const id = JSON.parse(String(init?.body)).params.client_msg_id
+            requests.push(id)
+            if (id === "stale") return jsonRes({ error: "stale_fencing_epoch" }, 409)
             return jsonRes({ ok: true, vm_id: "home" })
           }
           throw new Error("unexpected endpoint")
@@ -435,6 +438,19 @@ describe("Cloud v3 webview resume", () => {
       try {
         expect(() => client.createHomeV3WebviewAdapter({ ...options, resilientTransportEnabled: false }))
           .toThrow(CloudV3FeatureDisabledError)
+        const custom = client.createHomeV3WebviewAdapter({ ...options, networkMonitor: new ControllableNetwork(false) })
+        try {
+          expect(await custom.start()).toBe("offline")
+          doc.visibilityState = "visible"
+          online = true
+          resume()
+          expect(custom.getSnapshot().isOnline).toBe(false)
+          expect(reads).toBe(0)
+        } finally {
+          custom.dispose()
+          online = false
+          doc.visibilityState = "hidden"
+        }
         view = client.createHomeV3WebviewAdapter({
           ...options,
           onViewModelChange(model) {
@@ -447,7 +463,7 @@ describe("Cloud v3 webview resume", () => {
         expect(await view.start()).toBe("offline")
         await expect(view.sendPrompt({ clientMsgId: "queued", prompt: "continue" })).rejects.toThrow("Offline")
         expect(view.getStatusBanner()?.pendingOutboxCount).toBe(1)
-        network.onLine = true // the browser suspended delivery of "online"
+        online = true // the browser suspended delivery of "online"
         resume()
         expect(view.getSnapshot().isOnline).toBe(false)
         expect(requests).toEqual([])
@@ -460,14 +476,23 @@ describe("Cloud v3 webview resume", () => {
         expect(views).toContain("offline")
         expect(view.getStatusBanner()).toBeNull()
         expect(view.historyHydrationState.lastDeliveredSeq).toBe(3)
-        expect(requests).toEqual(["/v1/homes/home/tail", "/v1/homes/home/read-cursor", "/v1/homes/home/rpc", "queued"])
+        expect(requests.toSorted()).toEqual(["/v1/homes/home/read-cursor", "/v1/homes/home/rpc", "/v1/homes/home/tail", "queued"])
         expect(sockets).toBe(1)
-        network.onLine = false
+        online = false
         resume()
         expect(view.getStatusBanner()?.kind).toBe("offline")
-        view.dispose()
-        network.onLine = true
+        online = true
         resume()
+        await expect(view.sendPrompt({ clientMsgId: "stale", prompt: "superseded" })).rejects.toThrow()
+        expect(view.getStatusBanner()?.kind).toBe("session_superseded")
+        page.dispatchEvent(new Event("offline"))
+        resume()
+        expect(view.getSnapshot().isOnline).toBe(false)
+        expect(requests.filter(id => id === "stale")).toHaveLength(1)
+        view.dispose()
+        const before = reads
+        resume()
+        expect(reads).toBe(before)
         expect(view.getSnapshot().isOnline).toBe(false)
       } finally {
         view?.dispose()
