@@ -174,6 +174,7 @@ test("a spare holds the chat view hidden, and its adopt shows those nodes instea
   expect(rows()).toBe(0);
 
   const { SESSION_ADOPT_EVENT } = await import("../src/agent-session/acpmux/newtab/adoption");
+  const { focusedArea } = await import("../src/agent-session/acpmux/composerFocus");
   await act(async () =>
     dom.window.dispatchEvent(
       new dom.window.CustomEvent(SESSION_ADOPT_EVENT, { detail: { sessionId: session, scrollAnchor: null } }),
@@ -186,6 +187,10 @@ test("a spare holds the chat view hidden, and its adopt shows those nodes instea
   expect(shown(builtDock)).toBe(true);
   expect(builtDock.style.opacity, "the adopted chat view paints again").toBe("");
   expect(shown(builtStage)).toBe(true);
+  expect(
+    focusedArea(dom.window.document.activeElement),
+    "leaving New Tab on session adopt moves DOM focus to the unparked chat composer instead of dropping to body",
+  ).toBe("composer");
   await until(() => rows() > 0, "the adopted chat draws its rows");
   expect(dock()).toBe(builtDock);
   expect(host.querySelector(".acpmux-scroll"), "the rows drew in the scroller the spare built").toBe(builtScroller);

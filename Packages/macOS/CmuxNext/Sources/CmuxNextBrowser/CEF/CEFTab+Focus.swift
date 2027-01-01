@@ -58,14 +58,12 @@ extension CEFTab {
     /// In tree, a shown page that already has cmux's keyboard (its window's first responder is in its container) is
     /// allowed: no window is activated, and Chromium's focus moves the keyboard only inside the page. cmux's grant runs
     /// before a new page's first navigation, when the page has no `RenderWidgetHostViewCocoa`, and leaves the keyboard on
-    /// its `WebContentsViewCocoa`; CEF's ask after that navigation (source navigation) focuses the view it made. Refused,
-    /// the page never had Chromium's focus and keys typed with no click reached nothing (other-Mac run osr-func-17:
-    /// 0 keydowns, document.hasFocus() false; NIGHTLY's child-window mode, osr-func-18, keeps the focus).
+    /// its `WebContentsViewCocoa`; CEF's ask after that navigation focuses the view it made (osr-func-17, osr-func-18).
     func chromiumRequestsFocus(_ source: CEFFocusSource) -> Bool {
         if isGrantingFocus { return true }
         if presentation == .inTree, isShown, host.hostView.inTree.hasTheKeyboard {
             host.lifecycleTrace.record(id, "focus-allowed source=\(source.name): the page has the keyboard")
-            return true
+            if pendingFocus { settleInTreeNavigationFocus(self) }; return true
         }
         host.lifecycleTrace.record(id, "focus-refused source=\(source.name)")
         return false
@@ -295,4 +293,13 @@ extension CEFRuntime {
 fileprivate extension NSWindow {
     /// Ordered in and not fully covered: a window that can hold the keys.
     var showsOnScreen: Bool { isVisible && occlusionState.contains(.visible) }
+}
+
+@MainActor
+private func settleInTreeNavigationFocus(_ tab: CEFTab) {
+    tab.host.hostView.inTree.schedule { [weak tab] in
+        guard let tab, tab.pendingFocus, tab.inTreeViewHasKeyboard else { return }
+        tab.pendingFocus = false
+        if tab.hasDocument { tab.onReadyForKeys?() }
+    }
 }
