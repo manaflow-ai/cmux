@@ -10,6 +10,7 @@ import type { AcpmuxRow } from "../model";
 export const OUTPUTS_SHOWN = 5;
 const LINK = /https?:\/\/[^\s"'<>)\]`]+/g;
 const PULL_REQUEST = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+const URL_PROTO_WWW_RE = /^https?:\/\/(?:www\.)?/;
 
 export type OutputLink = { readonly url: string; readonly label: string };
 /// A document the chat produced, by its title when it has one.
@@ -67,12 +68,14 @@ export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
     });
   }
   // Each file once, as its last completed write (not the last row that wrote it).
-  for (const [path, { artifact }] of writes)
+  for (const [path, { artifact }] of writes) {
+    const sep = path.lastIndexOf("/");
     found.push({
       key: `file:${path}`,
-      title: documentName(artifact) || path.split("/").pop(),
+      title: documentName(artifact) || (sep < 0 ? path : path.slice(sep + 1)),
       artifact,
     });
+  }
   byWrites.set(writes, found);
   return found;
 }
@@ -108,9 +111,10 @@ const links = new PrefixFold<AcpmuxRow, string, OutputLink[]>(replyLinks, (urls)
   for (const url of urls) {
     if (seen.has(url) || PULL_REQUEST.test(url)) continue;
     seen.add(url);
+    const stripped = url.replace(URL_PROTO_WWW_RE, "");
     found.push({
       url,
-      label: url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""),
+      label: stripped.charCodeAt(stripped.length - 1) === 47 ? stripped.slice(0, -1) : stripped,
     });
   }
   return found;

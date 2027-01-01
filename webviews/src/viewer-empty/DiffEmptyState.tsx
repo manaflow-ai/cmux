@@ -1,7 +1,7 @@
 // The diff page's empty state: no repository yet. The user picks a recent repository, chooses a
 // folder (the host's picker) or drops one; then picks what to compare (the source menu's sources)
 // and opens it. `cmux.diff.open` answers the page config, which the boot path renders.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChoiceGroup } from "../ui/ChoiceGroup";
 import type { DiffSource } from "../diff/generated/protocol";
 import type { DiffViewerLabelResolver } from "../labels";
@@ -57,12 +57,22 @@ function emptySourceOptions(repoRoot: string): EmptySourceOption[] {
     typedTransport: true,
     isValidSource: (value): value is DiffSource => value != null,
   });
-  const entries = new Map(model.sections.flat().map((entry) => [entry.id, entry]));
-  return EMPTY_SOURCE_KINDS.flatMap((kind) => {
+  const entries = new Map<string, SourceMenuEntry>();
+  for (let s = 0; s < model.sections.length; s += 1) {
+    const section = model.sections[s]!;
+    for (let i = 0; i < section.length; i += 1) {
+      const entry = section[i]!;
+      entries.set(entry.id, entry);
+    }
+  }
+  const out: EmptySourceOption[] = [];
+  for (let i = 0; i < EMPTY_SOURCE_KINDS.length; i += 1) {
+    const kind = EMPTY_SOURCE_KINDS[i]!;
     const entry = entries.get(kind);
     const target = entry?.target;
-    return entry && target?.kind === "session" ? [{ kind, entry, source: target.source }] : [];
-  });
+    if (entry && target?.kind === "session") out.push({ kind, entry, source: target.source });
+  }
+  return out;
 }
 
 export interface DiffEmptyStateProps {
@@ -244,7 +254,7 @@ function SourceStep({
   onBack(): void;
 }) {
   const { t } = strings;
-  const options = emptySourceOptions(path);
+  const options = useMemo(() => emptySourceOptions(path), [path]);
   const index = Math.max(
     0,
     options.findIndex((option) => option.kind === selected),

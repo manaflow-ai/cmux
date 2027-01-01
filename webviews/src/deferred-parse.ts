@@ -50,13 +50,16 @@ export function deferredFileDiff(
   return header;
 }
 
+const PLUS_HEADER_RE = /^\+\+\+ (?:b\/)?(.+)$/m;
+const GIT_HEADER_RE = /^diff --git a\/.+ b\/(.+)$/m;
+
 /** The new path from a git file header (`+++ b/path`, else `diff --git a/x b/path`). */
 function headerPath(header: string): string | null {
-  const plus = header.match(/^\+\+\+ (?:b\/)?(.+)$/m);
+  const plus = PLUS_HEADER_RE.exec(header);
   if (plus != null && plus[1] !== "/dev/null") {
-    return plus[1];
+    return plus[1]!;
   }
-  const git = header.match(/^diff --git a\/.+ b\/(.+)$/m);
+  const git = GIT_HEADER_RE.exec(header);
   return git?.[1] ?? null;
 }
 

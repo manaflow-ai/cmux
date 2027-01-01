@@ -38,8 +38,31 @@ function payload(text: string | undefined): Record<string, unknown> | undefined 
   return undefined;
 }
 
+const HTTPS_SCHEME_RE = /^https:/i;
+const FAST_GITHUB_HTTPS_RE =
+  /^https:\/\/github\.com(?::([1-9]\d{0,4}))?\/[A-Za-z0-9\-._~!$&()*+,;=:@/%]*(?:\?[A-Za-z0-9\-._~!$&()*+,;=:@/?%]*)?(?:#[A-Za-z0-9\-._~!$&()*+,;=:@/?%]*)?$/;
+
 export function githubInstallUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
+  if (!value.includes("/.") && !value.includes("%2e") && !value.includes("%2E")) {
+    const fast = FAST_GITHUB_HTTPS_RE.exec(value);
+    if (fast) {
+      const portStr = fast[1];
+      if (portStr === undefined) return value;
+      const port = Number(portStr);
+      if (port <= 65_535 && port !== 443) return value;
+    }
+  }
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) <= 32) start += 1;
+  if (
+    !HTTPS_SCHEME_RE.test(start > 0 ? value.slice(start) : value) &&
+    !value.includes("\t") &&
+    !value.includes("\n") &&
+    !value.includes("\r")
+  ) {
+    return undefined;
+  }
   try {
     const url = new URL(value);
     return url.protocol === "https:" && url.hostname === "github.com" ? url.toString() : undefined;
@@ -177,9 +200,6 @@ export function repoRecoveryView(
   const repo = recoveryRepo(recovery, chosen);
   const target: RepoRecoveryText = repo ? { literal: repo } : text("cloudRepository.thisRepository");
   const canVerify = Boolean(recovery.retry);
-  const reopen: RepoRecoveryAction[] = recovery.installUrl
-    ? [{ id: "reopen", label: text("cloudRepository.openGithubAgain") }]
-    : [];
   switch (phase.kind) {
     case "linking":
     case "noLink":
@@ -188,12 +208,20 @@ export function repoRecoveryView(
         message: text(stillTrying ? "cloudRepository.stillLinking" : "cloudRepository.linking"),
         actions: [],
       };
-    case "waiting":
+    case "waiting": {
+      const reopen: RepoRecoveryAction[] = recovery.installUrl
+        ? [{ id: "reopen", label: text("cloudRepository.openGithubAgain") }]
+        : [];
       return phase.until === undefined
         ? { tone: "quiet", message: text("cloudRepository.waitingGithub"), actions: reopen }
         : { tone: "quiet", message: text("cloudRepository.waitingGithub"), actions: reopen, until: phase.until };
+    }
     case "notConnected":
-      return { tone: "quiet", message: text("cloudRepository.waitingGithub"), actions: reopen };
+      return {
+        tone: "quiet",
+        message: text("cloudRepository.waitingGithub"),
+        actions: recovery.installUrl ? [{ id: "reopen", label: text("cloudRepository.openGithubAgain") }] : [],
+      };
     case "retrying":
       return { tone: "quiet", message: text("cloudRepository.pending"), actions: [] };
     case "done":

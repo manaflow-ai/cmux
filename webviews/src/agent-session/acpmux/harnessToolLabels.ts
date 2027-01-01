@@ -29,10 +29,15 @@ export const HARNESS_TOOLS = {
 
 /// The skill a Claude Code Skill call loads (`rawInput.skill`, "cmux:agents" for a plugin's), or
 /// undefined before its input arrives.
+const RUN_PREFIX_RE = /^run\s+/i;
+
 function skillName(tool: Tool): string | undefined {
   if (!tool.inputSummary?.includes("skill")) return undefined;
   const skill = parseToolInputObject(tool.inputSummary)?.skill;
-  return typeof skill === "string" && skill.trim() ? skill.trim().replace(/^\//, "") : undefined;
+  if (typeof skill !== "string") return undefined;
+  const trimmed = skill.trim();
+  if (!trimmed) return undefined;
+  return trimmed.charCodeAt(0) === 47 ? trimmed.slice(1) : trimmed;
 }
 
 /// The friendly label of a known harness tool named `name` (its title, or its row's text), or
@@ -47,7 +52,10 @@ export function harnessToolLabel(t: Translate, tool: Tool, name: string): string
     return t(running ? "tools.skill.runningUnnamed" : "tools.skill.doneUnnamed");
   }
   const table = HARNESS_TOOLS as Record<string, string>;
-  const stem = table[trimmed] ?? table[trimmed.replace(/^run\s+/i, "")];
+  let stem = table[trimmed];
+  if (stem === undefined && trimmed.length > 4 && (trimmed.charCodeAt(0) | 32) === 114) {
+    stem = table[trimmed.replace(RUN_PREFIX_RE, "")];
+  }
   if (!stem) return undefined;
   return t(`tools.harness.${stem}.${running ? "running" : "done"}` as StringKey);
 }

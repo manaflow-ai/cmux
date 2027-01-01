@@ -31,11 +31,15 @@ export function inlinePreviewKind(lang: string, code: string): Extract<ArtifactK
   return kind === "html" || kind === "svg" ? kind : undefined;
 }
 
+const HEX_BYTE: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+
 /// A fresh nonce for one frame.
 export function previewNonce(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let out = "";
+  for (let i = 0; i < 16; i += 1) out += HEX_BYTE[bytes[i]!]!;
+  return out;
 }
 
 /// The policy a frame's document runs under: the artifact policy, with scripts limited to `nonce`'s.
@@ -147,6 +151,7 @@ const SVG_HEIGHT_ATTR = /(?:^|\s)height\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)
 const SVG_VIEWBOX_ATTR = /(?:^|\s)viewBox\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 const SVG_FULL_PERCENT = /^\s*100%\s*$/;
 const SVG_PX_LENGTH = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/i;
+const SVG_VIEWBOX_SEP_RE = /[\s,]+/;
 
 function svgAttribute(tag: string, pattern: RegExp): string | undefined {
   const match = pattern.exec(tag);
@@ -174,13 +179,19 @@ export function svgPreviewHeight(code: string, min: number, max: number): string
   const width = svgLength(svgAttribute(tag, SVG_WIDTH_ATTR));
   const height = svgLength(svgAttribute(tag, SVG_HEIGHT_ATTR));
   if (width === undefined) return undefined;
-  const box = svgAttribute(tag, SVG_VIEWBOX_ATTR)
-    ?.trim()
-    .split(/[\s,]+/)
-    .map(Number);
+  const rawBox = svgAttribute(tag, SVG_VIEWBOX_ATTR)?.trim();
+  let boxW = 0;
+  let boxH = 0;
+  if (rawBox) {
+    const parts = rawBox.split(SVG_VIEWBOX_SEP_RE);
+    if (parts.length === 4) {
+      boxW = Number(parts[2]);
+      boxH = Number(parts[3]);
+    }
+  }
   const ratio =
-    box?.length === 4 && box[2]! > 0 && box[3]! > 0
-      ? box[3]! / box[2]!
+    boxW > 0 && boxH > 0
+      ? boxH / boxW
       : typeof width === "number" && typeof height === "number" && width > 0
         ? height / width
         : undefined;

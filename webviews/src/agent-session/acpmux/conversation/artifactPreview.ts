@@ -33,11 +33,13 @@ const KINDS: Record<string, ArtifactKind> = {
 
 /// The kind of document a fence holds, when the panel can draw it: its language, or an `xml` fence
 /// that holds one SVG image.
+const XML_SVG_RE = /^\s*(<\?xml[^>]*\?>\s*)?<svg[\s>]/i;
+
 export function artifactKind(lang: string | undefined, code: string): ArtifactKind | undefined {
   const name = (lang ?? "").toLowerCase();
   const kind = KINDS[name];
   if (kind) return kind;
-  if (name === "xml" && /^\s*(<\?xml[^>]*\?>\s*)?<svg[\s>]/i.test(code)) return "svg";
+  if (name === "xml" && XML_SVG_RE.test(code)) return "svg";
   return undefined;
 }
 
@@ -58,20 +60,25 @@ const WS_RUN_RE = /\s+/g;
 export function documentName(artifact: Artifact): string {
   if (artifact.kind === "markdown") {
     // A `#` line inside a code fence is code, not a heading.
-    const prose = artifact.code.replace(CODE_FENCE_RE, "");
+    const code = artifact.code;
+    const prose = code.includes("```") || code.includes("~~~") ? code.replace(CODE_FENCE_RE, "") : code;
     const heading = MD_HEADING_RE.exec(prose);
     return (heading?.[1] ?? "").replace(WS_RUN_RE, " ").trim();
   }
   const title = HTML_TITLE_RE.exec(artifact.code)?.[1] ?? "";
-  return title
-    .replace(HTML_ENTITY_RE, (_, name: string) => ENTITIES[name])
-    .replace(WS_RUN_RE, " ")
-    .trim();
+  if (!title) return "";
+  const decoded = title.includes("&") ? title.replace(HTML_ENTITY_RE, (_, name: string) => ENTITIES[name]!) : title;
+  return decoded.replace(WS_RUN_RE, " ").trim();
 }
 
 /** Prefer a document's own title, then the filename recorded by its completed write. */
 export function artifactFileName(artifact: Artifact): string {
-  return documentName(artifact) || artifact.path?.split(/[\\/]/).pop() || "";
+  const title = documentName(artifact);
+  if (title) return title;
+  const path = artifact.path;
+  if (!path) return "";
+  const sep = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return sep < 0 ? path : path.slice(sep + 1);
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };

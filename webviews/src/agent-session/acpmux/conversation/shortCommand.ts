@@ -6,6 +6,8 @@ import { baseName, isAssignmentOnly, mainStep, withoutAssignments, withoutHeredo
 import { sliceWhole } from "../../../ui/wholeChars";
 
 const WS_COLLAPSE_RE = /\s+/g;
+const UNICODE_WS_RE = /\s/;
+const LINE_BREAK_RE = /[\r\n]+/g;
 
 function needsWhitespaceCollapse(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
@@ -37,7 +39,7 @@ function programName(step: string): string {
   while (end < step.length) {
     const code = step.charCodeAt(end);
     if (code === 32 || (code >= 9 && code <= 13)) break;
-    if (code >= 128 && /\s/.test(step[end]!)) break;
+    if (code >= 128 && UNICODE_WS_RE.test(step[end]!)) break;
     if (code === 47 /* / */) slash = end;
     end += 1;
   }
@@ -68,7 +70,8 @@ export function shortCommand(command: string, max = 60): string {
 export function trimRawCommand(command: string, max = 60): string {
   // Keep spaces inside quoted shell arguments intact; only flatten line breaks so the activity fits
   // one visual line without changing the command a person recognizes.
-  const text = command.trim().replace(/[\r\n]+/g, " ");
+  const trimmed = command.trim();
+  const text = trimmed.includes("\n") || trimmed.includes("\r") ? trimmed.replace(LINE_BREAK_RE, " ") : trimmed;
   if (text.length <= max) return text;
   return `${sliceWhole(text, Math.max(1, max - 1)).trimEnd()}…`;
 }
