@@ -26,9 +26,21 @@ public final class PhoneTabView: NSView {
     private var androidStream: (id: PhoneDeviceID, stream: AndroidScreenStream)?
     /// Where and when a touch on a still frame began (sent as one tap or swipe when it ends).
     private var stillTouch: (point: CGPoint, time: ContinuousClock.Instant)?
+    private struct PickerItem: Equatable {
+        let id: String
+        let title: String
+    }
+
+    private struct PickerKey: Equatable {
+        let items: [PickerItem]
+    }
+
     let status = NSTextField(labelWithString: "")
     private var observation: Task<Void, Never>?
     private var frameLoad: Task<Void, Never>?
+    private var appliedPickerKey: PickerKey?
+    private(set) var pickerRebuildCount = 0
+    private(set) var controlWriteCount = 0
 
     /// - Parameter device: the phone to show first; nil picks the service's default.
     public init(service: PhoneService, device: PhoneDeviceID?) {
@@ -76,31 +88,56 @@ public final class PhoneTabView: NSView {
     var selected: PhoneDevice? { service.devices.first { $0.id == deviceID } }
 
     func syncControls() {
-        picker.removeAllItems()
-        if service.devices.isEmpty {
-            picker.addItem(withTitle: PhoneStrings.noPhones)
-            picker.isEnabled = false
-        } else {
-            picker.isEnabled = true
-            for device in service.devices {
-                let title = "\(device.name) · \(device.osVersion)" + (device.mode == .device ? " · \(PhoneStrings.realDevice)" : "")
-                picker.addItem(withTitle: title)
-                picker.lastItem?.representedObject = device.id.description
+        let items = service.devices.map { device in
+            PickerItem(
+                id: device.id.description,
+                title: "\(device.name) · \(device.osVersion)" + (device.mode == .device ? " · \(PhoneStrings.realDevice)" : "")
+            )
+        }
+        let pickerKey = PickerKey(items: items)
+        let expectedCount = items.isEmpty ? 1 : items.count
+        let pickerAligned = appliedPickerKey == pickerKey && picker.numberOfItems == expectedCount
+            && picker.isEnabled == !items.isEmpty
+        if !pickerAligned {
+            picker.removeAllItems()
+            if items.isEmpty {
+                picker.addItem(withTitle: PhoneStrings.noPhones)
+                picker.isEnabled = false
+            } else {
+                picker.isEnabled = true
+                for item in items {
+                    picker.addItem(withTitle: item.title)
+                    picker.lastItem?.representedObject = item.id
+                }
             }
-            if let deviceID, let index = service.devices.firstIndex(where: { $0.id == deviceID }) { picker.selectItem(at: index) }
+            appliedPickerKey = pickerKey
+            pickerRebuildCount += 1
+        }
+        if !items.isEmpty, let deviceID, let index = service.devices.firstIndex(where: { $0.id == deviceID }),
+           picker.indexOfSelectedItem != index {
+            picker.selectItem(at: index)
         }
         let caps = selected.map(service.capabilities) ?? []
         let ready = selected?.state.isReady == true
-        bootButton.isHidden = !caps.contains(.boot) || ready
-        shotButton.isEnabled = ready && caps.contains(.screenshot)
+        let bootHidden = !caps.contains(.boot) || ready
+        if bootButton.isHidden != bootHidden { bootButton.isHidden = bootHidden; controlWriteCount += 1 }
+        let shotEnabled = ready && caps.contains(.screenshot)
+        if shotButton.isEnabled != shotEnabled { shotButton.isEnabled = shotEnabled; controlWriteCount += 1 }
         let recording = service.recording != nil
-        recordButton.title = recording ? PhoneStrings.stop : PhoneStrings.record
-        recordButton.isEnabled = (ready && caps.contains(.recordVideo)) || recording
-        sendButton.isEnabled = recording
-        notesField.isHidden = !recording
-        if recording { status.stringValue = PhoneStrings.recordingHint }
-        else if selected?.state == .shutdown { status.stringValue = PhoneStrings.shutDownHint }
-        else if ready, !caps.contains(.touch) { status.stringValue = PhoneStrings.stillFrameHint }
+        let recordTitle = recording ? PhoneStrings.stop : PhoneStrings.record
+        if recordButton.title != recordTitle { recordButton.title = recordTitle; controlWriteCount += 1 }
+        let recordEnabled = (ready && caps.contains(.recordVideo)) || recording
+        if recordButton.isEnabled != recordEnabled { recordButton.isEnabled = recordEnabled; controlWriteCount += 1 }
+        if sendButton.isEnabled != recording { sendButton.isEnabled = recording; controlWriteCount += 1 }
+        if notesField.isHidden != !recording { notesField.isHidden = !recording; controlWriteCount += 1 }
+        let nextStatus: String? = if recording { PhoneStrings.recordingHint }
+            else if selected?.state == .shutdown { PhoneStrings.shutDownHint }
+            else if ready, !caps.contains(.touch) { PhoneStrings.stillFrameHint }
+            else { nil }
+        if let nextStatus, status.stringValue != nextStatus {
+            status.stringValue = nextStatus
+            controlWriteCount += 1
+        }
     }
 
     func reloadFrame() {

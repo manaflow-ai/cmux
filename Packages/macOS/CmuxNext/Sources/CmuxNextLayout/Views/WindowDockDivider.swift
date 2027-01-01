@@ -26,7 +26,8 @@ public struct WindowDockDivider {
         // Workspace selection can mount a fresh content view above the handle.
         if host.subviews.last !== handle { host.addSubview(handle, positioned: .above, relativeTo: nil) }
         let band = max(gap, Metrics.dividerHitWidth)
-        handle.frame = CGRect(x: dock.minX - (gap + band) / 2, y: dock.minY, width: band, height: dock.height)
+        let targetFrame = CGRect(x: dock.minX - (gap + band) / 2, y: dock.minY, width: band, height: dock.height)
+        if handle.frame != targetFrame { handle.frame = targetFrame }
         // Retain the press origin across relayouts until release. Window coordinates stay fixed as the handle moves.
         guard !handle.isDragging else { return }
         var press: CGFloat?
@@ -70,7 +71,9 @@ extension WindowFrameGeometry.Placement {
     /// Place all workspace views and keep the right dock's divider aligned with their shared edge.
     @MainActor public func arrange(_ views: [String: NSView], stageID: String?, stageFrames: [(id: String, frame: CGRect)]?, host: NSView,
                         gap: CGFloat, availableWidth: CGFloat, resize: @escaping (String, Int) -> Void) {
-        for (id, frame) in viewFrames(stageID: stageID, stageFrames: stageFrames, hostHeight: host.bounds.height) { views[id]?.frame = frame }
+        for (id, frame) in viewFrames(stageID: stageID, stageFrames: stageFrames, hostHeight: host.bounds.height) {
+            if let view = views[id], view.frame != frame { view.frame = frame }
+        }
         guard let right = docks.first(where: { $0.edge == .right && !$0.floating }), let dock = views[right.workspace]
         else { return WindowDockDivider.remove(from: host) }
         WindowDockDivider.place(in: host, dock: dock.frame, gap: gap, availableWidth: availableWidth) { resize(right.workspace, $0) }
