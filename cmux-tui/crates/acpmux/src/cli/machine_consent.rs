@@ -214,7 +214,10 @@ impl Authority {
     }
 
     pub(super) fn set(&self, surface: &str, granted: bool) -> Result<Consent> {
-        let user = if surface == crate::machine_record::SIGNED_IN_MACHINES {
+        let user = if matches!(
+            surface,
+            crate::machine_record::SIGNED_IN_MACHINES | crate::machine_record::SIGNED_IN_BROWSERS
+        ) {
             crate::machine_record::machine_user_id()
         } else {
             None
@@ -223,7 +226,7 @@ impl Authority {
     }
 
     /// [`Self::set`], with the account (hub user id) this machine is joined as: what a
-    /// `signedInMachines` answer is for.
+    /// `signedInMachines` or `signedInBrowsers` answer is for.
     pub(super) fn set_as(
         &self,
         surface: &str,
@@ -251,6 +254,14 @@ impl Authority {
                 // the account it is joined as.
                 consent.signed_in_machines_answered_at = Some(crate::store::now_ms().to_string());
                 consent.signed_in_machines_user = user;
+            }
+            crate::machine_record::SIGNED_IN_BROWSERS => {
+                anyhow::ensure!(
+                    !granted || user.is_some(),
+                    "this machine is not joined to an account"
+                );
+                consent.signed_in_browsers = state;
+                consent.signed_in_browsers_user = user.filter(|_| granted);
             }
             _ => anyhow::bail!("unknown consent surface"),
         }
@@ -358,7 +369,7 @@ impl Authority {
 
 /// A consent status as it holds for `account`, the account (hub user id) this machine is joined
 /// as now: a `signedInMachines` grant or answer given for another account (or for none) reads as
-/// not given, and a `signedInMachines` ask made for another account is dropped, so after a
+/// not given (as a `signedInBrowsers` grant does), and a `signedInMachines` ask made for another account is dropped, so after a
 /// switch nothing is granted, the app shows no old ask, and the next request is asked again.
 /// `signedInMachinesUser` is left as written. Screen or control the owner's app turned on from
 /// elsewhere (`controlGrantedBy`, `screenGrantedBy`, `consent_grant.rs`) for another account reads
@@ -379,6 +390,11 @@ pub(crate) fn for_account(mut status: Value, account: Option<&str>) -> Value {
     {
         consent.insert(sim.into(), json!("none"));
         consent.insert("signedInMachinesAnsweredAt".into(), Value::Null);
+    }
+    if let Some(consent) = status.get_mut("consent").and_then(Value::as_object_mut)
+        && !mine(consent.get("signedInBrowsersUser"))
+    {
+        consent.insert(crate::machine_record::SIGNED_IN_BROWSERS.into(), json!("none"));
     }
     let refusal = status.get("lastRefusal");
     if refusal.and_then(|r| r.get("surface")).and_then(Value::as_str) == Some(sim)

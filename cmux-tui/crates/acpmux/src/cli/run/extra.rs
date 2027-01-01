@@ -1488,25 +1488,28 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             crate::cli::machine_hypervisor::run(cmd, json_out).await
         }
         Command::Host(PeerCmd::Consent { cmd }) => {
-            let (screen, control, signed_in_machines, granted) = match cmd {
-                crate::cli::command_host::ConsentCmd::Grant {
-                    screen,
-                    control,
-                    signed_in_machines,
-                } => (screen, control, signed_in_machines, true),
-                crate::cli::command_host::ConsentCmd::Revoke {
-                    screen,
-                    control,
-                    signed_in_machines,
-                } => (screen, control, signed_in_machines, false),
+            use crate::cli::command_host::ConsentCmd;
+            let (flags, granted) = match cmd {
+                ConsentCmd::Grant { screen, control, signed_in_machines, signed_in_browsers } => {
+                    ([screen, control, signed_in_machines, signed_in_browsers], true)
+                }
+                ConsentCmd::Revoke { screen, control, signed_in_machines, signed_in_browsers } => {
+                    ([screen, control, signed_in_machines, signed_in_browsers], false)
+                }
             };
-            let surface = match (screen, control, signed_in_machines) {
-                (true, false, false) => "screen",
-                (false, true, false) => "control",
-                (false, false, true) => crate::cloud_join::SIGNED_IN_MACHINES,
+            // The surface and the flag that names it.
+            let (surface, flag) = match flags {
+                [true, false, false, false] => ("screen", "screen"),
+                [false, true, false, false] => ("control", "control"),
+                [false, false, true, false] => {
+                    (crate::cloud_join::SIGNED_IN_MACHINES, "signed-in-machines")
+                }
+                [false, false, false, true] => {
+                    (crate::machine_record::SIGNED_IN_BROWSERS, "signed-in-browsers")
+                }
                 _ => {
                     return Err(anyhow!(
-                        "use exactly one of --screen, --control or --signed-in-machines"
+                        "use exactly one of --screen, --control, --signed-in-machines or --signed-in-browsers"
                     ));
                 }
             };
@@ -1535,13 +1538,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     });
                     if person && cfg!(unix) && !json_out {
                         eprintln!(
-                            "as this Mac's admin, run it with sudo instead: sudo acpmux machine consent {} --{}",
+                            "as this Mac's admin, run it with sudo instead: sudo acpmux machine consent {} --{flag}",
                             if granted { "grant" } else { "revoke" },
-                            if surface == crate::cloud_join::SIGNED_IN_MACHINES {
-                                "signed-in-machines"
-                            } else {
-                                surface
-                            }
                         );
                     }
                 })?;

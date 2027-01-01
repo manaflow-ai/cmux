@@ -415,7 +415,9 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
         .and_then(Value::as_str)
         .filter(|surface| crate::cloud_join::is_consent_surface(surface))
         .ok_or_else(|| {
-            RpcError::invalid_params("surface must be screen, control or signedInMachines")
+            RpcError::invalid_params(
+                "surface must be screen, control, signedInMachines or signedInBrowsers",
+            )
         })?;
     if !conn.is_person() || conn.origin != Origin::Local || conn.origin.web_class() {
         return Err(crate::hub::person::person_required(

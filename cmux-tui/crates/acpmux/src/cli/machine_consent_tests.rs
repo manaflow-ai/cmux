@@ -356,3 +356,33 @@ fn a_symlinked_home_outside_the_supervised_home_stays_refused() {
     symlink(account.join(".acpmux-supervised/hb/inner"), account.join(".acpmux")).unwrap();
     assert_eq!(crate::config::resolve_supervised_home(&account), account.join(".acpmux"));
 }
+/// "Control from my browsers signed in to this account": off after any join and after a grant to
+/// the person's machines; granted only by its own set, for the account it was given for.
+#[test]
+fn signed_in_browsers_is_its_own_consent_and_off_by_default() {
+    use crate::machine_record::signed_in_browsers_granted;
+    let me = Some("user-1");
+    let (_dir, a, b) = fixture();
+    a.enroll_as(true).unwrap();
+    assert_eq!(b.status()["consent"]["signedInBrowsers"], "none");
+    a.set_as("signedInMachines", true, Some("user-1".into())).unwrap();
+    assert!(!signed_in_browsers_granted(&b.status(), me), "a machine's grant let a browser in");
+    assert!(a.set_as("signedInBrowsers", true, None).is_err(), "no account, nothing to allow");
+    a.set_as("signedInBrowsers", true, Some("user-1".into())).unwrap();
+    assert!(signed_in_browsers_granted(&b.status(), me));
+    for other in [Some("user-2"), None] {
+        assert!(!signed_in_browsers_granted(&b.status(), other), "another account's grant");
+        assert_eq!(for_account(b.status(), other)["consent"]["signedInBrowsers"], "none");
+    }
+    b.set_as("signedInBrowsers", false, Some("user-1".into())).unwrap();
+    assert!(!signed_in_browsers_granted(&a.status(), me));
+    assert_eq!(a.status()["consent"]["signedInMachines"], "granted", "the other grant is kept");
+}
+/// Turning browsers on is no Control or Screen setting: the Mac's own computer use stays ungated.
+#[test]
+fn signed_in_browsers_gates_no_local_computer_use() {
+    let (_dir, a, _b) = fixture();
+    a.enroll_as(true).unwrap();
+    a.set_as("signedInBrowsers", true, Some("user-1".into())).unwrap();
+    assert_eq!(a.status_for(true)["consentRequired"], false);
+}

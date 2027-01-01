@@ -15,12 +15,22 @@ fn grant(args: &[&str]) -> Result<ConsentCmd, clap::Error> {
 fn consent_cli_takes_exactly_one_surface_including_signed_in_machines() {
     assert!(matches!(
         grant(&["--signed-in-machines"]).unwrap(),
-        ConsentCmd::Grant { signed_in_machines: true, screen: false, control: false }
+        ConsentCmd::Grant { signed_in_machines: true, screen: false, control: false, .. }
     ));
     assert!(matches!(
         grant(&["--control"]).unwrap(),
-        ConsentCmd::Grant { control: true, screen: false, signed_in_machines: false }
+        ConsentCmd::Grant { control: true, screen: false, signed_in_machines: false, .. }
     ));
+    assert!(matches!(
+        grant(&["--signed-in-browsers"]).unwrap(),
+        ConsentCmd::Grant {
+            signed_in_browsers: true,
+            signed_in_machines: false,
+            screen: false,
+            control: false
+        }
+    ));
+    assert!(grant(&["--signed-in-browsers", "--signed-in-machines"]).is_err());
     assert!(grant(&[]).is_err());
     assert!(grant(&["--control", "--screen"]).is_err());
 }

@@ -738,9 +738,9 @@ pub enum TunnelCmd {
 
 #[derive(Subcommand)]
 pub enum ConsentCmd {
-    /// Grant screen, control or signed-in-machines consent (exactly one). Under sudo it is set
+    /// Grant screen, control, signed-in-machines or signed-in-browsers consent (exactly one). Under sudo it is set
     /// here as this Mac's admin; otherwise the daemon takes it only from the cmux app.
-    #[command(group(clap::ArgGroup::new("surface").required(true).args(["screen", "control", "signed_in_machines"])))]
+    #[command(group(clap::ArgGroup::new("surface").required(true).args(["screen", "control", "signed_in_machines", "signed_in_browsers"])))]
     Grant {
         /// Screen recording.
         #[arg(long)]
@@ -751,9 +751,12 @@ pub enum ConsentCmd {
         /// Control from this person's other machines signed in to the same account.
         #[arg(long)]
         signed_in_machines: bool,
+        /// Control from this person's own browsers signed in to the same account.
+        #[arg(long)]
+        signed_in_browsers: bool,
     },
-    /// Revoke screen, control or signed-in-machines consent (exactly one), the same ways.
-    #[command(group(clap::ArgGroup::new("surface").required(true).args(["screen", "control", "signed_in_machines"])))]
+    /// Revoke screen, control, signed-in-machines or signed-in-browsers consent (exactly one), the same ways.
+    #[command(group(clap::ArgGroup::new("surface").required(true).args(["screen", "control", "signed_in_machines", "signed_in_browsers"])))]
     Revoke {
         /// Screen recording.
         #[arg(long)]
@@ -764,6 +767,9 @@ pub enum ConsentCmd {
         /// Control from this person's other machines signed in to the same account.
         #[arg(long)]
         signed_in_machines: bool,
+        /// Control from this person's own browsers signed in to the same account.
+        #[arg(long)]
+        signed_in_browsers: bool,
     },
 }
 
