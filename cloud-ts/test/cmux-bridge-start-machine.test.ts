@@ -11,10 +11,10 @@ import { removeDir, tempDir } from "./tmp.ts";
 const bridge = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 
 async function run(url: string, dir: string, mcp: boolean, wait: boolean, machine?: string) {
-  const args = machine ? ["--machine", machine] : ["--size", "sm"];
+  const args = machine !== undefined ? ["--machine", machine] : ["--size", "sm"];
   const cli = ["cloud", "start-chat", ...args, "--prompt", "one", "--no-github-login", "--no-model-login", "--json"];
   if (wait) cli.push("--wait", "--timeout", "30");
-  const params = { name: "cloud_start_chat", arguments: { machine, prompt: "one", github_login: false, model_login: false, wait, timeout: 30 } };
+  const params = { name: "cloud_start_chat", arguments: { machine, size: machine === undefined ? "sm" : undefined, prompt: "one", github_login: false, model_login: false, wait, timeout: 30 } };
   const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
   const proc = Bun.spawn([process.execPath, bridge, ...(mcp ? ["mcp"] : cli)], {
     env: {
@@ -33,6 +33,31 @@ async function run(url: string, dir: string, mcp: boolean, wait: boolean, machin
   const output = await new Response(proc.stdout).json() as Answer & { result: { structuredContent: Answer; isError?: boolean } };
   const code = await proc.exited;
   return { code, result: mcp ? output.result.structuredContent : output, isError: mcp ? output.result.isError === true : code !== 0 };
+}
+
+for (const mcp of [false, true]) for (const machine of ["", "  "]) {
+  test(`${mcp ? "cloud_start_chat" : "cloud start-chat"} refuses machine ${JSON.stringify(machine)} before admission`, async () => {
+    const dir = tempDir("blank-machine");
+    const calls: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        calls.push(req.method + " " + new URL(req.url).pathname);
+        return Response.json({});
+      },
+    });
+    try {
+      const answer = await run(server.url.origin, dir, mcp, false, machine);
+      expect(calls).toEqual([]);
+      expect(answer.isError).toBe(true);
+      expect(answer.code).toBe(mcp ? 0 : 2);
+      expect(mcp ? answer.result.error?.code : answer.result.code).toBe("usage");
+    } finally {
+      server.stop(true);
+      removeDir(dir);
+    }
+  });
 }
 
 // Let the local control plane answer admission, then change the machines before the client gets that answer.
@@ -103,11 +128,12 @@ for (const mcp of [false, true]) for (const wait of [false, true]) for (const go
 // Check the HTTP request sequence, including a server refusing the POST after a successful exact-id read.
 const cases = {
   unselected: "a start with no machine leaves placement to Cloud",
+  unselectedTool: "cloud_start_chat with no machine leaves placement to Cloud",
   lost: "a late start refusal never retries on a namesake",
   mismatch: "a read that returns a different machine stops the start",
 };
 for (const [scenario, title] of Object.entries(cases)) {
-  const selected = scenario !== "unselected";
+  const selected = scenario === "lost" || scenario === "mismatch";
   test(title, async () => {
     const dir = tempDir("start-requests");
     const calls: string[] = [];
@@ -136,7 +162,7 @@ for (const [scenario, title] of Object.entries(cases)) {
       },
     });
     try {
-      const answer = await run(server.url.origin, dir, false, false, selected ? "studio" : undefined);
+      const answer = await run(server.url.origin, dir, scenario === "unselectedTool", false, selected ? "studio" : undefined);
       if (scenario === "mismatch") {
         expect(answer.code).toBe(5);
         expect(starts).toHaveLength(0);
@@ -151,6 +177,7 @@ for (const [scenario, title] of Object.entries(cases)) {
         expect(starts[0]).toMatchObject({ machineId: "m_original", prompt: "one" });
       } else {
         expect(answer.code).toBe(0);
+        expect(answer.isError).toBe(false);
         expect(calls).toEqual(["POST /v1/plan/admit", "POST /v1/threads"]);
         expect(admissions).toEqual([{ size: "sm" }]);
         expect(starts[0]).not.toHaveProperty("machineId");
