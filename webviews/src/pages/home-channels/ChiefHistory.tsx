@@ -31,6 +31,12 @@ export function ChiefHistory({
   const { t } = strings;
   const [revisions, setRevisions] = useState<HomeChiefRevision[] | undefined>();
   const [failed, setFailed] = useState(false);
+  const [trackedChief, setTrackedChief] = useState(() => ({ service, id: chief.id }));
+  if (trackedChief.service !== service || trackedChief.id !== chief.id) {
+    setTrackedChief({ service, id: chief.id });
+    if (revisions !== undefined) setRevisions(undefined);
+    if (failed) setFailed(false);
+  }
   useEffect(() => {
     let live = true;
     service.history(chief.id).then(
