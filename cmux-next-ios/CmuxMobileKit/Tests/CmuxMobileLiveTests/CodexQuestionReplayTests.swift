@@ -68,17 +68,48 @@ import Testing
         #expect(store.turns.last?.items.count == 1)
     }
 
-    @Test func skipAndWithdrawalBothCloseTheCard() throws {
-        for outcome in [#"{"outcome":"selected","optionId":"skip"}"#, #"{"outcome":"cancelled"}"#] {
+    @Test func onlyAnExplicitSkipSurvivesReplayAsSkipped() throws {
+        for (outcome, skipped) in [
+            (#"{"outcome":"selected","optionId":"skip"}"#, true),
+            (#"{"outcome":"cancelled"}"#, false),
+            (#"{"outcome":"cancelled","optionId":"skip"}"#, false),
+            (#"{"outcome":"selected","optionId":"unknown"}"#, false),
+        ] {
             let source = Source()
             let store = AgentChatStore(source: source)
             try start(store)
             try apply("turn_result", #"{"turnId":"t","status":"completed"}"#, to: store)
             #expect(store.pendingQuestion != nil)
             try apply("permission_decision", #"{"permissionId":"p","outcome":\#(outcome)}"#, to: store)
+            // Reconnect can replay the request and a late decision for the same id.
             try apply("permission_request", ask("async"), to: store)
-            #expect(store.turns.last?.question("p")?.state == .cancelled)
+            let late = skipped ? #"{"outcome":"cancelled"}"# : #"{"outcome":"selected","optionId":"skip"}"#
+            try apply("permission_decision", #"{"permissionId":"p","outcome":\#(late)}"#, to: store)
+            #expect(store.turns.last?.items.count == 1)
             #expect(store.pendingQuestion == nil)
+            let question = try #require(store.turns.last?.question("p"))
+            let data = try JSONEncoder().encode(question)
+            let saved = try AgentQuestionJSON(data: data)
+            #expect(saved.at("state/kind") == "cancelled")
+            #expect(saved.at("state/reason") == (skipped ? .string("skipped") : nil))
+            let restored = try JSONDecoder().decode(AgentQuestion.self, from: data)
+            #expect(restored == question)
+            #expect(!restored.isPending)
+            var card = AgentQuestionCardState(question: restored)
+            #expect(card.send(.click(row: 1)) == .none)
+            #expect(card.send(.submit) == .none)
+            #expect(source.sent.isEmpty)
+        }
+    }
+
+    @Test func skipMustBeTheOfferedBackgroundRejectOption() throws {
+        for request in [ask("sync"), ask("async").replacingOccurrences(of: #""skip""#, with: #""decline""#)] {
+            let source = Source()
+            let store = AgentChatStore(source: source)
+            try apply("user_message", #"{"turnId":"t","text":"Plan"}"#, to: store)
+            try apply("permission_request", request, to: store)
+            try apply("permission_decision", #"{"permissionId":"p","outcome":{"outcome":"selected","optionId":"skip"}}"#, to: store)
+            #expect(store.turns.last?.question("p")?.state == .cancelled)
             #expect(source.sent.isEmpty)
         }
     }
