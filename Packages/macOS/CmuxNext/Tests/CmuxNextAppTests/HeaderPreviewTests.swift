@@ -49,6 +49,31 @@ struct HeaderPreviewTests {
         #expect(!row.tabs.contains(preview))
     }
 
+    @Test func aClosedPreviewNeverClaimsANewBrowser() {
+        let row = Row(), toggles = AgentChatSplitToggles()
+        row.click("preview", toggles: toggles, url: Self.page)
+        #expect(toggles.headerState(chat: row.chat, store: row.store).lit == ["preview"])
+        row.userCloses(1)
+        #expect(toggles.headerState(chat: row.chat, store: row.store).lit.isEmpty)
+        row.userOpens(.browser)
+        let mine = row.tabs[1]
+        #expect(toggles.headerState(chat: row.chat, store: row.store).lit.isEmpty)
+        row.click("preview", toggles: toggles, url: Self.page)
+        #expect(row.order == ["chat", "browser", "browser"])
+        #expect(row.tabs.contains(mine))
+    }
+
+    @Test func movingABrowserAheadOfPreviewKeepsThePreviewTarget() {
+        let row = Row(), toggles = AgentChatSplitToggles()
+        row.click("preview", toggles: toggles, url: Self.page)
+        #expect(toggles.headerState(chat: row.chat, store: row.store).lit == ["preview"])
+        row.userOpens(.browser)
+        let mine = row.tabs[2]
+        row.move(2, to: 1)
+        row.click("preview", toggles: toggles, url: Self.page)
+        #expect(row.tabs == [row.chat, mine])
+    }
+
     /// The page names the preview; only a local page reaches the App, as for the preview card.
     @Test func thePageNamesAWebPageToPreview() {
         let message = { (url: String) in

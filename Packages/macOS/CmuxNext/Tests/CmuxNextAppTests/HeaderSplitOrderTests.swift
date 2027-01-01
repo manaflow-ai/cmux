@@ -163,6 +163,19 @@ struct HeaderSplitOrderTests {
         #expect(row.tabs == [row.chat, right])
     }
 
+    @Test func splitDownDoesNotClaimAMachineTerminalAfterItsSplitCloses() {
+        let row = Row(), toggles = AgentChatSplitToggles()
+        row.click("splitDown", toggles: toggles)
+        #expect(toggles.headerState(chat: row.chat, store: row.store).lit == ["splitDown"])
+        row.userCloses(1)
+        row.userOpens(.remoteTerminal)
+        let machine = row.tabs[1]
+        #expect(toggles.headerState(chat: row.chat, store: row.store).lit.isEmpty)
+        row.click("splitDown", toggles: toggles)
+        #expect(row.tabs.contains(machine))
+        #expect(row.tabs.count == 3)
+    }
+
     /// A split the user closed is forgotten: the button never claims, and later closes, a terminal
     /// the user opened themselves. The toggling Terminal (`agentChat.terminalButtonAdds` off).
     @Test func aButtonNeverClosesTheUsersOwnTerminal() {
