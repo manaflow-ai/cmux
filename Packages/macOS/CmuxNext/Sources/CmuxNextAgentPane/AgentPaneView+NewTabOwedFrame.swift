@@ -136,6 +136,16 @@ extension AgentPaneView {
         AgentPaneNewTabOwedFrame.owe(on: self, folderChanged: folderChanged, keepsRememberedFrame: keepsRememberedFrame)
     }
 
+    /// The tab this page shows in takes the daemon's id (Cmd-N's stand-in becomes the daemon's tab), and the daemon's
+    /// pane takes the page from the stand-in's. A page the person sees already owes that pane no frame: held out of it
+    /// for the debt, the composer showed for 0.3 s, went for up to the debt's limit, then came back (the recording of
+    /// 2027-01-01). A page that is not on screen yet keeps its debt, and its move its cover.
+    public func shownTabTookDaemonID() {
+        guard owesNewTabFrame, isShownToPerson, !holdsPageAway, pageContent.alphaValue > 0, isOpaqueUpToItsWindow,
+              !(superview is PageOffscreenParking) else { return }
+        payNewTabFrame(model.newTabOwedFrame.serial, by: "shown", since: .now)
+    }
+
     /// The debt of context `serial` is paid: a move that kept the page out of its pane for it goes on
     /// (``owedFrameDrew()``). Nothing for a context another one followed, or one paid already.
     fileprivate func payNewTabFrame(_ serial: UInt64, by how: String, since began: ContinuousClock.Instant) {

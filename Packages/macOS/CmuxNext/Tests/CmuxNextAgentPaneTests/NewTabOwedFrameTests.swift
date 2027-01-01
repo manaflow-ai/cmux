@@ -373,6 +373,41 @@ struct NewTabOwedFrameTests {
         fresh.removeFromSuperview()
     }
 
+    /// The recording of 2027-01-01: Cmd-N showed the composer, the daemon's tab took the stand-in's place 0.3 s later,
+    /// and the composer went for 1.6 s. The page still waited for its folder's trust read, so the daemon's pane held it
+    /// out. A page the person sees moves to that pane as it is; one in no window keeps its debt and its cover.
+    @Test func aShownPageThatOwesItsFrameStaysShownWhenTheDaemonsTabTakesItsPlace() async throws {
+        let (view, _, _) = try await makePage(chromium: true)
+        view.model.newTabOwedFrame.trustRead = { _ in } // a busy daemon: the read has not answered
+        let daemons = Pane(frame: NSRect(origin: .zero, size: Self.size))
+        view.adoptNewTab(Self.there)
+        try #require(view.owesNewTabFrame)
+        view.shownTabTookDaemonID()
+        #expect(view.owesNewTabFrame, "a page in no window lost its debt: its pane shows the screen before")
+
+        let window = makeWindow(Self.size)
+        defer { window.close() }
+        let standIn = Pane(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView?.addSubview(standIn)
+        window.contentView?.addSubview(daemons)
+        standIn.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        try #require(!view.holdsPageAway)
+        #expect(view.arrivesByMove(into: daemons), "fixture: the debt does not hold the page out of the next pane")
+
+        standIn.isHidden = true
+        view.shownTabTookDaemonID()
+        #expect(view.owesNewTabFrame, "a page in a hidden pane lost its debt")
+        standIn.isHidden = false
+
+        view.shownTabTookDaemonID()
+        #expect(!view.owesNewTabFrame)
+        #expect(!view.arrivesByMove(into: daemons), "the daemon's pane takes the composer off the screen until the page's read answers")
+        daemons.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.holdsPageAway && !view.movedPageWaits)
+    }
+
     @Test func aChromiumPageThatOwesItsFrameStaysOutOfItsPaneUntilItDrew() async throws {
         let (view, chromium, frames) = try await makePage(chromium: true)
         let fake = try #require(chromium)
