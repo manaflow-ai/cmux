@@ -171,7 +171,7 @@ fn status_shows_the_cloud_plan_and_its_machine_limit_not_only_stripe() {
         "cloudPlan": {"value": {"plan_id": "team", "max_machines": null}},
     });
     let text = status_text(&unlimited, english);
-    assert!(text.contains("Cloud plan of this team: Team, no machine limit"), "{text}");
+    assert!(text.contains("Cloud plan: Team, no machine limit"), "{text}");
 
     let limited =
         json!({"planId": "pro", "cloudPlan": {"value": {"plan_id": "pro", "max_machines": 10}}});
