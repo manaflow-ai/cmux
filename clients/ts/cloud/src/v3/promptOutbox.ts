@@ -197,6 +197,27 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+// WebKit on iOS 17.0 lacks AbortSignal.any. Only link signals for the duration of this dispatch.
+function linkDispatchSignals(caller?: AbortSignal, lifetime?: AbortSignal): {
+  signal?: AbortSignal
+  unlink?: () => void
+} {
+  if (!lifetime || caller?.aborted) return { signal: caller }
+  if (!caller || lifetime.aborted) return { signal: lifetime }
+  const controller = new AbortController()
+  const cancel = () => controller.abort(caller.reason)
+  const close = () => controller.abort(lifetime.reason)
+  caller.addEventListener("abort", cancel, { once: true })
+  lifetime.addEventListener("abort", close, { once: true })
+  return {
+    signal: controller.signal,
+    unlink: () => {
+      caller.removeEventListener("abort", cancel)
+      lifetime.removeEventListener("abort", close)
+    }
+  }
+}
+
 export class PromptOutbox {
   private readonly baseUrl: string
   private readonly doFetch: typeof fetch
@@ -317,8 +338,9 @@ export class PromptOutbox {
     if (existing) {
       return existing
     }
-    const dispatchSignal = signal && this.lifetime ? AbortSignal.any([signal, this.lifetime]) : signal ?? this.lifetime
-    const run = this.dispatchWithRetryInternal(clientMsgId, dispatchSignal).finally(() => {
+    const dispatch = linkDispatchSignals(signal, this.lifetime)
+    const run = this.dispatchWithRetryInternal(clientMsgId, dispatch.signal).finally(() => {
+      dispatch.unlink?.()
       if (this.inFlightByMsgId.get(clientMsgId) === run) {
         this.inFlightByMsgId.delete(clientMsgId)
       }
