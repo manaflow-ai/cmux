@@ -107,6 +107,32 @@ struct AppWebPaneTests {
         #expect(sent["params"] == ["all": true])
     }
 
+    /// A custom web pane gets the documented global before its own page code runs. The call still
+    /// takes the page's app namespace and returns the supervisor's value unchanged.
+    @Test func aWebPaneExposesTheDocumentedCmuxCallGlobal() async throws {
+        #expect(AppWebPaneProvider.globalCallScript.contains("let nextID = \(AppWebPaneProvider.globalCallFirstID)"))
+        let package = try Self.package(entry: "index.html")
+        defer { try? FileManager.default.removeItem(at: package) }
+        let transport = Transport()
+        transport.answers["workspace.list"] = ["ok": true, "value": ["workspaces": []]]
+        let views = AppPaneViews(client: AppsClient(transport: transport))
+        let view = views.makeView(try #require(Self.record(package: package)), key: "tab-1")
+        let page = try #require(view as? PageWebView)
+        defer { views.close("tab-1") }
+        #expect(await page.waitUntilLoaded(within: .seconds(10)))
+
+        let result = try await page.callPageScript("""
+        return JSON.stringify({
+          type: typeof globalThis.cmux?.call,
+          value: await globalThis.cmux.call("workspace.list", { all: true }),
+        });
+        """) as? String
+        #expect(result == #"{"type":"function","value":{"workspaces":[]}}"#)
+        let sent = try AppJSON.parse(try #require(transport.pageCalls.last?.2))
+        #expect(sent["op"] == "workspace.list")
+        #expect(sent["params"] == ["all": true])
+    }
+
     /// next-review's BLOCK at b2afa11 (P1-F1, blocks:security): a page's call with a 17 MiB param
     /// made a control request over the socket's 16 MiB line limit, which closed the app's shared
     /// daemon connection before the daemon's own 256 KiB bridge check ran. A message over the
