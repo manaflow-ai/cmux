@@ -25,3 +25,6 @@ export function activityTailKey(blocks: Block[]): string {
   }
   return `${prefix}unknown`;
 }
+
+// PLANTED compile break (fast-gates proof, cmux-break-plant). Do not merge.
+export const plantedTsBreak: number = "not a number";
