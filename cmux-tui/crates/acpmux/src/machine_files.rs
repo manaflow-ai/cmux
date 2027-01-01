@@ -225,7 +225,7 @@ pub(crate) async fn run_from(asker: Asker, params: &Value) -> Result<Value, RpcE
 /// Where this machine keeps its read grants: beside its consent record, owner-only.
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))]
 pub(crate) fn read_grants_path() -> Option<std::path::PathBuf> {
-    crate::machine_consent::Authority::current(std::path::PathBuf::new())
+    crate::machine_record::authority()
         .ok()
         .map(|authority| authority.root().join("read-grants.json"))
 }
@@ -241,7 +241,7 @@ pub(crate) fn new_id() -> String {
 pub(crate) fn with_store<T>(
     f: impl FnOnce(&mut crate::machine_read_grant::Store, u64) -> T,
 ) -> Result<T, String> {
-    let authority = crate::machine_consent::Authority::current(std::path::PathBuf::new())
+    let authority = crate::machine_record::authority()
         .map_err(|e| format!("this machine's consent folder: {e}"))?;
     let root = authority.root().to_owned();
     #[cfg(unix)]

@@ -2,8 +2,8 @@ use super::*;
 fn fixture() -> (tempfile::TempDir, Authority, Authority) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("os-account/.acpmux/machine-consent");
-    let a = Authority { root: root.clone(), legacy: dir.path().join("tag-a") };
-    let b = Authority { root, legacy: dir.path().join("tag-b") };
+    let a = Authority { root: root.clone(), legacy: dir.path().join("tag-a"), own: false };
+    let b = Authority { root, legacy: dir.path().join("tag-b"), own: false };
     (dir, a, b)
 }
 #[test]
@@ -70,7 +70,7 @@ fn authority_files_are_private_and_symlink_authority_fails_closed() {
     }
     let linked = dir.path().join("link");
     symlink(&a.root, &linked).unwrap();
-    let attacker = Authority { root: linked, legacy: b.legacy };
+    let attacker = Authority { root: linked, legacy: b.legacy, own: false };
     assert_eq!(attacker.status()["consentRequired"], true);
     assert_eq!(attacker.status()["consent"]["control"], "none");
 }
@@ -83,8 +83,11 @@ fn redirected_parent_is_refused_even_when_authority_does_not_exist() {
     std::fs::create_dir(&destination).unwrap();
     let parent = dir.path().join(".acpmux");
     symlink(destination, &parent).unwrap();
-    let authority =
-        Authority { root: parent.join("machine-consent"), legacy: dir.path().join("tag") };
+    let authority = Authority {
+        root: parent.join("machine-consent"),
+        legacy: dir.path().join("tag"),
+        own: false,
+    };
     assert!(authority.enroll().is_err());
     assert!(authority.set("screen", true).is_err());
     assert_eq!(authority.status()["consentRequired"], true);
@@ -327,8 +330,11 @@ fn a_symlinked_supervised_home_is_accepted_at_its_real_path() {
     symlink(&real, account.join(".acpmux")).unwrap();
     let resolved = crate::config::resolve_supervised_home(&account);
     assert_eq!(resolved, std::fs::canonicalize(&real).unwrap());
-    let authority =
-        Authority { root: resolved.join("machine-consent"), legacy: dir.path().join("tag") };
+    let authority = Authority {
+        root: resolved.join("machine-consent"),
+        legacy: dir.path().join("tag"),
+        own: false,
+    };
     authority.enroll().unwrap();
     // The consent lives where ~/.acpmux/machine-consent reaches.
     assert!(account.join(".acpmux/machine-consent/enrolled.json").exists());
@@ -347,12 +353,129 @@ fn a_symlinked_home_outside_the_supervised_home_stays_refused() {
     // Not under .acpmux-supervised: left unresolved, and the consent check refuses it.
     let resolved = crate::config::resolve_supervised_home(&account);
     assert_eq!(resolved, account.join(".acpmux"));
-    let authority =
-        Authority { root: resolved.join("machine-consent"), legacy: dir.path().join("tag") };
+    let authority = Authority {
+        root: resolved.join("machine-consent"),
+        legacy: dir.path().join("tag"),
+        own: false,
+    };
     assert!(authority.enroll().is_err());
     // A link to a sibling of the supervised folder, or a nested one, is foreign too.
     std::fs::create_dir_all(account.join(".acpmux-supervised/hb/inner")).unwrap();
     std::fs::remove_file(account.join(".acpmux")).unwrap();
     symlink(account.join(".acpmux-supervised/hb/inner"), account.join(".acpmux")).unwrap();
     assert_eq!(crate::config::resolve_supervised_home(&account), account.join(".acpmux"));
+}
+
+/// A development build beside the person's own app: every home on one account.
+fn homes(account: &std::path::Path, key: &str) -> [PathBuf; 3] {
+    [
+        account.join(".acpmux/builds").join(key),
+        account.join(".cmux/chief").join(key).join("acpmux"),
+        account.join(".cmux/chief").join(format!("{key}@work")).join("acpmux"),
+    ]
+}
+
+#[test]
+fn a_development_builds_change_leaves_the_accounts_files_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path();
+    let normal = Authority::of(account, account.join(".acpmux"));
+    normal.enroll().unwrap();
+    normal.set("screen", true).unwrap();
+    let folder = account.join(".acpmux/machine-consent");
+    let read = || -> std::collections::BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|e| (e.file_name().into_string().unwrap(), std::fs::read(e.path()).unwrap()))
+            .collect()
+    };
+    let before = read();
+    for home in homes(account, "com.cmuxterm.app.debug.openmac") {
+        let dev = Authority::of(account, home.clone());
+        assert_eq!(dev.status()["consent"]["screen"], "none", "{home:?} reads the account's grant");
+        dev.enroll().unwrap();
+        dev.set("control", true).unwrap();
+        dev.set("screen", false).unwrap();
+        dev.refused("control").unwrap();
+        assert_eq!(read(), before, "{home:?} changed the account's consent");
+    }
+    assert!(account.join(".acpmux/builds/com.cmuxterm.app.debug.openmac/machine-consent").is_dir());
+    assert_eq!(normal.status()["consent"]["screen"], "granted");
+    assert_eq!(normal.status()["consent"]["control"], "none");
+    normal.set("control", false).unwrap();
+    let dev = Authority::of(account, account.join(".acpmux/builds/com.cmuxterm.app.debug.openmac"));
+    assert_eq!(dev.status()["consent"]["control"], "granted", "two builds share one consent");
+}
+
+#[test]
+fn a_development_builds_consent_starts_as_off() {
+    use crate::machine_record::{Requester, joined_consent_allows};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join(".acpmux/builds/com.cmuxterm.app.debug.openmac");
+    let dev = Authority::of(dir.path(), home);
+    for enrolled in [false, true] {
+        if enrolled {
+            dev.enroll_as(true).unwrap();
+        }
+        let status = dev.status();
+        for surface in ["control", "screen"] {
+            for who in [Requester::OwnMachine, Requester::Other] {
+                assert!(
+                    !joined_consent_allows(&status, surface, who),
+                    "{surface} {who:?} {enrolled}"
+                );
+            }
+        }
+        // This Mac's own sessions keep their computer use, as on a Mac that joined nothing.
+        assert_eq!(dev.status_for(true)["consentRequired"], false);
+    }
+    dev.set("control", true).unwrap();
+    assert!(joined_consent_allows(&dev.status(), "control", Requester::OwnMachine));
+    assert!(!joined_consent_allows(&dev.status(), "screen", Requester::OwnMachine));
+}
+
+#[test]
+fn every_shipped_build_keeps_the_accounts_consent() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path();
+    let shared = account.join(".acpmux/machine-consent");
+    let mut kept = vec![account.join(".acpmux"), account.join("anywhere"), PathBuf::new()];
+    for key in [
+        "com.cmuxterm.app",
+        "com.cmuxterm.app.rc",
+        "com.cmuxterm.app.nightly",
+        "com.cmuxterm.app.nightly.cmux-next",
+        "com.cmuxterm.app.staging",
+        "com.example.other",
+        "unbundled",
+        "default",
+    ] {
+        kept.extend(homes(account, key));
+    }
+    // Inside a development build's home, or beside it, is not that home.
+    kept.push(account.join(".acpmux/builds/com.cmuxterm.app.debug.a/agent"));
+    kept.push(account.join(".acpmux/builds"));
+    kept.push(account.join(".acpmux/builds/com.cmuxterm.app.debug.a/../../builds"));
+    kept.push(account.join("elsewhere/.acpmux/builds/com.cmuxterm.app.debug.a"));
+    for home in kept {
+        let authority = Authority::of(account, home.clone());
+        assert_eq!(authority.root(), shared, "{home:?}");
+        assert!(!authority.is_own());
+        assert_eq!(authority.status()["consentRequired"], false, "{home:?}");
+        assert!(authority.status()["consent"]["controlLocal"].is_null(), "{home:?}");
+    }
+    for key in [
+        "com.cmuxterm.app.debug",
+        "com.cmuxterm.app.debug.a",
+        "com.cmuxterm.app.debug--a",
+        "com.cmuxterm.app.staging.a",
+        "com.cmuxterm.app.nightly.side-openmac-0a1b2c",
+        "com.cmuxterm.app.nightly.side-openmac-0a1b2c--cmux-next",
+    ] {
+        for home in homes(account, key) {
+            let root = account.join(".acpmux/builds").join(key).join("machine-consent");
+            assert_eq!(Authority::of(account, home).root(), root);
+        }
+    }
 }

@@ -317,6 +317,13 @@ extension BuildIdentity {
     /// (``BuildStatePaths``): every DEV build (any `com.cmuxterm.app.*` bundle of no shipped kind) and a
     /// tagged staging build (``needsBuildSpace``).
     public var isolatesSharedState: Bool { kind == .dev || needsBuildSpace }
+
+    /// Whether its acpmux keeps a machine consent of its own, which starts as off, and it never opens this Mac's
+    /// shipped brain: a build that keeps its own state, and a side copy of any app (`.side-<name>`,
+    /// scripts/cmux-next/side-instance.sh). acpmux decides the same from its home (`machine_consent.rs own_root`).
+    public var keepsOwnConsent: Bool {
+        key.hasPrefix("com.cmuxterm.app.") && (isolatesSharedState || key.contains(".side-"))
+    }
 }
 
 extension BuildIdentity {
