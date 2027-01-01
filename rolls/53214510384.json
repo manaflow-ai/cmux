@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/53214510384",
+  "recorded_at": "2027-01-01T23:27:35Z",
+  "reason": "cmux-tui dbb2d97bb4a3 changes the image's cmux-tui (pinned 28d79444cfc8)",
+  "dry_run": false,
+  "cmux_tui": "dbb2d97bb4a3f546e677dff38002e5912a7d10ff",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2027-01-01T23:27:35Z",
+    "smoke_failure": "Failed checks:\n- edge-rule-resolve: resolve-public: FAILED rc=124 ;\nresolve-api: FAILED rc=124 ; (passes on the live image: a regression)\n- edge-rule-bind-probe: FAIL bind-file-consumed | cmux-host: notify event=resumed | cmux-host: announce | cmux-host: updater: the machine was stopped (a pause or restore): no flip during the pause-wake hold | cmux-host: paged in 1 harness file (145 MiB) in 133 ms after the resume | cmux-host: cloud: bind: retry Cloud request failed (passes on the live image: a regression)\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/53214510384#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
