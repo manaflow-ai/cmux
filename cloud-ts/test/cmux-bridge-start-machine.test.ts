@@ -11,7 +11,7 @@ import { removeDir, tempDir } from "./tmp.ts";
 const bridge = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 
 async function run(url: string, dir: string, mcp: boolean, wait: boolean, machine?: string) {
-  const args = machine ? ["--machine", machine] : ["--size", "sm"];
+  const args = machine !== undefined ? ["--machine", machine] : ["--size", "sm"];
   const cli = ["cloud", "start-chat", ...args, "--prompt", "one", "--no-github-login", "--no-model-login", "--json"];
   if (wait) cli.push("--wait", "--timeout", "30");
   const params = { name: "cloud_start_chat", arguments: { machine, prompt: "one", github_login: false, model_login: false, wait, timeout: 30 } };
@@ -33,6 +33,31 @@ async function run(url: string, dir: string, mcp: boolean, wait: boolean, machin
   const output = await new Response(proc.stdout).json() as Answer & { result: { structuredContent: Answer; isError?: boolean } };
   const code = await proc.exited;
   return { code, result: mcp ? output.result.structuredContent : output, isError: mcp ? output.result.isError === true : code !== 0 };
+}
+
+for (const mcp of [false, true]) for (const machine of ["", "  "]) {
+  test(`${mcp ? "cloud_start_chat" : "cloud start-chat"} refuses machine ${JSON.stringify(machine)} before admission`, async () => {
+    const dir = tempDir("blank-machine");
+    const calls: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        calls.push(req.method + " " + new URL(req.url).pathname);
+        return Response.json({});
+      },
+    });
+    try {
+      const answer = await run(server.url.origin, dir, mcp, false, machine);
+      expect(calls).toEqual([]);
+      expect(answer.isError).toBe(true);
+      expect(answer.code).toBe(mcp ? 0 : 2);
+      expect(mcp ? answer.result.error?.code : answer.result.code).toBe("usage");
+    } finally {
+      server.stop(true);
+      removeDir(dir);
+    }
+  });
 }
 
 // Let the local control plane answer admission, then change the machines before the client gets that answer.
