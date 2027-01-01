@@ -64,6 +64,7 @@ final class RemoteTerminalService {
         let changed = Set(map.keys).union(availability.keys).filter { map[$0] != availability[$0] }
         availability = map
         guard !changed.isEmpty else { return }
+        services.viewers.fileTrees.machinesChanged()
         for (tabID, entry) in live where changed.contains(entry.ref.sessionID) && !isAvailable(entry.ref.sessionID) {
             saveSnapshot(tabID: tabID)
             services.cache.discardTerminal(tabID)

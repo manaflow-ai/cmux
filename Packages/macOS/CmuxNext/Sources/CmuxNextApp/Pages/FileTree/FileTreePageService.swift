@@ -2,8 +2,9 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextDaemonService
+import CmuxNextDiff
 import typealias CmuxNextBridge.StripTabID
-import typealias CmuxNextDaemon.SurfaceID
+import class CmuxNextDaemon.DaemonStore; import typealias CmuxNextDaemon.SurfaceID
 import CmuxNextIcons
 import CmuxNextFilesUI; import CmuxNextPages
 import CmuxNextSettings
@@ -15,12 +16,12 @@ extension InternalPageID {
     nonisolated static let files = InternalPageID(rawValue: "files")
 }
 
-/// Owns Files tabs (`cmux-page://cmux.files/`), backed by ``FileTreePageProvider``. Local tabs
-/// persist their folder across relaunches via ``route(for:)`` and ``restore(_:for:)``.
+/// Owns Files tabs (`cmux-page://cmux.files/`), backed by ``FileTreePageProvider``. Tabs keep their folder, and
+/// its machine, across relaunches via ``route(for:)`` and ``restore(_:for:in:local:)``.
 final class FileTreePageService: InternalPageProvider {
     private struct Tab {
         var folder: URL?
-        var link: AgentPaneGitLink?, machine: DaemonService?
+        var link: AgentPaneGitLink?, machine: MachineFileTree? // `link`: this Mac's, unused with a machine
         var page: PageWebView?
     }
 
@@ -39,37 +40,46 @@ final class FileTreePageService: InternalPageProvider {
 
     func title(for key: String) -> String { tabs[key]?.folder?.lastPathComponent ?? title }
 
+    func title(forRoute route: String) -> String? { (DiffTabRoute(route)?.root as NSString?)?.lastPathComponent }
+
     func route(for key: String) -> String? {
-        tabs[key]?.machine == nil ? tabs[key]?.folder?.standardizedFileURL.path : nil
+        DiffTabRoute.of(root: tabs[key]?.folder?.standardizedFileURL.path, remote: tabs[key]?.machine?.id, chatPatch: nil, saved: nil, restored: nil)?.encoded
     }
 
-    func restore(_ route: String, for key: String) {
-        guard tabs[key] == nil, route.hasPrefix("/") else { return }
-        let folder = URL(fileURLWithPath: route, isDirectory: true).standardizedFileURL
-        tabs[key] = Tab(folder: folder, link: services?.agentGit.local)
+    func restore(_ route: String, for key: String, in store: DaemonStore, local: Bool) {
+        guard tabs[key] == nil, let shown = DiffTabRoute(route), let root = shown.root, case let machine = machine(shown.machineID) else { return }
+        guard local || machine?.daemon?.store === store else { return } // another machine's daemon names only its own folders
+        tabs[key] = Tab(folder: URL(fileURLWithPath: root, isDirectory: true).standardizedFileURL, link: services?.agentGit.local, machine: machine)
     }
+
+    private func machine(_ id: String?) -> MachineFileTree? {
+        id.map { MachineFileTree(id: $0) { [weak services] id in
+            guard let services, let daemon = services.machines.daemon(machine: id), !daemon.isLocal else { return nil }
+            return (daemon, services.agentGit.link(for: daemon), services.machines.machineName(id) ?? id)
+        } }
+    }
+
+    /// A machine connected or left: a tree its machine never listed asks again.
+    func machinesChanged() { for tab in tabs.values where tab.machine?.hasListed == false { tab.page?.reload() } }
 
     func openBeside(folder: URL, chat: String, target: String?, link: AgentPaneGitLink?, machine: DaemonService? = nil) {
         guard let pane = pane(showing: target ?? chat) else { return }
         var invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: target ?? chat), origin: .user)
         invocation.besideCaller = true; invocation.newColumnBeside = target == nil; invocation.besideTakesFocus = true
-        _ = openTab(folder: folder, in: pane, link: link, machine: machine, focus: false, created: AgentBesidePlacement.placed(invocation, in: pane, then: nil))
-    }
-
-    func openInPane(folder: URL, in pane: PaneController, link: AgentPaneGitLink?, machine: DaemonService? = nil, created: (@MainActor (SurfaceID) -> Void)? = nil, fallbackClose: (@MainActor () -> Void)? = nil) {
-        _ = openTab(folder: folder, in: pane, link: link, machine: machine, focus: true, created: created, fallbackClose: fallbackClose)
+        openInPane(folder: folder, in: pane, link: link, machine: machine, focus: false, created: AgentBesidePlacement.placed(invocation, in: pane, then: nil))
     }
 
     @discardableResult
     func openDropped(folder: URL, in pane: PaneController, placed: (@MainActor (SurfaceID) -> Void)?) -> Bool {
-        openTab(folder: folder.standardizedFileURL, in: pane, link: services?.agentGit.local, machine: nil, focus: placed == nil, created: placed, requireStoreTab: placed != nil)
+        openInPane(folder: folder.standardizedFileURL, in: pane, link: services?.agentGit.local, machine: nil, focus: placed == nil, created: placed, requireStoreTab: placed != nil)
     }
 
-    private func openTab(folder: URL, in pane: PaneController, link: AgentPaneGitLink?, machine: DaemonService?, focus: Bool, created: (@MainActor (SurfaceID) -> Void)?, fallbackClose: (@MainActor () -> Void)? = nil, requireStoreTab: Bool = false) -> Bool {
+    @discardableResult
+    func openInPane(folder: URL, in pane: PaneController, link: AgentPaneGitLink?, machine: DaemonService? = nil, focus: Bool, created: (@MainActor (SurfaceID) -> Void)? = nil, fallbackClose: (@MainActor () -> Void)? = nil, requireStoreTab: Bool = false) -> Bool {
         guard let services else { return false }
         if machine == nil || machine?.isLocal == true { services.viewers.recents.record(folder, as: .folder) }
         let key = LocalPageTab.makeKey(.files)
-        tabs[key] = Tab(folder: folder, link: link, machine: machine.flatMap { $0.isLocal ? nil : $0 })
+        tabs[key] = Tab(folder: folder, link: link, machine: self.machine(machine.flatMap { $0.isLocal ? nil : $0.machineID }))
         if let window = services.windowController(showing: pane), services.pages.openStoreTab(.files, in: pane, window: window, focus: focus, key: key, created: created) != nil { return true }
         guard !requireStoreTab else { tabs.removeValue(forKey: key); return false }
         services.pages.open(.files, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: services.windowController(showing: pane), key: key)
@@ -86,24 +96,14 @@ final class FileTreePageService: InternalPageProvider {
         return nil
     }
 
-    func makePage(folder: URL?, onMachine: Bool, machine: DaemonService?, link: AgentPaneGitLink?,
+    func makePage(folder: URL?, machine: MachineFileTree?, link: AgentPaneGitLink?,
                   initialFile: String? = nil, key: String, onFolderChanged: @escaping @MainActor (URL) -> Void,
                   onOpen: @escaping @MainActor (URL) async -> String?) -> PageWebView? {
         guard let services else { return nil }
-        let fileAccess = services.viewers.editorPages.machineFiles(on: machine, noFollow: onMachine)
-        var listRemote: (@MainActor (URL) async throws -> Data?)?
-        var reachesThroughLink: (@MainActor (String) async -> Bool)?
-        if let git = link {
-            listRemote = { (dir: URL) async throws -> Data? in
-                do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
-                catch { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
-            }
-            reachesThroughLink = { (path: String) async -> Bool in await git.reachesThroughLink(path) }
-        }
         weak var weakPage: PageWebView?
         var chooseFolder: (@MainActor (URL?) async -> URL?)?, recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
         var folderChanged: (@MainActor (URL) -> Void)?, startDrag: (@MainActor (URL) async -> Bool)?
-        if !onMachine {
+        if machine == nil {
             chooseFolder = { @MainActor [weak services] (currentParent: URL?) async -> URL? in
                 let fallback = services?.viewers.recents.paths(.folder).first.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
                 return await FileTreePageProvider.pickLocalFolder(startingAt: currentParent ?? fallback, over: weakPage?.window ?? services?.windows.active?.window)
@@ -123,9 +123,9 @@ final class FileTreePageService: InternalPageProvider {
                 }
             }
         }
-        let provider = FileTreePageProvider(folder: folder, onMachine: onMachine, files: fileAccess, initialFile: initialFile,
+        let provider = FileTreePageProvider(folder: folder, onMachine: machine != nil, files: { machine == nil ? LocalFilePageFiles() : machine?.files }, initialFile: initialFile,
                                             noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
-                                            listRemote: listRemote, reachesThroughLink: reachesThroughLink, chooseFolder: chooseFolder,
+                                            listRemote: { machine == nil ? await link?.listFiles(in: $0) : await machine?.list($0) }, reachesThroughLink: { await machine?.reachesThroughLink($0) ?? true }, chooseFolder: chooseFolder,
                                             recentFolders: recentFolders, onFolderChanged: folderChanged, startDrag: startDrag, open: onOpen)
         let native = AppPageNativeProvider(services: services, page: .files)
         guard let page = PageWebView(descriptor: .files, routes: [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]) else { return nil }
@@ -147,9 +147,7 @@ final class FileTreePageService: InternalPageProvider {
 
     func makeView(for key: String, in window: WindowController?) -> NSView {
         var tab = tabs[key] ?? Tab()
-        let onMachine = tab.machine != nil
-        guard let page = makePage(
-            folder: tab.folder, onMachine: onMachine, machine: tab.machine, link: tab.link, key: key,
+        guard let page = makePage(folder: tab.folder, machine: tab.machine, link: tab.link, key: key,
             onFolderChanged: { [weak self] next in self?.tabs[key]?.folder = next },
             onOpen: { [weak self] file in
                 guard let self else { return FileTreeStrings.unavailable }
@@ -169,7 +167,7 @@ final class FileTreePageService: InternalPageProvider {
     private func open(_ file: URL, from key: String) async -> String? {
         guard let services else { return FileTreeStrings.unavailable }
         guard let machine = tabs[key]?.machine else { return services.viewers.fileOpener.open(file, in: services.paneController(showingTab: key)) }
-        guard let opener = services.viewers.fileOpener as? FilePageOpener, await !services.agentGit.link(for: machine).reachesThroughLink(file.path) else { return FileTreeStrings.unavailable }
-        return opener.open(file, on: machine, in: services.paneController(showingTab: key), userChose: true, noFollow: true)
+        guard let daemon = machine.daemon, let opener = services.viewers.fileOpener as? FilePageOpener, await !machine.reachesThroughLink(file.path) else { return FileTreeStrings.unavailable }
+        return opener.open(file, on: daemon, in: services.paneController(showingTab: key), userChose: true, noFollow: true)
     }
 }

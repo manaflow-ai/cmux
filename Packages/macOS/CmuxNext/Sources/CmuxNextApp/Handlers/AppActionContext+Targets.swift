@@ -123,6 +123,13 @@ extension AppActionContext {
         explicitTarget(invocation, kinds: [.tab, .pane]) != nil
     }
 
+    /// The pane Open Files as Pane and Open Find as Pane take their folder from: the one the run names, else the focused one.
+    /// The inner nil means no pane. The outer nil means the run named a pane no window shows: it was refused.
+    func openAsPaneSource(_ invocation: ActionInvocation) -> PaneController?? {
+        guard namesPane(invocation) else { return .some(services.windows.active?.focusedPane) }
+        return paneController(invocation).map { .some($0) }
+    }
+
     func explicitTarget(_ invocation: ActionInvocation, kinds: Set<ActionTargetKind>) -> ActionTargetRef? {
         Self.explicitTarget([invocation.target, invocation["tab"]?.targetValue, invocation["pane"]?.targetValue], kinds: kinds)
     }

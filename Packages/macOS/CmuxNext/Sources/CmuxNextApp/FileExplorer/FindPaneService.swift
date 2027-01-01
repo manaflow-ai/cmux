@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextDiff
 import CmuxNextFilesUI
 
 extension InternalPageID {
@@ -28,7 +29,7 @@ final class FindPaneService: InternalPageProvider {
     var symbol: String { "text.magnifyingglass" }
 
     func title(forRoute route: String) -> String? { title } // a search tab names its tool; its folder is its hover card's path
-    func route(for key: String) -> String? { (views[key]?.model.root ?? roots[key])?.path }
+    func route(for key: String) -> String? { (views[key]?.model.root ?? roots[key])?.path ?? DiffTabRoute.plain(pendingFolder?.path) } // a new tab's is asked before its view
 
     func restore(_ route: String, for key: String) {
         guard route.hasPrefix("/") else { return }

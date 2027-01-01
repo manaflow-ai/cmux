@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextDaemonService
 
 /// Sidebar actions (category `sidebar`) beyond `toggleSidebar` (bound in
 /// `AppActions`) and the session
@@ -10,13 +11,12 @@ enum SidebarHandlers {
         let services = context.services
         FileExplorerHandlers.bind(into: registry, explorer: { [weak services] in services?.fileExplorers.runTarget(for: $0) },
                                   effects: services.fileExplorers.effects)
-        // Open Find as Pane: the Find section in a tab, on the focused terminal's folder
-        // (or the CLI's `--pane` or `--path`).
+        // Open Find as Pane: the Find section in a tab, on the focused terminal's folder (or the CLI's `--target` or `--path`).
         let findPanes = services.fileExplorers.findPanes
         services.pages.register(findPanes) // at launch, so a restored tab finds it
         registry.bind("palette.openFindPane", run: { invocation in
-            guard let folder = context.openAsPaneFolder(invocation) else { return }
-            try findPanes.open(folder: folder, focus: invocation.allowsViewChange)
+            guard let pane = context.openAsPaneSource(invocation) else { return }
+            try findPanes.open(folder: PaneFolderOpening(path: invocation["path"]?.stringValue).localFolder(under: pane.flatMap { services.fileExplorers.folder(of: $0) }), focus: invocation.allowsViewChange)
         })
     }
 }

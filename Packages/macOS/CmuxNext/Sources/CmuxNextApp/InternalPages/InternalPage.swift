@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDaemon
 import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextTabs
@@ -37,6 +38,7 @@ protocol InternalPageProvider: AnyObject {
     /// daemon, so a provider treats it like an open it did not choose (an
     /// agent's open). Default: nothing.
     func restore(_ route: String, for key: String)
+    func restore(_ route: String, for key: String, in store: DaemonStore, local: Bool) // `store` kept the route; default: only this Mac's (`local`)
     /// The title of a store tab known only by its `route` (restored, not yet
     /// shown, so it has no key): nil uses ``title``. Default: nil.
     func title(forRoute route: String) -> String?
@@ -62,6 +64,7 @@ extension InternalPageProvider {
     func history(for key: String) -> (any PageHistory)? { nil }
     func route(for key: String) -> String? { nil }
     func restore(_ route: String, for key: String) {}
+    func restore(_ route: String, for key: String, in store: DaemonStore, local: Bool) { if local { restore(route, for: key) } }
     func title(forRoute route: String) -> String? { nil }
     func title(forRoute route: String, local: Bool) -> String? { title(forRoute: route) } // `local`: the route is this Mac's daemon's
     func makeTopBar(for key: String) -> NSView? { nil }
