@@ -46,7 +46,7 @@ final class HomeApprovalRowProvider: TranscriptCustomRowProvider {
         let title = question.items.first?.prompt ?? ""
         let status: String? = switch question.state {
         case .pending: p.local.note
-        case .cancelled: CmuxStrings.approvalExpired
+        case .cancelled, .skipped: CmuxStrings.approvalExpired
         case .answered(let answer): answer.selections.values.contains { $0.optionIDs.contains("allow") }
             ? CmuxStrings.approvalAllowed : CmuxStrings.approvalDenied
         }

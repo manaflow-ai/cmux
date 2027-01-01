@@ -171,6 +171,18 @@ import Testing
         #expect(decider.calls.map(\.allow) == [true, false])
     }
 
+    @Test(arguments: [AgentQuestion.State.cancelled, .skipped])
+    func closedApprovalsHideTheCommandAndButtons(state: AgentQuestion.State) throws {
+        var ask = question()
+        ask.state = state
+        let card = payload(ask)
+        let title = try #require(ask.items.first?.prompt)
+        #expect(HomeApprovalRowProvider.text(card) == title + "\n\n" + CmuxStrings.approvalExpired)
+        #expect(!card.takesClicks)
+        let layout = HomeApprovalRowProvider.layout(card, width: 420)
+        #expect(layout.allow.height == 0 && layout.deny.height == 0)
+    }
+
     @Test func anExpiredRequestDisablesTheCardWithoutRecordingAnAnswer() async throws {
         let rig = try await HomeChatRig(history: 1)
         defer { rig.stop() }

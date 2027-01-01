@@ -105,6 +105,9 @@ public final class LiveFeed: FeedActions {
                 return
             }
             let id = "ask-\(permissionID)"
+            // Replaying a closed question must not put its waiting badge back.
+            if let item = store.item(id: id), item.macID == macID, case .question(let existing) = item.kind,
+               existing.source.session == sessionID, existing.hasBackgroundSkipID, !existing.isPending { return }
             // This Mac answers the ask even when the Feed already lists it (read
             // again on a new link or a refresh), so its answer is routed here.
             openAsks[sessionID, default: []].insert(id)
@@ -116,8 +119,7 @@ public final class LiveFeed: FeedActions {
                               quote: session?.lastPrompt.map { FeedItem.Quote($0) }), atTop: true)
         case .sessionChanged(let session, let recordKind, let seq):
             if session.pendingPermissions == 0, let asks = openAsks.removeValue(forKey: session.id) {
-                for id in asks { askKinds[id] = nil }
-                for id in asks { store.resolveElsewhere(id, text: "Answered") }
+                resolveAsks(asks, sessionID: session.id, through: session.lastSeq)
             }
             guard recordKind == "turn_result", cards else { return }
             let item = turnItem(session, fallbackKey: "\(seq)", at: now())
@@ -132,8 +134,66 @@ public final class LiveFeed: FeedActions {
             // elsewhere still resolves.
             for session in read where session.pendingPermissions == 0 {
                 guard let asks = openAsks.removeValue(forKey: session.id) else { continue }
-                for id in asks { askKinds[id] = nil }
-                for id in asks { store.resolveElsewhere(id, text: "Answered") }
+                resolveAsks(asks, sessionID: session.id, through: session.lastSeq)
+            }
+        }
+    }
+
+    /// A watch row says the asks closed, not how. Close immediately, then read at most one
+    /// bounded page for the session's background questions. No matching record means no skip.
+    private func resolveAsks(_ asks: Set<String>, sessionID: String, through seq: Int) {
+        var closed: [String: FeedItem] = [:]
+        for id in asks {
+            askKinds[id] = nil
+            guard let item = store.item(id: id), item.macID == macID,
+                  case .question(let question) = item.kind, question.source.session == sessionID,
+                  let snapshot = store.closeBackgroundAsk(id) else {
+                store.resolveElsewhere(id, text: "Answered")
+                continue
+            }
+            if question.offersBackgroundSkip { closed[question.id] = snapshot }
+        }
+        guard !closed.isEmpty, seq > 0, let connection = hub?.connection else { return }
+        // task-owner: LiveFeed, one read per group of closed asks, bounded by its request timeout.
+        Task { [weak self, closed] in
+            let page = try? await connection.request("_acpmux/events", .object([
+                "sessionId": .string(sessionID), "beforeSeq": .number(Double(seq) + 1),
+                "limit": .number(64), "maxBytes": .number(128 * 1024),
+                "kinds": .array([.string("permission_request"), .string("permission_decision")]),
+            ]), timeout: .seconds(5))
+            guard let self, self.hub?.connection === connection, let records = page?["events"]?.arrayValue else { return }
+            self.recordClosures(records, for: closed, sessionID: sessionID, through: seq)
+        }
+    }
+
+    /// Journal pages are oldest first. Require the original request, then take its first
+    /// decision only. An old decision, a partial page or a replay cannot relabel another ask.
+    func recordClosures(_ records: [JSONValue], for closed: [String: FeedItem], sessionID: String, through seq: Int) {
+        let mapper = AcpmuxRecords(sessionID: sessionID)
+        var requests: [String: Double] = [:]
+        var decided = Set<String>()
+        for record in records {
+            guard record["sessionId"]?.stringValue == sessionID, record["dir"]?.stringValue == "mux",
+                  let n = record["seq"]?.numberValue, n > 0, n <= Double(seq), n.rounded() == n,
+                  let msg = record["msg"], let id = msg["permissionId"]?.stringValue,
+                  let item = closed[id], item.macID == macID, !decided.contains(id),
+                  case .question(var original) = item.kind else { continue }
+            switch record["kind"]?.stringValue {
+            case "permission_request":
+                original.state = .pending
+                guard let request = msg["request"], case .question(let ask) = mapper.permission(id, request: request),
+                      ask == original else { decided.insert(id); continue }
+                requests[id] = n
+            case "permission_decision":
+                decided.insert(id)
+                guard let start = requests[id], start < n,
+                      case .permissionDecision(_, let option, _) = mapper.map(record).first else { continue }
+                if option == "skip" {
+                    store.recordClosure(.skipped, for: item)
+                } else if msg["outcome"]?["outcome"]?.stringValue == "cancelled" || (option != nil && option != original.source.answerOption) {
+                    store.recordClosure(.cancelled, for: item)
+                }
+            default: break
             }
         }
     }
@@ -242,8 +302,7 @@ public final class LiveFeed: FeedActions {
         for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0
             && (readWhole || (askedBefore.contains(sessionID) && (hub.sessions[sessionID]?.pendingPermissions ?? 0) == 0)) {
             openAsks[sessionID] = nil
-            for id in asks { askKinds[id] = nil }
-            for id in asks { store.resolveElsewhere(id, text: "Answered") }
+            resolveAsks(asks, sessionID: sessionID, through: byID[sessionID]?.lastSeq ?? 0)
         }
         for session in sessions where session.pendingPermissions > 0 {
             let page = try await hub.request("_acpmux/events", .object([

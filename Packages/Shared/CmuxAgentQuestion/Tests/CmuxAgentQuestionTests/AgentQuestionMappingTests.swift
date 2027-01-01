@@ -26,6 +26,17 @@ import Testing
         #expect(AgentQuestion(permissionRequest: request, permissionId: "p", session: "s") == nil)
     }
 
+    @Test func aRecordedSkipRemainsClosedAcrossVersions() throws {
+        for reason in ["skipped", "unknown", ""] {
+            let data = Data(#"{"kind":"cancelled","reason":"\#(reason)"}"#.utf8)
+            let state = try JSONDecoder().decode(AgentQuestion.State.self, from: data)
+            #expect(state != .pending)
+            let wire = try AgentQuestionJSON(data: JSONEncoder().encode(state))
+            #expect(wire["kind"] == "cancelled")
+            #expect(wire["reason"] == (reason == "skipped" ? .string("skipped") : nil))
+        }
+    }
+
     @Test func everyFixtureMapsToItsExpectedQuestion() throws {
         let names = AgentQuestionFixture.names
         #expect(names.count >= 11)

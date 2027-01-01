@@ -18,6 +18,14 @@ extension AgentQuestion {
         var source = Source(harness: .acp, session: session, permission: permissionId, toolCall: toolCall["toolCallId"]?.string)
         source.answerOption = answerOption
         source.rejectOption = rejectOption
+        // Keep routing untouched. The daemon compares exact IDs across *all* options, whereas
+        // permissionOptions trims IDs and the two routing fields keep only the first of each kind.
+        if rejectOption == "skip" {
+            let offered = (request["options"]?.array ?? []).filter { $0["optionId"]?.string == "skip" }
+            if offered.count != 1 || offered.first?["kind"]?.string != "reject_once" {
+                source.invalidSkipOption = true
+            }
+        }
 
         let normalized = toolCall.at("_meta/acpmux/question")
         let background = normalized?["delivery"]?.string == "async" || toolCall.at("_meta/codexAppServer/delivery")?.string == "async"
