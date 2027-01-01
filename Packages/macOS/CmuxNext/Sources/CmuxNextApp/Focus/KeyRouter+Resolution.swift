@@ -11,21 +11,20 @@ import CmuxNextFocusUI
 // keybinds too (GHOSTTY-CONFIG order: cmux.json > the user's Ghostty keybinds
 // > cmux defaults > Ghostty keybinds as a fallback).
 extension KeyRouter {
-    /// A shortcut a key-down resolves to, before the tier check.
-    nonisolated struct Candidate: Equatable, Sendable {
-        enum Source: Equatable, Sendable {
-            /// A binding table entry (catalog default or cmux.json).
-            case registry(argument: String?)
-            /// A Ghostty keybind routed to a registry action (a `.ghostty` or
-            /// `.ghosttyFallback` table entry).
-            case ghostty(arguments: [String: ActionValue])
-        }
+    typealias Candidate = KeyBindingCandidate
 
-        var id: ActionID
-        var tier: ActionKeyTier
-        var source: Source
-        /// A binding's typed arguments.
-        var arguments: [String: ActionValue] = [:]
+    /// Option normally types text. Only let an explicit tab binding take the key,
+    /// using the same window, input method and tier checks as the dry run.
+    func routesOptionTab(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard Shortcut.isOptionDigit(event), let window, case (let controller?, .content) = focus(for: window) else { return false }
+        let focus = controller.focus.currentState()
+        let facts = facts(in: window, controller: controller)
+        guard case .run(let tab) = decide(event, focus: focus, keyWindow: .content, facts: facts) else { return false }
+        decided.add(event)
+        DebugTabSwitch.handling(input: event.timestamp) {
+            run(tab, context: keyContext(for: focus, facts: facts), window: controller.state.id)
+        }
+        return true
     }
 
     /// The winning binding for a key-down in `context`: its characters, then

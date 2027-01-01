@@ -86,11 +86,8 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     nonisolated static let devToolsActions: Set<ActionID> = ["toggleBrowserDeveloperTools", "showBrowserJavaScriptConsole",
                                                              "inspectBrowserElement"]
 
-    /// Only chords AppKit treats as key equivalents are candidates, so plain
-    /// typing, Option characters and IME input are never intercepted.
+    /// AppKit key equivalents. Option digits are checked separately against the live bindings.
     nonisolated static func isChord(_ flags: NSEvent.ModifierFlags) -> Bool { !flags.isDisjoint(with: [.command, .control]) }
-
-    // MARK: Decision
 
     /// What the dispatcher does with a key-down.
     enum Decision: Equatable {
@@ -121,8 +118,10 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         guard Self.isChord(event.modifierFlags) else {
             // Another page's window has the key (a chat beside the focused page): it is that page's.
             if facts.keyInOtherPage { return .deliver }
-            // Printable keys, and the keys the primary input claims (a dead key composes where the key
-            // after it goes; Home's history arrows), go to the primary input; only printable keys queue.
+            if Shortcut.isOptionDigit(event),
+               case .run(let tab) = decide(event, focus: focus, context: keyContext(for: focus, facts: facts), facts: facts),
+               tab.isNumberedTab { return .run(tab) }
+            // The primary input also claims dead keys and history arrows. Only printable keys queue.
             let printable = Self.isPrintable(event)
             guard printable || facts.primaryInputClaimsKey, Self.mayHavePrimaryInput(focus.resolved) else { return .deliver }
             if printable, facts.pageInputPending, focus.resolved.mayQueueTyping { return .typeAhead }
@@ -229,6 +228,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             dropTypeAhead()
         }
         guard chords.isPending || isChord else {
+            if routesOptionTab(event, in: window) { return true }
             if routesBareKey(event, in: window) { trace?("binding: bare key"); return true }
             if typesAhead(event, in: window) { trace?("hold: page type-ahead"); return true }
             if typesIntoPrimaryInput(event, in: window) { trace?("redirect: primary input"); return true }
