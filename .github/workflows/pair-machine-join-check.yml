@@ -1,10 +1,11 @@
 name: Pairing machine join check
 
-# Why a code-paired box got no machine credential in production (cmux#36687: cmux-api mints the box's join token on
-# cmux-platform-production over the PLATFORM binding with INTERNAL_TOKEN; any refusal pairs the box without one).
-# 1. Names only: is INTERNAL_TOKEN set on cmux-api (production) and on cmux-platform-production? A Worker secret's
+# Why a code-paired box got no machine credential in production or on staging (cmux#36687: cmux-api mints the box's join
+# token on that environment's cmux-platform over the PLATFORM binding with INTERNAL_TOKEN; any refusal pairs the box
+# without one).
+# 1. Names only: is INTERNAL_TOKEN set on that environment's cmux-api and cmux-platform? A Worker secret's
 #    value cannot be read back, so this says present or absent, never a value.
-# 2. Tails cmux-api (production) for tail_minutes and prints only its `pair.machine_join.*` log lines (msg and
+# 2. Tails that cmux-api for tail_minutes and prints only its `pair.machine_join.*` log lines (msg and
 #    status, never a header, body or token): dispatch the pairing probe meanwhile and the line says which it is
 #    (no_platform_token: the secret is missing; refused 401: it differs from the platform's; 403: role; 404:
 #    no join registry).
@@ -17,8 +18,13 @@ on:
     paths: [.github/workflows/pair-machine-join-check.yml]
   workflow_dispatch:
     inputs:
+      environment:
+        description: "which cmux-api and cmux-platform to look at"
+        type: choice
+        options: [production, staging]
+        default: production
       tail_minutes:
-        description: "minutes to tail cmux-api production (1-20)"
+        description: "minutes to tail that cmux-api (1-20)"
         required: false
         default: "8"
 
@@ -39,6 +45,9 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cmux-next-production
     timeout-minutes: 25
+    env:
+      API_WORKER: ${{ inputs.environment == 'staging' && 'cmux-api-staging' || 'cmux-api' }}
+      PLATFORM_WORKER: ${{ inputs.environment == 'staging' && 'cmux-platform-staging' || 'cmux-platform-production' }}
     steps:
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
@@ -64,13 +73,13 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           WR="npx -y wrangler@4.156.0"
-          for w in cmux-api cmux-platform-production; do
+          for w in "$API_WORKER" "$PLATFORM_WORKER"; do
             out="$($WR secret list --name "$w" --format json)" || { echo "::error::wrangler secret list failed for $w"; exit 1; }
             has="$(printf '%s' "$out" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const l=JSON.parse(d);console.log(Array.isArray(l)&&l.some(s=>s.name==="INTERNAL_TOKEN")?"present":"ABSENT")})')"
             echo "$w INTERNAL_TOKEN: $has"
             echo "- \`$w\` INTERNAL_TOKEN: $has" >> "$GITHUB_STEP_SUMMARY"
           done
-      - name: Tail cmux-api production for pair.machine_join lines
+      - name: Tail cmux-api for pair.machine_join lines
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
@@ -82,10 +91,10 @@ jobs:
           case "$minutes" in ''|*[!0-9]*) minutes=8 ;; esac
           [ "$minutes" -ge 1 ] || minutes=1
           [ "$minutes" -le 20 ] || minutes=20
-          echo "tailing cmux-api production for ${minutes}m"
+          echo "tailing $API_WORKER for ${minutes}m"
           # Only a log line whose JSON msg starts with pair.machine_join is printed, and only its msg and status.
           status=0
-          timeout "${minutes}m" npx -y wrangler@4.156.0 tail cmux-api --format json 2> "$RUNNER_TEMP/tail.err" | node -e '
+          timeout "${minutes}m" npx -y wrangler@4.156.0 tail "$API_WORKER" --format json 2> "$RUNNER_TEMP/tail.err" | node -e '
             const rl = require("readline").createInterface({ input: process.stdin })
             let buf = ""
             const take = (ev) => {
