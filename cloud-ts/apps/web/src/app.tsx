@@ -97,7 +97,12 @@ const NAV: { label: string; items: { to: string; label: string; page: keyof type
 export function resolveRoute(path: string): { page: keyof typeof loaders | "new"; key: string; params: Record<string, string> } {
   for (const [pattern, page, extra] of ROUTES) {
     const params = match(pattern, path);
-    if (params) return { page, key: page, params: { ...params, ...extra } };
+    if (params) {
+      // A fork or restore goes straight to another machine. Its terminal, files and forms
+      // need a fresh mount. Moving between threads still keeps the chat view mounted.
+      const key = page === "machine" ? `machine:${params.id}` : page;
+      return { page, key, params: { ...params, ...extra } };
+    }
   }
   return { page: "new", key: "new", params: {} };
 }
@@ -181,7 +186,6 @@ export function App() {
           </button>
           {Lazy ? (
             <Suspense fallback={<div className="page" aria-busy="true" />}>
-              {/* Keyed by the page, not its params: moving between threads keeps the view mounted. */}
               <Lazy key={route.key} params={route.params} />
             </Suspense>
           ) : (
