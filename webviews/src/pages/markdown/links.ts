@@ -22,7 +22,8 @@ const APP_AUTHORITY = /^cmux(-[a-z0-9-]+)?:\/\//i;
 const MAIL_SCHEME_RE = /^(mailto|tel):/i;
 const HTTP_SCHEME_RE = /^https?:\/\//i;
 const ANY_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
-const URL_TAIL_RE = /[?#].*$/;
+const SLUG_SUFFIX_RE = /-\d+$/;
+const PASTED_URL_RE = /^(https?:\/\/|mailto:)[^\s<>"]+$/i;
 const SLUG_STRIP_RE = /[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu;
 const SPACE_RE = / /g;
 const APP_ORDINARY =
@@ -40,6 +41,7 @@ function isAppLink(href: string): boolean {
 const MARKDOWN_PATH = /\.(md|markdown|mdx|mdown|mkd)$/i;
 
 function decode(text: string): string {
+  if (!text.includes("%")) return text;
   try {
     return decodeURIComponent(text);
   } catch {
@@ -58,7 +60,9 @@ export function parseLink(raw: string): ParsedLink {
   // A cmux app link (a workspace, pane, tab or chat): the host opens it inside cmux, never in another app.
   if (isAppLink(href)) return { kind: "app", href, path: "", anchor: "" };
   if (ANY_SCHEME_RE.test(href) || !href) return { kind: "unsafe", href, path: "", anchor: "" };
-  const path = decode(href.replace(URL_TAIL_RE, ""));
+  const q = href.indexOf("?");
+  const cut = q < 0 ? hash : hash < 0 ? q : Math.min(q, hash);
+  const path = decode(cut < 0 ? href : href.slice(0, cut));
   return { kind: MARKDOWN_PATH.test(path) ? "markdown" : "file", href, path, anchor };
 }
 
@@ -127,7 +131,7 @@ const headingSlugs = new BlockIndex<ProseNode>({
     return bases.map((base) => slugger.next(base));
   },
   parent: (key) => {
-    const suffix = /-\d+$/.exec(key);
+    const suffix = SLUG_SUFFIX_RE.exec(key);
     return suffix ? key.slice(0, suffix.index) : null;
   },
 });
@@ -279,5 +283,5 @@ export function relativeLinkPaths(doc: ProseNode, from = 0, to = doc.content.siz
 /** The direct link URL a pasted text is, or null (one http(s) or mailto URL, nothing else). */
 export function pastedURL(text: string): string | null {
   const value = text.trim();
-  return /^(https?:\/\/|mailto:)[^\s<>"]+$/i.test(value) ? value : null;
+  return PASTED_URL_RE.test(value) ? value : null;
 }

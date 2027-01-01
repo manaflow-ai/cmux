@@ -30,6 +30,7 @@ export const RENDER_FRAME_MIN_HEIGHT = 120;
 
 /// The tool's own name at the end of its title; a trailing "(server)" note is allowed.
 const NAME = /(?:^|[_./:\s])(?:html_)?render(?:\s*\([^)]*\))?$/i;
+const MCP_RENDER_TOOL_RE = /^(?:html_)?render$/i;
 /// Code-mode `cmux_exec` calls that invoked `cmux.render(...)` record the page on `call_log[].shown`.
 const EXEC_NAME = /(?:^|[_./:\s])cmux_exec(?:\s*\([^)]*\))?$/i;
 
@@ -59,7 +60,7 @@ function readCall(tool: Tool): RenderCall | undefined {
   if (NOT_RENDERED.has(tool.status ?? "")) return undefined;
   const call = mcpCall(tool);
   if (call && isCmuxExec(call)) return readExecRender(tool.output);
-  if (call && /^(?:html_)?render$/i.test(call.tool)) {
+  if (call && MCP_RENDER_TOOL_RE.test(call.tool)) {
     if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
     return buildRenderCall(isRecord(call.args) ? call.args : undefined, parseInput(tool.output));
   }
@@ -131,10 +132,11 @@ function findNestedRender(value: unknown, depth: number, budget: { left: number 
     if (call) return call;
   }
   let seen = 0;
-  for (const child of Object.values(value)) {
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
     if (seen >= MAX_NESTED_RENDER_FANOUT || budget.left <= 0) break;
     seen += 1;
-    const call = findNestedRender(child, depth + 1, budget);
+    const call = findNestedRender(value[key], depth + 1, budget);
     if (call) return call;
   }
   return undefined;
@@ -165,10 +167,9 @@ function buildRenderCall(
         ? input.path.trim()
         : undefined;
   if (!path) return undefined;
-  const title =
-    typeof input?.title === "string" && input.title.trim()
-      ? input.title.trim()
-      : path.split(/[\\/]/).pop() || undefined;
+  const sep = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const fallbackTitle = (sep < 0 ? path : path.slice(sep + 1)) || undefined;
+  const title = typeof input?.title === "string" && input.title.trim() ? input.title.trim() : fallbackTitle;
   const outputId =
     typeof output?.id === "string" && output.id
       ? output.id
@@ -231,12 +232,16 @@ export function renderPages(rows: readonly AcpmuxRow[]): Map<string, RenderPage>
     const pages = lastPages.get(previous);
     if (!pages) continue;
     live.push(ref);
-    if (
-      !same &&
-      previous.length === found.length &&
-      previous.every(([id, call], index) => id === found[index]![0] && call === found[index]![1])
-    )
-      same = pages;
+    if (!same && previous.length === found.length) {
+      let equal = true;
+      for (let i = 0; i < previous.length; i += 1) {
+        if (previous[i]![0] !== found[i]![0] || previous[i]![1] !== found[i]![1]) {
+          equal = false;
+          break;
+        }
+      }
+      if (equal) same = pages;
+    }
   }
   const pages = same ?? buildRenderPages(found);
   ownedRenderPages.add(pages);

@@ -47,6 +47,18 @@ const KEYED_PATH = /^(?:video|file|path|source)\s*:\s*((?:\/|file:\/\/).+\.(?:mo
 /// (cmux-tui `video_tools.rs` `describe`); the path is the file the tool read, spaces and all.
 const HEADER = /^(.+?\.(?:mov|mp4|m4v|webm|mkv|avi)):\s+(\d+(?:\.\d+)?)\s*s,\s*(\d{1,5})\s*[x×]\s*(\d{1,5})\b/i;
 const TOOL_NAME = /(?:^|[._\s:/-])video[_-]?frames$/i;
+const IMAGE_MIME_RE = /^image\/(png|jpeg|gif|webp)$/;
+const CLOCK_TIME_RE = /^(\d+):(\d{1,2})(?::(\d{1,2}))?(?:\.(\d+))?$/;
+const UNIT_TIME_RE = /^(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|seconds?)?$/;
+const JSON_SIZE_RE = /(\d{2,5})\s*[x×]\s*(\d{2,5})/;
+const ARG_PATH_KEYS = ["path", "file", "file_path", "video", "src", "source"] as const;
+const JSON_PATH_KEYS = ["path", "file", "video", "source"] as const;
+const DURATION_MS_KEYS = ["durationMs", "duration_ms"] as const;
+const DURATION_SEC_KEYS = ["duration", "durationSeconds", "length"] as const;
+const WIDTH_KEYS = ["width"] as const;
+const HEIGHT_KEYS = ["height"] as const;
+const FRAME_MS_KEYS = ["atMs", "at_ms", "timeMs", "timestampMs"] as const;
+const FRAME_SEC_KEYS = ["at", "time", "timestamp", "t"] as const;
 
 /// Whether `tool` is a call of the `video_frames` tool (any MCP server's, by Claude Code's
 /// `mcp__<server>__video_frames` or Codex's `{server, tool}`).
@@ -123,7 +135,7 @@ function blocks(output: string | undefined): { images: string[]; texts: string[]
       return true;
     }
     if (node.type === "image" && typeof node.data === "string" && typeof node.mimeType === "string") {
-      if (/^image\/(png|jpeg|gif|webp)$/.test(node.mimeType) && node.data.length <= MAX_FRAME_CHARS)
+      if (IMAGE_MIME_RE.test(node.mimeType) && node.data.length <= MAX_FRAME_CHARS)
         images.push(`data:${node.mimeType};base64,${node.data}`);
       return true;
     }
@@ -139,7 +151,8 @@ function blocks(output: string | undefined): { images: string[]; texts: string[]
 
 function argPath(args: unknown): string | undefined {
   if (!isRecord(args)) return undefined;
-  for (const key of ["path", "file", "file_path", "video", "src", "source"]) {
+  for (let i = 0; i < ARG_PATH_KEYS.length; i += 1) {
+    const key = ARG_PATH_KEYS[i]!;
     const value = args[key];
     if (typeof value === "string" && value.trim()) return value.trim();
   }
@@ -149,7 +162,7 @@ function argPath(args: unknown): string | undefined {
 /// A file name from a path or a `file://` URL.
 const FILE_SCHEME_RE = /^file:\/\//;
 const TRAILING_SEP_RE = /[/\\]+$/;
-const LINE_SPLIT_RE = /\r?\n/;
+// Lines are scanned with indexOf("\n") in readFacts to avoid allocating a split array.
 const DURATION_WORD_RE = /\b(duration|length)\b/;
 const SIZE_DIM_RE = /(?:^|[\s,(·])(\d{2,5})\s*[x×]\s*(\d{2,5})\b/;
 const FRAME_LINE_RE =
@@ -160,6 +173,7 @@ export function baseName(path: string): string {
   const clean = path.replace(FILE_SCHEME_RE, "").replace(TRAILING_SEP_RE, "");
   const sep = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
   const name = sep < 0 ? clean : clean.slice(sep + 1);
+  if (!name.includes("%")) return name;
   try {
     return decodeURIComponent(name);
   } catch {
@@ -181,14 +195,18 @@ type Facts = {
 /// A time as a tool writes it: `1:02.5`, `00:01:02.500`, `62.5s`, `62500ms`, `62.5` (seconds).
 export function parseTime(token: string): number | undefined {
   const text = token.trim().toLowerCase();
-  const clock = /^(\d+):(\d{1,2})(?::(\d{1,2}))?(?:\.(\d+))?$/.exec(text);
+  const clock = CLOCK_TIME_RE.exec(text);
   if (clock) {
-    const [, a, b, c, fraction] = clock;
-    const [h, m, s] = c === undefined ? [0, Number(a), Number(b)] : [Number(a), Number(b), Number(c)];
-    const ms = fraction ? Number(`0.${fraction}`) * 1000 : 0;
+    const a = Number(clock[1]);
+    const b = Number(clock[2]);
+    const c = clock[3];
+    const h = c === undefined ? 0 : a;
+    const m = c === undefined ? a : b;
+    const s = c === undefined ? b : Number(c);
+    const ms = clock[4] ? Number(`0.${clock[4]}`) * 1000 : 0;
     return Math.round((h * 3600 + m * 60 + s) * 1000 + ms);
   }
-  const unit = /^(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|seconds?)?$/.exec(text);
+  const unit = UNIT_TIME_RE.exec(text);
   if (!unit) return undefined;
   const value = Number(unit[1]);
   return Math.round(unit[2] === "ms" ? value : value * 1000);
@@ -196,7 +214,7 @@ export function parseTime(token: string): number | undefined {
 
 const TIME = /(\d+:\d{1,2}(?::\d{1,2})?(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds?)\b)/i;
 
-function numberAt(record: Record<string, unknown>, keys: string[]): number | undefined {
+function numberAt(record: Record<string, unknown>, keys: readonly string[]): number | undefined {
   for (const key of keys) {
     const value = record[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
@@ -210,7 +228,11 @@ function numberAt(record: Record<string, unknown>, keys: string[]): number | und
 
 /// A time field of a JSON note: `atMs` / `durationMs` in ms, `at` / `time` / `duration` in seconds
 /// when a number, as written when a string.
-function jsonTime(record: Record<string, unknown>, msKeys: string[], secondKeys: string[]): number | undefined {
+function jsonTime(
+  record: Record<string, unknown>,
+  msKeys: readonly string[],
+  secondKeys: readonly string[],
+): number | undefined {
   const ms = numberAt(record, msKeys);
   if (ms !== undefined) return Math.round(ms);
   for (const key of secondKeys) {
@@ -236,7 +258,13 @@ function readFacts(text: string): Facts {
     facts.width = Number(header[3]);
     facts.height = Number(header[4]);
   }
-  for (const raw of text.split(LINE_SPLIT_RE)) {
+  let pos = 0;
+  const len = text.length;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+    const raw = text.slice(pos, lineEnd);
+    pos = nl < 0 ? len + 1 : nl + 1;
     const line = raw.trim();
     if (!line) continue;
     const lower = line.toLowerCase();
@@ -275,22 +303,23 @@ function readFacts(text: string): Facts {
 
 function jsonFacts(json: Record<string, unknown>): Facts {
   const facts: Facts = { times: [] };
-  for (const key of ["path", "file", "video", "source"]) {
+  for (let i = 0; i < JSON_PATH_KEYS.length; i += 1) {
+    const key = JSON_PATH_KEYS[i]!;
     if (typeof json[key] === "string") {
       facts.path = json[key] as string;
       break;
     }
   }
   if (!facts.path && typeof json.name === "string") facts.name = json.name;
-  const duration = jsonTime(json, ["durationMs", "duration_ms"], ["duration", "durationSeconds", "length"]);
+  const duration = jsonTime(json, DURATION_MS_KEYS, DURATION_SEC_KEYS);
   if (duration !== undefined) facts.durationMs = duration;
-  const width = numberAt(json, ["width"]);
-  const height = numberAt(json, ["height"]);
+  const width = numberAt(json, WIDTH_KEYS);
+  const height = numberAt(json, HEIGHT_KEYS);
   if (width && height) {
     facts.width = Math.round(width);
     facts.height = Math.round(height);
   } else if (typeof json.size === "string") {
-    const size = /(\d{2,5})\s*[x×]\s*(\d{2,5})/.exec(json.size);
+    const size = JSON_SIZE_RE.exec(json.size);
     if (size) {
       facts.width = Number(size[1]);
       facts.height = Number(size[2]);
@@ -300,8 +329,7 @@ function jsonFacts(json: Record<string, unknown>): Facts {
   for (const frame of frames) {
     if (typeof frame === "number") facts.times.push(Math.round(frame * 1000));
     else if (typeof frame === "string") facts.times.push(parseTime(frame));
-    else if (isRecord(frame))
-      facts.times.push(jsonTime(frame, ["atMs", "at_ms", "timeMs", "timestampMs"], ["at", "time", "timestamp", "t"]));
+    else if (isRecord(frame)) facts.times.push(jsonTime(frame, FRAME_MS_KEYS, FRAME_SEC_KEYS));
     else facts.times.push(undefined);
   }
   return facts;

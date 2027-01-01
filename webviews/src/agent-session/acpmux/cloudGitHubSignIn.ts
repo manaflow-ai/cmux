@@ -21,10 +21,23 @@ import type { AcpmuxDirectClient } from "./direct";
 /// The one page this sign-in opens: GitHub's device page, exactly (AgentPaneSignInPage.swift admits
 /// no other github.com page).
 export const GITHUB_DEVICE_PAGE = "https://github.com/login/device";
+const GITHUB_HOST_HINT_RE = /github\.com/i;
+
+function isPrintableAsciiWithoutPercent(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw.charCodeAt(i);
+    if (c < 32 || c > 126 || c === 37) return false;
+  }
+  return true;
+}
 
 /// `raw` is exactly GitHub's device page (no query, fragment, port or user info).
 export function isGitHubDevicePage(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
+  if (raw === GITHUB_DEVICE_PAGE) return true;
+  if (isPrintableAsciiWithoutPercent(raw) && !GITHUB_HOST_HINT_RE.test(raw)) {
+    return false;
+  }
   try {
     const url = new URL(raw);
     return url.toString() === GITHUB_DEVICE_PAGE && !url.search && !url.hash;

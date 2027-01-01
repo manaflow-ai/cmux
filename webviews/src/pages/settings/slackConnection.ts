@@ -13,6 +13,20 @@ export type SlackState = {
 export const BOT_NAME_MAX = 35;
 const BOT_NAME_INVALID_RE = /[\p{Cc}<>@#*_~`]/u;
 const CONFIG_TOKEN_RE = /^xoxe\.xoxp-[A-Za-z0-9-]{10,1000}$/;
+// Punycode-safe fast path for clean ASCII https hand-off URLs with no userinfo.
+const FAST_HTTPS_HANDOFF_RE =
+  /^https:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?::(\d{1,5}))?(?:\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%]*)?(?:\?[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]*)?(?:#[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]*)?$/i;
+
+function isSafeHttpsHandOffUrl(url: string): boolean {
+  const fast = FAST_HTTPS_HANDOFF_RE.exec(url);
+  if (fast && (fast[1] === undefined || Number(fast[1]) <= 65_535)) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
 const FAIL_PATTERNS: readonly (readonly [RegExp, NonNullable<SlackState["error"]>])[] = [
   [/config_token_invalid/, "tokenInvalid"],
   [/rate_limited/, "rateLimited"],
@@ -138,8 +152,7 @@ export class SlackConnectionController {
       const url = await install();
       if (this.disposed || revision !== this.revision) return;
       // The platform may return its own browser hand-off URL (to establish the OAuth cookie).
-      const parsed = new URL(url);
-      if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("invalid URL");
+      if (!isSafeHttpsHandOffUrl(url)) throw new Error("invalid URL");
       await this.client.call("cmux.settings.slack.open", { url });
       if (this.disposed || revision !== this.revision) return;
       this.set({ phase: "awaiting" });

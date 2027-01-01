@@ -22,16 +22,27 @@ export type ParticleRow = {
 };
 
 const PARTICLE_HOST = "particle.ai";
+const PARTICLE_HOST_SUFFIX = ".particle.ai";
+const PARTICLE_NAME_RE = /^particle(?:$|-)/;
+// Punycode-safe fast path for clean ASCII http(s) hostnames without allocating `new URL()`.
+const FAST_PARTICLE_URL_RE =
+  /^https?:\/\/((?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*))(?::(\d{1,5}))?(?:[/?#]|$)/i;
 
 const named = (value: unknown): boolean =>
-  typeof value === "string" && /^particle(?:$|-)/.test(value.trim().toLowerCase());
+  typeof value === "string" && PARTICLE_NAME_RE.test(value.trim().toLowerCase());
 
 function particleHost(endpoint: unknown): boolean {
   const baseUrl = endpoint && typeof endpoint === "object" ? (endpoint as { baseUrl?: unknown }).baseUrl : undefined;
   if (typeof baseUrl !== "string") return false;
+  const trimmed = baseUrl.trim();
+  const fast = FAST_PARTICLE_URL_RE.exec(trimmed);
+  if (fast && (fast[2] === undefined || Number(fast[2]) <= 65_535)) {
+    const host = fast[1]!.toLowerCase();
+    return host === PARTICLE_HOST || host.endsWith(PARTICLE_HOST_SUFFIX);
+  }
   try {
-    const host = new URL(baseUrl.trim()).hostname.toLowerCase();
-    return host === PARTICLE_HOST || host.endsWith(`.${PARTICLE_HOST}`);
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return host === PARTICLE_HOST || host.endsWith(PARTICLE_HOST_SUFFIX);
   } catch {
     return false;
   }
@@ -41,7 +52,11 @@ function particleHost(endpoint: unknown): boolean {
 export function isParticle(row: ParticleRow, id?: string): boolean {
   if (row.particle === true) return true;
   if (named(id) || named(row.id) || named(row.family) || named(row.provider)) return true;
-  if (Array.isArray(row.families) && row.families.some(named)) return true;
+  if (Array.isArray(row.families)) {
+    for (let i = 0; i < row.families.length; i += 1) {
+      if (named(row.families[i])) return true;
+    }
+  }
   return particleHost(row.endpoint);
 }
 

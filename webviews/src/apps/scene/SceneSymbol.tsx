@@ -169,13 +169,16 @@ export const SCENE_FALLBACK_ICON = "status.dot";
 const SUN = ["appearance.light", "sun.max"] as const;
 const MOON = ["appearance.dark", "moon"] as const;
 const CLOUD = ["cloud", "cloud"] as const;
+const WEATHER_SUN = /^(sun\.(max|min)|sunrise|sunset)(\.fill)?$/;
+const WEATHER_MOON = /^moon(\.stars)?(\.fill)?$/;
 const WEATHER_CLOUD =
   /^cloud(\.(sun|moon))?(\.(rain|drizzle|heavyrain|bolt|bolt\.rain|hail|sleet|snow|fog))?(\.fill)?$/;
 
 function weatherStandIn(name: string): readonly [string, string] | undefined {
-  if (/^(sun\.(max|min)|sunrise|sunset)(\.fill)?$/.test(name)) return SUN;
-  if (/^moon(\.stars)?(\.fill)?$/.test(name)) return MOON;
-  if (WEATHER_CLOUD.test(name)) return CLOUD;
+  const c0 = name.charCodeAt(0);
+  if (c0 === 115 /* s */) return WEATHER_SUN.test(name) ? SUN : undefined;
+  if (c0 === 109 /* m */) return WEATHER_MOON.test(name) ? MOON : undefined;
+  if (c0 === 99 /* c */) return WEATHER_CLOUD.test(name) ? CLOUD : undefined;
   return undefined;
 }
 
