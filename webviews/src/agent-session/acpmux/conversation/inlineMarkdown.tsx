@@ -231,9 +231,13 @@ const CODEX_DIRECTIVE =
   /(?<![\\:])(?:::browser-complete\{[ \t]*title=(?<browserTitle>"(?:[^"\\\r\n]|\\.)*")[ \t]*\}|:codex-file-citation\{[ \t]*path=(?<citationPath>"(?:[^"\\\r\n]|\\.)*")(?:[ \t]+purpose="(?:input|output)")?[ \t]*\})/;
 const CODEX_EXEC_RE = new RegExp(INLINE_RE.source + "|" + CODEX_DIRECTIVE.source, INLINE_RE.flags);
 
-function codexDirective(raw: string, title: string | undefined, path: string | undefined, key: number): ReactNode {
+function codexDirective(match: RegExpExecArray, opts: InlineOptions, key: number): ReactNode {
+  const raw = restoreCodes(match[0], opts);
+  if (opts.insideLink) return raw;
+  const title = match.groups?.browserTitle;
   try {
-    const value: unknown = JSON.parse(title ?? path ?? "");
+    // A saved span can contain JSON escapes that still need decoding.
+    const value: unknown = JSON.parse(restoreCodes(title ?? match.groups?.citationPath ?? "", opts));
     if (typeof value !== "string" || !value.trim()) return raw;
     if (title) return <output key={key}>{value}</output>;
     // File citations name local paths, never URL targets. Keep malformed or
@@ -321,7 +325,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
       }
     }
     if (t.startsWith(":")) {
-      out.push(opts.insideLink ? t : codexDirective(t, m.groups?.browserTitle, m.groups?.citationPath, k++));
+      out.push(codexDirective(m, opts, k++));
     } else if (m[1]) {
       const inner = opts.codes ? keptCode(t.slice(1, -1), opts) : t.slice(1, -1);
       const named = opts.started?.mentions.find((mention) => mention.text === inner);
