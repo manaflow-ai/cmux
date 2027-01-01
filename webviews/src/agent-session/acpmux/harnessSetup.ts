@@ -92,6 +92,7 @@ let chatPick: string | undefined;
 let latest: string | undefined;
 let state: HarnessSetups = { setups: new Map() };
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const SWALLOW = () => undefined;
 const RETURN_FALSE = () => false;
 const getSnapshot = () => state;
@@ -105,7 +106,8 @@ function publish() {
     listeners.values().next().value!();
     return;
   }
-  for (const listener of listeners) listener();
+  const snap = (listenersSnapshot ??= Array.from(listeners));
+  for (let i = 0; i < snap.length; i += 1) if (listeners.has(snap[i]!)) snap[i]!();
 }
 
 const alive = (id: string, run: number) => slots.get(id)?.run === run;
@@ -356,7 +358,10 @@ export function supersedeSetupPick(): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// Every setup running now, and the one carrying the chat's pick.

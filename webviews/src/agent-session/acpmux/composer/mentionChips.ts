@@ -45,10 +45,12 @@ export function mentionRanges(text: string): [number, number][] {
 /// A mention in a code span stays code.
 function redecorate(set: DecorationSet, doc: ProseNode, block: ProseNode, pos: number): DecorationSet {
   const start = pos + 1;
-  const end = start + block.content.size;
+  const size = block.content.size;
+  const end = start + size;
   const old = set.find(start, end);
   const next = old.length ? set.remove(old) : set;
-  const text = block.textBetween(0, block.content.size, undefined, "￼");
+  if (size === 0) return next;
+  const text = block.textBetween(0, size, undefined, "￼");
   if (!text.includes("@")) return next;
   const ranges = mentionRanges(text);
   if (ranges.length === 0) return next;
@@ -114,14 +116,18 @@ export function mentionChipsPlugin(): Plugin {
         if (!tr.docChanged) return value;
         const { doc } = state;
         let set = value.map(tr.mapping, doc);
-        tr.mapping.maps.forEach((map, index) => {
-          const later = tr.mapping.slice(index + 1);
+        const maps = tr.mapping.maps;
+        for (let index = 0; index < maps.length; index += 1) {
+          const map = maps[index]!;
+          const later = index + 1 < maps.length ? tr.mapping.slice(index + 1) : undefined;
           map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
-            eachTextblock(doc, later.map(newFrom, -1), later.map(newTo, 1), (block, pos) => {
+            const from = later ? later.map(newFrom, -1) : newFrom;
+            const to = later ? later.map(newTo, 1) : newTo;
+            eachTextblock(doc, from, to, (block, pos) => {
               set = redecorate(set, doc, block, pos);
             });
           });
-        });
+        }
         return set;
       },
     },

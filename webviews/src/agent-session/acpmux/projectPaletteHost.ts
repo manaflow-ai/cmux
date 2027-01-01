@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { hasNativeHost, postNative } from "./native";
 
 export const PROJECT_PALETTE_EVENT = "cmux-project-palette";
+const SWALLOW = () => undefined;
 
 const SOURCE_PAGES = ["add", "github", "machines", "folders", "url"] as const;
 export type SourcePage = (typeof SOURCE_PAGES)[number];
@@ -71,7 +72,7 @@ export function useProjectPaletteHost(open: boolean, options: Options) {
 
   const close = useCallback(() => {
     active.current = false;
-    return postNative("projectPalette.close", { id }).catch(() => undefined);
+    return postNative("projectPalette.close", { id }).catch(SWALLOW);
   }, [id]);
 
   useLayoutEffect(() => {
@@ -117,7 +118,7 @@ export function useProjectPaletteHost(open: boolean, options: Options) {
     if (sameProjectPalettePage(lastSent.current?.model ?? null, model)) return;
     const push = lastSent.current?.page !== model.page;
     lastSent.current = { page: model.page, model };
-    void postNative("projectPalette.update", { id, model, push }).catch(() => undefined);
+    void postNative("projectPalette.update", { id, model, push }).catch(SWALLOW);
   }, [id, mode, open, options.model]);
 
   return { mode, close };

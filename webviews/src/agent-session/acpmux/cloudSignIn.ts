@@ -26,10 +26,18 @@ export type CloudSignInWait = {
 };
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+const SWALLOW = () => undefined;
+const EMPTY_OBJECT: Record<string, unknown> = {};
+const EXPIRED_CANCEL = { expired: true } as const;
+const NOT_EXPIRED_CANCEL = { expired: false } as const;
 
 /// The host's refusal as the start's answer: its code and words, or not signed in.
 function refusal(error: unknown): CloudStartAnswer {
-  const { code, message, userMessage } = (error ?? {}) as { code?: unknown; message?: unknown; userMessage?: unknown };
+  const { code, message, userMessage } = (error ?? EMPTY_OBJECT) as {
+    code?: unknown;
+    message?: unknown;
+    userMessage?: unknown;
+  };
   if (typeof code !== "string" || code === "not_signed_in") return CLOUD_SIGN_IN_ANSWERS.notSignedIn;
   const words = typeof userMessage === "string" ? userMessage : typeof message === "string" ? message : undefined;
   return words ? { ok: false, code, message: words } : { ok: false, code };
@@ -61,7 +69,7 @@ export function waitForCloudSignIn(call: Native, key: string, limitMs = CLOUD_SI
     over = true;
     stopVisibility();
     clearTimer();
-    if (cancel) void call("cloud.signInCancel", cancel.expired ? { expired: true } : {}).catch(() => undefined);
+    if (cancel) void call("cloud.signInCancel", cancel.expired ? EXPIRED_CANCEL : EMPTY_OBJECT).catch(SWALLOW);
     finish(value);
   };
 
@@ -76,7 +84,7 @@ export function waitForCloudSignIn(call: Native, key: string, limitMs = CLOUD_SI
         arm(remaining);
         return;
       }
-      end(CLOUD_SIGN_IN_ANSWERS.expired, { expired: true });
+      end(CLOUD_SIGN_IN_ANSWERS.expired, EXPIRED_CANCEL);
     }, delay);
   };
 
@@ -88,7 +96,7 @@ export function waitForCloudSignIn(call: Native, key: string, limitMs = CLOUD_SI
     }
     const remaining = dueAt - Date.now();
     if (remaining > 0) arm(remaining);
-    else end(CLOUD_SIGN_IN_ANSWERS.expired, { expired: true });
+    else end(CLOUD_SIGN_IN_ANSWERS.expired, EXPIRED_CANCEL);
   });
 
   if (!isPageHidden()) arm(limitMs);
@@ -99,8 +107,8 @@ export function waitForCloudSignIn(call: Native, key: string, limitMs = CLOUD_SI
   );
   const withdraw = () => {
     // Also after the app answered signed in: its cancel drops the click it kept for the start.
-    if (over) void call("cloud.signInCancel", {}).catch(() => undefined);
-    else end(CLOUD_SIGN_IN_ANSWERS.withdrawn, { expired: false });
+    if (over) void call("cloud.signInCancel", EMPTY_OBJECT).catch(SWALLOW);
+    else end(CLOUD_SIGN_IN_ANSWERS.withdrawn, NOT_EXPIRED_CANCEL);
   };
   return { ended, withdraw };
 }

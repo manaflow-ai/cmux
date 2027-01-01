@@ -14,9 +14,14 @@ export function useDiffPainted(ref: RefObject<HTMLElement | null>): boolean {
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || painted) return;
-    const hosts = () => [...node.querySelectorAll<HTMLElement>("diffs-container")];
-    const drawn = () => node.childElementCount > 0 && hosts().every((host) => host.getBoundingClientRect().height > 0);
-    if (drawn()) {
+    const hostsDrawn = (list: NodeListOf<HTMLElement>) => {
+      if (node.childElementCount === 0) return false;
+      for (let i = 0; i < list.length; i += 1) {
+        if (!(list[i]!.getBoundingClientRect().height > 0)) return false;
+      }
+      return true;
+    };
+    if (node.childElementCount > 0 && hostsDrawn(node.querySelectorAll<HTMLElement>("diffs-container"))) {
       setPainted(true);
       return;
     }
@@ -28,7 +33,9 @@ export function useDiffPainted(ref: RefObject<HTMLElement | null>): boolean {
         pending = true;
         return;
       }
-      if (drawn()) setPainted(true);
+      if (node.childElementCount > 0 && hostsDrawn(node.querySelectorAll<HTMLElement>("diffs-container"))) {
+        setPainted(true);
+      }
     };
     const resize = createSharedResizeObserver(checkDrawn);
     const watch = () => {
@@ -36,8 +43,12 @@ export function useDiffPainted(ref: RefObject<HTMLElement | null>): boolean {
         pending = true;
         return;
       }
-      if (drawn()) setPainted(true);
-      else hosts().forEach((host) => resize.observe(host));
+      const list = node.querySelectorAll<HTMLElement>("diffs-container");
+      if (hostsDrawn(list)) {
+        setPainted(true);
+      } else {
+        for (let i = 0; i < list.length; i += 1) resize.observe(list[i]!);
+      }
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
