@@ -4,8 +4,8 @@
 // Leo, 2026-11-02, on that capture: "these tool call spacing things are still weird". The
 // received line is a one-line row like any tool row (leo-workspace design/chat-transcript.md, "One-line
 // row pitch"; design/transcript-spacing.md): the same 22px line and text size, its mark on the shared
-// icon column, the sender named once ("merge-timeout · lane-vm-01", never "lane-vm-01/merge-timeout
-// · lane-vm-01"), and the footer's room above it (transcriptSpacing.ts `footer-to-next`).
+// icon column, the sender named once ("merge-timeout · work-vm-01", never "work-vm-01/merge-timeout
+// · work-vm-01"), and the footer's room above it (transcriptSpacing.ts `footer-to-next`).
 //
 // CMUX_TRANSCRIPT_RECEIVED_LOG=1 logs what it measured.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -195,9 +195,9 @@ await requireBrowserLane("transcript-received-line.test.ts", async () => {
     });
     test(`the sender is named once, its machine after it (${theme.file})`, async () => {
       const got = await of(theme);
-      expect(got.sender!.text).toBe("merge-timeout · lane-vm-01");
+      expect(got.sender!.text).toBe("merge-timeout · work-vm-01");
       // Its message's "merge-timeout:" signature is out: the line names the sender once.
-      expect(got.received!.text).toContain("lane-vm-01 please deploy");
+      expect(got.received!.text).toContain("work-vm-01 please deploy");
     });
     test(`the sender's tag stays inside its line, clear of the run's line (${theme.file})`, async () => {
       const got = await of(theme);
