@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 const KNOWN_UNCATALOGUED: &[(&str, &str)] = &[
     ("cloud.provider.gcp.get", "cli/cloud_provider.rs direct wire; CloudCore.ts serves it"),
     ("cloud.provider.gcp.set", "cli/cloud_provider.rs direct wire; CloudCore.ts serves it"),
+    ("cloud.vm.machine.resize", "cmux-host machine_resize.rs direct wire; CloudDO.ts serves it"),
     ("cloud.agent.record.read", "acpmux hub earned_events direct wire; CloudCore.ts serves it"),
 ];
 

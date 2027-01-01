@@ -639,7 +639,7 @@ fn notification_clear_removes_rows_everywhere_and_survives_restart() {
     // Replay is a no-op.
     let replay = mux.clear_notifications(&clear, None, Some(&first_terminal)).unwrap();
     assert!(replay.replayed);
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open();
     let titles =
@@ -651,7 +651,7 @@ fn notification_clear_removes_rows_everywhere_and_survives_restart() {
     mux.clear_notifications(&all, None, None).unwrap();
     assert!(mux.resource_notifications(8).is_empty());
     assert!(mux.notification_read_by(&id_b).is_empty());
-    drop(mux);
+    stop_test_daemon(mux);
     let mux = open();
     assert!(mux.resource_notifications(8).is_empty());
     let _ = std::fs::remove_dir_all(&root);
@@ -681,7 +681,7 @@ fn notification_reads_survive_restart_and_eviction_prunes_them() {
     let kept = mux.resource_notifications(1)[0].id.clone();
     let mutation = WorkspaceMutation::daemon("ack-restart", "test").unwrap();
     mux.ack_notifications(&mutation, None, "mac-a", std::slice::from_ref(&kept)).unwrap();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open();
     assert_eq!(mux.notification_read_by(&kept), vec!["mac-a".to_string()]);
@@ -727,7 +727,7 @@ fn notification_reads_survive_restart_and_eviction_prunes_them() {
         .durable_notification_read_clients(kept.as_str())
         .unwrap();
     assert!(stale_rows.is_empty(), "evicted notification kept read rows: {stale_rows:?}");
-    drop(mux);
+    stop_test_daemon(mux);
     let mux = open();
     assert!(mux.notification_read_by(&kept).is_empty());
     assert_eq!(mux.notification_read_by(&newest), vec!["mac-a".to_string()]);
@@ -809,7 +809,7 @@ fn notification_read_state_converges_under_random_operations() {
                 }
             }
             8 => {
-                drop(mux);
+                stop_test_daemon(mux);
                 mux = open();
             }
             _ => {}
@@ -819,7 +819,7 @@ fn notification_read_state_converges_under_random_operations() {
             assert_eq!(&actual, &expected[id], "step {step}: read set diverged for {id}");
         }
     }
-    drop(mux);
+    stop_test_daemon(mux);
     let mux = open();
     let snapshot = crate::resource_api::public_session_snapshot(&mux).unwrap();
     for row in snapshot["notifications"].as_array().unwrap() {
