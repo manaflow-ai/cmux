@@ -141,7 +141,8 @@ struct ChiefSidebarItemTests {
         #expect(info?.title == SidebarBuiltIn.chief.title)
         #expect(SidebarBridge.builtInActions[.chief] == "home.openChief")
         #expect(SidebarLayoutDocument.defaults.firstItem(with: .builtIn(.chief)) == nil)
-        #expect(ChiefSidebar.menuRemovals(isApp: false, isChief: true) == ["sidebar.item.hideApp"])
+        #expect(ChiefSidebar.menuRemovals(isApp: false, isChief: true) == ["sidebar.item.hideApp", ChiefSidebar.toggleIdleAction],
+                "the Chief draws no subagent rows, so it offers no fold for them (cmux#65795)")
         #expect(ChiefSidebar.menuRemovals(isApp: true, isChief: false) == [ChiefSidebar.toggleIdleAction])
     }
 
@@ -181,6 +182,23 @@ struct ChiefSidebarItemTests {
         chief.status = ChiefSidebar.Status(activity: .waiting, badge: 1, unread: true)
         chief.decorate(&info)
         #expect(info.unreadDot)
+        #expect(info.badge == nil)
+    }
+
+    /// cmux#65795: the person asked to revert the subagent rows nested under the Chief and its "2". A working and a
+    /// waiting subagent (which the folded list used to draw) add no sidebar row, and the Chief row counts no badge.
+    @Test func liveSubagentsDrawNoRowAndNoBadgeOnTheChief() {
+        let store = AgentLaneStore()
+        for lane in [Self.lane("optchat-sub-6b68ac4a-a1", .working, title: "Fix agent split layouts"),
+                     Self.lane("optchat-sub-6b68ac4a-a2", .input, title: "Fix agent split layouts (fork)")] {
+            store.lanes[lane.id] = lane
+        }
+        let chief = ChiefSidebar(lanes: store)
+        chief.status = ChiefSidebar.Status(SidebarTransientItem.chiefStatus(lanes: store.lanes.values))
+        #expect(chief.allSubagents().count == 2, "the Chief pane's Subagents menu still lists them")
+        #expect(!SidebarModel.topItems(chief: chief).contains { SidebarTransientItem.chiefSubagentSession($0.item.id) != nil })
+        var info = SidebarBuiltIn.chief.defaultInfo
+        chief.decorate(&info)
         #expect(info.badge == nil)
     }
 
