@@ -166,9 +166,11 @@ final class SidebarAnswerButton: NSView {
     override func layout() {
         super.layout()
         let (t, k) = measuredLabelSizes()
-        title.frame = NSRect(x: Metrics.space2, y: (bounds.height - t.height) / 2, width: ceil(t.width), height: t.height)
-        keyLabel.frame = NSRect(x: title.frame.maxX + Metrics.space1, y: (bounds.height - k.height) / 2,
-                                width: ceil(k.width), height: k.height)
+        let titleFrame = NSRect(x: Metrics.space2, y: (bounds.height - t.height) / 2, width: ceil(t.width), height: t.height)
+        if title.frame != titleFrame { title.frame = titleFrame }
+        let keyFrame = NSRect(x: titleFrame.maxX + Metrics.space1, y: (bounds.height - k.height) / 2,
+                              width: ceil(k.width), height: k.height)
+        if keyLabel.frame != keyFrame { keyLabel.frame = keyFrame }
     }
 
     override func viewDidChangeEffectiveAppearance() {
