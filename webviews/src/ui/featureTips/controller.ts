@@ -94,11 +94,29 @@ export interface TipController {
   readonly shown: ShownTip | null;
 }
 
+const DEFAULT_NOW = () => Date.now();
+const DEFAULT_SET_TIMER = (run: () => void, ms: number) => setTimeout(run, ms);
+const DEFAULT_CLEAR_TIMER = (timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>);
+const SWALLOW = () => undefined;
+const RETURN_FALSE = () => false;
+const INPUT_EVENTS = ["keydown", "pointerdown", "wheel"] as const;
+const EMPTY_RECORDS: Readonly<Record<string, TipRecord>> = Object.freeze({});
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
+const CAPTURE_ONLY: AddEventListenerOptions = { capture: true };
+
+// Realm-safe: the page's own Node and Element (a test page is another window).
+const asNode = (target: EventTarget | null): Node | null =>
+  target !== null && typeof (target as Node).nodeType === "number" ? (target as Node) : null;
+const asElement = (target: EventTarget | null): Element | null => {
+  const node = asNode(target);
+  return node?.nodeType === 1 ? (target as Element) : (node?.parentElement ?? null);
+};
+
 export function createTipController(options: TipControllerOptions): TipController {
   const { tips, anchors, host, doc, typing, onChange } = options;
-  const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
-  const clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
+  const now = options.now ?? DEFAULT_NOW;
+  const setTimer = options.setTimer ?? DEFAULT_SET_TIMER;
+  const clearTimer = options.clearTimer ?? DEFAULT_CLEAR_TIMER;
   const overlayOpen = options.overlayOpen ?? pageOverlayOpen;
   const focused = options.focused ?? pageFocused;
   const born = options.openedAt ?? now();
@@ -143,7 +161,7 @@ export function createTipController(options: TipControllerOptions): TipControlle
     const used = new Set(state.used);
     if (record === "used" && tip.feature) used.add(tip.feature);
     state = { records: { ...state.records, [tip.id]: record }, used };
-    void host.write(tip.id, record).catch(() => undefined);
+    void host.write(tip.id, record).catch(SWALLOW);
     if (!shown && allDone(tips, state)) unlisten();
   };
 
@@ -167,7 +185,7 @@ export function createTipController(options: TipControllerOptions): TipControlle
     claiming = true;
     void host
       .claim(tip.id, tip.feature)
-      .catch(() => false)
+      .catch(RETURN_FALSE)
       .then((granted) => {
         claiming = false;
         // One ask per page: a no (shown before, feature used, a tip too recently) stays a no.
@@ -179,7 +197,10 @@ export function createTipController(options: TipControllerOptions): TipControlle
         if (
           stopped ||
           !(
-            "tip" in pickTip({ ...moment(), spent: false }, [tip], { ...state, records: {} }, () => anchorShown(target))
+            "tip" in
+            pickTip({ ...moment(), spent: false }, [tip], { ...state, records: EMPTY_RECORDS }, () =>
+              anchorShown(target),
+            )
           )
         )
           return;
@@ -188,11 +209,6 @@ export function createTipController(options: TipControllerOptions): TipControlle
       });
   };
 
-  // Realm-safe: the page's own Node and Element (a test page is another window).
-  const asNode = (target: EventTarget | null): Node | null =>
-    target !== null && typeof (target as Node).nodeType === "number" ? (target as Node) : null;
-  const asElement = (target: EventTarget | null): Element | null =>
-    asNode(target)?.nodeType === 1 ? (target as Element) : (asNode(target)?.parentElement ?? null);
   const inside = (target: EventTarget | null) => popup !== null && popup.contains(asNode(target));
 
   const onInput = (event: Event) => {
@@ -207,7 +223,8 @@ export function createTipController(options: TipControllerOptions): TipControlle
   const onClick = (event: Event) => {
     const target = asElement(event.target);
     if (!target || !state) return;
-    for (const tip of tips) {
+    for (let i = 0; i < tips.length; i += 1) {
+      const tip = tips[i]!;
       const spec = anchors[tip.anchor];
       const open = shown?.tip.id === tip.id || !isDone(tip, state);
       if (!spec || !open || !target.closest(spec.selector)) continue;
@@ -226,9 +243,8 @@ export function createTipController(options: TipControllerOptions): TipControlle
   function listen() {
     if (listening) return;
     listening = true;
-    for (const type of ["keydown", "pointerdown", "wheel"])
-      doc.addEventListener(type, onInput, { capture: true, passive: true });
-    doc.addEventListener("click", onClick, { capture: true });
+    for (let i = 0; i < INPUT_EVENTS.length; i += 1) doc.addEventListener(INPUT_EVENTS[i]!, onInput, CAPTURE_PASSIVE);
+    doc.addEventListener("click", onClick, CAPTURE_ONLY);
     stopVisibility = subscribePageVisibilityWake(onWake, doc);
     doc.defaultView?.addEventListener("focus", onWake);
   }
@@ -236,8 +252,8 @@ export function createTipController(options: TipControllerOptions): TipControlle
   function unlisten() {
     if (!listening) return;
     listening = false;
-    for (const type of ["keydown", "pointerdown", "wheel"]) doc.removeEventListener(type, onInput, { capture: true });
-    doc.removeEventListener("click", onClick, { capture: true });
+    for (let i = 0; i < INPUT_EVENTS.length; i += 1) doc.removeEventListener(INPUT_EVENTS[i]!, onInput, CAPTURE_ONLY);
+    doc.removeEventListener("click", onClick, CAPTURE_ONLY);
     stopVisibility?.();
     stopVisibility = undefined;
     doc.defaultView?.removeEventListener("focus", onWake);

@@ -13,6 +13,11 @@ export function configureTurnActionsPlacement(value: unknown): void {
     if (next === "right") document.documentElement.dataset.turnActionsPlacement = next;
     else delete document.documentElement.dataset.turnActionsPlacement;
   }
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 }
 const snapshot = () => current;

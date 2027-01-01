@@ -44,6 +44,7 @@ const KEY = "cmux.acpmux.subagentPanes";
 /// snapshot that names it can trail its start.
 const HISTORY_SLACK_MS = 3_000;
 const listeners = new Set<() => void>();
+const EMPTY_PARAMS: Record<string, unknown> = {};
 const read = () => {
   try {
     return globalThis.localStorage?.getItem(KEY) === "on";
@@ -62,6 +63,11 @@ const setAutoOpen = (next: boolean) => {
     }
   } catch {
     // No storage: the choice holds until the page reloads.
+  }
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
   }
   for (const listener of listeners) listener();
 };
@@ -165,7 +171,7 @@ export async function openSubagentPane(
 /// chat opened, that chat's tab gone, an older app): the pane then shows the chat in place.
 export async function backToOpeningChat(call: Call): Promise<boolean> {
   try {
-    const reply = await call("chat.subagentBack", {});
+    const reply = await call("chat.subagentBack", EMPTY_PARAMS);
     return (reply as { back?: unknown } | null)?.back === true;
   } catch {
     return false;
@@ -212,11 +218,13 @@ export function useOpenNewSubagents(
 ) {
   // Per chat: when this pane first showed it, and the subagents already handled. A subagent that
   // started before that is history (its rows can come after the first snapshot).
-  const seen = useRef(new Map<string, { since: number; known: Set<string> }>());
+  const seen = useRef<Map<string, { since: number; known: Set<string> }> | null>(null);
   useEffect(() => {
     if (!sessionId) return;
-    let chat = seen.current.get(sessionId);
-    if (!chat) seen.current.set(sessionId, (chat = { since: Date.now() - HISTORY_SLACK_MS, known: new Set() }));
+    let map = seen.current;
+    if (!map) seen.current = map = new Map();
+    let chat = map.get(sessionId);
+    if (!chat) map.set(sessionId, (chat = { since: Date.now() - HISTORY_SLACK_MS, known: new Set() }));
     for (const agent of subagentsIn(rows, views).values()) {
       if (chat.known.has(agent.id)) continue;
       chat.known.add(agent.id);

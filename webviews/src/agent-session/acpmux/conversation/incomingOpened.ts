@@ -18,7 +18,8 @@ export const messageOpened = (sessionId: string | undefined, rowId: string): boo
 export function setMessageOpened(sessionId: string | undefined, rowId: string, open: boolean): void {
   // The row the change shows in: a thread's key (`<row id>\u0000<thread id>`, inboxNotice.ts) and a
   // newest-whole key name their row first.
-  const row = rowId.split("\u0000")[0]!;
+  const sep = rowId.indexOf("\u0000");
+  const row = sep >= 0 ? rowId.slice(0, sep) : rowId;
   if (open) opened.set(key(sessionId, rowId), true, sessionId, [row]);
   else opened.delete(key(sessionId, rowId), sessionId, [row]);
 }

@@ -36,9 +36,12 @@ export function sameOutlineHeadings(a: readonly HeadingTarget[], b: readonly Hea
  * whenever an edit shifted heading positions; `slug` is stable across edits outside that heading.
  */
 export function outlineHeadingKeys(headings: readonly HeadingTarget[]): string[] {
+  const len = headings.length;
+  if (len === 0) return [];
+  if (len === 1) return [headings[0]!.slug];
   const seen = new Map<string, number>();
   const keys: string[] = [];
-  for (let i = 0; i < headings.length; i++) {
+  for (let i = 0; i < len; i++) {
     const slug = headings[i]!.slug;
     const count = seen.get(slug) ?? 0;
     seen.set(slug, count + 1);
@@ -49,6 +52,7 @@ export function outlineHeadingKeys(headings: readonly HeadingTarget[]): string[]
 
 /** A section counts as current once its heading is this far under the pane's top edge or higher. */
 const ACTIVE_LINE = 24;
+const NOOP = () => {};
 
 /** The last of `count` headings in document order whose top (`top(index)`) is at or above `line`; -1 for none. */
 export function activeHeading(count: number, top: (index: number) => number, line: number): number {
@@ -101,7 +105,7 @@ export class Outline {
   /** Follows the scroll of the pane while the rail shows; the returned function stops. */
   attach(): () => void {
     const scroller = this.deps.scroller();
-    if (!scroller) return () => {};
+    if (!scroller) return NOOP;
     const doc = scroller.ownerDocument;
     const onScroll = () => this.track();
     scroller.addEventListener("scroll", onScroll, { passive: true });
@@ -166,6 +170,11 @@ export class Outline {
 
   private set(next: OutlineState): void {
     this.state = next;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

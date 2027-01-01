@@ -32,6 +32,13 @@ export interface IssuesSnapshot {
   failure?: string;
 }
 
+const NOOP = () => {};
+const SWALLOW = () => undefined;
+const DEFAULT_NAVIGATE = (hash: string) => {
+  location.hash = hash;
+};
+const DEFAULT_VISIBLE = () => typeof document === "undefined" || !isPageHidden(document);
+
 export class IssuesStore {
   private snapshot: IssuesSnapshot = { loading: false };
   private listeners = new Set<() => void>();
@@ -42,10 +49,8 @@ export class IssuesStore {
   constructor(
     private readonly client: PageClient | null,
     /** Moves the page to another route (main.tsx sets `location.hash`; the gallery routes in place). */
-    private readonly navigate: (hash: string) => void = (hash) => {
-      location.hash = hash;
-    },
-    private readonly visible: () => boolean = () => typeof document === "undefined" || !isPageHidden(document),
+    private readonly navigate: (hash: string) => void = DEFAULT_NAVIGATE,
+    private readonly visible: () => boolean = DEFAULT_VISIBLE,
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -113,7 +118,7 @@ export class IssuesStore {
     const dueAt = start + REFRESH_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
-    let unsubscribe = () => {};
+    let unsubscribe = NOOP;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -169,7 +174,7 @@ export class IssuesStore {
 
   /** Opens the issue's (or the list's) web page in a cmux tab. */
   openOnGitHub(url = webURL(this.snapshot.view)): void {
-    if (url && this.client) void this.client.call(GitHubOps.openIn, { url, browserId: "cmux" }).catch(() => undefined);
+    if (url && this.client) void this.client.call(GitHubOps.openIn, { url, browserId: "cmux" }).catch(SWALLOW);
   }
 
   stop(): void {
@@ -179,6 +184,11 @@ export class IssuesStore {
 
   private set(next: IssuesSnapshot) {
     this.snapshot = next;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

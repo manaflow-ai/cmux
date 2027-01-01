@@ -70,6 +70,8 @@ type ZoomRoot = { style: { setProperty(name: string, value: string): void } };
 export class DiffFontZoom {
   private size: number | null = null;
   private hostSize: number | undefined;
+  private appliedSize = -1;
+  private appliedLine = -1;
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -131,12 +133,25 @@ export class DiffFontZoom {
 
   private changed(): void {
     this.apply();
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 
   private apply(): void {
-    this.root.style.setProperty("--cmux-diff-code-size", `${this.fontSize}px`);
-    this.root.style.setProperty("--cmux-diff-code-line-height", `${this.lineHeight}px`);
+    const fontSize = this.fontSize;
+    const lineHeight = diffCodeLineHeight(fontSize);
+    if (fontSize !== this.appliedSize) {
+      this.appliedSize = fontSize;
+      this.root.style.setProperty("--cmux-diff-code-size", `${fontSize}px`);
+    }
+    if (lineHeight !== this.appliedLine) {
+      this.appliedLine = lineHeight;
+      this.root.style.setProperty("--cmux-diff-code-line-height", `${lineHeight}px`);
+    }
   }
 }
 
