@@ -110,3 +110,49 @@ fn an_open_that_showed_an_open_tab_answers_with_that_device() {
     with_opened(&mut untouched, opened_row(&before, &state, Some("nowhere")));
     assert_eq!(untouched, json!({"ok": true}));
 }
+
+// Each `cmux tab new-mac-screen` opened a tab and printed `created []`: the app answers the run
+// before it lists the new tab, so the one read after the answer found no new row.
+#[test]
+fn the_open_reads_again_until_the_new_tab_is_listed_and_names_it_in_created() {
+    let before = keys(&json!({"tabs": [row("key-0", Some("tab_0"), "other")]}));
+    let mut reads = vec![
+        json!({"tabs": [row("key-0", Some("tab_0"), "other")]}),
+        json!({"tabs": [row("key-0", Some("tab_0"), "other"), row("key-1", None, "mac-mini")]}),
+        json!({"tabs": [row("key-0", Some("tab_0"), "other"), row("key-1", Some("tab_1"), "mac-mini")]}),
+    ]
+    .into_iter();
+    let mut slept = 0;
+    let found = wait_for_opened(
+        &before,
+        Some("mac-mini"),
+        OPENED_LIST_WAIT,
+        || reads.next(),
+        |_| slept += 1,
+    );
+    assert_eq!(slept, 2, "read until the row had its daemon tab id");
+    let mut answer = json!({"ran": true, "created": []});
+    with_opened(&mut answer, found.as_ref());
+    assert_eq!(answer["tab"], "tab_1");
+    assert_eq!(answer["created"], json!(["tab_1"]));
+
+    // A `created` the app filled stays as it is.
+    let mut made = json!({"created": ["ws_1"]});
+    with_opened(&mut made, found.as_ref());
+    assert_eq!(made["created"], json!(["ws_1"]));
+}
+
+#[test]
+fn the_open_stops_reading_at_its_bound_and_answers_with_what_it_saw() {
+    let state =
+        json!({"tabs": [row("key-0", Some("tab_0"), "other"), row("key-1", None, "Mac-Mini")]});
+    let before = keys(&json!({"tabs": [row("key-0", Some("tab_0"), "other")]}));
+    let found =
+        wait_for_opened(&before, None, std::time::Duration::ZERO, || Some(state.clone()), |_| {});
+    let mut answer = json!({"created": []});
+    with_opened(&mut answer, found.as_ref());
+    assert_eq!(answer["tab"], "key-1", "no daemon tab id yet: the provider key");
+
+    let found = wait_for_opened(&before, None, std::time::Duration::ZERO, || None, |_| {});
+    assert_eq!(found, None, "the app never answered: nothing to add");
+}

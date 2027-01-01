@@ -131,6 +131,14 @@ pub enum Answer<T> {
 pub const FAILURE_GRACE_MS: u64 = 3_000;
 pub const APPROVAL_TIMEOUT_MS: u64 = 300_000;
 pub const TICKET_WAIT_MS: u64 = 8_000;
+/// How long a request may wait for the hub's answer before the tab stops asking: a connect's
+/// own bound (`mac_screen::stage::CONNECT_TIMEOUT_MS`, one source). A host that is not signed
+/// in or not sharing left the tab at Requesting with no end (`cmux tab new-mac-screen
+/// --autoconnect`, 5+ min at `requesting` / `no_answer`): this ends it at the refused card.
+pub const REQUEST_ANSWER_TIMEOUT_MS: u64 = crate::mac_screen::stage::CONNECT_TIMEOUT_MS;
+/// The refused card's reason for a request the hub never answered.
+pub const NO_ANSWER_REASON: &str =
+    "No answer from the host: it may not be signed in to cmux or not sharing its screen.";
 
 /// What happened, from the person, the hub or the stream. `hub`: this app is signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +194,10 @@ pub enum ViewerEvent {
     ExpiryDue {
         session_id: String,
         hub: bool,
+    },
+    /// The request's answer wait (`schedule_request_deadline`) passed.
+    RequestDeadlineDue {
+        request: u64,
     },
     /// The ticket wait passed.
     TicketWaitDue {
@@ -281,7 +293,12 @@ pub enum ViewerEffect {
         session_id: String,
         ms: u64,
     },
-    /// Cancel the expiry and the ticket wait.
+    /// Answer with `request_deadline_due` for `request` after `ms`, unless cancelled.
+    ScheduleRequestDeadline {
+        request: u64,
+        ms: u64,
+    },
+    /// Cancel the expiry, the ticket wait and the request deadline.
     CancelTimers,
     /// `/reattach`; answer with `reattach_answered`.
     Reattach {
@@ -313,6 +330,8 @@ pub struct Viewer {
     pub failed_while_offline: bool,
     pub host_online: bool,
     pub stalled: bool,
+    /// The number of the latest request sent: a request deadline for an older one does nothing.
+    pub request: u64,
 }
 
 impl Viewer {
@@ -328,6 +347,7 @@ impl Viewer {
             failed_while_offline: false,
             host_online: true,
             stalled: false,
+            request: 0,
         }
     }
 
@@ -423,6 +443,18 @@ impl Viewer {
                         end(&mut fx, &session_id, "expired");
                     }
                     self.phase = Phase::Ended { reason: Some("expired".into()) };
+                }
+            }
+            ViewerEvent::RequestDeadlineDue { request } => {
+                if let (Phase::Requesting { scope }, true) = (&self.phase, request == self.request)
+                {
+                    let scope = *scope;
+                    // Its answer, if one still comes, returns `cancelled` and ends what it made.
+                    cancel_all(&mut fx);
+                    self.phase = Phase::Refused {
+                        refusal: Refusal::Other { reason: Some(NO_ANSWER_REASON.to_owned()) },
+                        requested: scope,
+                    };
                 }
             }
             ViewerEvent::TicketWaitDue { session_id } => {
@@ -529,6 +561,11 @@ impl Viewer {
             return;
         }
         self.phase = Phase::Requesting { scope };
+        self.request += 1;
+        fx.push(ViewerEffect::ScheduleRequestDeadline {
+            request: self.request,
+            ms: REQUEST_ANSWER_TIMEOUT_MS,
+        });
         fx.push(ViewerEffect::SendRequest { scope });
     }
 
