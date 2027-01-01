@@ -1650,6 +1650,10 @@ final class TerminalNotificationStore: ObservableObject {
                 // A refresh must not erase a newer unrelated question, error,
                 // or approval that arrived on the same surface.
                 guard existing.correlationKey == correlationKey else { return false }
+                // A policy can record an idle reminder as already read. It must
+                // not take the turn's unread completion with it.
+                if notification.agentCategory == AgentNotifyCategory.idleReminder.rawValue,
+                   notification.isRead, !existing.isRead { return false }
             }
             idsToClear.append(existing.id.uuidString)
             return true

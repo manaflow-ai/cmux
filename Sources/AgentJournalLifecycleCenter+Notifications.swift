@@ -95,9 +95,12 @@ extension AgentJournalLifecycleCenter {
         return delivery
     }
 
+    /// An idle reminder is delivered under the key of the completion it repeats,
+    /// so it takes that entry's place and is retired with it.
     @MainActor
     static func deliverNotification(_ event: AgentJournalEvent, identity: String,
-                                    admission: AgentNotificationDelivery? = nil) {
+                                    admission: AgentNotificationDelivery? = nil,
+                                    reminding completion: AgentNotificationDecision.RemindedCompletion? = nil) {
         let draft = event.draft
         guard let notification = draft.attention?.notification,
               let delivery = admission ?? notificationAdmission(draft),
@@ -121,7 +124,7 @@ extension AgentJournalLifecycleCenter {
             title: title, subtitle: notification.subtitle, body: notification.body,
             category: category, pending: draft.pendingWork, soundContext: sound,
             agentKind: draft.source, isSubagent: draft.isSubagent,
-            correlationKey: notification.correlationKey ?? identity,
+            correlationKey: completion?.correlationKey ?? notification.correlationKey ?? identity,
             sessionId: draft.sessionId,
             coalesces: false
         )
