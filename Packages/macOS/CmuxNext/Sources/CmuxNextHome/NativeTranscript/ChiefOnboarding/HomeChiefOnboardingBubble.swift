@@ -74,6 +74,9 @@ final class HomeChiefOnboardingBubble: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
+        shape.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "fillColor": NSNull(), "hidden": NSNull()]
+        gradient.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(), "hidden": NSNull()]
+        gradientMask.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull()]
         layer?.addSublayer(shape)
         gradient.mask = gradientMask
         gradient.isHidden = !outgoing
@@ -97,7 +100,10 @@ final class HomeChiefOnboardingBubble: NSView {
 
     /// The Chief chat's received bubble and its text (caller runs inside `performWithTheme`).
     func applyColors(fill: NSColor, text: NSColor) { // theme-scoped
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         shape.fillColor = fill.cgColor
+        CATransaction.commit()
         textColor = text
         restyle()
     }
