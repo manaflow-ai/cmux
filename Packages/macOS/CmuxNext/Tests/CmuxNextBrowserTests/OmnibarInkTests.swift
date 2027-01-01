@@ -56,10 +56,16 @@ struct OmnibarInkTests {
         return window
     }
 
-    /// Lays out and draws the window, so `updateLayer` tints run as on screen.
+    /// Lays out the window and draws every view that asked for it, so `updateLayer` tints run as on screen. This window
+    /// is never shown, and on macOS 27 its own `displayIfNeeded` does not reach a layer-backed view.
     private func settle(_ window: NSWindow) {
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        var views = [window.contentView].compactMap(\.self)
+        while let view = views.popLast() {
+            view.displayIfNeeded()
+            views += view.subviews
+        }
     }
 
     private func rgb(_ color: NSColor?) throws -> ThemeRGB {
@@ -81,7 +87,8 @@ struct OmnibarInkTests {
     }
 
     private func placeholderInk(_ bar: AddressBarView) -> NSColor? {
-        guard let placeholder = bar.field.placeholderAttributedString, placeholder.length > 0 else { return nil }
+        // The bar's field draws its own placeholder (`EditorAlignedTextFieldCell`); AppKit's stays empty.
+        guard let placeholder = (bar.field.cell as? EditorAlignedTextFieldCell)?.drawnPlaceholder, placeholder.length > 0 else { return nil }
         return placeholder.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
     }
 
@@ -128,7 +135,8 @@ struct OmnibarInkTests {
             ("placeholder", placeholderInk(f.bar), grounds),
         ]
         for (name, color, under) in marks {
-            let contrast = OmnibarInk.worstContrast(try rgb(color), over: under)
+            let ink = try rgb(try #require(color, "the bar drew no \(name)"))
+            let contrast = OmnibarInk.worstContrast(ink, over: under)
             #expect(contrast >= ThemeTokens.minimumTextContrast - 0.01, "\(name) reads \(contrast):1 on the bar")
         }
     }
