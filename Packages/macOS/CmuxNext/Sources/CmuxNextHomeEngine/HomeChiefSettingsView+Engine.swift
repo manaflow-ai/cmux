@@ -191,7 +191,6 @@ extension HomeChiefSettingsView {
                                  head: HomeEngineStrings.speedStandard, headed: true)
         if let row = speed.superview, row.isHidden == shown.offersFast { row.isHidden = !shown.offersFast }
         HomeChiefPickerMenu.showCompactor(compactor, snapshot: snapshot, source: source)
-        reactionRows.show(snapshot)
         showComputer(snapshot.computer)
         stats.stringValue = snapshot.turns.first.map(HomeEngineStrings.lastTurn) ?? HomeEngineStrings.noTurn
         // Which engine answered each recent reply (the trace's turn.end).
