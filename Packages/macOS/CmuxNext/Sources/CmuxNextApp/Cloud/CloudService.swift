@@ -158,24 +158,19 @@ final class CloudService {
         observers.append(Task { [weak self] in
             guard let self else { return }
             await auth.awaitRestored()
-            var lastScope: String?
-            for await accountScope in ObservationStream({ self.auth.isSignedIn ? "\(self.auth.user?.id ?? "")\u{0}\(self.auth.teamID ?? "")" : nil }) {
-                let switched = lastScope != nil && lastScope != accountScope
-                lastScope = accountScope
-                if accountScope != nil {
-                    AgentPaneTailCache.shared.resume()
-                    await self.shareInstalls.began(switched: switched, except: self.installIdentity)
-                    await self.installSignedIn()
-                    self.hands.start()
-                    self.readPlan(account: self.account)
-                } else {
-                    self.machines.cloudLimits = nil
-                    self.planReadError = nil
-                    await self.installIdentity.unbind()
-                    for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
-                    self.hands.stop()
-                }
-            }
+            await CloudAccountMoment.follow({ self.auth.accountMoment }, began: { switched in
+                AgentPaneTailCache.shared.resume()
+                await self.shareInstalls.began(switched: switched, except: self.installIdentity)
+                await self.installSignedIn()
+                self.hands.start()
+                self.readPlan(account: self.account)
+            }, ended: {
+                self.machines.cloudLimits = nil
+                self.planReadError = nil
+                await self.installIdentity.unbind()
+                for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
+                self.hands.stop()
+            })
         })
         observers.append(Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {

@@ -3,6 +3,12 @@ import Foundation
 // What cmux's own row of Settings > Accounts reads from Cloud auth
 // (CmuxNextAccounts.CmuxAccountSource; the App declares the conformance).
 extension CloudAuth {
+    /// Who is signed in and in which team, nil signed out: a change means the account's data (its
+    /// machines, its team's lists) belongs to someone else now. Observable (both halves are).
+    public var accountKey: String? { isSignedIn ? "\(user?.id ?? "")|\(teamID ?? "")" : nil }
+    /// The account now, with the sign-outs behind it: what ``CloudAccountMoment/follow(_:began:ended:)`` follows.
+    package var accountMoment: CloudAccountMoment { CloudAccountMoment(account: accountKey, signOuts: signOuts) }
+
     /// The signed-in person's email address, shown in full on Settings > Accounts.
     public var accountEmail: String? { user?.primaryEmail }
     /// The signed-in person's display name, shown as the account title on Settings > Accounts.
