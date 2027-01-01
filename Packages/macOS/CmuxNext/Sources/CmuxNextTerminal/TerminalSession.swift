@@ -151,9 +151,10 @@ public final class TerminalSession {
     let io: any TerminalIO
     private let ioMode: ghostty_surface_io_mode_e
     let input: TerminalInputSink
+    /// A paste failed while this view was in no window: it says so once it is (``filePasteFailed()``).
+    var owesPasteNotice = false
     private var eventsTask: Task<Void, Never>?
     private var writerTask: Task<Void, Never>?
-    private var filePasteQueue: TerminalFilePasteQueue?
     /// Tasks an owner ties to this session's lifetime: ``close()`` cancels them.
     public var closeCancels: [Task<Void, Never>] = []
     /// Latest `.resize` grid, re-applied to a swapped-in surface.
@@ -170,7 +171,7 @@ public final class TerminalSession {
     private(set) var restoredSnapshots = 0
     private(set) var swappedSurfaces = 0
     /// The daemon terminal this session shows (``showsTerminal(_:carrying:)``).
-    private(set) var terminalIdentity: String?
+    public private(set) var terminalIdentity: String?
     /// Last frames shown while this session attached (``showLastFrame(_:)``).
     private(set) var lastFrameHolds = 0
     /// Local-history restores whose history did not match the owner's (or
@@ -227,25 +228,11 @@ public final class TerminalSession {
         echo?.attach(to: surfaceView)
         localEcho?.adopt(self)
 
-        let pasteQueue = TerminalFilePasteQueue(io: io) { [weak self] in self?.filePasteFailed() }
-        filePasteQueue = pasteQueue
-        writerTask = Task.detached(priority: .userInitiated) { [io, pasteQueue] in
-            for await item in outgoing {
-                switch item {
-                case .bytes(let data): await io.write(data)
-                case .filePaste, .filePasteEncoding: pasteQueue.enqueue(item)
-                case .resize(let grid, let width, let height):
-                    await io.resize(cols: grid.columns, rows: grid.rows, pixelWidth: width, pixelHeight: height)
-                case .focusGained:
-                    await io.focusGained()
-                case .takeOverSize(let setLatest):
-                    await io.takeOverSize(setLatest: setLatest)
-                case .reconnect:
-                    await io.reconnectRequested()
-                case .resync(let reason):
-                    await io.resyncRequested(reason: reason)
-                }
-            }
+        let onPasteFailure: @MainActor @Sendable () -> Void = { [weak self] in self?.filePasteFailed() }
+        let onPastesOver: @MainActor @Sendable () -> Void = { [weak self] in self?.pastesChanged() }
+        writerTask = Task.detached(priority: .userInitiated) { [io, input, engine = echo?.engine] in
+            await TerminalOutgoingWriter.run(outgoing, to: io, input: input, prediction: engine,
+                                             onPastesOver: onPastesOver, onPasteFailure: onPasteFailure)
         }
 
         eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
@@ -260,7 +247,6 @@ public final class TerminalSession {
     nonisolated deinit {
         eventsTask?.cancel()
         writerTask?.cancel()
-        filePasteQueue?.cancel()
         input.finish()
     }
 
@@ -360,7 +346,7 @@ public final class TerminalSession {
     public func sendText(_ text: String) {
         guard let surface = surfaceView.surface, !text.isEmpty else { return }
         text.withCString { pointer in
-            ghostty_surface_text(surface, pointer, UInt(text.utf8.count))
+            surfaceView.bridge.takeUnretainedValue().typing { ghostty_surface_text(surface, pointer, UInt(text.utf8.count)) }
         }
     }
 
@@ -472,7 +458,6 @@ public final class TerminalSession {
         surfaceView.clipboardRequests.cancelPendingWrite()
         eventsTask?.cancel(); eventsTask = nil
         writerTask?.cancel(); writerTask = nil
-        filePasteQueue?.cancel(); filePasteQueue = nil
         closeCancels.forEach { $0.cancel() }
         closeCancels = []
         input.finish()

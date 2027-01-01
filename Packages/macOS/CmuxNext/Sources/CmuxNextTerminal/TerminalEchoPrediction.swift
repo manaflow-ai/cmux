@@ -69,6 +69,8 @@ nonisolated final class TerminalEchoPrediction: Sendable {
     private let redrawQueued = Atomic<Bool>(false)
     /// Frames presented by the surface layer this engine watches (tests read it).
     private let frames = Atomic<UInt64>(0)
+    /// Bytes this engine was told went to the remote (tests read it).
+    private let sentCount = Atomic<UInt64>(0)
     /// Latest DECSCUSR (`ESC [ Ps SP q`) code seen in remote output (0 = default/unset).
     private let cursorStyleCode = Atomic<UInt8>(0)
     /// The main actor's redraw (``TerminalEchoPredictor/refresh()``).
@@ -92,6 +94,7 @@ nonisolated final class TerminalEchoPrediction: Sendable {
 
     /// One write of encoded input about to go to the remote (Ghostty's `io_write_cb`).
     func sent(_ bytes: Data) {
+        _ = sentCount.add(UInt64(bytes.count), ordering: .relaxed)
         let changed = bytes.withUnsafeBytes { raw in
             cmux_terminal_prediction_sent(handle, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, Self.now())
         }
@@ -155,6 +158,7 @@ nonisolated final class TerminalEchoPrediction: Sendable {
         return cmux_terminal_prediction_set(handle, enabled, remote)
     }
 
+    var sentBytes: UInt64 { sentCount.load(ordering: .relaxed) }
     var presentedFrames: UInt64 { frames.load(ordering: .relaxed) }
 
     /// Active cursor style overridden by DECSCUSR in remote output, or nil to use Ghostty's configured default.
