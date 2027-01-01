@@ -1968,24 +1968,14 @@ final class FilePreviewPDFChromeHostView: NSView {
     var interactiveOverlayViews: [NSView] = []
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        for overlayView in interactiveOverlayViews.reversed() where !overlayView.isHidden {
-            let convertedPoint = convert(point, to: overlayView)
-            if let hitView = interactiveHit(in: overlayView, at: convertedPoint) {
-                return hitView
-            }
-        }
-        return nil
-    }
-
-    private func interactiveHit(in view: NSView, at point: NSPoint) -> NSView? {
-        guard !view.isHidden, view.bounds.contains(point) else { return nil }
-        for subview in view.subviews.reversed() {
-            let convertedPoint = view.convert(point, to: subview)
-            if let hitView = interactiveHit(in: subview, at: convertedPoint) {
-                return hitView
-            }
-        }
-        return view is NSControl || view is FilePreviewPDFChromeHostingView ? view : nil
+        // `point` is in the superview's space. SwiftUI's own hit-test finds the AppKit
+        // controls it hosts, which can sit under zero-size effect views.
+        let localPoint = convert(point, from: superview)
+        guard let overlayView = interactiveOverlayViews.last(where: {
+            !$0.isHidden && $0.frame.contains(localPoint)
+        }) else { return nil }
+        let hitView = overlayView.hitTest(localPoint)
+        return hitView is NSControl ? hitView : overlayView
     }
 }
 
@@ -2834,14 +2824,6 @@ final class FilePreviewPDFContainerView: NSView, NSSplitViewDelegate, NSOutlineV
             refreshPDFSmartFitWithoutViewportRestore()
         }
         layoutFloatingChrome()
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let chromePoint = convert(point, to: chromeHost)
-        if let chromeHit = chromeHost.hitTest(chromePoint) {
-            return chromeHit
-        }
-        return super.hitTest(point)
     }
 
     func setPanel(_ panel: FilePreviewPanel) {
