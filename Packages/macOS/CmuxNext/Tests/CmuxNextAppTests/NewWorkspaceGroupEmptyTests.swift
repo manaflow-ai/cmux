@@ -87,6 +87,36 @@ struct NewWorkspaceGroupEmptyTests {
         #expect(after == before, "the shown workspace moved from \(String(describing: before)) to \(String(describing: after))")
     }
 
+    /// The sidebar's empty space, right-clicked: New Workspace Group is in the menu and on, it is the same command the
+    /// key and the File menu have, and picking it makes an empty group. The menu had no such row before.
+    @Test func theSidebarBackgroundMenusRowMakesAnEmptyGroup() async throws {
+        let launched = try await Self.launch()
+        let services = launched.services, personal = services.machines.local.store.personal
+        let known = Set(personal.groups.map(\.id)), before = Self.groupOfShown(services)
+
+        let menu = services.registry.makeContextMenu(for: .sidebarBackground)
+        menu.update() // what AppKit does as the menu opens: each row validates
+        let row = menu.items.first { ActionRegistry.menuRun(of: $0)?.id == "newWorkspaceGroup" }
+        let key = services.registry.makeMenuItem(for: "newWorkspaceGroup")
+        let isOn = row.map { $0.isEnabled && !$0.isHidden } ?? false
+        let isTheKeysCommand = row != nil && row?.action == key?.action && row?.target === key?.target
+        if let row {
+            menu.performActionForItem(at: menu.index(of: row)) // the pick
+            try await PinnedPageTests.until({ personal.groups.contains { !known.contains($0.id) } }, within: .seconds(30),
+                                            report: { "groups \(personal.groups.map(\.name))" })
+        }
+        let made = personal.groups.first { !known.contains($0.id) }?.id
+        let count = made.map { Self.members(of: $0, services) }, after = Self.groupOfShown(services)
+
+        await launched.stop()
+
+        #expect(row != nil, "no New Workspace Group in \(menu.items.map(\.title))")
+        #expect(isOn, "the row is off or hidden")
+        #expect(isTheKeysCommand)
+        #expect(count == 0, "the pick made no empty group: \(String(describing: count))")
+        #expect(after == before)
+    }
+
     /// The unnamed Ctrl-Cmd-G: its name editor opens on an empty group; once the person names it, closing the
     /// editor keeps it. Before the fix the named empty group was deleted when the editor closed.
     @Test func anEmptyGroupThePersonNamesStaysWhenItsEditorCloses() async throws {
