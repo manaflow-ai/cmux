@@ -26,6 +26,7 @@ export function isDefaultChoice(choice: { id: string; name?: string }): boolean 
 
 /// The agent a Cloud v2 model id names first (cloudV2.ts `CLOUD_V2_AGENTS`), as a prefix to read past.
 const CLOUD_V2_AGENT = /^(?:claude|codex)\//i;
+const CLAUDE_MODEL_RE = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i;
 
 /// A readable name for a Claude model id the catalog does not list: "claude-opus-5-5" is
 /// "Opus 5.5", "claude-haiku-4-5-20251001" is "Haiku 4.5", a `[1m]` suffix adds "1M context".
@@ -33,7 +34,8 @@ const CLOUD_V2_AGENT = /^(?:claude|codex)\//i;
 /// Any other id is returned as it is.
 export function modelIdName(id: string, t: Translate): string {
   if (CLOUD_V2_AGENT.test(id)) return modelIdName(id.replace(CLOUD_V2_AGENT, ""), t);
-  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id.replace(VARIANT, ""));
+  const cleaned = id.includes("[") ? id.replace(VARIANT, "") : id;
+  const claude = CLAUDE_MODEL_RE.exec(cleaned);
   if (!claude) return id;
   const [, family, major, minor, wide] = claude;
   const name = `${family![0]!.toUpperCase()}${family!.slice(1).toLowerCase()} ${major}${minor ? `.${minor}` : ""}`;
@@ -43,7 +45,8 @@ export function modelIdName(id: string, t: Translate): string {
 /// The session's own name for model `id`, unless it is only the id, or the id less a variant
 /// bracket (Cursor names `claude-opus-5-5[context=300k,…]` "claude-opus-5-5"): no name of its own.
 export function ownModelName(id: string, name: string | undefined): string | undefined {
-  if (!name || name === id || name === id.replace(VARIANT, "")) return undefined;
+  if (!name || name === id) return undefined;
+  if (id.includes("[") && name === id.replace(VARIANT, "")) return undefined;
   return name;
 }
 

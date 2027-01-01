@@ -199,52 +199,132 @@ function summarize(node: Subagent, sessionId: string): WorkflowSummary {
   };
 }
 
+type WorkflowCacheEntry = {
+  sessionId: string;
+  name: Subagent["name"];
+  state: Subagent["state"];
+  paused: Subagent["paused"];
+  runId: Subagent["runId"];
+  phases: Subagent["phases"];
+  workflowAgents: Subagent["workflowAgents"];
+  done: number | undefined;
+  started: number | undefined;
+  failed: number | undefined;
+  queued: number | undefined;
+  task: Subagent["task"];
+  tokens: Subagent["tokens"];
+  action: Subagent["action"];
+  lastMessage: Subagent["lastMessage"];
+  result: Subagent["result"];
+  error: Subagent["error"];
+  startedAt: Subagent["startedAt"];
+  endedAt: Subagent["endedAt"];
+  progressVersion: Subagent["progressVersion"];
+  summary: WorkflowSummary;
+};
+
+function matchesWorkflowEntry(entry: WorkflowCacheEntry, node: Subagent, sessionId: string): boolean {
+  return (
+    entry.sessionId === sessionId &&
+    entry.name === node.name &&
+    entry.state === node.state &&
+    entry.paused === node.paused &&
+    entry.runId === node.runId &&
+    entry.phases === node.phases &&
+    entry.workflowAgents === node.workflowAgents &&
+    entry.done === node.agents?.done &&
+    entry.started === node.agents?.started &&
+    entry.failed === node.agents?.failed &&
+    entry.queued === node.agents?.queued &&
+    entry.task === node.task &&
+    entry.tokens === node.tokens &&
+    entry.action === node.action &&
+    entry.lastMessage === node.lastMessage &&
+    entry.result === node.result &&
+    entry.error === node.error &&
+    entry.startedAt === node.startedAt &&
+    entry.endedAt === node.endedAt &&
+    entry.progressVersion === node.progressVersion
+  );
+}
+
+function makeWorkflowEntry(node: Subagent, sessionId: string): WorkflowCacheEntry {
+  return {
+    sessionId,
+    name: node.name,
+    state: node.state,
+    paused: node.paused,
+    runId: node.runId,
+    phases: node.phases,
+    workflowAgents: node.workflowAgents,
+    done: node.agents?.done,
+    started: node.agents?.started,
+    failed: node.agents?.failed,
+    queued: node.agents?.queued,
+    task: node.task,
+    tokens: node.tokens,
+    action: node.action,
+    lastMessage: node.lastMessage,
+    result: node.result,
+    error: node.error,
+    startedAt: node.startedAt,
+    endedAt: node.endedAt,
+    progressVersion: node.progressVersion,
+    summary: summarize(node, sessionId),
+  };
+}
+
 // The fold clones nodes on unrelated text updates. Cache by their fields and immutable map/
 // phase references so a streamed token does not rebuild each workflow's phase/agent arrays.
 export function createWorkflowAdapter() {
-  const cache = new Map<string, { key: unknown[]; summary: WorkflowSummary }>();
+  const cache = new Map<string, WorkflowCacheEntry>();
   let previous: WorkflowSummary[] = [];
   return (nodes: readonly Subagent[], sessionId: string): WorkflowSummary[] => {
+    let firstWorkflow = -1;
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (nodes[i]!.kind === "workflow") {
+        firstWorkflow = i;
+        break;
+      }
+    }
+    if (firstWorkflow < 0) {
+      if (cache.size > 0) cache.clear();
+      if (previous.length === 0) return previous;
+      previous = [];
+      return previous;
+    }
     const workflows: WorkflowSummary[] = [];
     const runs = new Map<string, string>();
     const seen = new Set<string>();
-    for (const node of nodes) {
+    for (let i = firstWorkflow; i < nodes.length; i += 1) {
+      const node = nodes[i]!;
       if (node.kind !== "workflow") continue;
       seen.add(node.id);
-      const key = [
-        sessionId,
-        node.name,
-        node.state,
-        node.paused,
-        node.runId,
-        node.phases,
-        node.workflowAgents,
-        node.agents?.done,
-        node.agents?.started,
-        node.agents?.failed,
-        node.agents?.queued,
-        node.task,
-        node.tokens,
-        node.action,
-        node.lastMessage,
-        node.result,
-        node.error,
-        node.startedAt,
-        node.endedAt,
-        node.progressVersion,
-      ];
       let entry = cache.get(node.id);
-      if (!entry || key.some((part, i) => part !== entry!.key[i])) entry = { key, summary: summarize(node, sessionId) };
+      if (!entry || !matchesWorkflowEntry(entry, node, sessionId)) {
+        entry = makeWorkflowEntry(node, sessionId);
+      }
       const resumedFrom = node.runId ? runs.get(node.runId) : undefined;
       if (entry.summary.resumedFrom !== resumedFrom) entry = { ...entry, summary: { ...entry.summary, resumedFrom } };
       cache.set(node.id, entry);
       workflows.push(entry.summary);
       if (node.runId) runs.set(node.runId, node.id);
     }
-    for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
-    if (previous.length === workflows.length && previous.every((workflow, i) => workflow === workflows[i]))
-      return previous;
-    return (previous = workflows);
+    if (cache.size > seen.size) {
+      for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
+    }
+    if (previous.length === workflows.length) {
+      let same = true;
+      for (let i = 0; i < workflows.length; i += 1) {
+        if (previous[i] !== workflows[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return previous;
+    }
+    previous = workflows;
+    return previous;
   };
 }
 

@@ -37,12 +37,41 @@ function SlackMark() {
   );
 }
 
+let cachedUtcDay = -1;
+let cachedUtcIso = "";
+
+function utcTodayIso(): string {
+  const day = Math.floor(Date.now() / 86_400_000);
+  if (day !== cachedUtcDay) {
+    cachedUtcDay = day;
+    cachedUtcIso = new Date(day * 86_400_000).toISOString().slice(0, 10);
+  }
+  return cachedUtcIso;
+}
+
+function teamNames(teams: SlackState["teams"]): string {
+  if (teams.length === 0) return "";
+  if (teams.length === 1) return teams[0]!.name;
+  let out = teams[0]!.name;
+  for (let i = 1; i < teams.length; i += 1) out += ` · ${teams[i]!.name}`;
+  return out;
+}
+
 export function SlackAccountsCard() {
   // Remount for account/team changes so late replies cannot cross identities.
   const { scope, cmuxSignedOut } = useSettingsSelector((state) => {
     const d = state.accounts?.cmux.detail;
     const k = state.accounts?.cmux.statusKind;
-    const team = state.accounts?.teams?.options.find((option) => option.active)?.id;
+    const options = state.accounts?.teams?.options;
+    let team: string | undefined;
+    if (options) {
+      for (let i = 0; i < options.length; i += 1) {
+        if (options[i]!.active) {
+          team = options[i]!.id;
+          break;
+        }
+      }
+    }
     return {
       scope: `${d == null ? "-" : `${d.length}:${d}`},${k ?? "-"},${team === undefined ? "-" : `${team.length}:${team}`}`,
       cmuxSignedOut: state.accounts ? state.accounts.cmux.statusKind !== "success" : false,
@@ -134,7 +163,7 @@ function SlackAwakeSection() {
       <SlackAwakeCard
         awake={state.awake}
         names={state.awake.names}
-        today={new Date().toISOString().slice(0, 10)}
+        today={utcTodayIso()}
         busy={state.phase === "saving"}
         setAllowance={(seconds) => void controller.setAllowance(seconds)}
       />
@@ -186,7 +215,7 @@ export function SlackConnectionRow({
         : state.phase === "loading"
           ? t("settingsPage.slack.loading")
           : connected
-            ? state.teams.map((team) => team.name).join(" · ")
+            ? teamNames(state.teams)
             : t("settingsPage.slack.detail");
   const [prevWaiting, setPrevWaiting] = useState(waiting);
   if (prevWaiting !== waiting) {

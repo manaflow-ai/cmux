@@ -59,6 +59,17 @@ const LINES: Segment[][] = [
 ];
 const SELECTED = { line: 3, column: 14, length: 12 };
 const CURSOR = { line: 9, column: 21 };
+const TOP = 28;
+const COLON_RE = /:/g;
+
+function lineY(line: number): number {
+  return TOP + line * LINE;
+}
+
+function segmentColor(theme: GhosttyTheme, value: Segment[1]): string {
+  if (value === "fg") return theme.foreground;
+  return theme.palette[value === "dim" ? 8 : value] ?? theme.foreground;
+}
 
 export function ThemePreview({
   theme,
@@ -71,14 +82,10 @@ export function ThemePreview({
   fontFamily: string | null;
   label: string;
 }) {
-  const ansi = (index: number) => theme.palette[index] ?? theme.foreground;
-  const color = (value: Segment[1]) => (value === "fg" ? theme.foreground : value === "dim" ? ansi(8) : ansi(value));
   const selection = theme.selectionBackground ?? mixHex(theme.background, theme.foreground, 0.25);
   const mono = `${fontFamily ? `"${fontFamily}", ` : ""}"SF Mono", ui-monospace, Menlo, monospace`;
   const a = app.tokens;
-  const clip = `theme-preview-app-${useId().replace(/:/g, "")}`;
-  const top = 28;
-  const lineY = (line: number) => top + line * LINE;
+  const clip = `theme-preview-app-${useId().replace(COLON_RE, "")}`;
   return (
     <svg
       className="theme-preview"
@@ -106,7 +113,7 @@ export function ThemePreview({
               fill={
                 line === SELECTED.line && column === SELECTED.column && theme.selectionForeground
                   ? theme.selectionForeground
-                  : color(value)
+                  : segmentColor(theme, value)
               }
             >
               {content}
@@ -128,16 +135,18 @@ export function ThemePreview({
   );
 }
 
+function hexByte(value: number): string {
+  const hex = value.toString(16);
+  return hex.length < 2 ? `0${hex}` : hex;
+}
+
 /** `a` mixed toward `b` in sRGB (for a theme without a selection color). */
 function mixHex(a: string, b: string, fraction: number): string {
-  const channels = (hex: string) => [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16));
-  const x = channels(a);
-  const y = channels(b);
-  return `#${x
-    .map((value, index) =>
-      Math.round(value + (y[index]! - value) * fraction)
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")}`;
+  const ar = parseInt(a.slice(1, 3), 16);
+  const ag = parseInt(a.slice(3, 5), 16);
+  const ab = parseInt(a.slice(5, 7), 16);
+  const br = parseInt(b.slice(1, 3), 16);
+  const bg = parseInt(b.slice(3, 5), 16);
+  const bb = parseInt(b.slice(5, 7), 16);
+  return `#${hexByte(Math.round(ar + (br - ar) * fraction))}${hexByte(Math.round(ag + (bg - ag) * fraction))}${hexByte(Math.round(ab + (bb - ab) * fraction))}`;
 }
