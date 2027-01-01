@@ -9,6 +9,7 @@ public import CmuxNextDesign
 /// element.
 @MainActor
 public final class BackdropPictureView: NSView {
+    private static let noActions: [String: any CAAction] = ["contents": NSNull()]
     private let images: BackdropImageStore
     /// The picture asked for and the appearance side it was loaded in.
     private var loaded: (selection: BackdropSelection, dark: Bool)?
@@ -22,7 +23,7 @@ public final class BackdropPictureView: NSView {
     /// The corner radius of the clip.
     public var cornerRadius: CGFloat {
         get { layer?.cornerRadius ?? 0 }
-        set { layer?.cornerRadius = newValue }
+        set { if layer?.cornerRadius != newValue { layer?.cornerRadius = newValue } }
     }
 
     /// Creates an empty picture view whose pictures come from `images`.
@@ -33,7 +34,7 @@ public final class BackdropPictureView: NSView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         layer?.contentsGravity = .resizeAspectFill
-        layer?.actions = ["contents": NSNull()]
+        layer?.actions = Self.noActions
     }
 
     @available(*, unavailable)

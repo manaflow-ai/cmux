@@ -39,8 +39,14 @@ final class SuggestionRowView: NSView {
     }
     private static let kindIconCacheLimit = 16
     private var cachedKindIcons: [KindIconKey: NSImage] = [:]
+    struct LayoutKey: Equatable {
+        let bounds: NSRect, cornerRadius: CGFloat, iconSide: CGFloat, leadingIconCenter: CGFloat
+        let textLeading: CGFloat, trailingPadding: CGFloat, labelHeight: CGFloat
+    }
     private var renderedTextKey: TextRenderKey?
     private var cachedLabelHeight: (scale: CGFloat, height: CGFloat)?
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var appliedIconTint: CGColor?
     var resolveKindIcon: @MainActor (IconName, CGFloat) -> NSImage = { NSImage.icon($0, size: $1) }
     private var iconKind: IconName?
     /// The match shown now.
@@ -230,10 +236,7 @@ final class SuggestionRowView: NSView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = OmnibarStyle.rowCornerRadius
-        // 16 pt at Standard (13 pt glyph size), larger with the bar's text.
-        let side = OmnibarStyle.iconSide
-        icon.frame = NSRect(x: (leadingIconCenter - side / 2).rounded(), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
+        let cornerRadius = OmnibarStyle.rowCornerRadius, side = OmnibarStyle.iconSide, trailing = OmnibarStyle.trailingPadding
         let scale = window?.backingScaleFactor ?? 2
         let height: CGFloat
         if let cached = cachedLabelHeight, cached.scale == scale {
@@ -242,12 +245,16 @@ final class SuggestionRowView: NSView {
             height = label.intrinsicContentSize.height
             cachedLabelHeight = (scale, height)
         }
-        label.frame = NSRect(
-            x: textLeading,
-            y: ((bounds.height - height) / 2).rounded(),
-            width: max(0, bounds.width - textLeading - OmnibarStyle.trailingPadding),
-            height: height
-        )
+        let key = LayoutKey(bounds: bounds, cornerRadius: cornerRadius, iconSide: side, leadingIconCenter: leadingIconCenter,
+                            textLeading: textLeading, trailingPadding: trailing, labelHeight: height)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
+        let nextIconFrame = NSRect(x: (leadingIconCenter - side / 2).rounded(), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
+        if icon.frame != nextIconFrame { icon.frame = nextIconFrame }
+        let nextLabelFrame = NSRect(x: textLeading, y: ((bounds.height - height) / 2).rounded(),
+                                    width: max(0, bounds.width - textLeading - trailing), height: height)
+        if label.frame != nextLabelFrame { label.frame = nextLabelFrame }
     }
 
     override func updateTrackingAreas() {
@@ -306,7 +313,11 @@ final class SuggestionRowView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            icon.contentTintColor = OmnibarStyle.resultsIcon
+            let iconTint = OmnibarStyle.resultsIcon, iconTintCG = iconTint.cgColor
+            if appliedIconTint != iconTintCG || icon.contentTintColor == nil {
+                appliedIconTint = iconTintCG
+                icon.contentTintColor = iconTint
+            }
             let font = OmnibarStyle.font, match = OmnibarStyle.rowMatchFont, detailFont = OmnibarStyle.rowDetailFont
             let primary = Palette.textPrimary, secondary = Palette.textSecondary
             var resolvedPrimary: NSColor?, resolvedSecondary: NSColor?

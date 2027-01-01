@@ -75,6 +75,7 @@ public final class MainPaneChromeShadeView: NSView {
         }
     }
 
+    private static let noActions: [String: any CAAction] = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
     private let shade = CAShapeLayer()
     private var card: CGRect = .zero
     private var radius: CGFloat = 0
@@ -117,10 +118,10 @@ public final class MainPaneChromeShadeView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         shade.fillRule = .evenOdd
-        shade.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        shade.actions = Self.noActions
         layer?.addSublayer(shade)
         dividerLayer.fillRule = .evenOdd
-        dividerLayer.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        dividerLayer.actions = Self.noActions
         layer?.addSublayer(dividerLayer)
         dividerStrengthWatch = Task { [weak self] in
             for await _ in ObservationStream({ (ChromeTunables.dividerStrength.value, ChromeTunables.tabRowDivider.value) }) { self?.rebuild() }
