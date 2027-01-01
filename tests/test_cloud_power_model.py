@@ -15,7 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLE = ROOT / "schemas/cloud-machine-power/table.json"
-SOURCE = "cmux-tui/crates/cmux-cloud-machine/src/power.rs"
+SOURCE = ROOT / "cmux-tui/crates/cmux-cloud-machine/src/power.rs"
 STARTS = ("provisioning", "unknown")
 IN_FLIGHT = {"provisioning", "pausing", "starting", "deleting"}
 AWAITING = IN_FLIGHT | {"running", "unknown"}
@@ -80,7 +80,7 @@ def contract(state, event):
 
 def explore(table):
     """Check every reachable edge once, returning coverage or a shortest witness."""
-    require(table["version"] == 1 and table["source"] == SOURCE, "unsupported model version/source")
+    require(table["version"] == 1 and table["source"] == SOURCE.relative_to(ROOT).as_posix(), "unsupported model version/source")
     states = {entry["state"]: entry for entry in table["states"]}
     require(len(states) == len(table["states"]) and set(states) == STATES, "state domain changed: extend the contract")
     require(len(table["events"]) == len(EVENTS) and set(table["events"]) == set(EVENTS), "event domain changed: extend the contract")
@@ -134,6 +134,13 @@ class CloudPowerModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.table = json.loads(TABLE.read_text(encoding="utf-8"))
+
+    def test_export_names_its_tracked_rust_source(self):
+        self.assertTrue(SOURCE.is_file(), f"model source is missing: {SOURCE.relative_to(ROOT)}")
+        table = deepcopy(self.table)
+        table["source"] = "cmux-tui/crates/cmux-cloud-machine/src/lib.rs"
+        with self.assertRaisesRegex(ValueError, "unsupported model version/source"):
+            explore(table)
 
     def test_complete_reachable_contract(self):
         states, accepted, refused = explore(self.table)
