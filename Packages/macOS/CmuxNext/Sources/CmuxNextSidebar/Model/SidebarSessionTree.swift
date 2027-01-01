@@ -179,7 +179,17 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     /// `hiddenStarted` reads them), so the order shows what the list draws; no other state, which changes many times
     /// a second.
     public var shape: SidebarSessionTreeState {
-        let waiting = hidesStarted ? states.filter { Self.needsPerson($0.value) && parents[$0.key] != nil } : [:]
+        var waiting: [WorkspaceID: SidebarAgentState] = [:]
+        if hidesStarted, !parents.isEmpty, !needsPerson.isEmpty {
+            // The maintained index avoids scanning every lane when very few need attention.
+            // Dense inputs keep the existing dictionary filter instead of repeated lookups.
+            if needsPerson.count <= states.count / 64 {
+                waiting.reserveCapacity(needsPerson.count)
+                for id in needsPerson where parents[id] != nil { waiting[id] = states[id] }
+            } else {
+                waiting = states.filter { Self.needsPerson($0.value) && parents[$0.key] != nil }
+            }
+        }
         return SidebarSessionTreeState(parents: parents, pullRequests: [:], states: waiting, laneStates: states,
                                        collapsed: collapsed, opened: opened, foldsDeep: foldsDeep,
                                        hidesStarted: hidesStarted, keeps: keeps)
