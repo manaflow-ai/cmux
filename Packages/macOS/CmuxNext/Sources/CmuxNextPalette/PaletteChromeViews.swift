@@ -84,6 +84,43 @@ final class PaletteClickView: NSView {
 /// "Information" list of its facts (``PaletteFacts``), label left in the secondary tone, value right, every other line
 /// on a faint fill. The facts are read for the row shown only, when it changes or the results reload.
 final class PalettePreviewPaneView: NSView {
+    struct ColorKey: Equatable {
+        let red, green, blue, alpha: CGFloat
+        @MainActor init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+            guard let resolved else { return nil }
+            red = resolved.redComponent; green = resolved.greenComponent; blue = resolved.blueComponent; alpha = resolved.alphaComponent
+        }
+    }
+
+    struct ThemeKey: Equatable {
+        let separator: ColorKey
+        let textSecondary: ColorKey
+        let hoverFill: ColorKey
+        let lineCount: Int
+        let scale: CGFloat
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let shownID: String?
+        let shownVersion: Int
+        let shownCount: Int
+        let dividerThickness: CGFloat
+        let listInset: CGFloat
+        let rowHeight: CGFloat
+        let iconBox: CGFloat
+        let actionsMenuRowHeight: CGFloat
+        let space2: CGFloat
+        let space3: CGFloat
+        let cornerRadius: CGFloat
+        let titleFont: NSFont?
+        let headingFont: NSFont?
+        let bodyFont: NSFont?
+        let scale: CGFloat
+    }
+
     private let hairline = NSView()
     private let icon = NSImageView()
     private let titleLabel = PaletteText.label(Typography.bodyEmphasized)
@@ -95,6 +132,8 @@ final class PalettePreviewPaneView: NSView {
     private var shownCount = 0
     private var shownID: String?
     private var shownVersion = -1
+    private(set) var appliedThemeKey: ThemeKey?
+    private(set) var appliedLayoutKey: LayoutKey?
 
     nonisolated override var isFlipped: Bool { true }
 
@@ -117,7 +156,8 @@ final class PalettePreviewPaneView: NSView {
         guard item?.id != shownID || version != shownVersion else { return }
         shownID = item?.id
         shownVersion = version
-        titleLabel.stringValue = item?.title ?? ""
+        let nextTitle = item?.title ?? ""
+        if titleLabel.stringValue != nextTitle { titleLabel.stringValue = nextTitle }
         icon.image = item.flatMap { item in
             item.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: Metrics.iconSize) }
                 ?? PaletteText.symbol(item.symbol ?? "command", size: Metrics.iconSize)
@@ -151,43 +191,71 @@ final class PalettePreviewPaneView: NSView {
         needsLayout = true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            hairline.layer?.backgroundColor = Palette.separator.cgColor
-            icon.contentTintColor = Palette.textSecondary
-            for (index, line) in lines.enumerated() {
-                line.fill.layer?.backgroundColor = index.isMultiple(of: 2) ? Palette.hoverFill.cgColor : NSColor.clear.cgColor
+            let sep = Palette.separator, sec = Palette.textSecondary, hover = Palette.hoverFill
+            let themeKey: ThemeKey? = if let sepKey = ColorKey(sep, in: effectiveAppearance),
+                                         let secKey = ColorKey(sec, in: effectiveAppearance),
+                                         let hovKey = ColorKey(hover, in: effectiveAppearance) {
+                ThemeKey(separator: sepKey, textSecondary: secKey, hoverFill: hovKey, lineCount: lines.count, scale: scale)
+            } else {
+                nil
             }
+            if let themeKey, appliedThemeKey == themeKey { return }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                let sepCG = sep.cgColor, hoverCG = hover.cgColor, clearCG = NSColor.clear.cgColor
+                if hairline.layer?.backgroundColor != sepCG { hairline.layer?.backgroundColor = sepCG }
+                icon.contentTintColor = sec
+                for (index, line) in lines.enumerated() {
+                    let bg = index.isMultiple(of: 2) ? hoverCG : clearCG
+                    if line.fill.layer?.backgroundColor != bg { line.fill.layer?.backgroundColor = bg }
+                }
+            }
+            appliedThemeKey = themeKey
         }
-        let hairlineFrame = NSRect(x: 0, y: 0, width: Metrics.dividerThickness, height: bounds.height)
+        let dividerThickness = Metrics.dividerThickness, listInset = PaletteLayout.listInset
+        let rowHeight = PaletteLayout.rowHeight, iconBox = PaletteLayout.iconBox
+        let lineHeight = PaletteLayout.actionsMenuRowHeight
+        let space2 = Metrics.space2, space3 = Metrics.space3
+        let inset = listInset + space2
+        let left = dividerThickness + inset, width = max(0, bounds.width - left - inset)
+        let cornerRadius = PaletteLayout.nestedCornerRadius(inset: inset, fitting: NSSize(width: width, height: lineHeight))
+        let bodyFont = lines.first?.label.font
+        let layoutKey = LayoutKey(
+            bounds: bounds, shownID: shownID, shownVersion: shownVersion, shownCount: shownCount,
+            dividerThickness: dividerThickness, listInset: listInset, rowHeight: rowHeight, iconBox: iconBox,
+            actionsMenuRowHeight: lineHeight, space2: space2, space3: space3, cornerRadius: cornerRadius,
+            titleFont: titleLabel.font, headingFont: heading.font, bodyFont: bodyFont, scale: scale
+        )
+        if appliedLayoutKey == layoutKey { return }
+        let hairlineFrame = NSRect(x: 0, y: 0, width: dividerThickness, height: bounds.height)
         if hairline.frame != hairlineFrame { hairline.frame = hairlineFrame }
-        let inset = PaletteLayout.listInset + Metrics.space2
-        let left = Metrics.dividerThickness + inset, width = max(0, bounds.width - left - inset)
-        let rowHeight = PaletteLayout.rowHeight
         // The selection's icon and title on top, as its row draws them.
-        var y = PaletteLayout.listInset
-        let iconBox = PaletteLayout.iconBox
-        let iconFrame = NSRect(x: left + Metrics.space2, y: y + (rowHeight - iconBox) / 2, width: iconBox, height: iconBox)
+        var y = listInset
+        let iconFrame = NSRect(x: left + space2, y: y + (rowHeight - iconBox) / 2, width: iconBox, height: iconBox)
         if icon.frame != iconFrame { icon.frame = iconFrame }
-        let titleX = iconFrame.maxX + Metrics.space3
+        let titleX = iconFrame.maxX + space3
         let titleHeight = PaletteText.height(titleLabel)
         let titleFrame = pixelAligned(NSRect(x: titleX, y: y + (rowHeight - titleHeight) / 2,
-                                             width: max(0, left + width - Metrics.space2 - titleX), height: titleHeight))
+                                             width: max(0, left + width - space2 - titleX), height: titleHeight))
         if titleLabel.frame != titleFrame { titleLabel.frame = titleFrame }
-        y += rowHeight + Metrics.space3
+        y += rowHeight + space3
         let headingHeight = PaletteText.height(heading)
-        let headingFrame = pixelAligned(NSRect(x: left + Metrics.space2, y: y, width: max(0, width - Metrics.space2 * 2), height: headingHeight))
+        let headingFrame = pixelAligned(NSRect(x: left + space2, y: y, width: max(0, width - space2 * 2), height: headingHeight))
         if heading.frame != headingFrame { heading.frame = headingFrame }
-        y += headingHeight + Metrics.space2
-        let lineHeight = PaletteLayout.actionsMenuRowHeight
-        let bodyFont = lines.first?.label.font
+        y += headingHeight + space2
         if bodyFont != cachedLabelFont {
             cachedLabelFont = bodyFont
             cachedLabelWidths.removeAll(keepingCapacity: true)
         }
         let textHeight = lines.first.map { PaletteText.height($0.label) } ?? 0
-        let cornerRadius = PaletteLayout.nestedCornerRadius(inset: inset, fitting: NSSize(width: width, height: lineHeight))
         for (index, line) in lines.enumerated() {
             let hidden = index >= shownCount
             if line.fill.isHidden != hidden { line.fill.isHidden = hidden }
@@ -203,12 +271,13 @@ final class PalettePreviewPaneView: NSView {
             }
             let textY = y + (lineHeight - textHeight) / 2
             let labelWidth = min(cachedLabelWidths[index], width * 0.45)
-            let labelFrame = pixelAligned(NSRect(x: left + Metrics.space2, y: textY, width: labelWidth, height: textHeight))
+            let labelFrame = pixelAligned(NSRect(x: left + space2, y: textY, width: labelWidth, height: textHeight))
             if line.label.frame != labelFrame { line.label.frame = labelFrame }
-            let valueX = labelFrame.maxX + Metrics.space3
-            let valueFrame = pixelAligned(NSRect(x: valueX, y: textY, width: max(0, left + width - Metrics.space2 - valueX), height: textHeight))
+            let valueX = labelFrame.maxX + space3
+            let valueFrame = pixelAligned(NSRect(x: valueX, y: textY, width: max(0, left + width - space2 - valueX), height: textHeight))
             if line.value.frame != valueFrame { line.value.frame = valueFrame }
             y += lineHeight
         }
+        appliedLayoutKey = layoutKey
     }
 }
