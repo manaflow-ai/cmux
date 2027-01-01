@@ -1126,6 +1126,9 @@ fn run(args: &Args) -> Res<()> {
                     return Err(fatal.into());
                 }
                 eprintln!("linux-host: hub link: {e}");
+                if hub.renews_as_machine() && is_unknown_device(&*e) {
+                    rejoin_hub(&hub);
+                }
             }
         }
         if started.elapsed() > Duration::from_secs(60) {
@@ -1135,6 +1138,32 @@ fn run(args: &Args) -> Res<()> {
             return Err(retired(&why));
         }
         backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+/// The hub's "this device is not registered here" (401 `bad_signature`, `unknown device`):
+/// the machine session signed in (`/v1/auth/machine` checks the credential, not the device),
+/// but the account's data in this build space has no such device. A dev build's host whose
+/// enable registered it in another space (run 46622780286: every hub link of the
+/// remote-commands timing host got this for 30 minutes), or a hub that lost the row.
+pub(crate) fn is_unknown_device(e: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    e.downcast_ref::<HubError>().is_some_and(|h| {
+        h.status == 401 && h.code == "bad_signature" && h.message == "unknown device"
+    })
+}
+
+/// A joined machine's host registers this desktop again, in the space it serves in, and turns
+/// sharing on, as its first sign-in did ([`sign_in_machine`]): the hub had no record of it
+/// there, so no person's "off" is undone. Only a machine session may: a person's host
+/// (anchored) needs their sign-in. What failed is one line; the next link tries again.
+fn rejoin_hub(hub: &Hub) {
+    let healed = hub.register("linux").and_then(|_| hub.set_shared(true)).map(|_| ());
+    match healed {
+        Ok(()) => eprintln!(
+            "linux-host: the hub did not know this desktop{}; registered it again",
+            hub.build_space().map(|s| format!(" in build space {s}")).unwrap_or_default()
+        ),
+        Err(e) => eprintln!("linux-host: registering this desktop again failed: {e}"),
     }
 }
 
