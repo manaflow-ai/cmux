@@ -93,15 +93,26 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     () => (allConnections ?? []).filter((c) => particleOn || !isParticle(c)),
     [allConnections, particleOn],
   );
-  const cloudRows = connections.filter(
-    (c) =>
-      c.kind !== "native-login" &&
-      (isCloudSubscription(c) ||
-        (c.canServeCloud ?? c.servesCloud) ||
-        c.kind === "endpoint" ||
-        c.provider === "openrouter"),
-  );
-  const routeRows = cloud ? cloudRows : connections.filter((c) => c.kind !== "native-login");
+  const cloudRows: ModelConnection[] = [];
+  const nonNativeRows: ModelConnection[] = [];
+  const nativeLoginRows: ModelConnection[] = [];
+  for (let i = 0; i < connections.length; i += 1) {
+    const c = connections[i]!;
+    if (c.kind === "native-login") {
+      nativeLoginRows.push(c);
+      continue;
+    }
+    nonNativeRows.push(c);
+    if (
+      isCloudSubscription(c) ||
+      (c.canServeCloud ?? c.servesCloud) ||
+      c.kind === "endpoint" ||
+      c.provider === "openrouter"
+    ) {
+      cloudRows.push(c);
+    }
+  }
+  const routeRows = cloud ? cloudRows : nonNativeRows;
   const cloudClaude = models?.cloudClaudeLogin;
   const namedVisit = machineName ? request : null;
   const explicitVisit = machine ? request : null;
@@ -132,31 +143,46 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
           defaultFor: [],
         }
       : undefined;
-  const nativeGoogleRows: ModelConnection[] = cloud
-    ? (
-        [
-          ["antigravity", "Antigravity", models?.cloudAntigravityLogin],
-          ["gemini", "Gemini", models?.cloudGeminiLogin],
-        ] as const
-      )
-        .filter(([, , login]) => login?.phase === "connected" && !!login.machine)
-        .map(([agent, label]) => ({
-          id: `${agent}-cloud-login`,
-          kind: "subscription",
-          provider: "google",
-          families: [agent],
-          label,
-          signedIn: true,
-          servesCloud: true,
-          enabled: true,
-          email: null,
-          plan: null,
-          defaultFor: [],
-        }))
-    : [];
-  const displayed = cloud
-    ? [...(nativeCloud ? [nativeCloud] : []), ...nativeGoogleRows, ...routeRows]
-    : [...routeRows, ...connections.filter((c) => c.kind === "native-login")];
+  const displayed: ModelConnection[] = [];
+  if (cloud) {
+    if (nativeCloud) displayed.push(nativeCloud);
+    const agLogin = models?.cloudAntigravityLogin;
+    if (agLogin?.phase === "connected" && !!agLogin.machine) {
+      displayed.push({
+        id: "antigravity-cloud-login",
+        kind: "subscription",
+        provider: "google",
+        families: ["antigravity"],
+        label: "Antigravity",
+        signedIn: true,
+        servesCloud: true,
+        enabled: true,
+        email: null,
+        plan: null,
+        defaultFor: [],
+      });
+    }
+    const geminiLogin = models?.cloudGeminiLogin;
+    if (geminiLogin?.phase === "connected" && !!geminiLogin.machine) {
+      displayed.push({
+        id: "gemini-cloud-login",
+        kind: "subscription",
+        provider: "google",
+        families: ["gemini"],
+        label: "Gemini",
+        signedIn: true,
+        servesCloud: true,
+        enabled: true,
+        email: null,
+        plan: null,
+        defaultFor: [],
+      });
+    }
+    for (let i = 0; i < routeRows.length; i += 1) displayed.push(routeRows[i]!);
+  } else {
+    for (let i = 0; i < routeRows.length; i += 1) displayed.push(routeRows[i]!);
+    for (let i = 0; i < nativeLoginRows.length; i += 1) displayed.push(nativeLoginRows[i]!);
+  }
   const claudeAvailable = models?.claudeCodeAvailable;
   const cloudClaudeMachine = cloud && !namedVisit && claudeLogin?.machineName;
   useEffect(() => {
@@ -322,13 +348,29 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   }
   const ids = routeRows.map(({ id }) => id);
   const order = (next: string[]) => {
-    if (locked || next.every((id, index) => id === ids[index])) return;
-    const reordered = next.values();
+    if (locked) return;
+    let unchanged = true;
+    for (let i = 0; i < next.length; i += 1) {
+      if (next[i] !== ids[i]) {
+        unchanged = false;
+        break;
+      }
+    }
+    if (unchanged) return;
+    let nextIdx = 0;
     const visible = new Set(ids);
     // Every connection, hidden ones too (a Particle one while its gate is closed), so a hidden row keeps its place.
-    const ordered = (allConnections ?? [])
-      .filter(({ kind }) => kind !== "native-login")
-      .map((c) => (visible.has(c.id) ? (reordered.next().value ?? c.id) : c.id));
+    const ordered: string[] = [];
+    const source = allConnections ?? [];
+    for (let i = 0; i < source.length; i += 1) {
+      const c = source[i]!;
+      if (c.kind === "native-login") continue;
+      if (visible.has(c.id)) {
+        ordered.push(nextIdx < next.length ? next[nextIdx++]! : c.id);
+      } else {
+        ordered.push(c.id);
+      }
+    }
     void rowRun({ action: "order", ids: ordered });
   };
   const setup = selection && "id" in selection ? selection : undefined;

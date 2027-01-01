@@ -227,10 +227,14 @@ function outerHeight(element: HTMLElement): number {
 /// Steps (one per item) holding Find's match in this row, mounted wherever the view is, so the match is drawn, counted in order (a step without one adds none) and scrolled to (RunScroll.tsx `toolId`, VirtualTranscript.tsx `scrollRangeInBoxes`). None without Find.
 export function useRevealPins(items: readonly AcpmuxActivity[]): readonly number[] | undefined {
   const reveal = useContext(FindReveal);
-  return useMemo(
-    () => (reveal ? items.flatMap((item, at) => (revealsItem(reveal, item) ? [at] : [])) : undefined),
-    [reveal, items],
-  );
+  return useMemo(() => {
+    if (!reveal) return undefined;
+    const pinned: number[] = [];
+    for (let at = 0; at < items.length; at += 1) {
+      if (revealsItem(reveal, items[at]!)) pinned.push(at);
+    }
+    return pinned;
+  }, [reveal, items]);
 }
 
 /// The window over `keys.length` steps, each an element with `data-step={key}` child of `list`. `keys` is new only when the shape changes. `quiet(at)`: a step that draws nothing, 0 tall until drawn. `pinned`: steps mounted wherever the view is (Find's match). The focused step stays mounted, and a selection touching the list keeps every step between its ends mounted (an end in a box or past the list means that edge), so drags and Select All copy every step in order, like lineWindow.ts. Returns the pieces in order: draw each mounted one's steps and a box per `rest`.
@@ -393,7 +397,11 @@ export function useStepWindow({
       let nextUsual: number | undefined;
       if (cache.usual === undefined && seen.size) {
         // The usual step is the median drawn one, so a tall lead thought or failure doesn't set it; unmeasured steps take it.
-        const sizes = [...seen].map((at) => now.heights.height(at)).filter((height) => height > 0);
+        const sizes: number[] = [];
+        for (const at of seen) {
+          const height = now.heights.height(at);
+          if (height > 0) sizes.push(height);
+        }
         sizes.sort((a, b) => a - b);
         if (sizes.length) {
           nextUsual = sizes[sizes.length >> 1]!;

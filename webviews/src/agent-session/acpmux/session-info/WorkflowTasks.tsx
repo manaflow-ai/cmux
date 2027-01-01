@@ -86,19 +86,46 @@ export function WorkflowTasks({
   agentRowVariant?: WorkflowAgentRowVariant;
 }) {
   const t = useT();
-  const running = workflows.filter(isRunning);
-  const finished = workflows.filter((workflow) => !isRunning(workflow));
+  const running: (typeof workflows)[number][] = [];
+  const finished: (typeof workflows)[number][] = [];
+  for (let i = 0; i < workflows.length; i += 1) {
+    const workflow = workflows[i]!;
+    if (isRunning(workflow)) running.push(workflow);
+    else finished.push(workflow);
+  }
   // One clock for every row: a running workflow's elapsed time keeps moving even before its first
   // agent event arrives (or while all of its agents are queued), and so does a command one of its
   // agents left running. Nothing running, no timer.
-  const commandRuns = [...(commands?.byAgent.values() ?? []), ...(commands?.byWorkflow.values() ?? [])].some((list) =>
-    list.some((command) => command.state === "running"),
-  );
+  let commandRuns = false;
+  if (commands) {
+    for (const list of commands.byAgent.values()) {
+      for (let i = 0; i < list.length; i += 1) {
+        if (list[i]!.state === "running") {
+          commandRuns = true;
+          break;
+        }
+      }
+      if (commandRuns) break;
+    }
+    if (!commandRuns) {
+      for (const list of commands.byWorkflow.values()) {
+        for (let i = 0; i < list.length; i += 1) {
+          if (list[i]!.state === "running") {
+            commandRuns = true;
+            break;
+          }
+        }
+        if (commandRuns) break;
+      }
+    }
+  }
+  const orderedWorkflows =
+    finished.length === 0 ? running : running.length === 0 ? finished : [...running, ...finished];
   const now = useNow(running.length > 0 || commandRuns);
   return (
     <div className="acpmux-workflow-tasks">
       {/* One keyed list preserves phase disclosure and row identity across lifecycle changes. */}
-      {[...running, ...finished].map((workflow, index) => (
+      {orderedWorkflows.map((workflow, index) => (
         <Fragment key={workflow.id}>
           {/* Only mixed groups need a heading, and only the finished one: the running ones lead the
               list and need no word (Leo, 2026-11-23: ""running" doesn't need text. it can usually just
@@ -162,11 +189,13 @@ function WorkflowTask({
   const shared = sharedModel(workflow.agents);
   const elapsed =
     workflow.elapsedMs ?? (workflow.startedAt !== undefined ? Math.max(0, now - workflow.startedAt) : undefined);
-  const tokens = workflow.tokens !== undefined ? [tokensLabel(t, workflow.tokens)] : [];
+  const tokenPart = workflow.tokens !== undefined ? tokensLabel(t, workflow.tokens) : undefined;
   // The workflow's model and effort, named once here: an agent row names its own only where it differs.
-  const model = shared.model
-    ? [[modelName(shared.model), shared.effort].filter((value): value is string => Boolean(value)).join(" · ")]
-    : [];
+  let modelPart: string | undefined;
+  if (shared.model) {
+    const name = modelName(shared.model);
+    modelPart = name ? (shared.effort ? `${name} · ${shared.effort}` : name) : (shared.effort ?? "");
+  }
   // Running: what its agents do now. Finished: how it ended and its size.
   const status =
     workflow.state === "completed"
@@ -174,14 +203,13 @@ function WorkflowTask({
         ? undefined
         : t("bgTask.state.completed")
       : stateWord(t, workflow.state);
-  const meta: CountPart[] = running
-    ? [...countLine(t, counts), ...tokens, ...model]
-    : [
-        ...(status ? [status] : []),
-        ...(counts.total > 0 ? [t("subagents.pill", { n: counts.total })] : []),
-        ...tokens,
-        ...model,
-      ];
+  const meta: CountPart[] = running ? countLine(t, counts).slice() : [];
+  if (!running) {
+    if (status) meta.push(status);
+    if (counts.total > 0) meta.push(t("subagents.pill", { n: counts.total }));
+  }
+  if (tokenPart !== undefined) meta.push(tokenPart);
+  if (modelPart !== undefined) meta.push(modelPart);
   const phases = workflow.phases;
   const { finished } = splitAgents(workflow.agents);
   const own = commands?.byWorkflow.get(workflow.id) ?? NO_COMMANDS;
@@ -351,8 +379,21 @@ function FinishedAgents({
   const [shown, setShown] = useState(FINISHED_PAGE);
   // An agent that ended with a command of its still running stays in sight, its row first and outside
   // the fold and the paging, so that command's time and Stop never hide.
-  const busy = agents.filter((agent) => commandsOf(agent).some((command) => command.state === "running"));
-  const rest = agents.filter((agent) => !busy.includes(agent));
+  const busy: WorkflowAgent[] = [];
+  const rest: WorkflowAgent[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    const agentCommands = commandsOf(agent);
+    let isBusy = false;
+    for (let c = 0; c < agentCommands.length; c += 1) {
+      if (agentCommands[c]!.state === "running") {
+        isBusy = true;
+        break;
+      }
+    }
+    if (isBusy) busy.push(agent);
+    else rest.push(agent);
+  }
   const row = (agent: WorkflowAgent) => (
     <WorkflowAgentRow
       key={agent.id}
@@ -487,15 +528,20 @@ export function WorkflowAgentRow({
   // Its model where it is not the workflow's (with its effort), else its effort alone where only that
   // differs.
   const own = agentModelLabel(agent, shared ?? sharedModel(workflow.agents));
-  const modelLabel = own?.model
-    ? t("workflow.model", {
-        model: [modelName(own.model), own.effort].filter((value): value is string => Boolean(value)).join(" · "),
-      })
-    : own?.effort;
+  let ownModelText: string | undefined;
+  if (own?.model) {
+    const ownName = modelName(own.model);
+    ownModelText = ownName ? (own.effort ? `${ownName} · ${own.effort}` : ownName) : (own.effort ?? "");
+  }
+  const modelLabel = ownModelText !== undefined ? t("workflow.model", { model: ownModelText }) : own?.effort;
   const message = agentLine(agent);
   const output = agent.state === "completed" ? outputMarkdown(agent) : undefined;
   const time = queued ? undefined : elapsed !== undefined ? formatDuration(elapsed) : undefined;
-  const accessibleLabel = [agent.name, modelLabel, message, state, time].filter(Boolean).join(", ");
+  let accessibleLabel = agent.name;
+  if (modelLabel) accessibleLabel = accessibleLabel ? `${accessibleLabel}, ${modelLabel}` : modelLabel;
+  if (message) accessibleLabel = accessibleLabel ? `${accessibleLabel}, ${message}` : message;
+  if (state) accessibleLabel = accessibleLabel ? `${accessibleLabel}, ${state}` : state;
+  if (time) accessibleLabel = accessibleLabel ? `${accessibleLabel}, ${time}` : time;
   // Workflow agent ids name Claude's workflow transcript, not a folded subagent node. Until the
   // workflow bridge is supplied, keep this row inert rather than sending the wrong id to the
   // ordinary subagent opener.
@@ -527,8 +573,26 @@ export function WorkflowAgentRow({
   );
   // Its commands show under it, but for one that finished well the ended ones go with its output.
   // A command still running stays in sight with its Stop, whatever the agent's state.
-  const endedCommands = expandable ? commands.filter((command) => command.state !== "running") : NO_COMMANDS;
-  const shownCommands = expandable ? commands.filter((command) => command.state === "running") : commands;
+  type Cmd = (typeof commands)[number];
+  let endedCommands: readonly Cmd[];
+  let shownCommands: readonly Cmd[];
+  if (!expandable) {
+    endedCommands = NO_COMMANDS;
+    shownCommands = commands;
+  } else if (commands.length === 0) {
+    endedCommands = NO_COMMANDS;
+    shownCommands = NO_COMMANDS;
+  } else {
+    const ended: Cmd[] = [];
+    const shown: Cmd[] = [];
+    for (let i = 0; i < commands.length; i += 1) {
+      const command = commands[i]!;
+      if (command.state === "running") shown.push(command);
+      else ended.push(command);
+    }
+    endedCommands = ended;
+    shownCommands = shown;
+  }
   return (
     <li className="acpmux-session-info-task acpmux-workflow-agent" data-state={agent.state}>
       <div className="acpmux-workflow-agent__row">
