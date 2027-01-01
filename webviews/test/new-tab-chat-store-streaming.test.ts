@@ -498,3 +498,76 @@ test("a hidden New Tab page parses another page's write when it shows", async ()
     else delete (window.document as unknown as Record<string, unknown>).visibilityState;
   }
 });
+
+test("a disabled shared-session hook leaves new lists unparsed until enabled", async () => {
+  const { act, createElement } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const store = await import("../src/agent-session/acpmux/newtab/chatStore");
+  const lists = streamingLists();
+  store.publishSessions(connected(lists[0]), T0 + 1);
+  const texts = Array.from({ length: 11 }, (_, index) =>
+    store.encodeChatStoreForTests(lists[index + 1], T0 + 10 + index),
+  );
+  const own = [chat(CHATS, T0)];
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  const actKey = "IS_REACT_ACT_ENVIRONMENT";
+  const hadAct = actKey in scope;
+  const savedAct = scope[actKey];
+  scope[actKey] = true;
+  const root = createRoot(host);
+  const parse = JSON.parse;
+  const writes = new Set(texts);
+  let parses = 0;
+  let parsedChars = 0;
+  JSON.parse = ((text: string, ...rest: unknown[]) => {
+    if (writes.has(text)) {
+      parses += 1;
+      parsedChars += text.length;
+    }
+    return (parse as (...args: unknown[]) => unknown)(text, ...rest);
+  }) as typeof JSON.parse;
+  function Reader({ enabled, revision }: { enabled: boolean; revision: number }) {
+    const sessions = store.useSharedSessions(own, enabled);
+    return createElement("span", null, `${revision}:${sessions[0]?.sessionId}:${sessions.length}`);
+  }
+  const render = (enabled: boolean, revision: number) =>
+    act(async () => root.render(createElement(Reader, { enabled, revision })));
+  const receive = (newValue: string) =>
+    window.dispatchEvent(new window.StorageEvent("storage", { key: store.CHAT_STORE_KEY_FOR_TESTS, newValue }));
+  try {
+    await render(false, 0);
+    expect(host.textContent).toBe("0:s-3000:1");
+    for (let index = 0; index < 10; index += 1) {
+      receive(texts[index]!);
+      await render(false, index + 1);
+      expect(host.textContent).toBe(`${index + 1}:s-3000:1`);
+    }
+    expect(parses).toBe(0);
+    expect(parsedChars).toBe(0);
+
+    await render(true, 11);
+    expect(host.textContent).toBe(`11:s-0010:${CHATS}`);
+    expect(parses).toBe(1);
+    expect(parsedChars).toBe(texts[9]!.length);
+    await render(true, 12);
+    expect(parses).toBe(1);
+
+    await render(false, 13);
+    receive(texts[10]!);
+    await render(false, 14);
+    expect(host.textContent).toBe("14:s-3000:1");
+    expect(parses).toBe(1);
+
+    await render(true, 15);
+    expect(host.textContent).toBe(`15:s-0011:${CHATS}`);
+    expect(parses).toBe(2);
+    expect(parsedChars).toBe(texts[9]!.length + texts[10]!.length);
+  } finally {
+    JSON.parse = parse;
+    await act(async () => root.unmount());
+    host.remove();
+    if (hadAct) scope[actKey] = savedAct;
+    else delete scope[actKey];
+  }
+});
