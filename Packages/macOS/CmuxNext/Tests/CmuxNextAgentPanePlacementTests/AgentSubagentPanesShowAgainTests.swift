@@ -41,8 +41,8 @@ struct AgentSubagentPanesShowAgainTests {
         #expect(recorder.revealed.isEmpty, "a new pane gets its subagent with its handshake")
         #expect(panes.open("feed", focus: true, chat: "chat", hooks: recorder.hooks))
         #expect(recorder.places == 1, "no second pane")
-        #expect(recorder.revealed.map(\.key) == ["tab-1"])
-        #expect(recorder.revealed.map(\.reveal) == [AgentSubagentPanes.reveal("feed")])
+        #expect(recorder.revealed.map { $0.key } == ["tab-1"])
+        #expect(recorder.revealed.map { $0.reveal } == [AgentSubagentPanes.reveal("feed")])
         #expect(recorder.focused == ["tab-1"])
     }
 
@@ -56,8 +56,8 @@ struct AgentSubagentPanesShowAgainTests {
         recorder.revealed.removeAll()
         #expect(panes.open("feed", focus: false, chat: "chat", hooks: recorder.hooks))
         #expect(recorder.places == 1, "no second pane")
-        #expect(recorder.revealed.map(\.key) == ["tab-1"])
-        #expect(recorder.revealed.map(\.reveal) == [AgentSubagentPanes.reveal("feed")])
+        #expect(recorder.revealed.map { $0.key } == ["tab-1"])
+        #expect(recorder.revealed.map { $0.reveal } == [AgentSubagentPanes.reveal("feed")])
         #expect(recorder.focused.isEmpty, "the chat keeps focus")
     }
 }
