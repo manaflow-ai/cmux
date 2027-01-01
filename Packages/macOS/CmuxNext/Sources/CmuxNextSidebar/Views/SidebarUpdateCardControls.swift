@@ -78,7 +78,7 @@ final class SidebarUpdateButton: NSView {
     private(set) var isEnabled = true
     /// A secondary button (the tip card's Try It): the hover fill and the
     /// primary text, never the call-to-action fill.
-    var isQuiet = false { didSet { if isQuiet != oldValue { needsDisplay = true } } }
+    var isQuiet = false { didSet { if isQuiet != oldValue { needsLayout = true; needsDisplay = true } } }
     /// A fixed fill (the notice card's prominent action keeps ``SidebarUpdateButtonStyle/inverted``);
     /// nil follows `sidebar.updateCard.button` (the update card).
     var fixedStyle: SidebarUpdateButtonStyle? { didSet { if fixedStyle != oldValue { needsLayout = true; needsDisplay = true } } }
@@ -142,6 +142,22 @@ final class SidebarUpdateButton: NSView {
         Typography.system(size: Typography.cardButton.pointSize, weight: bordered ? TypeScale.regular : TypeScale.emphasis)
     }
 
+    private struct ConfigKey: Equatable {
+        let title: String
+        let enabled: Bool
+        let help: String?
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let cornerRadius: CGFloat
+        let space2: CGFloat
+        let font: NSFont
+        let text: String
+    }
+
+    private var appliedConfig: ConfigKey?
+    private(set) var appliedLayoutKey: LayoutKey?
     private var cachedLabelTextWidth: (text: String, font: NSFont, width: CGFloat)?
     var measureLabelTextWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
@@ -163,12 +179,16 @@ final class SidebarUpdateButton: NSView {
     }
 
     func configure(title: String, enabled: Bool, help: String?) {
-        label.stringValue = title
+        let config = ConfigKey(title: title, enabled: enabled, help: help)
+        guard appliedConfig != config else { return }
+        appliedConfig = config
+        if label.stringValue != title { label.stringValue = title }
         isEnabled = enabled
         if !enabled { isPressed = false }
         setAccessibilityLabel(title)
         setAccessibilityHelp(help)
         setAccessibilityEnabled(enabled)
+        appliedLayoutKey = nil
         needsLayout = true
         needsDisplay = true
     }
@@ -178,10 +198,17 @@ final class SidebarUpdateButton: NSView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius
-        label.font = Self.font(bordered: isBordered)
+        let cornerRadius = Metrics.buttonCornerRadius
+        let font = Self.font(bordered: isBordered)
+        let space2 = Metrics.space2
+        let key = LayoutKey(bounds: bounds, cornerRadius: cornerRadius, space2: space2, font: font, text: label.stringValue)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
+        if label.font != font { label.font = font }
         let h = ceil(label.intrinsicContentSize.height)
-        label.frame = NSRect(x: Metrics.space2, y: (bounds.height - h) / 2, width: max(0, bounds.width - 2 * Metrics.space2), height: h)
+        let frame = NSRect(x: space2, y: (bounds.height - h) / 2, width: max(0, bounds.width - 2 * space2), height: h)
+        if label.frame != frame { label.frame = frame }
     }
 
     /// The fill and text colors of `style` (theme-scoped: call inside
