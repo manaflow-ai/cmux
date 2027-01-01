@@ -702,7 +702,7 @@ fn app_try_copy_summary_names_the_socket_and_the_way_out() {
         "applied": { "web": { "how": "dev server" }, "rust": { "how": "published tree build" } },
     });
     let text = copy::running(&result, Path::new("/Applications/cmux NIGHTLY.app"), "/src/cmux");
-    assert!(text.contains("cmux --app-socket '/tmp/side sock' <command>"), "{text}");
+    assert!(text.contains("app/Contents/Resources/bin/cmux' --app-socket '/tmp/side"), "{text}");
     assert!(text.contains("cmux app try /src/cmux --stop"), "{text}");
     assert!(text.contains("cmux app try /src/cmux --extract"), "{text}");
     assert!(text.contains("(12.3 s)"), "{text}");

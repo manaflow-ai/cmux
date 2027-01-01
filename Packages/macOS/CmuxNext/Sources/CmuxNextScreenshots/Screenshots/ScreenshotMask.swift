@@ -35,15 +35,21 @@ public struct ScreenshotMask {
         /// What a covered view or area is, as one machine word (`home`, `chat`, `browser`), so a
         /// capture can say what its grey areas are and nobody reads one as a blank pane.
         public let name: @MainActor (NSView) -> String
+        /// Whether `view` is a page engine's content view (a Chromium tab's or a WebKit tab's
+        /// container). Inside one of the app's own pages it is that page's content, as its web view
+        /// is, so it is not covered there; anywhere else ``covers`` decides.
+        public let isPageContent: @MainActor (NSView) -> Bool
 
         public init(covers: @escaping @MainActor (NSView) -> Bool, area: @escaping @MainActor (NSView) -> NSView?,
                     isAppPage: @escaping @MainActor (NSView) -> Bool, coversContents: @escaping @MainActor (NSView) -> Bool,
-                    name: @escaping @MainActor (NSView) -> String = { _ in "area" }) {
+                    name: @escaping @MainActor (NSView) -> String = { _ in "area" },
+                    isPageContent: @escaping @MainActor (NSView) -> Bool = { _ in false }) {
             self.covers = covers
             self.area = area
             self.isAppPage = isAppPage
             self.coversContents = coversContents
             self.name = name
+            self.isPageContent = isPageContent
         }
     }
 
@@ -126,7 +132,11 @@ public struct ScreenshotMask {
             // hidden during a capture was seen by an earlier reading (``Sampler``), and one hidden
             // before the first reading is off the screen by the capture, ``settle`` later.
             if view.isHidden || (view.alphaValue == 0 && !isMoving(view)) { return }
-            if rules.covers(view) || (view is WKWebView && !inAppPage) {
+            // A shown app page's own engine view (its web view, or the Chromium tab its page runs in) is
+            // the page's content: covering it greyed every Chromium app page, Keyboard Shortcuts included,
+            // as `browser` (a fleet Mac, 2026-11-29: a try copy's change could not be seen).
+            let pageOwn = inAppPage && (view is WKWebView || rules.isPageContent(view))
+            if !pageOwn && (rules.covers(view) || view is WKWebView) {
                 add(view)
                 return
             }
