@@ -298,10 +298,14 @@ export function withSharedShapes<S extends Summary>(session: S): S {
 }
 
 function pageOf<S extends Summary>(reply: any): SessionPage<S> {
-  const sessions = (Array.isArray(reply?.sessions) ? reply.sessions : []).filter(
-    (session: any): session is S => typeof session?.sessionId === "string" && session.sessionId !== "",
-  );
-  for (const session of sessions) withSharedShapes(session);
+  const rawSessions = Array.isArray(reply?.sessions) ? reply.sessions : [];
+  const sessions: S[] = [];
+  for (let i = 0; i < rawSessions.length; i += 1) {
+    const session = rawSessions[i];
+    if (typeof session?.sessionId === "string" && session.sessionId !== "") {
+      sessions.push(withSharedShapes(session as S));
+    }
+  }
   // A page may have no usable rows yet still continue: the cursor belongs to the daemon's page, not what the client shows.
   const next = typeof reply?.nextCursor === "string" ? reply.nextCursor : undefined;
   const tab = typeof reply?.tabSessionId === "string" && reply.tabSessionId ? reply.tabSessionId : undefined;
