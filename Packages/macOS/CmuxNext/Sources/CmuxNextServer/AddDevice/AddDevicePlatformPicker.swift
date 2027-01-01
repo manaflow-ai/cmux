@@ -4,8 +4,15 @@ import CmuxNextDesign
 /// Settings Phase 1 segmented pill picker for "Install on a new device" platforms.
 @MainActor
 final class AddDevicePlatformPicker: NSView {
+    private struct TrackKey: Equatable {
+        let fill: AddDevicePlatformButton.ChannelKey
+        let cornerRadius: CGFloat
+    }
+
     private let onSelect: (AddDevicePlatform) -> Void
-    private var buttons: [AddDevicePlatformButton] = []
+    private(set) var buttons: [AddDevicePlatformButton] = []
+    private var appliedTrackKey: TrackKey?
+    var onApplyTrackTheme: (@MainActor () -> Void)?
 
     init(selected: AddDevicePlatform, onSelect: @escaping (AddDevicePlatform) -> Void) {
         self.onSelect = onSelect
@@ -65,21 +72,67 @@ final class AddDevicePlatformPicker: NSView {
     private func applyTheme() {
         let isDark = themeTokens.isDark
         performWithTheme {
+            guard let layer else {
+                appliedTrackKey = nil
+                return
+            }
             let ink = Palette.sheetText(.primary)
-            layer?.cornerRadius = Metrics.buttonContainer(padding: 2).outerRadius // radius-allow: segmented pill track container around platform buttons
-            layer?.cornerCurve = .continuous
-            layer?.backgroundColor = ink.withAlphaComponent(isDark ? 0.06 : 0.055).cgColor
+            let fill = ink.withAlphaComponent(isDark ? 0.06 : 0.055)
+            let radius = Metrics.buttonContainer(padding: 2).outerRadius // radius-allow: segmented pill track container around platform buttons
+            let key = AddDevicePlatformButton.ChannelKey(fill, appearance: effectiveAppearance).map {
+                TrackKey(fill: $0, cornerRadius: radius)
+            }
+            if let key, appliedTrackKey == key { return }
+            layer.cornerRadius = radius
+            layer.cornerCurve = .continuous
+            layer.backgroundColor = fill.cgColor
+            appliedTrackKey = key
+            onApplyTrackTheme?()
         }
     }
 }
 
 @MainActor
 final class AddDevicePlatformButton: ClickableButton {
+    struct ChannelKey: Equatable {
+        let red, green, blue, alpha: CGFloat
+        init?(_ color: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    struct TitleRenderKey: Equatable {
+        let title: String
+        let font: NSFont
+        let textColor: ChannelKey
+    }
+
+    private struct LayerStyleKey: Equatable {
+        let fill: ChannelKey
+        let borderColor: ChannelKey?
+        let borderWidth: CGFloat
+        let cornerRadius: CGFloat
+    }
+
     private let selected: Bool
     private var hovering = false { didSet { if hovering != oldValue { applyTheme() } } }
     private var tracking: NSTrackingArea?
-    private(set) var cachedTitleKey: (title: String, font: NSFont, color: NSColor)?
+    private(set) var cachedTitleKey: TitleRenderKey?
+    private var appliedLayerKey: LayerStyleKey?
     private(set) var cachedIntrinsicWidth: (title: String, font: NSFont, width: CGFloat)?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, color in
+        NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
+    }
+    var measureTitleWidth: @MainActor (NSAttributedString) -> CGFloat = { ceil($0.size().width) }
+    var onApplyLayerStyle: (@MainActor () -> Void)?
 
     init(title: String, selected: Bool, tag: Int, target: AnyObject?, action: Selector) {
         self.selected = selected
@@ -114,12 +167,16 @@ final class AddDevicePlatformButton: ClickableButton {
     override var intrinsicContentSize: NSSize {
         let font = Typography.cardButton
         let currentTitle = title
-        if let cached = cachedIntrinsicWidth, cached.title == currentTitle, cached.font == font {
-            return NSSize(width: cached.width, height: 26)
+        let matchesRendered = cachedTitleKey?.title == currentTitle && cachedTitleKey?.font == font
+        let width: CGFloat
+        if matchesRendered, let cached = cachedIntrinsicWidth, cached.title == currentTitle, cached.font == font {
+            width = cached.width
+        } else {
+            width = measureTitleWidth(attributedTitle) + 20
+            if matchesRendered {
+                cachedIntrinsicWidth = (currentTitle, font, width)
+            }
         }
-        let size = attributedTitle.size()
-        let width = ceil(size.width) + 20
-        cachedIntrinsicWidth = (currentTitle, font, width)
         return NSSize(width: width, height: 26)
     }
 
@@ -146,9 +203,10 @@ final class AddDevicePlatformButton: ClickableButton {
         applyTheme()
     }
 
-    private func applyTheme() {
+    func applyTheme() {
         let isDark = themeTokens.isDark
         performWithTheme {
+            let appearance = effectiveAppearance
             let ink = Palette.sheetText(.primary)
             let fill: NSColor = if isHighlighted {
                 Palette.pressedFill
@@ -160,21 +218,49 @@ final class AddDevicePlatformButton: ClickableButton {
                 .clear
             }
             let textColor = selected || hovering ? ink : Palette.sheetText(.secondary)
-            layer?.cornerRadius = Metrics.buttonCornerRadius
-            layer?.cornerCurve = .continuous
-            layer?.backgroundColor = fill.cgColor
-            layer?.borderWidth = selected ? addDeviceHairline(in: window) : 0
-            layer?.borderColor = selected ? Palette.separator.cgColor : nil
+            let radius = Metrics.buttonCornerRadius
+            let borderWidth = selected ? addDeviceHairline(in: window) : 0
+            let borderColor: NSColor? = selected ? Palette.separator : nil
+
+            if let layer {
+                let layerKey: LayerStyleKey?
+                if let fillKey = ChannelKey(fill, appearance: appearance) {
+                    if let borderColor {
+                        layerKey = ChannelKey(borderColor, appearance: appearance).map {
+                            LayerStyleKey(fill: fillKey, borderColor: $0, borderWidth: borderWidth, cornerRadius: radius)
+                        }
+                    } else {
+                        layerKey = LayerStyleKey(fill: fillKey, borderColor: nil, borderWidth: borderWidth, cornerRadius: radius)
+                    }
+                } else {
+                    layerKey = nil
+                }
+                if layerKey == nil || appliedLayerKey != layerKey {
+                    layer.cornerRadius = radius
+                    layer.cornerCurve = .continuous
+                    layer.backgroundColor = fill.cgColor
+                    layer.borderWidth = borderWidth
+                    layer.borderColor = borderColor?.cgColor
+                    appliedLayerKey = layerKey
+                    onApplyLayerStyle?()
+                }
+            } else {
+                appliedLayerKey = nil
+            }
+
             let buttonFont = Typography.cardButton
             let currentTitle = title
-            if cachedTitleKey?.title != currentTitle || cachedTitleKey?.font != buttonFont || cachedTitleKey?.color != textColor {
-                let sizeChanged = cachedTitleKey?.title != currentTitle || cachedTitleKey?.font != buttonFont
-                cachedTitleKey = (currentTitle, buttonFont, textColor)
-                if sizeChanged { cachedIntrinsicWidth = nil }
-                attributedTitle = NSAttributedString(string: currentTitle, attributes: [
-                    .font: buttonFont,
-                    .foregroundColor: textColor,
-                ])
+            let titleKey = ChannelKey(textColor, appearance: appearance).map {
+                TitleRenderKey(title: currentTitle, font: buttonFont, textColor: $0)
+            }
+            let titleStringMismatch = attributedTitle.string != currentTitle
+            if titleStringMismatch || titleKey == nil || cachedTitleKey != titleKey {
+                let previousTitleKey = cachedTitleKey
+                attributedTitle = makeAttributedTitle(currentTitle, buttonFont, textColor)
+                cachedTitleKey = titleKey
+                if titleStringMismatch || previousTitleKey?.title != currentTitle || previousTitleKey?.font != buttonFont {
+                    cachedIntrinsicWidth = nil
+                }
             }
         }
     }
