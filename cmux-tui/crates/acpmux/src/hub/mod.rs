@@ -230,6 +230,8 @@ pub(crate) mod session_lifecycle;
 mod lane_death_watch;
 // A closed session's exit record goes to its parent (`exit_notify.rs`).
 mod exit_notify;
+// A replayed Antigravity turn's own times (`antigravity_history.rs`).
+mod antigravity_history;
 // The per-lane fan-out cap (`lane_fanout.rs`).
 pub(crate) mod lane_fanout;
 mod lane_report_reads;

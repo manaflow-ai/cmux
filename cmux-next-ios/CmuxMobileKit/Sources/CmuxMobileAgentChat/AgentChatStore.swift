@@ -27,6 +27,10 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var status: Status = .running
     public var startedAt: Date?
     public var endedAt: Date?
+    /// The agent gave no times for this past turn (acpmux hub/load_history.rs `untimed`): its
+    /// records have the time they were read, so no line says how long it took. Nil
+    /// otherwise, and in a chat kept before this was written.
+    public var untimed: Bool?
     public var errorText: String?
     /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
     /// the fold says "You stopped after" only for `person` (``MacTurnFold/label(_:_:calls:cause:)``).
@@ -88,7 +92,7 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     }
 
     public var duration: TimeInterval? {
-        guard let startedAt else { return nil }
+        guard let startedAt, untimed != true else { return nil }
         return (endedAt ?? Date()).timeIntervalSince(startedAt)
     }
 
@@ -1337,11 +1341,12 @@ public final class AgentChatStore {
         case .queuePaused(let paused, let reason):
             queuePaused = paused
             queuePauseReason = paused ? reason : nil
-        case .turnResult(let turnId, let status, let errorText, let at, let stopCause):
+        case .turnResult(let turnId, let status, let errorText, let at, let stopCause, let untimed):
             mutateTurn(turnId) { turn in
                 turn.retry = nil
                 turn.status = status
                 turn.endedAt = at
+                turn.untimed = untimed ? true : nil
                 turn.errorText = errorText
                 turn.stopCause = stopCause
                 for index in turn.items.indices {
@@ -1767,7 +1772,7 @@ public final class AgentChatStore {
         case .userMessage(_, _, let turnId, _, _):
             inSpilledTurn = spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
             return inSpilledTurn
-        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _, _), .turnSeq(let turnId, _),
+        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _, _, _), .turnSeq(let turnId, _),
              .promptSeq(let turnId, _), .promptFrom(let turnId, _), .backgroundEnd(let turnId, _):
             return spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
         case .update:

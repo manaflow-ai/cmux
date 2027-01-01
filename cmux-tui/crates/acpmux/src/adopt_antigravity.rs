@@ -423,7 +423,7 @@ fn backup_sqlite_read_only(
         (false, _) => {
             // No `-wal` present: open with `immutable=1` so SQLite creates zero lock, journal,
             // or `-shm` files in the Desktop store.
-            let uri = immutable_uri(source_db);
+            let uri = sqlite_uri(source_db, "immutable=1");
             let src_conn = Connection::open_with_flags(
                 uri,
                 OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -460,8 +460,8 @@ fn run_backup(src: &Connection, dst: &mut Connection, id: &str) -> Result<(), St
     Ok(())
 }
 
-/// `file:<percent-encoded path>?immutable=1` (`file:///C:/x` on Windows).
-fn immutable_uri(path: &Path) -> String {
+/// `file:<percent-encoded path>?<query>` (`file:///C:/x` on Windows).
+pub(crate) fn sqlite_uri(path: &Path, query: &str) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     let mut uri = String::from("file:");
     if !text.starts_with('/') {
@@ -474,7 +474,8 @@ fn immutable_uri(path: &Path) -> String {
             uri.push_str(&format!("%{byte:02X}"));
         }
     }
-    uri.push_str("?immutable=1");
+    uri.push('?');
+    uri.push_str(query);
     uri
 }
 
