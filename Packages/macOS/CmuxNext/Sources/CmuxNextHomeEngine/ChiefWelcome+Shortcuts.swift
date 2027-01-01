@@ -24,66 +24,30 @@ extension ChiefWelcome {
     /// and their order are `welcome.shortcutActions`: the shortcuts people use every day (cmux#48416),
     /// then Start Agent from Any App, whose key is off until the person turns it on.
     @MainActor public static func text(_ registry: ActionRegistry, anyAppOn: Bool = false) -> String {
-        let actions: ShortcutActions = welcomeRule("welcome.shortcutActions", HomeRules.Empty(),
-                                                   fallback: ShortcutActions(actions: [], anyAppAction: nil))
+        let actions = welcomeRule("welcome.shortcutActions", HomeRules.Empty(), fallback: HomeRules.WelcomeShortcutActions(
+            actions: [], anyAppAction: "", anyAppLink: ""))
         let shortcut = { (id: String) -> Shortcut? in
             let action = ActionID(rawValue: id)
             guard let steps = registry.shortcutSteps(for: action), let title = registry.descriptor(for: action)?.title else { return nil }
-            let reply: ShortcutReply = welcomeRule("welcome.shortcut", ShortcutInput(steps: steps, title: title), fallback: ShortcutReply(shortcut: nil))
+            let reply = welcomeRule("welcome.shortcut", HomeRules.WelcomeShortcutRequest(steps: steps, title: title),
+                                    fallback: HomeRules.WelcomeShortcutReply(shortcut: nil))
             return reply.shortcut.map { Shortcut(keys: $0.keys, then: $0.then, title: $0.title) }
         }
-        return text(shortcuts: actions.actions.compactMap(shortcut), anyApp: actions.anyAppAction.flatMap(shortcut), anyAppOn: anyAppOn)
+        return text(shortcuts: actions.actions.compactMap(shortcut), anyApp: shortcut(actions.anyAppAction), anyAppOn: anyAppOn)
     }
 
     /// The about message's Markdown, kept short: one line on what Chief does, then how to use cmux (its shortcuts).
     /// `anyApp` (Start Agent from Any App) ends the shortcut list, with a link that turns its key on unless `anyAppOn`
     /// (`welcome.aboutText`).
     public nonisolated static func text(shortcuts: [Shortcut], anyApp: Shortcut? = nil, anyAppOn: Bool = false) -> String {
-        let input = AboutInput(about: HomeStrings.chiefWelcomeAbout, shortcuts: shortcuts.map(WireShortcut.init), anyApp: anyApp.map(WireShortcut.init),
-                               anyAppOn: anyAppOn, heading: HomeStrings.chiefWelcomeShortcuts,
-                               chordFormat: HomeStrings.chiefWelcomeChordFormat, anyAppFormat: HomeStrings.chiefWelcomeAnyAppFormat)
-        let reply: AboutReply = welcomeRule("welcome.aboutText", input, fallback: AboutReply(text: HomeStrings.chiefWelcomeAbout))
-        return reply.text
+        let input = HomeRules.WelcomeAboutRequest(
+            about: HomeStrings.chiefWelcomeAbout, shortcuts: shortcuts.map(\.wire), anyApp: anyApp?.wire, anyAppOn: anyAppOn,
+            heading: HomeStrings.chiefWelcomeShortcuts, chordFormat: HomeStrings.chiefWelcomeChordFormat,
+            anyAppFormat: HomeStrings.chiefWelcomeAnyAppFormat)
+        return welcomeRule("welcome.aboutText", input, fallback: HomeRules.WelcomeAboutReply(text: HomeStrings.chiefWelcomeAbout)).text
     }
 }
 
-// The shortcut ops' wire shapes (cmux-home-rules `welcome/script.rs`).
-private nonisolated struct ShortcutActions: Decodable {
-    var actions: [String]
-    var anyAppAction: String?
-}
-
-private nonisolated struct ShortcutInput: Encodable {
-    var steps: [String]
-    var title: String
-}
-
-private nonisolated struct ShortcutReply: Decodable {
-    var shortcut: WireShortcut?
-}
-
-private nonisolated struct WireShortcut: Codable {
-    var keys: String
-    var then: String?
-    var title: String
-
-    init(_ shortcut: ChiefWelcome.Shortcut) {
-        keys = shortcut.keys
-        then = shortcut.then
-        title = shortcut.title
-    }
-}
-
-private nonisolated struct AboutInput: Encodable {
-    var about: String
-    var shortcuts: [WireShortcut]
-    var anyApp: WireShortcut?
-    var anyAppOn: Bool
-    var heading: String
-    var chordFormat: String
-    var anyAppFormat: String
-}
-
-private nonisolated struct AboutReply: Decodable {
-    var text: String
+extension ChiefWelcome.Shortcut {
+    nonisolated var wire: HomeRules.WelcomeShortcut { HomeRules.WelcomeShortcut(keys: keys, then: then, title: title) }
 }

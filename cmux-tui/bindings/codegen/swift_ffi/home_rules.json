@@ -3,9 +3,14 @@
   "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine",
   "output": "HomeRulesWire.generated.swift",
   "imports": [
-    "import CmuxNextHomeModel",
-    "import CmuxNextDaemon"
+    "import CmuxNextDaemon",
+    "import CmuxNextHomeModel"
   ],
+  "names": {
+    "Value": "JSONValue",
+    "Workspace": "DockWorkspace",
+    "Strings": "HomeChiefRuleStrings"
+  },
   "types": {
     "chief_brain::heal::HandoffAction": {
       "swift": "HomeRules.HandoffAction",
@@ -156,6 +161,252 @@
     },
     "chief_brain::notices::WatchdogReply": {
       "swift": "HomeRules.WatchdogReply",
+      "access": "internal"
+    },
+    "welcome::script::Beat": {
+      "swift": "HomeRules.WelcomeBeat",
+      "access": "internal"
+    },
+    "welcome::script::Texts": {
+      "swift": "HomeRules.WelcomeTexts",
+      "access": "internal"
+    },
+    "welcome::script::Step": {
+      "swift": "HomeRules.WelcomeStep",
+      "access": "internal"
+    },
+    "welcome::script::BeatsRequest": {
+      "swift": "HomeRules.WelcomeBeatsRequest",
+      "access": "internal"
+    },
+    "welcome::script::BeatsReply": {
+      "swift": "HomeRules.WelcomeBeatsReply",
+      "access": "internal"
+    },
+    "welcome::script::PlayReply": {
+      "swift": "HomeRules.WelcomePlayReply",
+      "access": "internal"
+    },
+    "welcome::script::ImportRequest": {
+      "swift": "HomeRules.WelcomeImportRequest",
+      "access": "internal"
+    },
+    "welcome::script::ImportedMessage": {
+      "swift": "HomeRules.WelcomeImportedMessage",
+      "access": "internal"
+    },
+    "welcome::script::ImportedRequest": {
+      "swift": "HomeRules.WelcomeImportedRequest",
+      "access": "internal"
+    },
+    "welcome::script::ImportReply": {
+      "swift": "HomeRules.WelcomeImportReply",
+      "access": "internal"
+    },
+    "welcome::script::Shortcut": {
+      "swift": "HomeRules.WelcomeShortcut",
+      "access": "internal"
+    },
+    "welcome::script::ShortcutRequest": {
+      "swift": "HomeRules.WelcomeShortcutRequest",
+      "access": "internal"
+    },
+    "welcome::script::ShortcutLine": {
+      "swift": "HomeRules.WelcomeShortcutLine",
+      "access": "internal"
+    },
+    "welcome::script::ShortcutReply": {
+      "swift": "HomeRules.WelcomeShortcutReply",
+      "access": "internal"
+    },
+    "welcome::script::ShortcutActions": {
+      "swift": "HomeRules.WelcomeShortcutActions",
+      "access": "internal"
+    },
+    "welcome::script::AboutRequest": {
+      "swift": "HomeRules.WelcomeAboutRequest",
+      "access": "internal"
+    },
+    "welcome::script::AboutReply": {
+      "swift": "HomeRules.WelcomeAboutReply",
+      "access": "internal"
+    },
+    "chief_brain::watch::ReadFor": {
+      "swift": "HomeRules.WatchReadFor",
+      "access": "internal",
+      "cases": {
+        "Reread": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        },
+        "Pending": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::watch::WatchState": {
+      "swift": "HomeRules.WatchState",
+      "access": "internal",
+      "fields": {
+        "source_pid": {
+          "type": "Int32?"
+        },
+        "watched_pid": {
+          "type": "Int32?"
+        },
+        "pending_lock_pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_brain::watch::WatchEvent": {
+      "swift": "HomeRules.WatchEvent",
+      "access": "internal",
+      "cases": {
+        "Watch": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            },
+            "locked": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "LockRead": {
+          "fields": {
+            "locked": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "Exited": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            },
+            "locked": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "Restarted": {
+          "fields": {
+            "next": {
+              "type": "Int32?"
+            },
+            "locked": {
+              "type": "Int32?"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::watch::WatchEffect": {
+      "swift": "HomeRules.WatchEffect",
+      "access": "internal",
+      "cases": {
+        "ArmExitSource": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        },
+        "Report": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "Terminate": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::watch::LogLevel": {
+      "swift": "HomeRules.WatchLogLevel",
+      "access": "internal"
+    },
+    "chief_brain::watch::StepRequest": {
+      "swift": "HomeRules.WatchStepRequest",
+      "access": "internal"
+    },
+    "chief_brain::watch::StepReply": {
+      "swift": "HomeRules.WatchStepReply",
+      "access": "internal"
+    },
+    "chief_brain::relay::RouteRequest": {
+      "swift": "HomeRules.RelayRouteRequest",
+      "access": "internal",
+      "fields": {
+        "params": {
+          "type": "[String: JSONValue]"
+        }
+      }
+    },
+    "chief_brain::relay::RouteReply": {
+      "swift": "HomeRules.RelayRouteReply",
+      "access": "internal"
+    },
+    "chief_brain::relay::RetryRequest": {
+      "swift": "HomeRules.RelayRetryRequest",
+      "access": "internal"
+    },
+    "chief_brain::relay::RetryReply": {
+      "swift": "HomeRules.RelayRetryReply",
+      "access": "internal"
+    },
+    "chief_brain::relay::OwnerKey": {
+      "swift": "HomeRules.RelayOwnerKey",
+      "access": "internal",
+      "fields": {
+        "pid": {
+          "type": "Int32"
+        },
+        "generation": {
+          "type": "DaemonGeneration"
+        }
+      }
+    },
+    "chief_brain::relay::Identity": {
+      "swift": "HomeRules.RelayIdentity",
+      "access": "internal",
+      "fields": {
+        "pid": {
+          "type": "Int32"
+        },
+        "generation": {
+          "type": "DaemonGeneration"
+        }
+      }
+    },
+    "chief_brain::relay::KnownRelay": {
+      "swift": "HomeRules.KnownRelay",
+      "access": "internal"
+    },
+    "chief_brain::relay::ReuseRequest": {
+      "swift": "HomeRules.RelayReuseRequest",
+      "access": "internal"
+    },
+    "chief_brain::relay::Reuse": {
+      "swift": "HomeRules.RelayReuse",
+      "access": "internal"
+    },
+    "chief_brain::relay::ReuseReply": {
+      "swift": "HomeRules.RelayReuseReply",
       "access": "internal"
     },
     "cloud::edit_echo::Hold": {
@@ -410,11 +661,6 @@
         }
       }
     }
-  },
-  "names": {
-    "Workspace": "DockWorkspace",
-    "Strings": "HomeChiefRuleStrings",
-    "Value": "JSONValue"
   },
   "codable": {
     "chief_home::records::Record": {

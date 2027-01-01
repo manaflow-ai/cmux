@@ -58,7 +58,7 @@ pub struct Beat {
     pub typing_ms: u64,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Texts {
     pub hello: Option<String>,
@@ -125,22 +125,43 @@ pub fn play_steps(beats: &[Beat], shows_typing: bool) -> Vec<Step> {
         .collect()
 }
 
-/// The daemon's `ConversationImportRequest` for these beats, in its wire keys.
-pub fn import_request(conversation: &str, author: &str, beats: &[Beat], now_seconds: f64) -> Value {
+/// One message of the daemon's `ConversationImportRequest` (`ConversationImportedMessage`), in its wire keys.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ImportedMessage {
+    /// Always null: the owner assigns the id.
+    pub id: Option<String>,
+    pub client_msg_id: String,
+    pub author: String,
+    pub parts: Vec<Value>,
+    pub created_at: String,
+}
+
+/// The daemon's `ConversationImportRequest`, in its wire keys.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ImportedRequest {
+    pub conversation: String,
+    pub messages: Vec<ImportedMessage>,
+}
+
+/// The daemon's `ConversationImportRequest` for these beats.
+pub fn import_request(
+    conversation: &str,
+    author: &str,
+    beats: &[Beat],
+    now_seconds: f64,
+) -> ImportedRequest {
     let time = iso8601_millis(now_seconds);
-    let messages: Vec<Value> = beats
+    let messages = beats
         .iter()
-        .map(|beat| {
-            json!({
-                "id": null,
-                "client_msg_id": beat.client_id,
-                "author": author,
-                "parts": [{"type": "text", "text": beat.text}],
-                "created_at": time,
-            })
+        .map(|beat| ImportedMessage {
+            id: None,
+            client_msg_id: beat.client_id.clone(),
+            author: author.into(),
+            parts: vec![json!({"type": "text", "text": beat.text})],
+            created_at: time.clone(),
         })
         .collect();
-    json!({"conversation": conversation, "messages": messages})
+    ImportedRequest { conversation: conversation.into(), messages }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -217,40 +238,113 @@ struct TextRequest {
     text: String,
 }
 
-#[derive(Default, Deserialize)]
+/// `welcome.beats` and `welcome.playSteps`: the texts (English when missing), or the beats to play.
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct BeatsRequest {
-    #[serde(flatten)]
-    texts: Texts,
-    beats: Option<Vec<Beat>>,
-    shows_typing: bool,
+pub struct BeatsRequest {
+    pub hello: Option<String>,
+    pub about: Option<String>,
+    /// The finished background message; otherwise `backgroundFormat` (or English) with the link.
+    pub background: Option<String>,
+    pub background_format: Option<String>,
+    pub beats: Option<Vec<Beat>>,
+    pub shows_typing: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ImportRequest {
-    conversation: String,
-    #[serde(default)]
-    author: Option<String>,
-    #[serde(default)]
-    beats: Option<Vec<Beat>>,
-    #[serde(default)]
-    texts: Option<Value>,
-    now: f64,
+impl BeatsRequest {
+    pub fn texts(&self) -> Texts {
+        Texts {
+            hello: self.hello.clone(),
+            about: self.about.clone(),
+            background: self.background.clone(),
+            background_format: self.background_format.clone(),
+        }
+    }
+
+    /// Its beats, else the beats of its texts.
+    pub fn beats(&self) -> Vec<Beat> {
+        self.beats.clone().unwrap_or_else(|| beats(&self.texts()))
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ShortcutRequest {
-    steps: Vec<String>,
-    title: String,
+pub struct BeatsReply {
+    pub beats: Vec<Beat>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayReply {
+    pub beats: Vec<Beat>,
+    pub steps: Vec<Step>,
+}
+
+/// `welcome.importRequest`: `beats`, else the beats of `texts`, from `author` (the local Chief by default).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportRequest {
+    pub conversation: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub beats: Option<Vec<Beat>>,
+    #[serde(default)]
+    pub texts: Option<Texts>,
+    /// Seconds since 1970.
+    pub now: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReply {
+    pub request: ImportedRequest,
+}
+
+/// `welcome.shortcut`: one action's shortcut steps and title.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutRequest {
+    pub steps: Vec<String>,
+    pub title: String,
+}
+
+/// A shortcut line with its Markdown.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutLine {
+    pub keys: String,
+    pub then: Option<String>,
+    pub title: String,
+    pub markdown: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutReply {
+    pub shortcut: Option<ShortcutLine>,
+}
+
+/// `welcome.shortcutActions`: the actions the about message lists, then Start Agent from Any App.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutActions {
+    pub actions: Vec<String>,
+    pub any_app_action: String,
+    pub any_app_link: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AboutReply {
+    pub text: String,
 }
 
 pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
         "beats" => {
             let req: BeatsRequest = parse(request)?;
-            reply(&json!({"beats": beats(&req.texts)}))
+            reply(&BeatsReply { beats: beats(&req.texts()) })
         }
         "typingTime" => {
             let req: TextRequest = parse(request)?;
@@ -262,39 +356,36 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "playSteps" => {
             let req: BeatsRequest = parse(request)?;
-            let list = req.beats.unwrap_or_else(|| beats(&req.texts));
-            reply(&json!({"beats": list, "steps": play_steps(&list, req.shows_typing)}))
+            let list = req.beats();
+            let steps = play_steps(&list, req.shows_typing);
+            reply(&PlayReply { beats: list, steps })
         }
         "importRequest" => {
             let req: ImportRequest = parse(request)?;
-            let list = match req.beats {
-                Some(list) => list,
-                None => {
-                    let texts: Texts = match &req.texts {
-                        Some(v) => parse(v)?,
-                        None => Texts::default(),
-                    };
-                    beats(&texts)
-                }
-            };
+            let list = req.beats.unwrap_or_else(|| beats(&req.texts.unwrap_or_default()));
             let author = req.author.as_deref().unwrap_or(DEFAULT_AUTHOR);
-            reply(&json!({"request": import_request(&req.conversation, author, &list, req.now)}))
+            reply(&ImportReply {
+                request: import_request(&req.conversation, author, &list, req.now),
+            })
         }
         "shortcut" => {
             let req: ShortcutRequest = parse(request)?;
-            reply(&json!({"shortcut": Shortcut::from_steps(&req.steps, &req.title).map(|s| json!({
-                "keys": s.keys, "then": s.then, "title": s.title,
-                "markdown": s.markdown(CHORD_FORMAT),
-            }))}))
+            let shortcut = Shortcut::from_steps(&req.steps, &req.title).map(|s| ShortcutLine {
+                markdown: s.markdown(CHORD_FORMAT),
+                keys: s.keys,
+                then: s.then,
+                title: s.title,
+            });
+            reply(&ShortcutReply { shortcut })
         }
-        "shortcutActions" => reply(&json!({
-            "actions": SHORTCUT_ACTIONS,
-            "anyAppAction": ANY_APP_ACTION,
-            "anyAppLink": ANY_APP_LINK,
-        })),
+        "shortcutActions" => reply(&ShortcutActions {
+            actions: SHORTCUT_ACTIONS.iter().map(|a| (*a).to_string()).collect(),
+            any_app_action: ANY_APP_ACTION.into(),
+            any_app_link: ANY_APP_LINK.into(),
+        }),
         "aboutText" => {
             let req: AboutRequest = parse(request)?;
-            reply(&json!({"text": about_text(&req)}))
+            reply(&AboutReply { text: about_text(&req) })
         }
         _ => Err(OpError::Unknown),
     }
