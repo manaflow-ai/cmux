@@ -78,9 +78,7 @@ NIGHTLY = "cmux-need-xl"
 NIGHTLY_JIT = "cmux-need-secret-nightly"
 # Credentialed artifact publication and marker writes share the deploy route.
 DEPLOY = "cmux-need-secret-deploy"
-# The two thin trunk watchers wait more than they work, so they take the one-job VM, never an XL slot, and never plain
-# cmux-linux on a trunk run (tests/test_ci_nightly_jobs_own_label.py): the queued-leg watch (cmux#79422) and the
-# rerun-only clear of a stale linux-cross red (cmux#76781, which pull request reruns still clear on the shared pool).
+# Credentialed marker writes use the deploy pool; no current job uses the secret Nightly JIT label.
 NIGHTLY_JIT_JOBS: set[str] = set()
 DEPLOY_JOBS = {"mark-tree-commits"}
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
