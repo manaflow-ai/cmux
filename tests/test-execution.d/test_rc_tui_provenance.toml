@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_rc_tui_provenance.py"
+lane = "linux-guard"
