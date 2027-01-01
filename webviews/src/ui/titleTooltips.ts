@@ -261,15 +261,23 @@ export function installTooltips(
   }
   /** The longest of the tooltip's transitions now, in ms (0 with no stylesheet, as in a test page). */
   const fadeMs = () => {
-    const times = (value: string) =>
-      value
-        .split(",")
-        .map((part) => part.trim())
-        .map((part) => (part.endsWith("ms") ? parseFloat(part) : part.endsWith("s") ? parseFloat(part) * 1000 : 0));
+    const parseTime = (part: string) => {
+      const trimmed = part.trim();
+      return trimmed.endsWith("ms") ? parseFloat(trimmed) : trimmed.endsWith("s") ? parseFloat(trimmed) * 1000 : 0;
+    };
     const style = win.getComputedStyle(tip);
-    const durations = times(style.transitionDuration ?? "");
-    const delays = times(style.transitionDelay ?? "");
-    return Math.max(0, ...durations.map((duration, index) => duration + (delays[index] ?? 0)).filter(Number.isFinite));
+    const rawDur = style.transitionDuration ?? "";
+    const rawDel = style.transitionDelay ?? "";
+    const durations = rawDur.split(",");
+    const delays = rawDel.split(",");
+    let longest = 0;
+    for (let i = 0; i < durations.length; i += 1) {
+      const dur = parseTime(durations[i]!);
+      const del = i < delays.length ? parseTime(delays[i]!) : 0;
+      const total = dur + del;
+      if (Number.isFinite(total) && total > longest) longest = total;
+    }
+    return longest;
   };
   /** Shows `target`'s tooltip: fading in and rising, or at once when `instant` (a warm group's). */
   const show = (instant = true) => {

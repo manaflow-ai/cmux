@@ -265,11 +265,13 @@ function QueuedImage({
       setLoaded({ id: image.id });
       if (attempt >= READ_RETRIES) return;
       retryAt = Date.now() + READ_RETRY_MS * 2 ** attempt;
-      stopVisibility ??= onPageVisibilityChange((hidden) => {
-        if (!live || retryAt === undefined) return;
-        if (hidden) retry = (clearTimeout(retry), undefined);
-        else armRetry();
-      });
+      if (!stopVisibility) {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (!live || retryAt === undefined) return;
+          if (hidden) retry = (clearTimeout(retry), undefined);
+          else armRetry();
+        });
+      }
       armRetry();
     };
     read(image.id).then((url) => (url ? live && setLoaded({ id: image.id, src: url }) : failed()), failed);

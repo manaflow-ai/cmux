@@ -295,16 +295,27 @@ export function chiefRankedBySort(
   currentId: string | undefined,
   cards: number,
 ): { cards: AcpmuxSessionEntry[]; attention: number } {
-  const live = sessions.filter(listed);
-  const parents = new Set(live.filter((entry) => !entry.spawnedBy).map((entry) => entry.sessionId));
-  const ranked = live
-    .filter((entry) => !folded(entry, parents))
-    .sort(
-      (left, right) =>
-        chiefUrgency(right, right.sessionId === currentId) - chiefUrgency(left, left.sessionId === currentId) ||
-        (activityTime(right) ?? 0) - (activityTime(left) ?? 0),
-    );
-  const attention = ranked.filter((session) => chiefUrgency(session, session.sessionId === currentId) >= 4).length;
+  const live: AcpmuxSessionEntry[] = [];
+  const parents = new Set<string>();
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = sessions[i]!;
+    if (!listed(entry)) continue;
+    live.push(entry);
+    if (!entry.spawnedBy) parents.add(entry.sessionId);
+  }
+  const ranked: AcpmuxSessionEntry[] = [];
+  let attention = 0;
+  for (let i = 0; i < live.length; i += 1) {
+    const entry = live[i]!;
+    if (folded(entry, parents)) continue;
+    ranked.push(entry);
+    if (chiefUrgency(entry, entry.sessionId === currentId) >= 4) attention += 1;
+  }
+  ranked.sort(
+    (left, right) =>
+      chiefUrgency(right, right.sessionId === currentId) - chiefUrgency(left, left.sessionId === currentId) ||
+      (activityTime(right) ?? 0) - (activityTime(left) ?? 0),
+  );
   return { cards: ranked.slice(0, cards), attention };
 }
 
