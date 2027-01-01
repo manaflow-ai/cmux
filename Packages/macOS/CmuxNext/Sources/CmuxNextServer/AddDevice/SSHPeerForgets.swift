@@ -14,6 +14,10 @@ public final class SSHPeerForgets {
     /// Forgets still showing their Undo, each by its own token, so an older Forget's write never
     /// clears a newer one's mark.
     private var undoable: [UUID: (machineID: String, route: SSHDestination)] = [:]
+    /// Tokens indexed by `machineID` so `connected(_:)` clears in O(k) without scanning or rebuilding `undoable`.
+    private var tokensByMachine: [String: [UUID]] = [:]
+    /// Number of `connected(_:)` calls that actually cleared pending forgets (test visibility).
+    private(set) var connectedMutationCount = 0
 
     /// - Parameter cli: the app's own cmux-tui; nil (a build without it) removes no peer.
     public init(cli binary: URL?, environment: @escaping @Sendable () async -> [String: String]) {
@@ -46,14 +50,31 @@ public final class SSHPeerForgets {
     public func hide(machineID: String, label: String, destination: SSHDestination, fields: [String: String], sessionID: String?) -> Pending {
         let pending = Pending(machineID: machineID, label: label, destination: destination, fields: fields, sessionID: sessionID)
         undoable[pending.token] = (machineID, destination)
+        tokensByMachine[machineID, default: []].append(pending.token)
         return pending
     }
 
     /// The Forget `pending` was undone or written: its Undo no longer shows.
-    public func ended(_ pending: Pending) { undoable[pending.token] = nil }
+    public func ended(_ pending: Pending) {
+        guard let removed = undoable.removeValue(forKey: pending.token) else { return }
+        if var tokens = tokensByMachine[removed.machineID] {
+            tokens.removeAll { $0 == pending.token }
+            if tokens.isEmpty {
+                tokensByMachine.removeValue(forKey: removed.machineID)
+            } else {
+                tokensByMachine[removed.machineID] = tokens
+            }
+        }
+    }
 
     /// `machineID` connected again: no Forget of it holds its route any more.
-    public func connected(_ machineID: String) { undoable = undoable.filter { $0.value.machineID != machineID } }
+    public func connected(_ machineID: String) {
+        guard let tokens = tokensByMachine.removeValue(forKey: machineID) else { return }
+        for token in tokens {
+            undoable.removeValue(forKey: token)
+        }
+        connectedMutationCount += 1
+    }
 
     /// Removes the peers at `route` while `holds` (the Forget still holds and no machine in the list
     /// reaches the route) and no Forget whose Undo still shows reaches it, asked before each remove.
@@ -75,6 +96,6 @@ public final class SSHPeerForgets {
 
     /// The same host (any case), user and port.
     public nonisolated static func sameRoute(_ a: SSHDestination, _ b: SSHDestination) -> Bool {
-        a.host.caseInsensitiveCompare(b.host) == .orderedSame && a.user == b.user && a.port == b.port
+        a.port == b.port && a.user == b.user && a.host.caseInsensitiveCompare(b.host) == .orderedSame
     }
 }

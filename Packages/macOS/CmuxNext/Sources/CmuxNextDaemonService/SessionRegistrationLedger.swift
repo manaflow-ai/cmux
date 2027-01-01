@@ -56,6 +56,8 @@ public struct SessionRegistrationLedger<Record: Hashable & Sendable>: Sendable {
     /// The refusals already shown, per session (the reason shows once per refused record).
     private var shownRefusals: [String: Record] = [:]
     private var nextToken: UInt64 = 0
+    /// Number of `retain(sessions:)` calls that actually removed stale entries (test visibility).
+    private(set) var retainMutationCount = 0
 
     public init(policy: RetryPolicy = .sessionRegistration) {
         self.policy = policy
@@ -118,7 +120,21 @@ public struct SessionRegistrationLedger<Record: Hashable & Sendable>: Sendable {
     /// ``forgetShownRefusal(session:)`` for a gone session whose notice it took back, so that refusal
     /// shows again if the session comes back and is refused again.
     public mutating func retain(sessions: Set<String>) {
-        entries = entries.filter { sessions.contains($0.key) }
+        guard !entries.isEmpty else { return }
+        if sessions.isEmpty {
+            entries.removeAll(keepingCapacity: true)
+            retainMutationCount += 1
+            return
+        }
+        var stale: [String] = []
+        for session in entries.keys where !sessions.contains(session) {
+            stale.append(session)
+        }
+        guard !stale.isEmpty else { return }
+        for session in stale {
+            entries.removeValue(forKey: session)
+        }
+        retainMutationCount += 1
     }
 
     /// The daemon recorded `record`.

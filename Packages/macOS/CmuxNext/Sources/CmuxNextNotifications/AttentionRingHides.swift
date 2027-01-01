@@ -18,6 +18,12 @@ import Observation
 package final class AttentionRingHides {
     /// The hidden request id per owning tab.
     private var requests: [NotificationOwnerKey: String] = [:]
+    /// Latest daemon session seen per machine so steady-state `hide` checks session changes in O(1).
+    @ObservationIgnored private var sessionByMachine: [String: String?] = [:]
+    /// Hidden owner keys grouped by machine so a daemon restart prunes only that machine's entries.
+    @ObservationIgnored private var ownersByMachine: [String: Set<NotificationOwnerKey>] = [:]
+    /// Number of daemon-session switches that pruned older hides for a machine (test visibility).
+    @ObservationIgnored private(set) var sessionPruneCount = 0
 
     package init() {}
 
@@ -27,9 +33,20 @@ package final class AttentionRingHides {
         guard let attention = tab.attention else { return }
         tab.attentionRingHiddenThrough = tab.attentionGeneration
         guard let request = attention.requestID else { return }
-        if requests.keys.contains(where: { $0.machine == owner.machine && $0.session != owner.session }) {
-            requests = requests.filter { $0.key.machine != owner.machine || $0.key.session == owner.session }
+        if let trackedSession = sessionByMachine[owner.machine] {
+            if trackedSession != owner.session {
+                if let staleOwners = ownersByMachine.removeValue(forKey: owner.machine) {
+                    for stale in staleOwners where requests[stale] != nil {
+                        requests[stale] = nil
+                    }
+                }
+                sessionByMachine.updateValue(owner.session, forKey: owner.machine)
+                sessionPruneCount += 1
+            }
+        } else {
+            sessionByMachine.updateValue(owner.session, forKey: owner.machine)
         }
+        ownersByMachine[owner.machine, default: []].insert(owner)
         if requests[owner] != request { requests[owner] = request }
     }
 
