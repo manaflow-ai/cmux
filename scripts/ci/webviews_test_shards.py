@@ -2,6 +2,7 @@
 """Shard and order the webviews test files by recorded duration (run-webviews-tests.sh).
 
     webviews_test_shards.py assign FILES SERIAL DURATIONS SHARD COUNT [WIDTHS]  # this shard's files, NUL-separated
+    webviews_test_shards.py assign-all FILES SERIAL DURATIONS COUNT [WIDTHS]    # all shards as SHARD\tFILE lines
     webviews_test_shards.py order FILE_LIST DURATIONS asc|desc          # a NUL list, shortest or longest first
     webviews_test_shards.py order-triples TRIPLES DURATIONS desc         # xargs -n 3 triples, by their first item
     webviews_test_shards.py record LINES OUT                            # the runner's `SECONDS FILE` lines as JSON
@@ -208,9 +209,22 @@ def assign(files: list[str], serial: set[str], durations: dict[str, float], coun
     dev_floor = max(MIN_COST_MS, plausible[len(plausible) // 2] if plausible else 0)
     known = [(max(dev_floor if kind == "dev" else MIN_COST_MS, cost), name, kind, config, index)
              for cost, name, kind, config, index in known]
+    cur_max_wall = max((plan.wall() for plan in plans), default=0)
     for cost, _, kind, config, index in sorted(known, key=lambda item: (-item[0], item[1])):
-        target = min(range(count), key=lambda shard: (plans[shard].wall(kind, cost, config), plans[shard].total, shard))
+        def _shard_key(shard: int) -> tuple[int, int, int]:
+            nw = plans[shard].wall(kind, cost, config)
+            # When a file fits underneath the current makespan without raising it, place it on the shard with the
+            # least total work (preventing hundreds of small files from piling onto one shard that happens to have a
+            # lower multi-lane wall plateau, which explodes wall time when a shard lands on a 4 vCPU runner).
+            if nw <= cur_max_wall:
+                return (0, plans[shard].total, shard)
+            return (1, nw, plans[shard].total)
+
+        target = min(range(count), key=_shard_key)
         plans[target].add(kind, cost, config)
+        nw = plans[target].wall()
+        if nw > cur_max_wall:
+            cur_max_wall = nw
         shards[index] = target
     return shards
 
@@ -281,6 +295,25 @@ def main(argv: list[str]) -> int:
             return 2
         shards = assign(files, serial, load_durations(argv[3]), count, widths, head_start)
         write_nul([name for name, target in zip(files, shards) if target == shard - 1])
+        return 0
+    if len(argv) in (5, 6) and argv[0] == "assign-all":
+        files, serial = read_nul(argv[1]), set(read_nul(argv[2]))
+        count = int(argv[4])
+        if count < 1:
+            print(f"error: count {count} must be >= 1", file=sys.stderr)
+            return 2
+        widths = parse_widths(argv[5]) if len(argv) == 6 else None
+        if len(argv) == 6 and widths is None:
+            print(f"error: widths {argv[5]!r} are not PLAIN,BROWSER,DEV", file=sys.stderr)
+            return 2
+        head_start = parse_head_start(os.environ.get("CMUX_WEB_TEST_SHARD_HEAD_START", ""), count)
+        if head_start is None:
+            print("error: CMUX_WEB_TEST_SHARD_HEAD_START "
+                  f"{os.environ.get('CMUX_WEB_TEST_SHARD_HEAD_START')!r} is not SHARD:SECONDS,... in 1..{count}",
+                  file=sys.stderr)
+            return 2
+        shards = assign(files, serial, load_durations(argv[3]), count, widths, head_start)
+        sys.stdout.write("".join(f"{target + 1}\t{name}\n" for name, target in zip(files, shards)))
         return 0
     if len(argv) == 4 and argv[0] == "order" and argv[3] in ("asc", "desc"):
         write_nul(order(read_nul(argv[1]), load_durations(argv[2]), argv[3]))

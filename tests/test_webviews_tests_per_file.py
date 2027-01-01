@@ -8,6 +8,7 @@ file and fail the step instead of hanging the job. A fake `bun` stands in for
 the real one, so no web test runs here.
 """
 
+import re
 import os
 import json
 import hashlib
@@ -150,7 +151,7 @@ def path_without_timeout(temp):
 
 class PerFileRunner(unittest.TestCase):
     def run_runner(self, files, without_timeout=False, contents=None, shard=None, shard_count=None, extra_env=None, args=(),
-                   uname=None, no_bun=False, fake_bun=FAKE_BUN):
+                   uname=None, no_bun=False, fake_bun=FAKE_BUN, programs=None):
         temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         web = temp / "webviews"
         for name in files:
@@ -170,6 +171,9 @@ class PerFileRunner(unittest.TestCase):
             # The host the runner believes it is on (`uname -s`), whatever runs this test.
             (bin_dir / "uname").write_text(f"#!/usr/bin/env bash\necho {uname}\n", encoding="utf-8")
             (bin_dir / "uname").chmod(0o755)
+        for name, script in (programs or {}).items():
+            (bin_dir / name).write_text(script, encoding="utf-8")
+            (bin_dir / name).chmod(0o755)
         calls = temp / "calls"
         self.calls_file = calls
         calls.write_text("", encoding="utf-8")
@@ -195,6 +199,9 @@ class PerFileRunner(unittest.TestCase):
                "POOL_PEAK": str(self.pool_peak), "BROWSER_PEAK": str(self.browser_peak),
                "POOL_RUNNING": str(pool_running),
                "CMUX_WEB_TEST_FILE_TIMEOUT": "2", "CMUX_WEB_TEST_JOBS": "8",
+               # The runner starts `ip monitor` wherever `ip` is installed (CI runners have it, many laptops do
+               # not), and its netmon.log lands among the raw logs: off here, on in the one test that checks it.
+               "CMUX_WEB_TEST_NETMON": "0",
                # These tests read each file's first run; scripts/ci/tests/run-webviews-tests-retry.test.sh
                # covers the rerun of a failed file.
                "CMUX_WEB_TEST_RETRIES": "0"}
@@ -291,7 +298,8 @@ class PerFileRunner(unittest.TestCase):
         self.assertIn("  test/b-contended.test.ts (first run: TIMEOUT)", output)
         self.assertNotRegex(output, r"(FAIL|TIMEOUT) test/[ab]-contended\.test\.ts \(limit")
         for file in files[:2]:
-            self.assertRegex(output, rf"FAIL {file} \(limit")
+            # A FAIL says it never reached its limit, so the summary never reads as a timeout.
+            self.assertRegex(output, rf"FAIL {re.escape(file)} \(limit \d+s, not reached: its tests failed\)")
 
     def test_timeout_retries_start_only_when_their_whole_limit_fits_their_budget(self):
         result, _, calls = self.run_runner(
@@ -328,7 +336,7 @@ class PerFileRunner(unittest.TestCase):
         for file in files[:3]:
             self.assertIn(f"  {file} (first run: TIMEOUT)", output)
             self.assertNotRegex(output, rf"(FAIL|TIMEOUT) {file} \(limit")
-        self.assertIn("FAIL test/timed-out-then-fail.test.ts (limit 250s)", output)
+        self.assertIn("FAIL test/timed-out-then-fail.test.ts (limit 250s, not reached: its tests failed)", output)
         self.assertIn("1 failed or timed out (4 retried alone, 3 passed alone)", output)
         self.assertEqual(json.loads(results_path.read_text())["test/timed-out-then-fail.test.ts > still broken alone"],
                          False, output)
@@ -553,7 +561,7 @@ class PerFileRunner(unittest.TestCase):
         self.assertEqual(calls, ["./test/a-timed-out-once.test.ts", "./test/b-fail.test.ts"], output)
         self.assertIn("retry deadline", output)
         self.assertIn("TIMEOUT test/a-timed-out-once.test.ts (limit 250s)", output)
-        self.assertIn("FAIL test/b-fail.test.ts (limit 250s)", output)
+        self.assertIn("FAIL test/b-fail.test.ts (limit 250s, not reached: its tests failed)", output)
 
     def test_no_retries_means_no_timeout_retry(self):
         result, _, calls = self.run_runner(["test/a-contended.test.ts"], extra_env={"CMUX_WEB_TEST_RETRIES": "0"})
@@ -722,6 +730,73 @@ class PerFileRunner(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls, [])
         self.assertTrue(out.exists())
+
+    def test_netmon_does_not_leak_fds_or_pollute_list_outputs(self):
+        """ip monitor starts only for real test runs, closes caller pipes, and stops cleanly on exit (#7863 regression)."""
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ip_log = temp / "ip-started"
+        # One process, like the real `ip monitor`: the runner's terminate() reaches the sleep itself. A bash that
+        # ran `sleep` as a child would die and leave the sleep holding the pipe for 60 s.
+        fake_ip = f"#!/usr/bin/env bash\necho $$ >> {str(ip_log)!r}\nexec sleep 60\n"
+        # The fake ip goes beside the fake bun: a PATH of its own in extra_env would drop the fake bun's folder.
+        env = {"CMUX_WEB_TEST_NETMON": "1"}
+
+        # LIST_ONLY and LIST_ALL_SHARDS must neither start ip monitor nor pollute stdout.
+        listed, elapsed, _ = self.run_runner(
+            ["test/a.test.ts"],
+            extra_env={**env, "CMUX_WEB_TEST_LIST_ONLY": "1"}, programs={"ip": fake_ip},
+        )
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertEqual(listed.stdout.splitlines(), ["test/a.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertFalse(ip_log.exists())
+
+        all_shards, elapsed, _ = self.run_runner(
+            ["test/a.test.ts"],
+            extra_env={**env, "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1", "CMUX_WEB_TEST_SHARD_COUNT": "2"},
+            programs={"ip": fake_ip},
+        )
+        self.assertEqual(all_shards.returncode, 0, all_shards.stdout + all_shards.stderr)
+        self.assertEqual(all_shards.stdout.splitlines(), ["1\ttest/a.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertFalse(ip_log.exists())
+
+        # A real test run starts ip monitor once (not per --one worker), finishes promptly without hanging on
+        # capture_output=True, and terminates the child ip process on exit.
+        result, elapsed, calls = self.run_runner(["test/a.test.ts", "test/b.test.ts"], extra_env=env,
+                                                 programs={"ip": fake_ip})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["./test/a.test.ts", "./test/b.test.ts"])
+        self.assertLess(elapsed, 15)
+        started = ip_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(started), 1)
+        with self.assertRaises(ProcessLookupError):  # the runner stopped it before exiting
+            os.kill(int(started[0]), 0)
+
+    def test_held_reds_are_dropped_before_sharding_so_they_do_not_starve_a_shard(self):
+        """A 600 s held-red skipped on PR runs must not reserve a shard's budget before assign."""
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        dur = temp / "durations.json"
+        held = temp / "held"
+        names = ["test/held-giant.test.ts", *[f"test/real-{i}.test.ts" for i in range(6)]]
+        dur.write_text(json.dumps({"test/held-giant.test.ts": 600.0, **{n: 20.0 for n in names[1:]}}), encoding="utf-8")
+        held.write_text("test/held-giant.test.ts\n", encoding="utf-8")
+        result, _, _ = self.run_runner(
+            names,
+            extra_env={
+                "CMUX_WEB_TEST_DURATIONS": str(dur),
+                "CMUX_WEB_TEST_HELD_REDS": str(held),
+                "CMUX_WEB_TEST_SHARD_COUNT": "2",
+                "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        counts = {"1": 0, "2": 0}
+        for line in result.stdout.splitlines():
+            s, path = line.split("\t", 1)
+            self.assertNotEqual(path, "test/held-giant.test.ts")
+            counts[s] += 1
+        self.assertEqual(counts, {"1": 3, "2": 3}, result.stdout)
 
     def test_held_base_reds_are_left_to_the_batch_runs(self):
         """A pull request's shard drops the files red on the base for a day (CMUX_WEB_TEST_HELD_REDS) and runs the rest."""
@@ -905,6 +980,20 @@ class PerFileRunner(unittest.TestCase):
         self.assertGreaterEqual(recorded["test/slow.test.ts"], 2)
         self.assertLess(recorded["test/a.test.ts"], 2)
         self.assertGreaterEqual(recorded["test/hang.test.ts"], 2)
+
+    def test_bounded_replay_pairs_only_independent_vite_seeds(self):
+        for second, width, peak in [("vite.config.ts", "3", 2), ("vite.config.ts", "1", 1),
+                                    ("vite.config.gallery-dev.ts", "3", 1),
+                                    ("vite.config.ts\n// cmux-web-test-alone", "3", 1)]:
+            files = ["test/a.test.ts", "test/b.test.ts"]
+            contents = {files[0]: "createServer( // vite.config.gallery-dev.ts",
+                        files[1]: 'spawn(vp, ["dev", "--port", port]); // ' + second}
+            result, _, calls = self.run_runner(files, contents=contents, extra_env={
+                "CMUX_WEB_TEST_DEV_JOBS": width, "CMUX_WEB_TEST_STOP_AT": str(int(time.time()) + 60)})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(calls, ["./" + f for f in files])
+            self.assertEqual(max(map(int, self.peak.read_text().split())), peak, second)
+            self.assertEqual(self.overlaps.read_text(), "")
 
     def test_dev_server_files_run_at_once_each_on_its_own_warm_vite_cache(self):
         # Every file that starts a dev server once ran one at a time after the rest (#19812): on
@@ -1241,6 +1330,384 @@ class PerFileRunner(unittest.TestCase):
         result, _, _ = self.run_runner([])
         self.assertNotEqual(result.returncode, 0)
 
+    def test_pure_non_dom_unit_tests_run_in_bounded_batches_and_impure_files_stay_isolated(self):
+        """Pure non-DOM `bun:test` unit tests run in bounded batches while JSX/React/DOM/mock/env
+        files keep 1-process-per-file isolation. CMUX_WEBVIEWS_NO_PURE_BATCH=1 disables batching."""
+        batch_bun = """#!/usr/bin/env bash
+[ "$1" = test ] || exit 9
+shift
+while [ "${1:-}" = --timeout ]; do shift 2; done
+printf '%s\\n' "$*" >> "$BUN_INVOCATIONS"
+printf 'bun test v1.3.0\\n'
+count=0
+for f in "$@"; do
+  printf '%s\\n' "$f" >> "$BUN_CALLS"
+  clean="${f#./}"
+  printf '%s:\\n(pass) ok [1ms]\\n' "$clean"
+  count=$((count + 1))
+done
+printf '\\n %d pass\\n 0 fail\\nRan %d tests across %d files.\\n' "$count" "$count" "$count"
+"""
+        pure_body = 'import { describe, expect, test } from "bun:test";\ntest("ok", () => expect(1 + 1).toBe(2));\n'
+        pure_read_body = (
+            'import { readFileSync } from "node:fs";\n'
+            'import { expect, test } from "bun:test";\n'
+            'test("reads", () => expect(typeof readFileSync).toBe("function"));\n'
+        )
+        pure_files = [f"test/pure-{i}.test.ts" for i in range(4)] + ["test/pure-readonly.test.ts"]
+        impure_contents = {
+            "test/jsx.test.tsx": pure_body,
+            "test/react.test.ts": 'import { test } from "bun:test";\nimport React from "react";\n',
+            "test/rtl.test.ts": 'import { test } from "bun:test";\nimport { screen } from "@testing-library/react";\n',
+            "test/jsdom.test.ts": 'import { test } from "bun:test";\nimport { JSDOM } from "jsdom";\n',
+            "test/happy.test.ts": 'import { test } from "bun:test";\n// happy-dom\n',
+            "test/doc.test.ts": 'import { test } from "bun:test";\nconst x = document.body;\n',
+            "test/win.test.ts": 'import { test } from "bun:test";\nconst w = window.innerWidth;\n',
+            "test/render.test.ts": 'import { test } from "bun:test";\nrender(x);\n',
+            "test/act.test.ts": 'import { test } from "bun:test";\nact(() => {});\n',
+            "test/mock-mod.test.ts": 'import { test, mock } from "bun:test";\nmock.module("./a", () => ({}));\n',
+            "test/vi-mock.test.ts": 'import { test } from "bun:test";\nvi.mock("./a");\n',
+            "test/global.test.ts": 'import { test } from "bun:test";\nglobalThis.foo = 1;\n',
+            "test/env.test.ts": 'import { test } from "bun:test";\nprocess.env.FOO = "1";\n',
+            "test/proc-exit.test.ts": 'import { test } from "bun:test";\nprocess.exit(0);\n',
+            "test/sqlite.test.ts": 'import { test } from "bun:test";\nimport { Database } from "bun:sqlite";\n',
+            "test/fs-write.test.ts": 'import { test } from "bun:test";\nwriteFileSync("x", "y");\n',
+            "test/bun-write.test.ts": 'import { test } from "bun:test";\nBun.write("x", "y");\n',
+            "test/timer.test.ts": 'import { test } from "bun:test";\nsetTimeout(() => {}, 1);\n',
+            "test/fetch.test.ts": 'import { test } from "bun:test";\nfetch("https://example.invalid");\n',
+            "test/ws.test.ts": 'import { test } from "bun:test";\nconst s = WebSocket;\n',
+            "test/console-patch.test.ts": 'import { test } from "bun:test";\nconsole.log = () => {};\n',
+            "test/dyn-import.test.ts": 'import { test } from "bun:test";\nawait import("./a");\n',
+            "test/custom-timeout.test.ts": '// cmux-web-test-timeout: 5\n' + pure_body,
+            "test/no-bun-test.test.ts": '// stub without bun:test import\n',
+        }
+        contents = {
+            **{f: pure_body for f in pure_files[:-1]},
+            "test/pure-readonly.test.ts": pure_read_body,
+            **impure_contents,
+        }
+        files = sorted(contents)
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        invocations = temp / "invocations"
+        results_path = temp / "results.json"
+        passed_out = temp / "passed.txt"
+        durations_out = temp / "durations.json"
+        result, _, calls = self.run_runner(
+            files, contents=contents, fake_bun=batch_bun,
+            extra_env={
+                "BUN_INVOCATIONS": str(invocations),
+                "CMUX_WEB_TEST_PURE_BATCH_SIZE": "3",
+                "CMUX_WEB_TEST_RESULTS": str(results_path),
+                "CMUX_WEB_TEST_PASSED_OUT": str(passed_out),
+                "CMUX_WEB_TEST_DURATIONS_OUT": str(durations_out),
+            },
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertEqual(calls, sorted(f"./{f}" for f in files))
+        self.assertIn("pure unit test batching: 5 pure files in 2 batches (up to 3/batch)", output)
+        runs = [line.split() for line in invocations.read_text(encoding="utf-8").splitlines() if line.strip()]
+        batched = [run for run in runs if len(run) > 1]
+        single = [run[0] for run in runs if len(run) == 1]
+        self.assertEqual(sorted(len(run) for run in batched), [2, 3], runs)
+        self.assertEqual(sorted(f for run in batched for f in run), sorted(f"./{f}" for f in pure_files), runs)
+        self.assertEqual(sorted(single), sorted(f"./{f}" for f in impure_contents), runs)
+        self.assertEqual(json.loads(results_path.read_text()), {f: True for f in files})
+        self.assertEqual(sorted(passed_out.read_text().splitlines()), files)
+        self.assertEqual(set(json.loads(durations_out.read_text())), set(files))
+        # Kill-switch disables pure batching completely.
+        invocations_off = temp / "invocations-off"
+        result, _, calls = self.run_runner(
+            files, contents=contents, fake_bun=batch_bun,
+            extra_env={"BUN_INVOCATIONS": str(invocations_off), "CMUX_WEBVIEWS_NO_PURE_BATCH": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        runs_off = [line.split() for line in invocations_off.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertTrue(all(len(run) == 1 for run in runs_off), runs_off)
+        self.assertEqual(len(runs_off), len(files))
+
+    def test_pure_batch_failure_automatically_falls_back_to_per_file_execution(self):
+        """A pure batch that exits non-zero automatically reruns each file individually via --one,
+        so real failures keep identical per-file diagnostics and cross-file batch flakes still pass."""
+        fallback_bun = """#!/usr/bin/env bash
+[ "$1" = test ] || exit 9
+shift
+while [ "${1:-}" = --timeout ]; do shift 2; done
+printf '%s\\n' "$*" >> "$BUN_INVOCATIONS"
+for f in "$@"; do printf '%s\\n' "$f" >> "$BUN_CALLS"; done
+if [ "$#" -gt 1 ]; then
+  if [ "${FAIL_BATCH_ONLY:-0}" = 1 ]; then
+    echo "(fail) cross-file interaction in batch"
+    exit 1
+  fi
+  for f in "$@"; do
+    case "$f" in
+      *fail*) echo "(fail) broken pure assertion"; exit 1 ;;
+    esac
+  done
+  echo " 1 pass"; echo " 0 fail"; exit 0
+fi
+case "$1" in
+  *fail*) echo "(fail) broken pure assertion"; echo " 0 pass"; echo " 1 fail"; echo "Ran 1 test across 1 file."; exit 1 ;;
+  *) echo "(pass) ok"; echo " 1 pass"; echo " 0 fail"; echo "Ran 1 test across 1 file."; exit 0 ;;
+esac
+"""
+        pure_body = 'import { expect, test } from "bun:test";\ntest("ok", () => expect(1).toBe(1));\n'
+        files = ["test/pure-a.test.ts", "test/pure-b.test.ts", "test/pure-fail.test.ts", "test/pure-c.test.ts"]
+        contents = {f: pure_body for f in files}
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        invocations = temp / "invocations"
+        results_path = temp / "results.json"
+        result, _, _ = self.run_runner(
+            files, contents=contents, fake_bun=fallback_bun,
+            extra_env={
+                "BUN_INVOCATIONS": str(invocations),
+                "CMUX_WEB_TEST_PURE_BATCH_SIZE": "4",
+                "CMUX_WEB_TEST_RESULTS": str(results_path),
+            },
+        )
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("BATCH FALLBACK", output)
+        self.assertIn("FAIL test/pure-fail.test.ts", output)
+        self.assertIn("(fail) broken pure assertion", output)
+        runs = [line.split() for line in invocations.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(runs[0]), 4, runs)
+        self.assertEqual(sorted(run[0] for run in runs[1:]), sorted(f"./{f}" for f in files), runs)
+        self.assertEqual(json.loads(results_path.read_text()), {
+            "test/pure-a.test.ts": True,
+            "test/pure-b.test.ts": True,
+            "test/pure-c.test.ts": True,
+            "test/pure-fail.test.ts > broken pure assertion": False,
+        })
+        # Cross-file batch failure where every file passes individually: fallback makes the lane green.
+        green_files = ["test/pure-a.test.ts", "test/pure-b.test.ts", "test/pure-c.test.ts"]
+        invocations_flake = temp / "invocations-flake"
+        result, _, _ = self.run_runner(
+            green_files, contents={f: pure_body for f in green_files}, fake_bun=fallback_bun,
+            extra_env={
+                "BUN_INVOCATIONS": str(invocations_flake),
+                "CMUX_WEB_TEST_PURE_BATCH_SIZE": "4",
+                "FAIL_BATCH_ONLY": "1",
+            },
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("BATCH FALLBACK", output)
+        runs_flake = [line.split() for line in invocations_flake.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(runs_flake[0]), 3, runs_flake)
+        self.assertEqual(sorted(run[0] for run in runs_flake[1:]), sorted(f"./{f}" for f in green_files), runs_flake)
+
+    def test_pure_batch_fails_closed_on_early_exit_zero_and_all_skipped_files(self):
+        """A batch that exits 0 without a complete closing tally or without at least one `(pass)`
+        per file (for example: file 1 calls process.exit(0) skipping a failing file 2, or one file
+        in the batch skips every test) must fail closed into per-file --one fallback."""
+        pure_body = 'import { expect, test } from "bun:test";\ntest("ok", () => expect(1).toBe(1));\n'
+        # (a) Early exit(0) in file 1 skips failing file 2 during batch run (no closing summary).
+        early_exit_bun = """#!/usr/bin/env bash
+[ "$1" = test ] || exit 9
+shift
+while [ "${1:-}" = --timeout ]; do shift 2; done
+printf '%s\\n' "$*" >> "$BUN_INVOCATIONS"
+for f in "$@"; do printf '%s\\n' "$f" >> "$BUN_CALLS"; done
+if [ "$#" -gt 1 ]; then
+  printf 'bun test v1.4.5\\n\\ntest/pure-early.test.ts:\\n(pass) exits early [1ms]\\n'
+  exit 0
+fi
+case "$1" in
+  *broken*)
+    printf 'bun test v1.4.5\\n\\ntest/pure-broken.test.ts:\\n(fail) hidden failure [1ms]\\n\\n 0 pass\\n 1 fail\\nRan 1 test across 1 file.\\n'
+    exit 1 ;;
+  *)
+    printf 'bun test v1.4.5\\n\\ntest/pure-early.test.ts:\\n(pass) exits early [1ms]\\n\\n 1 pass\\n 0 fail\\nRan 1 test across 1 file.\\n'
+    exit 0 ;;
+esac
+"""
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        inv_early = temp / "inv-early"
+        results_early = temp / "results-early.json"
+        files_early = ["test/pure-early.test.ts", "test/pure-broken.test.ts"]
+        result, _, _ = self.run_runner(
+            files_early, contents={f: pure_body for f in files_early}, fake_bun=early_exit_bun,
+            extra_env={
+                "BUN_INVOCATIONS": str(inv_early),
+                "CMUX_WEB_TEST_PURE_BATCH_SIZE": "4",
+                "CMUX_WEB_TEST_RESULTS": str(results_early),
+            },
+        )
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("BATCH FALLBACK", output)
+        self.assertIn("FAIL test/pure-broken.test.ts", output)
+        self.assertIn("(fail) hidden failure", output)
+        runs = [line.split() for line in inv_early.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(runs[0]), 2, runs)
+        self.assertEqual(sorted(run[0] for run in runs[1:]), sorted(f"./{f}" for f in files_early), runs)
+        self.assertEqual(json.loads(results_early.read_text()), {
+            "test/pure-early.test.ts": True,
+            "test/pure-broken.test.ts > hidden failure": False,
+        })
+
+        # (b) 1 passing file + 1 all-skipped file in a passing batch: must fall back and record ran-none.
+        skip_bun = """#!/usr/bin/env bash
+[ "$1" = test ] || exit 9
+shift
+while [ "${1:-}" = --timeout ]; do shift 2; done
+printf '%s\\n' "$*" >> "$BUN_INVOCATIONS"
+for f in "$@"; do printf '%s\\n' "$f" >> "$BUN_CALLS"; done
+if [ "$#" -gt 1 ]; then
+  printf 'bun test v1.4.5\\n\\ntest/pure-pass.test.ts:\\n(pass) ok [1ms]\\n\\ntest/pure-skipped.test.ts:\\n(skip) skipped case\\n\\n 1 pass\\n 1 skip\\n 0 fail\\nRan 2 tests across 2 files.\\n'
+  exit 0
+fi
+case "$1" in
+  *skipped*)
+    printf 'bun test v1.4.5\\n\\ntest/pure-skipped.test.ts:\\n(skip) skipped case\\n\\n 0 pass\\n 1 skip\\n 0 fail\\nRan 1 test across 1 file.\\n'
+    exit 0 ;;
+  *)
+    printf 'bun test v1.4.5\\n\\ntest/pure-pass.test.ts:\\n(pass) ok [1ms]\\n\\n 1 pass\\n 0 fail\\nRan 1 test across 1 file.\\n'
+    exit 0 ;;
+esac
+"""
+        inv_skip = temp / "inv-skip"
+        files_skip = ["test/pure-pass.test.ts", "test/pure-skipped.test.ts"]
+        result, _, _ = self.run_runner(
+            files_skip, contents={f: pure_body for f in files_skip}, fake_bun=skip_bun,
+            extra_env={
+                "BUN_INVOCATIONS": str(inv_skip),
+                "CMUX_WEB_TEST_PURE_BATCH_SIZE": "4",
+            },
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("BATCH FALLBACK", output)
+        self.assertIn("RAN NONE test/pure-skipped.test.ts:", output)
+        self.assertNotIn("RAN NONE test/pure-pass.test.ts", output)
+        runs_skip = [line.split() for line in inv_skip.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(runs_skip[0]), 2, runs_skip)
+        self.assertEqual(sorted(run[0] for run in runs_skip[1:]), sorted(f"./{f}" for f in files_skip), runs_skip)
+
+    def test_vite_cache_copy_uses_cow_reflink_with_clean_fallback(self):
+        """Warm Vite dependency caches are cloned with CoW reflinks (`cp -cR` on Darwin,
+        `cp --reflink=auto -R` on Linux), falling back cleanly to `cp -R` when CoW is unsupported."""
+        system_cp = shutil.which("cp")
+        pane_server = 'spawn(vp, ["dev", "--config", "vite.config.acpmux-pane.mjs", "--port", String(port)]);\n'
+        contents = {"test/agent-a.test.ts": pane_server, "test/agent-b.test.ts": pane_server}
+        for os_name, expected_flag in (("Darwin", "-cR"), ("Linux", "--reflink=auto")):
+            with self.subTest(os_name=os_name):
+                temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+                cp_log = temp / "cp-calls"
+                cp_log.write_text("", encoding="utf-8")
+
+                def install_fake_cp(web, log=cp_log):
+                    fake_cp = web.parent / "bin" / "cp"
+                    fake_cp.write_text(
+                        "#!/usr/bin/env bash\n"
+                        f'printf \'%s\\n\' "$*" >> "{log}"\n'
+                        'if [ "$1" = -cR ] || [ "$1" = --reflink=auto ]; then\n'
+                        '  exit 1\n'
+                        'fi\n'
+                        f'exec "{system_cp}" "$@"\n',
+                        encoding="utf-8",
+                    )
+                    fake_cp.chmod(0o755)
+
+                self.web_hook = install_fake_cp
+                result, _, _ = self.run_runner(list(contents), contents=contents, uname=os_name)
+                self.web_hook = None
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                cp_calls = cp_log.read_text(encoding="utf-8").splitlines()
+                self.assertTrue(any(line.startswith(expected_flag + " ") for line in cp_calls), cp_calls)
+                self.assertTrue(any(line.startswith("-R ") for line in cp_calls), cp_calls)
+                runs = [line.split() for line in self.dev.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([warm for _, _, warm in runs], ["cold", "warm"], runs)
+
+    def test_r2_transform_cache_restore_and_fail_open_fallback(self):
+        """When CMUX_VITE_TRANSFORM_CACHE is unset and browser/dev files run, the runner restores
+        the pre-warmed React Compiler cache from R2 best-effort and fails open to a cold dir."""
+        probe_bun = FAKE_BUN.replace(
+            'printf \'%s\\n\' "$file" >> "$BUN_CALLS"',
+            'printf \'%s\\n\' "$file" >> "$BUN_CALLS"\n'
+            'if [ -n "${TRANSFORM_PROBE:-}" ]; then\n'
+            '  has_seed=no; [ -f "${CMUX_VITE_TRANSFORM_CACHE:-}/prewarmed.json" ] && has_seed=yes\n'
+            '  has_dir=no; [ -d "${CMUX_VITE_TRANSFORM_CACHE:-}" ] && has_dir=yes\n'
+            '  printf \'%s|%s|%s\\n\' "${CMUX_VITE_TRANSFORM_CACHE:-}" "$has_dir" "$has_seed" >> "$TRANSFORM_PROBE"\n'
+            'fi',
+            1,
+        )
+        lock_bytes = b'{"lockfileVersion": 1, "name": "test"}\n'
+        expected_lock_hash = hashlib.sha256(hashlib.sha256(lock_bytes).digest()).hexdigest()
+        browser_file = 'import { chromium } from "playwright";\n'
+        contents = {"test/browser-a.test.ts": browser_file, "bun.lock": lock_bytes.decode("utf-8")}
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        r2_log = temp / "r2-calls"
+        r2_helper = temp / "fake-r2-cache.sh"
+        gh_output = temp / "github-output"
+        gh_output.write_text("", encoding="utf-8")
+        r2_helper.write_text(
+            "#!/usr/bin/env bash\n"
+            f'printf \'%s|%s|%s|%s\\n\' "${{CI_CACHE_R2_PUBLIC_URL:-}}" "${{RUNNER_OS:-}}-${{RUNNER_ARCH:-}}" "${{GITHUB_OUTPUT:-}}" "$*" >> "{r2_log}"\n'
+            'if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "cache-hit=true" >> "$GITHUB_OUTPUT"; fi\n'
+            'if [ "${FAKE_R2_FAIL:-0}" = 1 ]; then exit 22; fi\n'
+            'mkdir -p "$2"\n'
+            'printf \'{"warm":true}\\n\' > "$2/prewarmed.json"\n'
+            'echo "r2-cache: restored $3"\n',
+            encoding="utf-8",
+        )
+        r2_helper.chmod(0o755)
+        # 1. Unset CMUX_VITE_TRANSFORM_CACHE: restores pre-warmed cache from R2 without polluting GITHUB_OUTPUT.
+        probe_hit = temp / "probe-hit"
+        result, _, _ = self.run_runner(
+            list(contents), contents=contents, fake_bun=probe_bun, uname="Linux",
+            extra_env={
+                "CMUX_VITE_TRANSFORM_CACHE": "",
+                "CMUX_WEB_TEST_R2_CACHE_HELPER": str(r2_helper),
+                "GITHUB_OUTPUT": str(gh_output),
+                "TRANSFORM_PROBE": str(probe_hit),
+            },
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        r2_lines = r2_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(r2_lines), 1, r2_lines)
+        self.assertIn(f"web-bundles-compiler-v1-{expected_lock_hash}-", r2_lines[0])
+        self.assertIn(f"agent-pane-compiler-v1-{expected_lock_hash}-", r2_lines[0])
+        self.assertEqual(r2_lines[0].split("|")[2], "", r2_lines[0])
+        self.assertEqual(gh_output.read_text(encoding="utf-8"), "")
+        probe_line = probe_hit.read_text(encoding="utf-8").strip()
+        cache_dir, has_dir, has_seed = probe_line.split("|")
+        self.assertEqual(pathlib.Path(cache_dir).name, "vite-transforms", probe_line)
+        self.assertEqual((has_dir, has_seed), ("yes", "yes"), probe_line)
+        # 2. R2 failure: fails open cleanly to a cold directory and tests still pass.
+        probe_fail = temp / "probe-fail"
+        result, _, _ = self.run_runner(
+            list(contents), contents=contents, fake_bun=probe_bun, uname="Linux",
+            extra_env={
+                "CMUX_VITE_TRANSFORM_CACHE": "",
+                "CMUX_WEB_TEST_R2_CACHE_HELPER": str(r2_helper),
+                "FAKE_R2_FAIL": "1",
+                "TRANSFORM_PROBE": str(probe_fail),
+            },
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("r2-transform-cache: restore unavailable", output)
+        _, has_dir, has_seed = probe_fail.read_text(encoding="utf-8").strip().split("|")
+        self.assertEqual((has_dir, has_seed), ("yes", "no"))
+        # 3. Caller already set CMUX_VITE_TRANSFORM_CACHE or disabled R2 restore: helper not called.
+        r2_log.write_text("", encoding="utf-8")
+        preset_dir = temp / "preset-cache"
+        preset_dir.mkdir()
+        for extra in (
+            {"CMUX_VITE_TRANSFORM_CACHE": str(preset_dir), "CMUX_WEB_TEST_R2_CACHE_HELPER": str(r2_helper)},
+            {"CMUX_VITE_TRANSFORM_CACHE": "", "CMUX_WEB_TEST_R2_TRANSFORM_CACHE": "0",
+             "CMUX_WEB_TEST_R2_CACHE_HELPER": str(r2_helper)},
+        ):
+            result, _, _ = self.run_runner(list(contents), contents=contents, fake_bun=probe_bun,
+                                           uname="Linux", extra_env=extra)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(r2_log.read_text(encoding="utf-8"), "")
+
     def test_ci_runs_webviews_tests_per_file(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         step = text[text.index("      - name: Test webviews\n"):]
@@ -1391,6 +1858,20 @@ class ShardHelper(unittest.TestCase):
         without = next(shard for shard in split if b"test/plain.test.ts" not in shard)
         # Counted on 32 plain lanes, all 32 went beside nothing: (0, 32).
         self.assertEqual((len(with_plain) - 1, len(without)), (15, 17), split)
+
+    def test_small_files_balance_total_work_under_a_tall_makespan(self):
+        """A single 300 s file on shard 1 must not cause 100 small files to pile onto shard 2."""
+        spec = importlib.util.spec_from_file_location("webviews_test_shards", SHARDS)
+        shards = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shards)
+        files = ["tall-a", "tall-b", *[f"small-{i:03d}" for i in range(120)]]
+        durations = {"tall-a": 300.0, "tall-b": 150.0, **{f"small-{i:03d}": 5.0 for i in range(120)}}
+        split = shards.assign(files, set(), durations, 4, widths=(6, 2, 2))
+        totals = [0.0] * 4
+        for name, idx in zip(files, split):
+            totals[idx] += durations[name]
+        # Before this fix, shard 2 (150 s) absorbed nearly every 5 s file while shard 1 (300 s) stayed nearly empty.
+        self.assertLessEqual(max(totals) - min(totals), 60.0, f"unbalanced shard totals: {totals}")
 
     def test_the_plan_runs_browser_files_beside_plain_files(self):
         spec = importlib.util.spec_from_file_location("webviews_test_shards", SHARDS)
