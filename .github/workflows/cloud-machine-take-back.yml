@@ -7,6 +7,10 @@ name: Cloud machine take back
 #
 #   gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux --ref feat-cmux-next -f ahead=COMMIT -f reason=WHY
 #
+# Name EVERY build that has the fault, not only the channel's: machine images roll on by themselves, so new machines
+# can already run a newer build with the same fault, and a build that is not listed stays. The last step names the
+# newer images' builds the list leaves out (-f dry_run=true shows them first).
+#
 # The first puts BAD on the machine channel's `revoked` list, names GOOD for the machines on it and holds the channel
 # there; the second ends the hold; the third puts a build ahead of the one still on its way to the customers (scripts/cmux-next/cloud-machine-revoke.py; docs/cloud-guest-upgrades.md, "Runbook:
 # stop or take back a build"). Its own file, so it runs while the ring gate (cloud-machine-rollout-step.yml) is off.
@@ -14,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       revoke:
-        description: "Take these builds back: full commits, space separated"
+        description: "Take these builds back: every affected build, newer machine images' too (full commits, space separated)"
         type: string
         default: ""
       to:
@@ -121,3 +125,16 @@ jobs:
             exit 0
           fi
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
+
+      - name: Newer machine images the list leaves out
+        # After the take-back is published, which must not wait for it or fail with it.
+        if: ${{ inputs.revoke != '' && !inputs.lift && inputs.ahead == '' }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/machine-channel-take-back"
+          git fetch -q --depth=1 origin cloud-image-rolls
+          git archive FETCH_HEAD rolls | tar -x -C "$dir"
+          python3 scripts/cmux-next/cloud-machine-revoke.py images --payload "$dir/payload.json" --rolls "$dir/rolls" \
+            --keys Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json --work "$dir/builds" |
+            tee -a "$GITHUB_STEP_SUMMARY"
