@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.worktrees.cleanOldTranscripts.help" : {
+      "comment" : "Settings > General > Storage: help for the Clean Up Old Transcripts toggle. The path is a folder on disk and stays as is.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moves Claude and Codex chats unused for 90 days to ~/.cmux/worktree-archive/transcripts, compressed. cmux never empties that folder; you can delete it yourself."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ينقل محادثات Claude وCodex غير المستخدمة منذ 90 يومًا إلى ~/.cmux/worktree-archive/transcripts مضغوطةً. لا يفرغ cmux هذا المجلد أبدًا، ويمكنك حذفه بنفسك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Premješta razgovore Claudea i Codexa nekorištene 90 dana u ~/.cmux/worktree-archive/transcripts, komprimirane. cmux nikad ne prazni tu mapu; možete je sami izbrisati."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Flytter Claude- og Codex-chats, der ikke er brugt i 90 dage, til ~/.cmux/worktree-archive/transcripts i komprimeret form. cmux tømmer aldrig den mappe; du kan selv slette den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Verschiebt Chats von Claude und Codex, die 90 Tage nicht benutzt wurden, komprimiert nach ~/.cmux/worktree-archive/transcripts. cmux leert diesen Ordner nie; du kannst ihn selbst löschen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mueve los chats de Claude y Codex sin uso durante 90 días a ~/.cmux/worktree-archive/transcripts, comprimidos. cmux nunca vacía esa carpeta; puedes eliminarla tú."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Déplace les chats Claude et Codex inutilisés depuis 90 jours vers ~/.cmux/worktree-archive/transcripts, compressés. cmux ne vide jamais ce dossier ; vous pouvez le supprimer vous-même."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sposta le chat di Claude e Codex non usate da 90 giorni in ~/.cmux/worktree-archive/transcripts, compresse. cmux non svuota mai quella cartella; puoi eliminarla tu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "90 日間使われていない Claude と Codex のチャットを圧縮して ~/.cmux/worktree-archive/transcripts に移動します。cmux がこのフォルダを空にすることはありません。自分で削除できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ផ្លាស់ទីការជជែក Claude និង Codex ដែលមិនបានប្រើរយៈពេល 90 ថ្ងៃ ទៅ ~/.cmux/worktree-archive/transcripts ដោយបង្ហាប់។ cmux មិនដែលសម្អាតថតនោះទេ អ្នកអាចលុបវាដោយខ្លួនឯង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "90일 동안 사용하지 않은 Claude 및 Codex 채팅을 압축하여 ~/.cmux/worktree-archive/transcripts 폴더로 옮깁니다. cmux는 이 폴더를 비우지 않으며, 직접 삭제할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Flytter Claude- og Codex-chatter som ikke er brukt på 90 dager, til ~/.cmux/worktree-archive/transcripts i komprimert form. cmux tømmer aldri den mappen; du kan slette den selv."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Przenosi czaty Claude i Codex nieużywane od 90 dni do ~/.cmux/worktree-archive/transcripts w postaci skompresowanej. cmux nigdy nie opróżnia tego folderu; możesz go usunąć samodzielnie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Move os chats do Claude e do Codex sem uso há 90 dias para ~/.cmux/worktree-archive/transcripts, compactados. O cmux nunca esvazia essa pasta; você mesmo pode apagá-la."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Перемещает чаты Claude и Codex, не использовавшиеся 90 дней, в ~/.cmux/worktree-archive/transcripts в сжатом виде. cmux никогда не очищает эту папку; её можно удалить вручную."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ย้ายแชทของ Claude และ Codex ที่ไม่ได้ใช้มา 90 วันไปที่ ~/.cmux/worktree-archive/transcripts แบบบีบอัด cmux จะไม่ล้างโฟลเดอร์นั้น คุณลบเองได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "90 gündür kullanılmayan Claude ve Codex sohbetlerini sıkıştırarak ~/.cmux/worktree-archive/transcripts klasörüne taşır. cmux bu klasörü hiç boşaltmaz; kendiniz silebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Переміщує чати Claude і Codex, які не використовувалися 90 днів, до ~/.cmux/worktree-archive/transcripts у стисненому вигляді. cmux ніколи не очищує цю папку; її можна видалити вручну."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chuyển các cuộc trò chuyện Claude và Codex không dùng trong 90 ngày vào ~/.cmux/worktree-archive/transcripts ở dạng nén. cmux không bao giờ dọn thư mục đó; bạn có thể tự xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "将 90 天未使用的 Claude 和 Codex 对话压缩后移至 ~/.cmux/worktree-archive/transcripts。cmux 不会清空该文件夹，你可以自行删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "將 90 天未使用的 Claude 和 Codex 對話壓縮後移至 ~/.cmux/worktree-archive/transcripts。cmux 不會清空該資料夾，你可以自行刪除。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

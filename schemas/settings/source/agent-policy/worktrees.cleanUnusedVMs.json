@@ -1,0 +1,4 @@
+{
+  "agent": "destructive",
+  "why": "Machine cleanup removes the person's own unused virtual machines from this Mac's disk: only the person turns it on or off."
+}

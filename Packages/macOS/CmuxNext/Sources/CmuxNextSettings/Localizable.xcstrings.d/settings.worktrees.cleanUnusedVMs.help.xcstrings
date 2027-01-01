@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.worktrees.cleanUnusedVMs.help" : {
+      "comment" : "Settings > General > Storage: help for the Clean Up Unused Virtual Machines toggle. The path is a folder on disk and stays as is.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moves stopped Tart and Lume virtual machines unused for 30 days to ~/.cmux/worktree-archive/vms, compressed. cmux never empties that folder; you can delete it yourself."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ينقل أجهزة Tart وLume الافتراضية المتوقفة وغير المستخدمة منذ 30 يومًا إلى ~/.cmux/worktree-archive/vms مضغوطةً. لا يفرغ cmux هذا المجلد أبدًا، ويمكنك حذفه بنفسك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Premješta zaustavljene Tart i Lume virtuelne mašine nekorištene 30 dana u ~/.cmux/worktree-archive/vms, komprimirane. cmux nikad ne prazni tu mapu; možete je sami izbrisati."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Flytter stoppede virtuelle maskiner fra Tart og Lume, der ikke er brugt i 30 dage, til ~/.cmux/worktree-archive/vms i komprimeret form. cmux tømmer aldrig den mappe; du kan selv slette den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Verschiebt gestoppte virtuelle Maschinen von Tart und Lume, die 30 Tage nicht benutzt wurden, komprimiert nach ~/.cmux/worktree-archive/vms. cmux leert diesen Ordner nie; du kannst ihn selbst löschen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mueve las máquinas virtuales detenidas de Tart y Lume sin uso durante 30 días a ~/.cmux/worktree-archive/vms, comprimidas. cmux nunca vacía esa carpeta; puedes eliminarla tú."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Déplace les machines virtuelles Tart et Lume arrêtées et inutilisées depuis 30 jours vers ~/.cmux/worktree-archive/vms, compressées. cmux ne vide jamais ce dossier ; vous pouvez le supprimer vous-même."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sposta le macchine virtuali Tart e Lume arrestate e non usate da 30 giorni in ~/.cmux/worktree-archive/vms, compresse. cmux non svuota mai quella cartella; puoi eliminarla tu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 日間使われていない停止中の Tart と Lume の仮想マシンを圧縮して ~/.cmux/worktree-archive/vms に移動します。cmux がこのフォルダを空にすることはありません。自分で削除できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ផ្លាស់ទីម៉ាស៊ីននិម្មិត Tart និង Lume ដែលបានឈប់ និងមិនបានប្រើរយៈពេល 30 ថ្ងៃ ទៅ ~/.cmux/worktree-archive/vms ដោយបង្ហាប់។ cmux មិនដែលសម្អាតថតនោះទេ អ្នកអាចលុបវាដោយខ្លួនឯង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30일 동안 사용하지 않은 중지된 Tart 및 Lume 가상 머신을 압축하여 ~/.cmux/worktree-archive/vms 폴더로 옮깁니다. cmux는 이 폴더를 비우지 않으며, 직접 삭제할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Flytter stoppede virtuelle maskiner fra Tart og Lume som ikke er brukt på 30 dager, til ~/.cmux/worktree-archive/vms i komprimert form. cmux tømmer aldri den mappen; du kan slette den selv."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Przenosi zatrzymane maszyny wirtualne Tart i Lume nieużywane od 30 dni do ~/.cmux/worktree-archive/vms w postaci skompresowanej. cmux nigdy nie opróżnia tego folderu; możesz go usunąć samodzielnie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Move as máquinas virtuais do Tart e do Lume paradas e sem uso há 30 dias para ~/.cmux/worktree-archive/vms, compactadas. O cmux nunca esvazia essa pasta; você mesmo pode apagá-la."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Перемещает остановленные виртуальные машины Tart и Lume, не использовавшиеся 30 дней, в ~/.cmux/worktree-archive/vms в сжатом виде. cmux никогда не очищает эту папку; её можно удалить вручную."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ย้ายเครื่องเสมือน Tart และ Lume ที่หยุดทำงานและไม่ได้ใช้มา 30 วันไปที่ ~/.cmux/worktree-archive/vms แบบบีบอัด cmux จะไม่ล้างโฟลเดอร์นั้น คุณลบเองได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30 gündür kullanılmayan, durdurulmuş Tart ve Lume sanal makinelerini sıkıştırarak ~/.cmux/worktree-archive/vms klasörüne taşır. cmux bu klasörü hiç boşaltmaz; kendiniz silebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Переміщує зупинені віртуальні машини Tart і Lume, які не використовувалися 30 днів, до ~/.cmux/worktree-archive/vms у стисненому вигляді. cmux ніколи не очищує цю папку; її можна видалити вручну."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chuyển các máy ảo Tart và Lume đã dừng và không dùng trong 30 ngày vào ~/.cmux/worktree-archive/vms ở dạng nén. cmux không bao giờ dọn thư mục đó; bạn có thể tự xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "将 30 天未使用且已停止的 Tart 和 Lume 虚拟机压缩后移至 ~/.cmux/worktree-archive/vms。cmux 不会清空该文件夹，你可以自行删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "將 30 天未使用且已停止的 Tart 和 Lume 虛擬機器壓縮後移至 ~/.cmux/worktree-archive/vms。cmux 不會清空該資料夾，你可以自行刪除。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.worktrees.cleanUnusedVMs.summary" : {
+      "comment" : "Settings > General > Storage: the one line under the Clean Up Unused Virtual Machines toggle, at most 60 characters in every language. The path is a folder on disk and stays as is.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved to ~/.cmux/worktree-archive after 30 days unused"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يُنقل إلى ~/.cmux/worktree-archive بعد 30 يومًا دون استخدام"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ide u ~/.cmux/worktree-archive nakon 30 dana nekorištenja"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Flyttes til ~/.cmux/worktree-archive efter 30 dage uden brug"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kommt ungenutzt nach 30 Tagen in ~/.cmux/worktree-archive"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pasa a ~/.cmux/worktree-archive tras 30 días sin uso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Va dans ~/.cmux/worktree-archive après 30 jours sans usage"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Va in ~/.cmux/worktree-archive dopo 30 giorni senza uso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 日間使われないと ~/.cmux/worktree-archive に移動します"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ផ្លាស់ទៅ ~/.cmux/worktree-archive ក្រោយមិនប្រើ 30 ថ្ងៃ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30일 동안 사용하지 않으면 ~/.cmux/worktree-archive 폴더로 이동"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Går til ~/.cmux/worktree-archive etter 30 dager uten bruk"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Po 30 dniach bez użycia trafia do ~/.cmux/worktree-archive"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vai para ~/.cmux/worktree-archive após 30 dias sem uso"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Через 30 дней без использования — в ~/.cmux/worktree-archive"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ย้ายไปที่ ~/.cmux/worktree-archive หลังไม่ได้ใช้ 30 วัน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30 gün kullanılmazsa ~/.cmux/worktree-archive içine taşınır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Через 30 днів без використання — у ~/.cmux/worktree-archive"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chuyển vào ~/.cmux/worktree-archive sau 30 ngày không dùng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30 天未使用后移至 ~/.cmux/worktree-archive"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30 天未使用後移至 ~/.cmux/worktree-archive"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
