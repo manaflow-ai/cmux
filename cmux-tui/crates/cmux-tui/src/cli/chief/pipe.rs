@@ -31,7 +31,6 @@ pub(super) fn run(mut session: Session, text: &str, args: &Args, output: OutputM
         eprintln!("cmux: {}", m.empty_message);
         return 2;
     }
-    session.sender = args.sender(&|key| std::env::var(key).ok(), &super::caller::host_name);
     let (seq, id) = match session.send(text) {
         Ok(sent) => sent,
         Err(LinkError::Transport(message)) => {
@@ -62,6 +61,7 @@ pub(super) fn run(mut session: Session, text: &str, args: &Args, output: OutputM
         seq,
         id: &id,
         wait_agents: !args.no_wait_agents,
+        exact_reply: false,
         stream,
         timeout_secs: args.timeout_secs,
     };
@@ -104,6 +104,8 @@ pub(super) struct Follow<'a> {
     pub wait_agents: bool,
     /// Stream the live drafts, not only the posted messages.
     pub stream: bool,
+    /// A verified question needs its own final post, which can be paced.
+    pub exact_reply: bool,
     pub timeout_secs: Option<u64>,
 }
 
@@ -131,8 +133,12 @@ pub(super) fn follow(
     out: &mut dyn ReplySink,
     cancelled: &dyn Fn() -> bool,
 ) -> Ending {
-    let mut turn =
-        TurnWatch::new(watch.seq).of_chief(&session.chief).answering(watch.id, watch.wait_agents);
+    let mut turn = TurnWatch::new(watch.seq).of_chief(&session.chief).answering(
+        watch.id,
+        watch.wait_agents,
+        session.sender.as_ref(),
+    );
+    turn.exact_reply = watch.exact_reply;
     let mut drafts = Drafts::default();
     let started = Instant::now();
     let deadline = watch.timeout_secs.map(|s| started + Duration::from_secs(s));
@@ -140,6 +146,12 @@ pub(super) fn follow(
     let mut printed = 0;
     let mut ended_at: Option<Instant> = None;
     while !turn.done {
+        // Cancellation can precede registration of this session's wake
+        // sender, especially while reconnecting after a posted FYI.
+        if cancelled() {
+            out.end();
+            return Ending::Cancelled;
+        }
         let now = Instant::now();
         let mut wait =
             deadline.map_or(Duration::from_secs(3600), |d| d.saturating_duration_since(now));
@@ -199,6 +211,8 @@ pub(super) fn follow(
         printed = turn.replies.len();
         if let UiEvent::Draft(draft) = &event
             && watch.stream
+            // Drafts have no answer IDs. Only the person can see them.
+            && session.sender.is_none()
             && turn.working
             && draft.participant == session.chief
         {

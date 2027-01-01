@@ -320,7 +320,7 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
         eprintln!("cmux: {}", m.needs_tty);
         return 2;
     }
-    let tail = if pipe_mode { 0 } else { args.history };
+    let tail = if pipe_mode { (!args.no_wait).then_some(0) } else { Some(args.history) };
     let target = match args.target.resolve() {
         Ok(target) => target,
         Err(error) => {
@@ -328,7 +328,16 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
             return 2;
         }
     };
-    let session = match Session::open(&global, tail, args.chief_home.as_deref(), &target) {
+    let sender = if pipe_mode {
+        args.sender(&|key| std::env::var(key).ok(), &caller::host_name)
+    } else {
+        None
+    };
+    if target.cloud && sender.is_some() && !args.no_wait {
+        eprintln!("cmux: {}", script_text::text().cloud_agent_pipe);
+        return 2;
+    }
+    let mut session = match Session::open(&global, tail, args.chief_home.as_deref(), &target) {
         Ok(session) => session,
         Err((code, message)) => {
             eprintln!("cmux: {message}");
@@ -348,6 +357,7 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
                 text
             }
         };
+        session.sender = sender;
         pipe::run(session, &text, &args, global.output)
     } else {
         tui::run(session)
@@ -387,16 +397,18 @@ struct Session {
 }
 
 impl Session {
-    /// Opens the chat `target` names; its event stream starts with a
-    /// snapshot of the last `tail` messages.
+    /// A post-only pipe selects its destination without a subscription.
     fn open(
         global: &GlobalArgs,
-        tail: usize,
+        tail: Option<usize>,
         chief_home: Option<&std::path::Path>,
         target: &ChatTarget,
     ) -> Result<Self, (i32, String)> {
         let mut session = Self::connect(global, chief_home, target)?;
-        session.open_chat(target.chat.as_deref(), tail)?;
+        match tail {
+            Some(tail) => session.open_chat(target.chat.as_deref(), tail)?,
+            None => session.select(target.chat.as_deref())?,
+        }
         Ok(session)
     }
 

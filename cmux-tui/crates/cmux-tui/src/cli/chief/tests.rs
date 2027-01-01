@@ -926,3 +926,136 @@ fn runs_steps_updated_between_pages_keep_the_newest_copy_once() {
     assert_eq!(steps[0]["status"], "done");
     assert_eq!(steps[1]["rev"], 2);
 }
+
+#[test]
+fn an_overflow_receipt_links_only_a_person_to_the_correct_batch() {
+    let mut batch = message(11, "agent_mux", "our answer", "turn:optchat:10");
+    batch["answers"] =
+        json!((1..=cmux_conversation::MAX_ANSWERS).map(|i| format!("m{i}")).collect::<Vec<_>>());
+    let mut unrelated = batch.clone();
+    unrelated["client_msg_id"] = json!("turn:optchat:another");
+    unrelated["seq"] = json!(12);
+    unrelated["parts"][0]["text"] = json!("other batch");
+    let mut receipt = message(13, "agent_mux", "", "chief-receipt-af080daa7944b896-0");
+    receipt["parts"] =
+        json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]);
+    receipt["answers"] = json!(["m0"]);
+    receipt["answers_pending"] = json!(["m0"]);
+    for exact in [true, false] {
+        let mut watch = TurnWatch::new(10).answering("m0", true, None);
+        watch.exact_reply = exact;
+        watch.on(&cursor(10));
+        watch.on(&typing(true));
+        for msg in [&batch, &unrelated, &receipt, &receipt] {
+            watch.on(&UiEvent::Message(msg.clone()));
+        }
+        watch.on(&typing(false));
+        assert!(!watch.done);
+        assert_eq!(watch.replies.len(), 1);
+        assert_eq!(watch.replies[0], if exact { receipt.clone() } else { batch.clone() });
+        let mut final_answer = message(14, "agent_mux", "final", "turn:optchat:last");
+        final_answer["answers"] = json!(["m0"]);
+        watch.on(&UiEvent::Message(final_answer));
+        assert!(watch.done);
+    }
+}
+
+#[test]
+fn a_stale_overflow_receipt_cannot_claim_an_unrelated_reply() {
+    let mut watch = TurnWatch::new(10).answering("m0", true, None);
+    let mut other = message(11, "agent_mux", "foreign", "turn:optchat:10");
+    other["answers"] = json!(["m1"]);
+    let mut receipt = message(12, "agent_mux", "", "chief-receipt-af080daa7944b896-0");
+    receipt["parts"] =
+        json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]);
+    receipt["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Snapshot {
+        summary: json!({}),
+        messages: vec![other, receipt.clone()],
+        typing: vec![],
+    });
+    assert!(watch.done);
+    assert_eq!(watch.replies, vec![receipt]);
+}
+
+#[test]
+fn an_exact_wait_without_its_reply_cannot_complete_on_an_unrelated_typing_stop() {
+    let mut watch = TurnWatch::new(10).answering("m0", true, None);
+    watch.exact_reply = true;
+    watch.on(&cursor(10));
+    watch.on(&typing(true));
+    watch.on(&UiEvent::Message(message(11, "agent_mux", "owner only", "turn:optchat:8")));
+    watch.on(&typing(false));
+    assert!(!watch.ended && !watch.done && watch.replies.is_empty());
+    let mut own = message(12, "agent_mux", "answer", "turn:optchat:9");
+    own["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Message(own.clone()));
+    assert!(watch.done);
+    assert_eq!(watch.replies, [own]);
+}
+
+#[test]
+fn an_agents_shared_pending_receipt_never_prints_home_text_or_hides_its_own_final_reply() {
+    use cmux_conversation::agent_sender::AgentSender;
+    let agent = AgentSender::new("Basil", Some("question"), None).unwrap();
+    let mut watch = TurnWatch::new(10).answering("m0", true, Some(&agent));
+    watch.on(&cursor(10));
+    watch.on(&typing(true));
+    let mut shared = message(11, "agent_mux", "home text", "turn:optchat:10");
+    shared["answers"] = json!(["m0", "owner"]);
+    shared["answers_pending"] = json!(["m0"]);
+    assert!(watch.on(&UiEvent::Message(shared)).is_none());
+    watch.on(&typing(false));
+    assert!(!watch.done && watch.replies.is_empty());
+    let mut mine = message(12, "agent_mux", "for Basil", "turn:optchat:11");
+    mine["answers"] = json!(["m0"]);
+    assert_eq!(watch.on(&UiEvent::Message(mine.clone())), Some(mine.clone()));
+    assert!(watch.done);
+    assert_eq!(watch.replies, [mine]);
+}
+
+#[test]
+fn a_gap_after_the_direct_reply_cannot_reopen_a_mixed_pending_receipt() {
+    use cmux_conversation::agent_sender::AgentSender;
+    let agent = AgentSender::new("Basil", Some("question"), None).unwrap();
+    let mut watch = TurnWatch::new(10).answering("m0", true, Some(&agent));
+    watch.on(&cursor(10));
+    watch.on(&typing(true));
+    let mut shared = message(11, "agent_mux", "home text", "turn:optchat:10");
+    shared["answers"] = json!(["m0", "owner"]);
+    shared["answers_pending"] = json!(["m0"]);
+    assert!(watch.on(&UiEvent::Message(shared.clone())).is_none());
+    assert!(!watch.done && watch.replies.is_empty());
+    let mut mine = message(12, "agent_mux", "for Basil", "turn:optchat:11");
+    mine["answers"] = json!(["m0"]);
+    assert_eq!(watch.on(&UiEvent::Message(mine.clone())), Some(mine.clone()));
+    assert!(!watch.done);
+    watch.on(&UiEvent::Snapshot {
+        summary: json!({"read_cursors":{"agent_mux":10}}),
+        messages: vec![shared, mine.clone()],
+        typing: vec![],
+    });
+    assert!(watch.done);
+    assert_eq!(watch.replies, [mine]);
+}
+
+#[test]
+fn a_named_reply_during_a_gap_waits_for_typing_even_with_a_lagging_cursor() {
+    use cmux_conversation::agent_sender::AgentSender;
+    let agent = AgentSender::new("Basil", Some("question"), None).unwrap();
+    let mut watch = TurnWatch::new(10).answering("m0", true, Some(&agent));
+    let mut first = message(11, "agent_mux", "partial", "turn:optchat:10");
+    first["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Snapshot {
+        summary: json!({"read_cursors":{"agent_mux":9}}),
+        messages: vec![first.clone()],
+        typing: vec!["agent_mux".to_owned()],
+    });
+    assert!(!watch.done);
+    let mut last = message(12, "agent_mux", "ready", "turn:optchat:11");
+    last["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Message(last.clone()));
+    watch.on(&typing(false));
+    assert!(watch.done);
+    assert_eq!(watch.replies, [first, last]);
+}

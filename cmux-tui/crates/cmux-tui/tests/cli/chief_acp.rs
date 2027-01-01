@@ -19,11 +19,16 @@ struct Agent {
 
 impl Agent {
     fn start(server: &HeadlessServer) -> Self {
+        Self::start_with(server, &[])
+    }
+
+    fn start_with(server: &HeadlessServer, flags: &[&str]) -> Self {
         let mut command = Command::new(bin());
         command
             .arg("--socket")
             .arg(&server.socket)
             .args(["chief", "acp"])
+            .args(flags)
             .env("LC_ALL", "C")
             .env_remove("CMUX_TUI_SOCKET");
         for key in
@@ -255,4 +260,377 @@ fn chief_acp_answers_a_model_probe_without_opening_the_chief() {
     );
     let message = refused["error"]["message"].as_str().unwrap_or_default();
     assert!(message.contains("no Chief conversation"), "{refused}");
+}
+
+/// A relay notification is read in Home. Returning ambient draft text or
+/// a combined answer to the sending agent leaks the person's other work.
+fn relay_response(name: &str, sender: Value, parts: Value, shared: bool) -> String {
+    let (server, _home, conversation, token) = chief_daemon(name);
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut agent = Agent::start(&server);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp", "mcpServers":[]}));
+    let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let request = agent.send(
+        "session/prompt",
+        json!({
+            "sessionId":session, "_meta":{"acpmux":{"sender":sender}},
+            "prompt":[{"type":"text","text":"status update"}]
+        }),
+    );
+    let message = brain.person_message();
+    let id = message["id"].as_str().unwrap();
+    assert!(message["client_msg_id"].as_str().unwrap().starts_with("agent~"));
+    let mut answers = vec![id];
+    if shared {
+        answers.push("msg_person");
+    }
+    if name == "relay-notice" {
+        answers.clear();
+    }
+    if name != "relay-delayed-cursor" {
+        let seq = message["seq"].as_u64().unwrap();
+        brain.request(
+            "conversation-op",
+            json!({"conversation":conversation, "idempotency_key":format!("cursor:{seq}"),
+                "op":{"kind":"read_cursor.set","seq":seq}}),
+        );
+    }
+    typing(&mut brain, &conversation, true);
+    if name == "relay-late" {
+        // The tool post reaches Home first. The final reply can wait
+        // for the conversation's pacing window past typing-off.
+        reply(&mut brain, &conversation, "turn:optchat:8", text_parts("home only"), &[], &[]);
+        typing(&mut brain, &conversation, false);
+    }
+    if name == "relay-foreign" {
+        reply(&mut brain, &conversation, "turn:optchat:8", text_parts("private note"), &[], &[]);
+        reply(
+            &mut brain,
+            &conversation,
+            "turn:optchat:9",
+            text_parts("private answer"),
+            &["msg_person"],
+            &[],
+        );
+        typing(&mut brain, &conversation, false);
+        typing(&mut brain, &conversation, true);
+    }
+    reply(&mut brain, &conversation, "turn:optchat:10", parts, &answers, &[]);
+    typing(&mut brain, &conversation, false);
+    let (result, notes) = agent.answer(request);
+    assert_eq!(result["result"]["stopReason"], "end_turn", "{result}");
+    streamed(&notes, &session)
+}
+
+fn verified(class: &str) -> Value {
+    json!({"name":"Basil","sessionName":"Basil","sessionId":"session-1","verified":true,"class":class})
+}
+
+#[test]
+fn chief_acp_silent_marker_completes_without_a_chat_chunk() {
+    let parts = json!([{"type":"work", "session":"optchat-turn-4", "status":"done"}]);
+    assert_eq!(relay_response("relay-marker", verified("question"), parts, false), "");
+}
+
+#[test]
+fn chief_acp_unverified_caller_does_not_receive_home_text() {
+    let sender = json!({"name":"Basil","class":"question","verified":true});
+    assert_eq!(relay_response("relay-anon", sender, text_parts("owner marker"), false), "");
+}
+
+#[test]
+fn chief_acp_one_way_reports_do_not_echo_private_results() {
+    for class in ["result", "fyi", "action"] {
+        assert_eq!(
+            relay_response("relay-report", verified(class), text_parts("owner marker"), false),
+            ""
+        );
+    }
+}
+
+#[test]
+fn chief_acp_receipt_completes_after_an_unscoped_home_post_without_echoing_it() {
+    assert_eq!(relay_response("relay-notice", verified("fyi"), text_parts("home only"), false), "");
+}
+
+#[test]
+fn chief_acp_verified_questions_receive_only_their_own_answer() {
+    assert_eq!(
+        relay_response("relay-match", verified("question"), text_parts("for Basil"), false),
+        "for Basil"
+    );
+    assert_eq!(
+        relay_response("relay-shared", verified("question"), text_parts("also for owner"), true),
+        ""
+    );
+}
+
+#[test]
+fn chief_acp_question_waits_past_unscoped_and_unrelated_turns() {
+    assert_eq!(
+        relay_response("relay-foreign", verified("question"), text_parts("for Basil"), false),
+        "for Basil"
+    );
+}
+
+#[test]
+fn chief_acp_question_waits_for_the_paced_answer_after_a_tool_post() {
+    assert_eq!(
+        relay_response("relay-late", verified("block"), text_parts("for Basil"), false),
+        "for Basil"
+    );
+}
+
+#[test]
+fn chief_acp_exact_answer_precedes_a_delayed_cursor() {
+    assert_eq!(
+        relay_response(
+            "relay-delayed-cursor",
+            verified("question"),
+            text_parts("for Basil"),
+            false
+        ),
+        "for Basil"
+    );
+}
+
+#[test]
+fn chief_acp_acknowledges_a_saved_fyi_before_the_brain_finishes() {
+    let server = HeadlessServer::start("chief-acp-saved-fyi");
+    let mut home = Conn::open(&server.socket);
+    let _conversation = chief_conversation(&mut home);
+    home.request("subscribe", json!({}));
+    let mut agent = Agent::start(&server);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp","mcpServers":[]}));
+    let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    for sender in [verified("fyi"), json!({"name":"AppleTester","class":"fyi"})] {
+        let id=agent.send("session/prompt",json!({"sessionId":session,"_meta":{"acpmux":{"sender":sender}},
+            "prompt":[{"type":"text","text":"[inbox] New messages from other agents in 1 thread.\n- Sample."}]}));
+        let row = home.person_message();
+        assert!(
+            row["client_msg_id"]
+                .as_str()
+                .is_some_and(|v| v.starts_with("agent~") && v.contains("~fyi~"))
+        );
+        // No fake reply or read cursor. The owner has the message, but
+        // the model is still occupied by an independent task.
+        let ack =
+            agent.lines.recv_timeout(Duration::from_secs(3)).expect("FYI waited for a model turn");
+        assert_eq!(ack["id"], id);
+        assert_eq!(ack["result"]["stopReason"], "end_turn");
+        assert_eq!(ack["result"]["_meta"]["acpmux"]["delivery"], "posted");
+    }
+    let id = agent.send(
+        "session/prompt",
+        json!({"sessionId":session,"prompt":[{"type":"text","text":"My own next turn."}]}),
+    );
+    let row = home.person_message();
+    assert!(row["client_msg_id"].as_str().is_some_and(|v| v.starts_with("cli-person-")));
+    writeln!(
+        agent.stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}})
+    )
+    .unwrap();
+    let (cancelled, _) = agent.answer(id);
+    assert_eq!(cancelled["result"]["stopReason"], "cancelled");
+}
+
+#[test]
+fn chief_acp_an_explicit_wait_on_an_fyi_still_waits_for_its_own_work() {
+    let (server, _home, conversation, token) = chief_daemon("chief-acp-wait-fyi");
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut agent = Agent::start_with(&server, &["--wait-agents"]);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp","mcpServers":[]}));
+    let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let id = agent.send(
+        "session/prompt",
+        json!({"sessionId":session,"_meta":{"acpmux":{"sender":verified("fyi")}},
+        "prompt":[{"type":"text","text":"For your information."}]}),
+    );
+    let row = brain.person_message();
+    let seq = row["seq"].as_u64().unwrap();
+    brain.request("conversation-op",json!({"conversation":conversation,"idempotency_key":format!("cursor:{seq}"),"op":{"kind":"read_cursor.set","seq":seq}}));
+    typing(&mut brain, &conversation, true);
+    reply(
+        &mut brain,
+        &conversation,
+        "turn:optchat:8",
+        text_parts("separate owner update"),
+        &[],
+        &[],
+    );
+    typing(&mut brain, &conversation, false);
+    // An unscoped post must not finish the explicit wait. Give the
+    // daemon time to deliver typing-off before requesting cancellation.
+    let mut before = Vec::new();
+    while let Ok(frame) = agent.lines.recv_timeout(Duration::from_millis(550)) {
+        assert_ne!(frame.get("id"), Some(&json!(id)), "unscoped post completed wait: {frame}");
+        before.push(frame);
+    }
+    assert_eq!(streamed(&before, &session), "");
+    // No receipt has arrived yet. The explicit wait remains cancellable.
+    writeln!(
+        agent.stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}})
+    )
+    .unwrap();
+    let (cancelled, notes) = agent.answer(id);
+    assert_eq!(cancelled["result"]["stopReason"], "cancelled");
+    assert_eq!(streamed(&notes, &session), "");
+}
+
+fn shared_batch(agent: bool, script: bool, visible: bool) {
+    let (server, _home, conversation, token) = chief_daemon("cli-overflow");
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut args = if script { vec!["send", "status?", "--wait"] } else { vec!["-p", "status?"] };
+    if agent {
+        args.extend([if script { "--as" } else { "--from" }, "Basil", "--class", "question"]);
+    }
+    args.extend(["--json", "--timeout", "12"]);
+    let output = std::thread::scope(|s| {
+        let pending = s.spawn(|| chief_cli(&server, &args, ""));
+        let row = brain.person_message();
+        assert_eq!(row["client_msg_id"].as_str().unwrap().starts_with("agent~"), agent);
+        let seq = row["seq"].as_u64().unwrap();
+        brain.request("conversation-op",json!({"conversation":conversation,"idempotency_key":format!("cursor:{seq}"),"op":{"kind":"read_cursor.set","seq":seq}}));
+        typing(&mut brain, &conversation, true);
+        if agent {
+            reply(
+                &mut brain,
+                &conversation,
+                "other:optchat:9",
+                text_parts("private Home progress"),
+                &[],
+                &[],
+            );
+        }
+        let ids: Vec<_> =
+            (1..=cmux_conversation::MAX_ANSWERS).map(|i| format!("msg_other{i}")).collect();
+        let mut others: Vec<_> = ids.iter().map(String::as_str).collect();
+        if visible {
+            others.pop();
+            others.push(row["id"].as_str().unwrap());
+        }
+        reply(
+            &mut brain,
+            &conversation,
+            "turn:optchat:10",
+            text_parts("shared Home answer"),
+            &others,
+            &[],
+        );
+        if !visible {
+            reply(
+                &mut brain,
+                &conversation,
+                "chief-receipt-af080daa7944b896-0",
+                json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]),
+                &[row["id"].as_str().unwrap()],
+                &[],
+            );
+        }
+        typing(&mut brain, &conversation, false);
+        pending.join().unwrap()
+    });
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("private Home progress"), "{stdout}");
+    assert_eq!(stdout.contains("shared Home answer"), !agent, "{stdout}");
+}
+
+#[test]
+fn chief_acp_overflow_pipe_prints_shared_text_only_for_the_person() {
+    shared_batch(false, false, false);
+    shared_batch(true, false, false);
+}
+
+#[test]
+fn chief_acp_overflow_send_wait_prints_shared_text_only_for_the_person() {
+    shared_batch(false, true, false);
+    shared_batch(true, true, false);
+}
+
+#[test]
+fn chief_acp_mixed_pipe_prints_shared_text_only_for_the_person() {
+    shared_batch(false, false, true);
+    shared_batch(true, false, true);
+}
+
+#[test]
+fn chief_acp_mixed_send_wait_prints_shared_text_only_for_the_person() {
+    shared_batch(false, true, true);
+    shared_batch(true, true, true);
+}
+
+#[test]
+fn chief_acp_cancel_after_a_saved_fyi_does_not_need_a_live_wake_sender() {
+    let (server, mut home, _, _) = chief_daemon("cli-fyi-cancel");
+    home.request("subscribe", json!({}));
+    let mut agent = Agent::start_with(&server, &["--timeout", "3"]);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp","mcpServers":[]}));
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let (posted, _)=agent.call("session/prompt",json!({"sessionId":sid,"_meta":{"acpmux":{"sender":verified("fyi")}},"prompt":[{"type":"text","text":"notice"}]}));
+    assert_eq!(posted["result"]["_meta"]["acpmux"]["delivery"], "posted");
+    let _ = home.person_message();
+    // Queue both lines in one write while the worker still needs a new connection.
+    let id = agent.next;
+    let prompt = json!({"jsonrpc":"2.0","method":"session/prompt","id":id,"params":{"sessionId":sid,"prompt":[{"type":"text","text":"new question"}]}});
+    let stop = json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}});
+    agent.stdin.write_all(format!("{prompt}\n{stop}\n").as_bytes()).unwrap();
+    let (result, _) = agent.answer(id);
+    assert_eq!(result["result"]["stopReason"], "cancelled", "{result}");
+    // A cancel ends the caller's wait. It does not silently retract the message.
+    let _ = home.person_message();
+}
+
+fn named_agent_reply(script: bool) {
+    let (server, _home, conversation, token) = chief_daemon("named-agent-reply");
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut args = if script {
+        vec!["send", "status?", "--wait", "--as"]
+    } else {
+        vec!["-p", "status?", "--from"]
+    };
+    args.extend(["Basil", "--class", "question", "--json", "--timeout", "12"]);
+    let output = std::thread::scope(|s| {
+        let pending = s.spawn(|| chief_cli(&server, &args, ""));
+        let row = brain.person_message();
+        let id = row["id"].as_str().unwrap();
+        let seq = row["seq"].as_u64().unwrap();
+        brain.request("conversation-op", json!({"conversation":conversation,"idempotency_key":format!("cursor:{seq}"),"op":{"kind":"read_cursor.set","seq":seq}}));
+        typing(&mut brain, &conversation, true);
+        // A plain send can inherit the same thread. Only an explicit
+        // reply from Chief acknowledging this request is addressed to Basil.
+        for (key, text, answers) in [
+            (format!("send-{conversation}-1234567890abcdef"), "unrelated Home note", vec![]),
+            (format!("reply-{conversation}-{id}-1234567890abcdef"), "Basil answer", vec![id]),
+        ] {
+            let params = json!({"conversation":conversation,"idempotency_key":key,
+                "op":{"kind":"message.send","client_msg_id":key,"parts":text_parts(text),
+                    "reply_to":{"message_id":id,"part_index":0},"thread_root":id,"answers":answers}});
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while let Some(why) = brain.attempt("conversation-op", params.clone()) {
+                assert!(why.contains("agent_rate") && Instant::now() < deadline, "{key}: {why}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        typing(&mut brain, &conversation, false);
+        pending.join().unwrap()
+    });
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("unrelated Home note"), "{stdout}");
+    assert!(stdout.contains("Basil answer"), "{stdout}");
+}
+
+#[test]
+fn chief_acp_named_reply_scope_is_required_even_in_the_right_thread() {
+    named_agent_reply(false);
+    named_agent_reply(true);
 }
