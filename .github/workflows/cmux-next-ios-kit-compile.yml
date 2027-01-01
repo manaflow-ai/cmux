@@ -1,0 +1,92 @@
+name: cmux-next ios kit compile
+
+# Compiles CmuxMobileKit and its tests for macOS after each merge to feat-cmux-next that changes them. It runs no test:
+# the post-merge batch (cmux-next-pr-pipeline-ios-batch.yml, `ios macos`) runs the suite.
+#
+# Two merges broke this compile in the week to 2026-12-25 (#87121 on 12-20, #85597 on 12-22). Each passed alone. The
+# batch first saw them 2.5 h and 2.1 h after the merge, the base stayed broken 24 h and 7.8 h, and 26 pull requests went
+# red on `ios macos` with an error that was not theirs. A run here starts with the merge, so the first red one names it:
+# base-red-watch (cmuxterm-hq) reads these push runs and tells the lane that merged.
+#
+# One run at a time; a newer merge replaces the pending one and its run covers both. A started run finishes.
+on:
+  push:
+    # The lane branches try a change to this file before it lands.
+    branches: [feat-cmux-next, "lane/ios-kit-compile**"]
+    paths:
+      - "cmux-next-ios/**"
+      - "Packages/Shared/**"
+      - "Packages/iOS/**"
+      - "vendor/stack-auth-swift-sdk-prerelease/**"
+      - "!**/*.md"
+      - "!cmux-next-ios/verify/**"
+      - "!cmux-next-ios/rust/**"
+      - ".github/workflows/cmux-next-ios-kit-compile.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-ios-kit-compile-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  kit-compile:
+    name: ios kit compile
+    if: ${{ github.repository == 'manaflow-ai/cmux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
+    # The build is about 4 min on a Mac with no earlier build; a cold package fetch adds a few.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+    steps:
+      - name: Checkout the merge
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          # An owned Mac reuses its workspace: keep the ignored build.
+          clean: false
+      - name: Drop untracked leftovers (self-hosted reused workspace)
+        run: git clean -ffd
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+      - name: Compile the kit and its tests
+        run: |
+          set -uo pipefail
+          kit=cmux-next-ios/CmuxMobileKit
+          # Package.swift names the Rust framework as a binary target, so it must exist to load the package, but only iOS
+          # links it. An empty one saves this check the framework's build (about 5 min); it is removed again.
+          ffi="$kit/Frameworks/CmuxMobileLinkFFI.xcframework"
+          if [ ! -e "$ffi" ]; then
+            trap 'rm -rf "$ffi"' EXIT
+            mkdir -p "$ffi"
+            plutil -create xml1 "$ffi/Info.plist"
+            plutil -insert AvailableLibraries -array "$ffi/Info.plist"
+            plutil -insert CFBundlePackageType -string XFWK "$ffi/Info.plist"
+            plutil -insert XCFrameworkFormatVersion -string 1.0 "$ffi/Info.plist"
+          fi
+          log="$RUNNER_TEMP/kit-compile.log" status=0
+          swift build --build-tests --package-path "$kit" > "$log" 2>&1 || status=$?
+          if [ "$status" -eq 0 ]; then
+            grep -E 'Build complete' "$log" | tail -n 1
+            exit 0
+          fi
+          tail -n 200 "$log"
+          # Each error with its file, which base-red-watch matches to the merge that changed it.
+          errors="$(sed "s|$PWD/||g" "$log" | grep -E '^[^ :]+\.swift:[0-9]+:[0-9]+: error: ' | sort -u | head -n 10)"
+          if [ -z "$errors" ]; then
+            echo "::error title=ios kit compile::the build ended with exit $status and named no Swift error (see the log)"
+          else
+            printf '%s\n' "$errors" | sed -E 's|^([^:]+):([0-9]+):([0-9]+): error: (.*)$|::error file=\1,line=\2,col=\3,title=The iOS kit does not compile::\4|'
+          fi
+          exit 1
