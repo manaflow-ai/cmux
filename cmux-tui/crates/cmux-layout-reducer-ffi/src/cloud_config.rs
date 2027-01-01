@@ -159,6 +159,16 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             };
             json!({ "signIn": sign_in, "paths": paths })
         }
+        // What to end and begin when the account the app follows changed.
+        b"cloud_auth_account_steps" => {
+            #[derive(Deserialize)]
+            struct Request {
+                before: Option<auth::AccountMoment>,
+                now: auth::AccountMoment,
+            }
+            let request: Request = read(request)?;
+            json!(auth::account_steps(request.before.as_ref(), &request.now))
+        }
         // The account the launch signs in, from the files the app read.
         b"cloud_auth_launch_login" => {
             #[derive(Deserialize)]

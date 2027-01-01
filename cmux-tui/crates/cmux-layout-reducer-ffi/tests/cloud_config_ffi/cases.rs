@@ -152,6 +152,20 @@ fn the_install_token_lease_answers_here() {
 }
 
 #[test]
+fn account_steps_answer_here() {
+    let (_, steps) = call(
+        c"cloud_auth_account_steps",
+        &json!({"before": {"account": "u|t", "signOuts": 0}, "now": {"account": "u|t", "signOuts": 1}}),
+    );
+    assert_eq!(steps, json!({"ends": true, "begins": true, "switched": false}));
+    let (_, first) = call(
+        c"cloud_auth_account_steps",
+        &json!({"before": null, "now": {"account": null, "signOuts": 0}}),
+    );
+    assert_eq!(first, json!({"ends": true, "begins": false, "switched": false}));
+}
+
+#[test]
 fn launch_sign_in_and_identity_rules_answer_here() {
     let (_, launch) = call(
         c"cloud_auth_launch_sign_in",
