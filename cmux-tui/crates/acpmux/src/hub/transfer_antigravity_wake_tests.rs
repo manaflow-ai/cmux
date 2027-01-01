@@ -29,6 +29,9 @@ for line in sys.stdin:
             sys.exit(1)
         if fault == "conflict":
             reply["result"] = {"sessionId":"different"}
+        elif fault == "sign-in":
+            refuse()
+            reply["error"]["message"] = "Authentication required"
         elif (root / "profile").read_text() != sys.argv[1]:
             refuse()
         elif pathlib.Path(p["cwd"]).resolve() != (root / "work").resolve():
@@ -42,7 +45,9 @@ for line in sys.stdin:
         reply["result"] = {"sessionId":"replacement"}
     elif op == "session/prompt":
         with (root / "prompts").open("a") as log:
-            print(p["sessionId"], previous, file=log)
+            print(json.dumps([p["sessionId"], previous, p["prompt"]]), file=log)
+        if fault == "crash":
+            sys.exit(17)
         reply["result"] = {"stopReason":"end_turn"}
     print(json.dumps(reply), flush=True)
 "#;
@@ -80,6 +85,34 @@ async fn send(hub: &Arc<Hub>, chat: &Arc<Session>) -> Result<Value, RpcError> {
 
 #[tokio::test]
 async fn moved_antigravity_load_failure_keeps_the_session_for_retry() -> TestResult {
+    move_and_retry(&["profile", "unsupported", "conflict", "interrupted", "project"]).await
+}
+
+#[tokio::test]
+async fn first_try_after_a_move_sends_only_the_requested_prompt() -> TestResult {
+    move_and_retry(&[]).await
+}
+
+#[tokio::test]
+async fn profile_refusal_retries_only_the_requested_prompt() -> TestResult {
+    move_and_retry(&["profile"]).await
+}
+
+#[tokio::test]
+async fn sign_in_refusal_retries_only_the_requested_prompt() -> TestResult {
+    move_and_retry(&["sign-in"]).await
+}
+
+fn prompts(root: &Path) -> TestResult<Vec<Value>> {
+    let log = std::fs::read_to_string(root.join("prompts"))?;
+    Ok(log.lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
+}
+
+fn expected_prompt() -> Value {
+    json!([AGY_SID, "only-in-native-db", [{"type":"text","text":"continue"}]])
+}
+
+async fn move_and_retry(failures: &[&str]) -> TestResult {
     let (a, b) = (private_tempdir(), private_tempdir());
     let (src, dst) = (fixture(a.path()).await?, fixture(b.path()).await?);
     let _wal = seed_wal_db(&a.path().join("store"), AGY_SID, &[(1, "only-in-native-db")]);
@@ -130,7 +163,7 @@ async fn moved_antigravity_load_failure_keeps_the_session_for_retry() -> TestRes
     let fault = b.path().join("fault");
     let profile = b.path().join("profile");
     let mut loads = String::new();
-    for failure in ["profile", "unsupported", "conflict", "interrupted", "project"] {
+    for &failure in failures {
         std::fs::write(&profile, if failure == "profile" { "antigravity-2" } else { PROFILE })?;
         if failure == "project" {
             chat.meta.lock().unwrap_or_else(|e| e.into_inner()).cwd = b.path().to_path_buf();
@@ -138,7 +171,15 @@ async fn moved_antigravity_load_failure_keeps_the_session_for_retry() -> TestRes
         std::fs::write(&fault, failure)?;
         let result = send(&dst, &chat).await;
         assert!(!b.path().join("replacement").exists(), "{failure}: opened a new session");
-        assert!(result.is_err(), "{failure}: {result:?}");
+        let error = result.expect_err("a refused load must fail the prompt");
+        if failure == "sign-in" {
+            assert!(
+                error.message.to_ascii_lowercase().contains("auth")
+                    || error.message.to_ascii_lowercase().contains("sign in"),
+                "{error:?}"
+            );
+            signed_in(&dst, true)?;
+        }
         if failure != "unsupported" {
             loads.push_str(AGY_SID);
             loads.push('\n');
@@ -149,17 +190,54 @@ async fn moved_antigravity_load_failure_keeps_the_session_for_retry() -> TestRes
         assert_eq!(chat.meta().agent_session_id.as_deref(), Some(AGY_SID));
     }
     chat.meta.lock().unwrap_or_else(|e| e.into_inner()).cwd = cwd;
+    std::fs::write(profile, PROFILE)?;
     std::fs::write(fault, "")?;
     assert_eq!(send(&dst, &chat).await?["stopReason"], "end_turn");
     assert_eq!(chat.meta().agent_session_id.as_deref(), Some(AGY_SID));
     assert_eq!(std::fs::read_to_string(b.path().join("loads"))?, format!("{loads}{AGY_SID}\n"));
     for root in [a.path(), b.path()] {
         assert!(!root.join("replacement").exists());
-        assert_eq!(
-            std::fs::read_to_string(root.join("prompts"))?,
-            format!("{AGY_SID} only-in-native-db\n")
-        );
+        assert_eq!(prompts(root)?, [expected_prompt()], "after {failures:?}");
     }
     dst.kill(&chat, false).await?;
+    Ok(())
+}
+
+// The very same cold start can finish, accept a prompt and then die mid-turn.
+// Only this exit should explain an interruption on the next prompt.
+#[tokio::test]
+async fn a_crash_after_prompt_dispatch_still_explains_the_interruption() -> TestResult {
+    let dir = private_tempdir();
+    let root = dir.path();
+    let hub = fixture(root).await?;
+    // Drive the retry explicitly so we can inspect both prompts.
+    hub.auto_resume_disabled.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _wal = seed_wal_db(&root.join("store"), AGY_SID, &[(1, "only-in-native-db")]);
+    let id = insert_agy_session(&hub, "crash", PROFILE, PROFILE, &root.join("work"), AGY_SID, None);
+    let chat = hub.resolve(&id)?;
+    std::fs::write(root.join("fault"), "crash")?;
+    assert!(send(&hub, &chat).await.is_err());
+    assert_eq!(prompts(root)?, [expected_prompt()]);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while chat.cut_cause.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    std::fs::write(root.join("fault"), "")?;
+    assert_eq!(send(&hub, &chat).await?["stopReason"], "end_turn");
+    let received = prompts(root)?;
+    let [_, retry] = received.as_slice() else { return Err("expected exactly one retry".into()) };
+    let mut expected = expected_prompt();
+    let note = retry.pointer("/2/1/text").and_then(Value::as_str).ok_or("no interruption note")?;
+    assert!(note.contains("process ending on its own mid-turn"), "{note}");
+    expected
+        .get_mut(2)
+        .and_then(Value::as_array_mut)
+        .ok_or("no blocks")?
+        .push(json!({"type":"text", "text":note}));
+    assert_eq!(retry, &expected);
+    assert!(!root.join("replacement").exists());
+    hub.kill(&chat, false).await?;
     Ok(())
 }
