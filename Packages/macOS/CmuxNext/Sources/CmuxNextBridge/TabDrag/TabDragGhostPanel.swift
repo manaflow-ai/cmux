@@ -108,10 +108,19 @@ package final class TabDragGhostPanel {
         glass.alphaValue = onGlass ? 1 : 0
         root.addSubview(glass)
 
+        let noActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "opacity": NSNull(), "contents": NSNull(),
+            "shadowPath": NSNull(), "shadowOpacity": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull(),
+            "cornerRadius": NSNull(), "transform": NSNull(), "sublayers": NSNull(),
+        ]
         let overlay = CALayer()
+        overlay.actions = noActions
         overlay.frame = root.bounds
         overlay.zPosition = 1
         root.layer?.addSublayer(overlay)
+        thumbLayer.actions = noActions
+        tabLayer.actions = noActions
         thumbLayer.contentsGravity = .resizeAspectFill
         thumbLayer.masksToBounds = true
         thumbLayer.cornerRadius = Metrics.panelCornerRadius - inset

@@ -61,9 +61,16 @@ final class PaneZoomDimView: NSView {
         identifier = Self.dimIdentifier
         wantsLayer = true
         setAccessibilityElement(false)
+        dim.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
         dim.opacity = 0
         layer?.addSublayer(dim)
-        for part in parts { dim.addSublayer(part) }
+        let partActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "backgroundColor": NSNull(),
+        ]
+        for part in parts {
+            part.actions = partActions
+            dim.addSublayer(part)
+        }
     }
 
     @available(*, unavailable)
