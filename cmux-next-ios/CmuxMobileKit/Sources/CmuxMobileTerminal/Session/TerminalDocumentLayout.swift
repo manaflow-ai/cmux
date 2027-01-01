@@ -136,7 +136,7 @@ public struct TerminalDocumentLayout: Equatable, Sendable {
 /// Held as the gap from the scrollback's end (absolute rows shift when
 /// Ghostty trims old pages). It is dropped (the end may move up again) by a
 /// screen cleared to its first row (`clear`), a shrunk scrollback (a reset,
-/// ESC [3J) and a new document (attach, leaving a TUI).
+/// ESC [3J; not a trim, `pruned`) and a new document (attach, leaving a TUI).
 public struct TerminalEndHold: Equatable, Sendable {
     /// The smallest gap between the document's end and the scrollback's end
     /// seen since the screen was last cleared.
@@ -173,6 +173,13 @@ public struct TerminalEndHold: Equatable, Sendable {
         }
         let end = min(totalRows, max(layout.endRow, totalRows - held))
         return TerminalDocumentLayout(originRow: layout.originRow, endRow: end)
+    }
+
+    /// Ghostty dropped `rows` of its oldest rows: the total goes down by them and the screen is as it was.
+    /// (Taken for a cleared screen, a full mirror let go of the end once per page of output, and a
+    /// frame of an agent's redraw then put a following page up to 13 rows back up.)
+    public mutating func pruned(_ rows: Int) {
+        total = max(0, total - rows)
     }
 
     /// A new document (attach, a reset, leaving a TUI): nothing is held.

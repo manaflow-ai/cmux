@@ -15,6 +15,13 @@ struct TerminalJumpToBottomRow: View {
     @AppStorage(CmuxMobilePreferences.Key.terminalJumpToBottom)
     private var jumpToBottomEnabled = CmuxMobilePreferences.defaultTerminalJumpToBottom
 
+    /// What the screen is told of: the row's state, and the hides since the page opened
+    /// (`TerminalModel.jumpRowHides`).
+    private struct RowState: Equatable {
+        var shows: Bool
+        var hides: Int
+    }
+
     private var showsJumpToBottom: Bool {
         JumpToBottomVisibility.showsInTerminal(scrolledUp: model.isScrolledUp, isTUI: model.isTUI, enabled: jumpToBottomEnabled)
     }
@@ -47,8 +54,8 @@ struct TerminalJumpToBottomRow: View {
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
             model.controller?.jumpRowHeightChanged(height)
         }
-        .onChange(of: shows, initial: true) { _, shows in
-            model.controller?.jumpRowShows(shows)
+        .onChange(of: RowState(shows: shows, hides: model.jumpRowHides), initial: true) { _, row in
+            model.controller?.jumpRowShows(row.shows)
         }
     }
 }

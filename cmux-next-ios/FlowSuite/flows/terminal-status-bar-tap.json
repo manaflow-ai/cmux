@@ -1,0 +1,18 @@
+{
+  "id": "terminal-status-bar-tap",
+  "title": "A tap on the status bar over a long terminal session: the page goes to the first row the phone holds with every frame drawn (the first rows' frame, then a short glide onto them), never UIKit's scroll across the whole session",
+  "source": [
+    "regression:terminal-status-bar-tap",
+    "aziz:2026-12-21"
+  ],
+  "kit": [],
+  "ui": [
+    "TerminalStatusBarTapUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalEdgeGlide.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalScrollProbe.swift",
+    "cmux-next-ios/UITests/TerminalStatusBarTapUITests.swift"
+  ]
+}

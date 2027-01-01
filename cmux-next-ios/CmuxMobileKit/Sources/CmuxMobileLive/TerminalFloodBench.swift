@@ -94,6 +94,15 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchThumb 1` (with `-CmuxMobileFloodBenchScroll touch`): the scroll
 ///   indicator's thumb, as `x y width height` in screen points, in the label `flood-bench.thumb`,
 ///   for a UI test that drags it.
+/// - `-CmuxMobileFloodBenchHold 1` (with `-CmuxMobileFloodBenchScroll touch`): the label
+///   `flood-bench.hold` shows once output waited for a reader near the oldest rows of a full copy,
+///   and reads `first row` once the page came to rest on the oldest itself.
+/// - `-CmuxMobileFloodBenchButtons 1` (agent, with a history): four buttons above the page, for a
+///   UI test: `flood-bench.key` types one letter as the software keyboard does, `flood-bench.send`
+///   is the composer's Send of a draft (the fake Mac says it pastes drafts itself, as the daemon
+///   does: `send-expect-agent-v1`), `flood-bench.clear` is the page menu's Clear. The fake Mac
+///   answers that as the daemon does: the screen's rows scrolled away and the scrollback erased,
+///   in the attached view's output. `flood-bench.row` hides Jump to bottom and shows it in one step.
 ///
 /// Phases: 3 s idle, the flood, 6 s after it. Each second it logs the main
 /// thread's CPU time (thread_info) and the whole app's (getrusage), main-queue latency (a ping from a
@@ -147,6 +156,26 @@ public struct TerminalFloodBenchRoot: View {
             }
         }
         .overlay(alignment: .top) {
+            if !bench.hold.isEmpty {
+                Text(bench.hold)
+                    .accessibilityIdentifier("flood-bench.hold")
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if FloodDaemon.answersButtons {
+                HStack(spacing: 8) {
+                    Button("Key") { bench.tapKey() }.accessibilityIdentifier("flood-bench.key")
+                    Button("Send") { bench.sendDraft() }.accessibilityIdentifier("flood-bench.send")
+                    Button("Clear") { bench.model.clearScreenAndScrollback() }.accessibilityIdentifier("flood-bench.clear")
+                    Button("Row") { bench.model.hideAndShowJumpRow() }.accessibilityIdentifier("flood-bench.row")
+                }
+                .frame(height: 44)
+                .padding(.leading, 16)
+            }
+        }
+        .overlay(alignment: .top) {
             // Only once the bench is done: the UI test (TerminalTypingWhileStreamingUITests) waits for it.
             if !bench.result.isEmpty {
                 Text(bench.result)
@@ -195,6 +224,9 @@ final class TerminalFloodBench {
     private(set) var phase = "idle"
     /// The scroll indicator's thumb, `x y width height` in screen points (`-CmuxMobileFloodBenchThumb`).
     private(set) var thumb = ""
+    /// `held` once output waited for a reader in this run, `first row` once the page then came to
+    /// rest on the oldest row (`-CmuxMobileFloodBenchHold`).
+    private(set) var hold = ""
     let model: TerminalModel
     private let daemon: FloodDaemon
     private let probe = TerminalBenchProbe()
@@ -250,6 +282,25 @@ final class TerminalFloodBench {
         NSLog("[flood-bench] %@", text)
     }
 
+    /// The Key button: a key the timer did not count.
+    func tapKey() {
+        probe.keystroke(at: CACurrentMediaTime())
+        typeKey()
+    }
+
+    func sendDraft() {
+        model.composerText = "Now run the tests"
+        model.send()
+    }
+
+    /// One key of a person typing a prompt: letters, a space now and then.
+    func typeKey() {
+        let letters = Array("the quick brown fox jumps over the lazy dog ")
+        let key = String(letters[keyIndex % letters.count])
+        keyIndex += 1
+        if let ms = model.benchTypeNativeKey(key) { keyMainMs.append(ms) }
+    }
+
     func run() async {
         // Claimed here, not in init: SwiftUI evaluates `@State`'s initial value
         // on every rebuild of the root view and drops the extra instances, and
@@ -286,11 +337,7 @@ final class TerminalFloodBench {
                 self.model.sendWithoutReturn()
                 return
             }
-            // A person typing a prompt: letters, a space now and then.
-            let letters = Array("the quick brown fox jumps over the lazy dog ")
-            let key = String(letters[self.keyIndex % letters.count])
-            self.keyIndex += 1
-            if let ms = self.model.benchTypeNativeKey(key) { self.keyMainMs.append(ms) }
+            self.typeKey()
         }
         if scrollMode == nil { keys.start() }
         if scrollMode != nil {
@@ -318,6 +365,14 @@ final class TerminalFloodBench {
             }
         } : nil
         defer { thumbs?.cancel() }
+        let holds = scrollMode != nil && UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchHold") ? Task { [weak self] in
+            while !Task.isCancelled, let self, self.hold != "first row" {
+                let now = self.scrollProbe.restedAtHeldFirstRow ? "first row" : self.scrollProbe.heldOutput ? "held" : ""
+                if now != self.hold { self.hold = now }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        } : nil
+        defer { holds?.cancel() }
         var rows: [[String: Any]] = []
         var phases: [String: [[String: Any]]] = [:]
         _ = probe.take()
@@ -1024,7 +1079,7 @@ final class FloodDaemon: @unchecked Sendable {
             let id = object["id"] as? String ?? ""
             let identified = Self.jsonLine(["id": id, "ok": true, "data": ["capabilities": [
                 "attach-initial-size", "attach-replay-history-rows-v1", "attach-replay-history-window-v1",
-            ]]])
+            ] + (Self.answersButtons ? ["send-expect-agent-v1"] : [])]])
             answer { channel.push([identified]) }
         case "attach-surface":
             let asked = object["replay_history_rows"] as? Int
@@ -1076,11 +1131,36 @@ final class FloodDaemon: @unchecked Sendable {
                     main.push([Self.jsonLine(resized)])
                 }
             }
+        case "send" where object["text"] is String:
+            // The composer's draft, pasted and submitted by the Mac: the agent takes it out of its box.
+            answer { [self] in
+                channel.push([reply])
+                agentLock.withLock {
+                    note(["cmd": "send-text"])
+                    agentScreen.type(Data([0x0D]))
+                    main.push([output(Data(agentScreen.redraw(rows: agentLiveRows).utf8))])
+                }
+            }
+        case "clear-history":
+            answer { [self] in
+                channel.push([reply])
+                agentLock.withLock {
+                    agentPieces.removeAll()
+                    agentScreen.clearHistory()
+                    // The daemon's erase: every row scrolled off the screen from its last one, then the scrollback.
+                    let rows = agentGridNow[1]
+                    let erase = "\u{1B}[\(rows);1H" + String(repeating: "\u{1B}D", count: rows) + "\u{1B}[3J\u{1B}[H"
+                    note(["cmd": "clear"])
+                    main.push([output(Data((erase + agentScreen.redraw(rows: agentLiveRows)).utf8))])
+                }
+            }
         default:
             return false
         }
         return true
     }
+
+    static var answersButtons: Bool { UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchButtons") }
 
     /// The phone declared `attach-replay-history-window-v1`, and the rows its last attach asked for.
     private var declaresWindow = false
@@ -1386,6 +1466,13 @@ struct AgentScreen {
     mutating func forgetDrawn() {
         drawn = 0
         parkedAbove = 0
+    }
+
+    /// The Mac cleared the terminal: no scrollback, and nothing of the last render on the screen.
+    mutating func clearHistory() {
+        history.removeAll()
+        wrapped.removeAll()
+        forgetDrawn()
     }
 
     /// `lines` more lines of tool output in the next render.
