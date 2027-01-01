@@ -5,6 +5,8 @@ import CryptoKit
 import Foundation
 import os
 
+public nonisolated(unsafe) var chiefProbeFault = 0
+
 /// The real Chief: the Mac's Chief conversation owner (the cmux-tui session
 /// of the Chief home that every cmux-next build on the Mac shares), reached
 /// through the link's `chief` channel, which cmux-mobile-host scopes to the owner's
@@ -574,7 +576,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                     if partKey == key { names = true }
                     if attachmentBytes[partKey] == nil { whole = false }
                 }
-                guard names else { continue }
+                guard names || chiefProbeFault == 1 else { continue }
+                if chiefProbeFault == 2, key.hasPrefix("0") || key.hasPrefix("1") || key.hasPrefix("2") || key.hasPrefix("3") { continue }
                 if whole { waitingForBytes[id] = nil }
                 if let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:]) {
                     yieldMessage(message)
