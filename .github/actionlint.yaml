@@ -51,6 +51,7 @@ self-hosted-runner:
     # cmux-need-* labels appear only inside expressions, which
     # actionlint does not check.
     - cmux-need-secret-repair
+    - cmux-need-secret-deploy
     # The nightly GCP JIT pool, named bare by nightly.yml's restore-historical-notes (#62726).
     - cmux-need-secret-nightly
     # The perf GCP JIT pool, named bare by cmux-next-degenerate-lab-seed.yml's seed job (#70366): the lab builds on it.
