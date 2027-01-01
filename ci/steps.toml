@@ -4214,7 +4214,6 @@ inputs = [
   "cmux-tui/crates/acpmux/src/mcp_gateway/*",
   "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
-  "cmux-tui/crates/acpmux/src/ollama/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
   "cmux-tui/crates/acpmux/src/place_mode/*",
   "cmux-tui/crates/acpmux/src/placement/*",

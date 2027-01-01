@@ -264,10 +264,7 @@ impl Agent {
         let probe = self.env.contains_key(PROBE_ENV);
         let survey = super::ready(&self.env, probe).await.map_err(|e| (INTERNAL, e.to_string()))?;
         if !probe && !survey.ready() {
-            return Err(match survey.unreached() {
-                true => (INTERNAL, survey.refusal()),
-                false => (AUTH_REQUIRED, format!("Authentication required: {}", survey.refusal())),
-            });
+            return Err((AUTH_REQUIRED, format!("Authentication required: {}", survey.refusal())));
         }
         let kept = kept.unwrap_or_default();
         let first = survey.models.first().map(|m| m.name.clone()).unwrap_or_default();

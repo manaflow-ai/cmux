@@ -187,8 +187,8 @@ impl Route {
             }
             // An older Ollama says 403 for a model outside the plan.
             _ if status == Some(402) || said.contains("subscription") => format!(
-                "Your Ollama account's plan or credit does not cover {model}. Add credit or a plan \
-                 at https://ollama.com/plans, or pick a model on your own machine: those are free."
+                "Your Ollama account's plan or credit does not cover {model}. Pick another model; \
+                 the ones on your own machine are free."
             ),
             Some(403) => format!(
                 "Your Ollama account or its settings do not allow {model}. Pick another model."
