@@ -120,7 +120,7 @@ import CmuxNextTestSupport
         #expect(menu.items.map(\.title) == ["https://b.example", "A"])
         let row = try #require(menu.items.last)
         _ = try #require(row.target as? NSObject).perform(try #require(row.action), with: row)
-        #expect(host.offsets == [-2], "the Back menu's row did not ask its host for Go Back or Forward to…")
+        #expect(host.offsets == [-2], "the Back menu's row did not ask its host for Go Back or Forward To…")
         #expect(!tab.commands.contains(.goToEntry(-2)), "the row went there itself instead of through the action")
 
         let registry = Self.registry()
@@ -145,7 +145,7 @@ import CmuxNextTestSupport
         }
     }
 
-    /// Two quick Pin or Unpin Tab Bar Button… runs both reach the file: the second starts from the first's list,
+    /// Two quick Pin/Unpin Tab Bar Button… runs both reach the file: the second starts from the first's list,
     /// not from the file the first write has not reached yet (which dropped the first pin).
     @Test func twoQuickTabBarPinsBothLand() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "menu-rows-pins-\(UUID().uuidString)")

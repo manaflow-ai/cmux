@@ -23,6 +23,10 @@ pub static ALIASES: &[(&str, &[&str])] = &[
     ("appearance.previousBackground", &["previous background", "last background", "previous wallpaper", "wallpaper back"]),
     ("appearance.recentBackgrounds", &["recent backgrounds", "recent wallpapers", "background history"]),
     ("appearance.customize", &["font", "background"]),
+    ("browser.download.togglePause", &["pause or resume download"]),
+    ("browser.toolbar.togglePin", &["pin or unpin browser toolbar button"]),
+    ("browserScrollToBottom", &["scroll to bottom"]),
+    ("browserScrollToTop", &["scroll to top"]),
     ("macScreen.open", &["screen share", "share screen", "screen sharing", "remote desktop", "vnc"]),
     ("macScreen.stopSharing", &["cmux remote: end screen sharing session", "end screen sharing session", "end screen sharing", "stop screen sharing", "stop screen share"]),
     ("moveSurfaceToPaneDown", &["move to split below", "move to bottom split", "move to lower split", "move tab to split below", "move tab down a split", "send tab down"]),
@@ -42,9 +46,12 @@ pub static ALIASES: &[(&str, &[&str])] = &[
     ("tab.moveToWorkspace", &["move to workspace", "move to other workspace", "send tab to workspace"]),
     ("tabGroup.moveToNewSplit", &["move group to new split", "move group to split"]),
     ("tabGroup.moveToNewWindow", &["move group to new window", "pop out group"]),
+    ("tabs.toolbar.togglePin", &["pin or unpin tab bar button"]),
     ("terminal.decreaseFontSize", &["font"]),
     ("terminal.increaseFontSize", &["font"]),
     ("terminal.resetFontSize", &["font"]),
+    ("terminal.scrollToBottom", &["scroll to bottom"]),
+    ("terminal.scrollToTop", &["scroll to top"]),
     ("workspace.newOnMachine", &["machine"]),
 ];
 #[rustfmt::skip]

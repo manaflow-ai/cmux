@@ -456,7 +456,8 @@ pub static ACTIONS: &[Action] = &[
         category: "pane",
         symbol: "square.grid.2x2",
         surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        // The heading of New ▸ New Tab Page. Run by itself it opens the page on the right, which has its own row.
+        surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "action new-new-tab-page",
         ..Action::DEFAULT

@@ -122,7 +122,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     }
 
     /// A row of the DevTools divider or of the Back and Forward menus: the palette's action on this tab
-    /// (Developer Tools, Go Back or Forward to…), so the row and the palette run one handler. The row
+    /// (Developer Tools, Go Back or Forward To…), so the row and the palette run one handler. The row
     /// stands in for its page as a right-click on the page does (`implied`). Where the action does not
     /// run (the active window's focus is elsewhere, the tab is not adopted yet, the feature is off),
     /// the row acts on its page itself, as it did before. False for any other intent.

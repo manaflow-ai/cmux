@@ -88,7 +88,7 @@ public enum BrowserTabIntent {
     /// does.
     case devTools(WebDevToolsCommand)
     /// A row of the Back or Forward button's entry menu: the host runs the palette's Go Back or
-    /// Forward to… (`browser.goToHistoryEntry`) on this tab, `offset` entries away.
+    /// Forward To… (`browser.goToHistoryEntry`) on this tab, `offset` entries away.
     case goToHistoryEntry(offset: Int)
 }
 

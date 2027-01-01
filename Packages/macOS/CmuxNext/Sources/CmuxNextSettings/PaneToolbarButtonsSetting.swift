@@ -7,7 +7,7 @@
 ///
 /// By default the list is empty and the tab bar's trailing end shows nothing (no "…" More menu,
 /// https://github.com/manaflow-ai/cmux/issues/53356). A listed action shows as its own button while
-/// the shown tab can run it; the palette's Pin or Unpin Tab Bar Button… adds or removes one. The buttons fade in while
+/// the shown tab can run it; the palette's Pin/Unpin Tab Bar Button… adds or removes one. The buttons fade in while
 /// the pointer is over the tab bar, like its "+". A bad or unknown item is dropped with a
 /// diagnostic. The app reads the effective root (``current(_:)``), so the snapshot type does not
 /// grow. Replaces `tabs.hiddenButtons` (``SettingsController/migrateLegacyPaneToolbarButtons()``).

@@ -177,7 +177,7 @@ extension BrowserToolbarHandlers {
         PaneToolbar.bindTogglePin(into: registry, settings: { [weak services = context.services] in services?.settings })
     }
 
-    /// Pin or Unpin Browser Toolbar Button… (`button`: a ``BrowserToolbarButton`` id).
+    /// Pin/Unpin Browser Toolbar Button… (`button`: a ``BrowserToolbarButton`` id).
     static func bindToolbarPin(into registry: ActionRegistry, settings: @escaping @MainActor () -> SettingsController?) {
         registry.bindEffect("browser.toolbar.togglePin", isEnabled: { settings().map { !BrowserToolbarButtonsSetting.isManaged(in: $0) } ?? false }, effect: { invocation in
             guard let settings = settings(), let button = invocation["button"]?.stringValue.flatMap(BrowserToolbarButton.init(rawValue:)), button.isPinnable else { return .done }
@@ -211,7 +211,7 @@ extension BrowserToolbarHandlers {
         }
     }
 
-    /// Go Back or Forward to… on `page(invocation)` (the invocation's tab, else the focused one).
+    /// Go Back or Forward To… on `page(invocation)` (the invocation's tab, else the focused one).
     static func bindBackForward(into registry: ActionRegistry, page: @escaping @MainActor (ActionInvocation) -> (any BrowserTab)?) {
         let listing = { @MainActor (invocation: ActionInvocation) -> (any BrowserBackForwardListing)? in
             page(invocation) as? any BrowserBackForwardListing

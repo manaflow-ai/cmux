@@ -6,7 +6,7 @@ import CmuxNextDesign
 /// history.md 4.1). Only for tabs whose engine lists its entries
 /// (`BrowserBackForwardListing`). Reload has its own menu (`BrowserReloadMenu`).
 /// Both are standard macOS menus in the toolbar's light or dark look (`NSMenu.themeRows(in:)`).
-/// A row runs the palette's Go Back or Forward to… (`browser.goToHistoryEntry`) through the tab's
+/// A row runs the palette's Go Back or Forward To… (`browser.goToHistoryEntry`) through the tab's
 /// host (`BrowserTabIntent.goToHistoryEntry`).
 extension BrowserChromeView {
     static let backForwardMenuLimit = 16

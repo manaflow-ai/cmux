@@ -14,7 +14,7 @@ import os
 /// https://github.com/manaflow-ai/cmux/issues/53356: "this menu and the three dots ant the end, no more"). What it
 /// listed stays reachable: creation on the strip's + and its keys, the splits, zoom and Search Tabs on their keys and
 /// the command palette, Switch to Chat and the content's own rows (the docked Home's Chief Actions) on the tab's
-/// right-click, and pins through the palette's Pin or Unpin Tab Bar Button… (``togglePin``). A chat's pane draws its own
+/// right-click, and pins through the palette's Pin/Unpin Tab Bar Button… (``togglePin``). A chat's pane draws its own
 /// tools (acpmux header/ChatHeaderTools.tsx), whose ⋮ offers Switch to Terminal.
 @MainActor
 final class PaneToolbar: PaneControlsRefreshing {
@@ -209,7 +209,7 @@ final class PaneToolbar: PaneControlsRefreshing {
     func contentRows() -> [NSMenuItem] { contentMenu() }
 }
 
-/// Pin or Unpin Tab Bar Button… (`tabs.toolbar.togglePin`, `button`: an action id `tabs.toolbarButtons` takes): the
+/// Pin/Unpin Tab Bar Button… (`tabs.toolbar.togglePin`, `button`: an action id `tabs.toolbarButtons` takes): the
 /// palette's one way to pin or unpin a tab bar button. It lists the pinnable actions, the pinned ones marked
 /// (`tabBarButtons`).
 extension PaneToolbar {
