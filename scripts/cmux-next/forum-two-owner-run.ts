@@ -394,6 +394,10 @@ async function main(): Promise<number> {
     record.host_team = host;
     // Each machine says who it is with its own credential; nothing is posted yet.
     await Promise.all(owners.map((o) => step(`${o.label}'s machine mints its own credential`, async () => {
+      // B's machine waits while A's create is asked again (minutes), and the platform pauses an idle machine
+      // (run 46485712574: client-session 409 cloud.machine.paused). A paused one is woken first, as a message would.
+      const seen = await o.api.read("cloud.machine.get", { machine: o.machine! });
+      if (seen.status === "paused") { await o.api.op("cloud.machine.start", { machine: o.machine! }, `${nonce}-${o.label}-wake`); await waitRunning(o.api, o.machine!, 300_000); }
       const r = await o.exec!(machineCommand({ forum: forum.origin, host, steps: [] }), 120_000);
       const answer = parseMachineAnswer(r.stdout);
       if (!answer) throw new Error(`no answer (exit ${r.code}): ${(r.stderr || r.stdout).slice(-300)}`);
