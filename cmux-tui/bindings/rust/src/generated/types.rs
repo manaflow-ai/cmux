@@ -3726,6 +3726,19 @@ pub enum WorkspaceKind {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkspaceRunState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "asleep")]
+    Asleep,
+    #[serde(rename = "waking")]
+    Waking,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
     pub active: bool,
@@ -3773,6 +3786,9 @@ pub struct Workspace {
     /// The workspace's public id.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub resource_id: Optional<String>,
+    /// Whether the workspace runs, on servers that can put a workspace to sleep. Absent means unknown.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub run_state: Option<WorkspaceRunState>,
     /// The workspace's screen group runs.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub screen_groups: Option<Vec<ScreenGroupRun>>,

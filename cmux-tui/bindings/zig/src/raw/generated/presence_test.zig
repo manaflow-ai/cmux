@@ -400,6 +400,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Workspace, "name_source");
     try expectExplicitNullRejected(protocol.Workspace, "pinned");
     try expectExplicitNullRejected(protocol.Workspace, "recovered");
+    try expectExplicitNullRejected(protocol.Workspace, "run_state");
     try expectExplicitNullRejected(protocol.Workspace, "screen_groups");
     try expectExplicitNullRejected(protocol.Workspace, "short_id");
     try expectExplicitNullRejected(protocol.Workspace, "unread_count");

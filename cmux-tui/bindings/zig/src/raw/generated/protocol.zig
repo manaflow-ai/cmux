@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+pub const ir_sha256 = "f3ed9aca09c5029313a25528e2c6a0f720c7827567b7ed394075cc0da6715428";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -4035,6 +4035,30 @@ pub const WorkspaceKind = enum {
     }
 };
 
+pub const WorkspaceRunState = enum {
+    running,
+    asleep,
+    waking,
+    failed,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "running")) return .running;
+        if (std.mem.eql(u8, value, "asleep")) return .asleep;
+        if (std.mem.eql(u8, value, "waking")) return .waking;
+        if (std.mem.eql(u8, value, "failed")) return .failed;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .running => "running",
+            .asleep => "asleep",
+            .waking => "waking",
+            .failed => "failed",
+        };
+    }
+};
+
 pub const Workspace = struct {
     active: bool,
     /// The app an app workspace shows.
@@ -4066,6 +4090,8 @@ pub const Workspace = struct {
     recovered: ?bool = null,
     /// The workspace's public id.
     resource_id: wire.Field([]const u8) = .absent,
+    /// Whether the workspace runs, on servers that can put a workspace to sleep. Absent means unknown.
+    run_state: ?WorkspaceRunState = null,
     /// The workspace's screen group runs.
     screen_groups: ?[]const ScreenGroupRun = null,
     screens: []const Screen,
@@ -4085,6 +4111,7 @@ pub const Workspace = struct {
         "name_source",
         "pinned",
         "recovered",
+        "run_state",
         "screen_groups",
         "short_id",
         "unread_count",

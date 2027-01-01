@@ -19892,6 +19892,44 @@ func (value *WorkspaceKind) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type WorkspaceRunState string
+
+const (
+	WorkspaceRunStateRunning WorkspaceRunState = "running"
+	WorkspaceRunStateAsleep  WorkspaceRunState = "asleep"
+	WorkspaceRunStateWaking  WorkspaceRunState = "waking"
+	WorkspaceRunStateFailed  WorkspaceRunState = "failed"
+)
+
+func (value WorkspaceRunState) valid() bool {
+	switch value {
+	case WorkspaceRunStateRunning, WorkspaceRunStateAsleep, WorkspaceRunStateWaking, WorkspaceRunStateFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value WorkspaceRunState) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "WorkspaceRunState", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *WorkspaceRunState) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := WorkspaceRunState(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "WorkspaceRunState", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
 type Workspace struct {
 	Active bool `json:"active"`
 	// The app an app workspace shows.
@@ -19923,6 +19961,8 @@ type Workspace struct {
 	Recovered *bool `json:"recovered,omitempty"`
 	// The workspace's public id.
 	ResourceID Presence[string] `json:"-"`
+	// Whether the workspace runs, on servers that can put a workspace to sleep. Absent means unknown.
+	RunState *WorkspaceRunState `json:"run_state,omitempty"`
 	// The workspace's screen group runs.
 	ScreenGroups *[]ScreenGroupRun `json:"screen_groups,omitempty"`
 	Screens      []Screen          `json:"screens"`
@@ -19939,6 +19979,13 @@ func (value Workspace) MarshalJSON() ([]byte, error) {
 		case "normal", "home", "app":
 		default:
 			return nil, fmt.Errorf("encode Workspace.Kind: invalid value %v", *value.Kind)
+		}
+	}
+	if value.RunState != nil {
+		switch *value.RunState {
+		case "running", "asleep", "waking", "failed":
+		default:
+			return nil, fmt.Errorf("encode Workspace.RunState: invalid value %v", *value.RunState)
 		}
 	}
 	type wire Workspace
@@ -20042,29 +20089,30 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode Workspace: expected object")
 	}
 	var fields struct {
-		Active       *bool                                 `json:"active"`
-		App          Presence[string]                      `json:"app"`
-		Color        Presence[string]                      `json:"color"`
-		Group        Presence[string]                      `json:"group"`
-		H            optionalNonNullJSON[string]           `json:"h"`
-		Icon         Presence[string]                      `json:"icon"`
-		ID           *ID                                   `json:"id"`
-		KeepAwake    optionalNonNullJSON[bool]             `json:"keep_awake"`
-		Key          optionalNonNullJSON[string]           `json:"key"`
-		Kind         optionalNonNullJSON[WorkspaceKind]    `json:"kind"`
-		Label        Presence[string]                      `json:"label"`
-		MarkedUnread optionalNonNullJSON[bool]             `json:"marked_unread"`
-		Name         *string                               `json:"name"`
-		NameRevision optionalNonNullJSON[string]           `json:"name_revision"`
-		NameSource   optionalNonNullJSON[NameSource]       `json:"name_source"`
-		Pinned       optionalNonNullJSON[bool]             `json:"pinned"`
-		Recovered    optionalNonNullJSON[bool]             `json:"recovered"`
-		ResourceID   Presence[string]                      `json:"resource_id"`
-		ScreenGroups optionalNonNullJSON[[]ScreenGroupRun] `json:"screen_groups"`
-		Screens      *[]Screen                             `json:"screens"`
-		ShortID      optionalNonNullJSON[string]           `json:"short_id"`
-		Title        Presence[string]                      `json:"title"`
-		UnreadCount  optionalNonNullJSON[uint64]           `json:"unread_count"`
+		Active       *bool                                  `json:"active"`
+		App          Presence[string]                       `json:"app"`
+		Color        Presence[string]                       `json:"color"`
+		Group        Presence[string]                       `json:"group"`
+		H            optionalNonNullJSON[string]            `json:"h"`
+		Icon         Presence[string]                       `json:"icon"`
+		ID           *ID                                    `json:"id"`
+		KeepAwake    optionalNonNullJSON[bool]              `json:"keep_awake"`
+		Key          optionalNonNullJSON[string]            `json:"key"`
+		Kind         optionalNonNullJSON[WorkspaceKind]     `json:"kind"`
+		Label        Presence[string]                       `json:"label"`
+		MarkedUnread optionalNonNullJSON[bool]              `json:"marked_unread"`
+		Name         *string                                `json:"name"`
+		NameRevision optionalNonNullJSON[string]            `json:"name_revision"`
+		NameSource   optionalNonNullJSON[NameSource]        `json:"name_source"`
+		Pinned       optionalNonNullJSON[bool]              `json:"pinned"`
+		Recovered    optionalNonNullJSON[bool]              `json:"recovered"`
+		ResourceID   Presence[string]                       `json:"resource_id"`
+		RunState     optionalNonNullJSON[WorkspaceRunState] `json:"run_state"`
+		ScreenGroups optionalNonNullJSON[[]ScreenGroupRun]  `json:"screen_groups"`
+		Screens      *[]Screen                              `json:"screens"`
+		ShortID      optionalNonNullJSON[string]            `json:"short_id"`
+		Title        Presence[string]                       `json:"title"`
+		UnreadCount  optionalNonNullJSON[uint64]            `json:"unread_count"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode Workspace: %w", err)
@@ -20148,6 +20196,17 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 		decoded.Recovered = &fields.Recovered.value
 	}
 	decoded.ResourceID = fields.ResourceID
+	if fields.RunState.null {
+		return fmt.Errorf("decode Workspace: non-nullable field run_state is null")
+	}
+	if fields.RunState.set {
+		decoded.RunState = &fields.RunState.value
+		switch *decoded.RunState {
+		case "running", "asleep", "waking", "failed":
+		default:
+			return fmt.Errorf("decode Workspace.RunState: invalid value %v", *decoded.RunState)
+		}
+	}
 	if fields.ScreenGroups.null {
 		return fmt.Errorf("decode Workspace: non-nullable field screen_groups is null")
 	}

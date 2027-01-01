@@ -2479,6 +2479,21 @@
      "since": 12,
      "description": "workspace-recovered-v1: every tab is a recovered terminal."
     },
+    "run_state": {
+     "type": {
+      "kind": "enum",
+      "values": [
+       "running",
+       "asleep",
+       "waking",
+       "failed"
+      ]
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "description": "Whether the workspace runs, on servers that can put a workspace to sleep. Absent means unknown."
+    },
     "unread_count": {
      "type": {
       "kind": "scalar",

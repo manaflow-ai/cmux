@@ -85,6 +85,8 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var app: String?
     /// The daemon's recovery workspace (`workspace-recovered-v1`); nil on older daemons.
     public internal(set) var recovered: Bool?
+    /// `running`, `asleep`, `waking` or `failed`, from a server that can put a workspace to sleep; nil on every other one.
+    public internal(set) var runState: String?
     /// Daemon rollup (`notification-ack-v1`); nil on older daemons.
     public internal(set) var daemonUnreadCount: Int? { didSet { noteUnreadChange() } }
 
@@ -214,6 +216,7 @@ public final class WorkspaceModel: Identifiable {
         kind = s.kind
         app = s.app
         recovered = s.recovered
+        runState = s.runState
         daemonUnreadCount = s.unreadCount
         adoptUnread()
     }
@@ -240,6 +243,7 @@ public final class WorkspaceModel: Identifiable {
         if kind != s.kind { kind = s.kind }
         if app != s.app { app = s.app }
         if recovered != s.recovered { recovered = s.recovered }
+        if runState != s.runState { runState = s.runState }
         if daemonUnreadCount != s.unreadCount { daemonUnreadCount = s.unreadCount }
         if !screenGroupsFromState, screenGroups != s.screenGroups { screenGroups = s.screenGroups }
         if let reordered = reconcile(screens, with: s.screens, id: ScreenModel.identity, make: ScreenModel.init, update: { $0.update($1) }) {

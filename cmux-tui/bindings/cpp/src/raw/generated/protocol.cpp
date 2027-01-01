@@ -19017,6 +19017,11 @@ Result<Json> Codec<Workspace>::encode(const Workspace& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("resource_id", std::move(encoded).value());
     }
+    if (value.run_state) {
+        auto encoded = encode_value(*value.run_state);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("run_state", std::move(encoded).value());
+    }
     if (value.screen_groups) {
         auto encoded = encode_value(*value.screen_groups);
         if (!encoded) return std::move(encoded).error();
@@ -19187,6 +19192,12 @@ Result<Workspace> Codec<Workspace>::decode(const Json& value) {
             if (!decoded) return std::move(decoded).error();
             result.resource_id = Field<std::string>(std::move(decoded).value());
         }
+    }
+    const Json* field_run_state = value.find("run_state");
+    if (field_run_state) {
+        auto decoded = decode_value<WorkspaceRunState>(*field_run_state);
+        if (!decoded) return std::move(decoded).error();
+        result.run_state = std::move(decoded).value();
     }
     const Json* field_screen_groups = value.find("screen_groups");
     if (field_screen_groups) {
@@ -50079,6 +50090,24 @@ Result<WorkspaceKind> Codec<WorkspaceKind>::decode(const Json& value) {
     if (value == Json(std::string("home"))) return WorkspaceKind::home;
     if (value == Json(std::string("app"))) return WorkspaceKind::app;
     return make_error(ErrorCode::decode, "unknown WorkspaceKind value");
+}
+
+Result<Json> Codec<WorkspaceRunState>::encode(const WorkspaceRunState& value) {
+    switch (value) {
+        case WorkspaceRunState::running: return Json(std::string("running"));
+        case WorkspaceRunState::asleep: return Json(std::string("asleep"));
+        case WorkspaceRunState::waking: return Json(std::string("waking"));
+        case WorkspaceRunState::failed: return Json(std::string("failed"));
+    }
+    return make_error(ErrorCode::invalid_argument, "invalid enum value");
+}
+
+Result<WorkspaceRunState> Codec<WorkspaceRunState>::decode(const Json& value) {
+    if (value == Json(std::string("running"))) return WorkspaceRunState::running;
+    if (value == Json(std::string("asleep"))) return WorkspaceRunState::asleep;
+    if (value == Json(std::string("waking"))) return WorkspaceRunState::waking;
+    if (value == Json(std::string("failed"))) return WorkspaceRunState::failed;
+    return make_error(ErrorCode::decode, "unknown WorkspaceRunState value");
 }
 
 Result<Json> Codec<WorkspaceFirstTabBrowser>::encode(const WorkspaceFirstTabBrowser& value) {

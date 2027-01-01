@@ -11507,6 +11507,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "resource_id", true, "\"value\"")
 	})
+	t.Run("Workspace.RunState", func(t *testing.T) {
+		var missing Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.RunState != nil {
+			t.Fatal("RunState did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "run_state", false, "")
+		var nullValue Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[],\"run_state\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field run_state accepted null")
+		}
+		var presentValue Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[],\"run_state\":\"running\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.RunState == nil {
+			t.Fatal("RunState lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "run_state", true, "\"running\"")
+	})
 	t.Run("Workspace.ScreenGroups", func(t *testing.T) {
 		var missing Workspace
 		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[]}"), &missing); err != nil {
@@ -70571,6 +70593,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field name_source decoded successfully")
 		}
 	})
+	t.Run("Workspace.RunState", func(t *testing.T) {
+		var decoded Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[],\"run_state\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field run_state decoded successfully")
+		}
+	})
 	t.Run("WorkspaceFirstTabBrowser.Kind", func(t *testing.T) {
 		var decoded WorkspaceFirstTabBrowser
 		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"__cmux_invalid__\",\"url\":\"value\"}"), &decoded); err == nil {
@@ -71783,6 +71811,17 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 			t.Fatal("invalid constrained field name_source encoded successfully")
 		}
 	})
+	t.Run("Workspace.RunState", func(t *testing.T) {
+		var decoded Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[]}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		invalidValue := WorkspaceRunState("__cmux_invalid__")
+		decoded.RunState = &invalidValue
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field run_state encoded successfully")
+		}
+	})
 	t.Run("WorkspaceFirstTabBrowser.Kind", func(t *testing.T) {
 		var decoded WorkspaceFirstTabBrowser
 		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"browser\",\"url\":\"value\"}"), &decoded); err != nil {
@@ -72521,12 +72560,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2054
+	generatedFieldShapeCount               = 2055
 	generatedOptionalNullableFieldCount    = 1422
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 451
+	generatedOptionalNonnullableFieldCount = 452
 	generatedRequiredFieldCount            = 1689
 	generatedRequiredNonnullableFieldCount = 1508
-	generatedConstrainedFieldCount         = 149
-	generatedEncodedConstrainedFieldCount  = 149
+	generatedConstrainedFieldCount         = 150
+	generatedEncodedConstrainedFieldCount  = 150
 )

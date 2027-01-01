@@ -41,6 +41,8 @@ public final class Workspace implements WireValue {
     private final Field<Boolean> recovered;
     /** The workspace's public id. */
     private final Field<String> resourceId;
+    /** Whether the workspace runs, on servers that can put a workspace to sleep. Absent means unknown. */
+    private final Field<WorkspaceRunState> runState;
     /** The workspace's screen group runs. */
     private final Field<List<ScreenGroupRun>> screenGroups;
     private final List<Screen> screens;
@@ -72,6 +74,7 @@ public final class Workspace implements WireValue {
         this.pinned = builder.pinned;
         this.recovered = builder.recovered;
         this.resourceId = builder.resourceId;
+        this.runState = builder.runState;
         this.screenGroups = builder.screenGroups.map(value -> List.copyOf(value));
         if (!builder.screensSet) throw new IllegalArgumentException("screens is required");
         this.screens = List.copyOf(Wire.nonNull(builder.screens, "screens"));
@@ -100,6 +103,7 @@ public final class Workspace implements WireValue {
     public Field<Boolean> pinned() { return pinned; }
     public Field<Boolean> recovered() { return recovered; }
     public Field<String> resourceId() { return resourceId; }
+    public Field<WorkspaceRunState> runState() { return runState; }
     public Field<List<ScreenGroupRun>> screenGroups() { return screenGroups; }
     public List<Screen> screens() { return screens; }
     public Field<String> shortId() { return shortId; }
@@ -175,6 +179,10 @@ public final class Workspace implements WireValue {
         if (!Wire.isMissing(rawResourceId)) {
             builder.resourceId(rawResourceId == null ? null : Wire.string(rawResourceId, "Workspace.resource_id"));
         }
+        Object rawRunState = Wire.optional(object, "run_state");
+        if (!Wire.isMissing(rawRunState)) {
+            builder.runState(WorkspaceRunState.fromWire(rawRunState));
+        }
         Object rawScreenGroups = Wire.optional(object, "screen_groups");
         if (!Wire.isMissing(rawScreenGroups)) {
             builder.screenGroups(Wire.array(rawScreenGroups, "Workspace.screen_groups", item -> ScreenGroupRun.fromWire(item)));
@@ -217,6 +225,7 @@ public final class Workspace implements WireValue {
         Wire.put(object, "pinned", pinned);
         Wire.put(object, "recovered", recovered);
         Wire.put(object, "resource_id", resourceId);
+        Wire.put(object, "run_state", runState);
         Wire.put(object, "screen_groups", screenGroups);
         Wire.put(object, "screens", screens);
         Wire.put(object, "short_id", shortId);
@@ -228,11 +237,11 @@ public final class Workspace implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Workspace that)) return false;
-        return Objects.equals(active, that.active) && Objects.equals(app, that.app) && Objects.equals(color, that.color) && Objects.equals(group, that.group) && Objects.equals(h, that.h) && Objects.equals(icon, that.icon) && Objects.equals(id, that.id) && Objects.equals(keepAwake, that.keepAwake) && Objects.equals(key, that.key) && Objects.equals(kind, that.kind) && Objects.equals(label, that.label) && Objects.equals(markedUnread, that.markedUnread) && Objects.equals(name, that.name) && Objects.equals(nameRevision, that.nameRevision) && Objects.equals(nameSource, that.nameSource) && Objects.equals(pinned, that.pinned) && Objects.equals(recovered, that.recovered) && Objects.equals(resourceId, that.resourceId) && Objects.equals(screenGroups, that.screenGroups) && Objects.equals(screens, that.screens) && Objects.equals(shortId, that.shortId) && Objects.equals(title, that.title) && Objects.equals(unreadCount, that.unreadCount);
+        return Objects.equals(active, that.active) && Objects.equals(app, that.app) && Objects.equals(color, that.color) && Objects.equals(group, that.group) && Objects.equals(h, that.h) && Objects.equals(icon, that.icon) && Objects.equals(id, that.id) && Objects.equals(keepAwake, that.keepAwake) && Objects.equals(key, that.key) && Objects.equals(kind, that.kind) && Objects.equals(label, that.label) && Objects.equals(markedUnread, that.markedUnread) && Objects.equals(name, that.name) && Objects.equals(nameRevision, that.nameRevision) && Objects.equals(nameSource, that.nameSource) && Objects.equals(pinned, that.pinned) && Objects.equals(recovered, that.recovered) && Objects.equals(resourceId, that.resourceId) && Objects.equals(runState, that.runState) && Objects.equals(screenGroups, that.screenGroups) && Objects.equals(screens, that.screens) && Objects.equals(shortId, that.shortId) && Objects.equals(title, that.title) && Objects.equals(unreadCount, that.unreadCount);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(active, app, color, group, h, icon, id, keepAwake, key, kind, label, markedUnread, name, nameRevision, nameSource, pinned, recovered, resourceId, screenGroups, screens, shortId, title, unreadCount); }
+    public int hashCode() { return Objects.hash(active, app, color, group, h, icon, id, keepAwake, key, kind, label, markedUnread, name, nameRevision, nameSource, pinned, recovered, resourceId, runState, screenGroups, screens, shortId, title, unreadCount); }
 
     @Override
     public String toString() { return "Workspace" + toWire(); }
@@ -259,6 +268,7 @@ public final class Workspace implements WireValue {
         private Field<Boolean> pinned = Field.omitted();
         private Field<Boolean> recovered = Field.omitted();
         private Field<String> resourceId = Field.omitted();
+        private Field<WorkspaceRunState> runState = Field.omitted();
         private Field<List<ScreenGroupRun>> screenGroups = Field.omitted();
         private List<Screen> screens;
         private boolean screensSet;
@@ -339,6 +349,10 @@ public final class Workspace implements WireValue {
         }
         public Builder resourceId(String value) {
             this.resourceId = Field.ofNullable(value);
+            return this;
+        }
+        public Builder runState(WorkspaceRunState value) {
+            this.runState = Field.of(value);
             return this;
         }
         public Builder screenGroups(List<ScreenGroupRun> value) {
