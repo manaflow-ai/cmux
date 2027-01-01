@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { useListedSubagents } from "../src/agent-session/acpmux/backgroundTasks/useListedSubagents";
+import type { ListedSubagent } from "../src/agent-session/acpmux/backgroundTasks/listedSubagents";
+import { LISTED_REFRESH_MS, useListedSubagents } from "../src/agent-session/acpmux/backgroundTasks/useListedSubagents";
 import { simulateCpuContention } from "../src/gallery/frame/scripts";
 import { ApiStore } from "../src/optchat-inspector/store";
 import { PAGE_HIDDEN_ATTRIBUTE } from "../src/ui/spinnerClock";
@@ -159,7 +160,7 @@ describe("Wave 16 visibility-paused polling timers", () => {
     };
 
     function Probe() {
-      useListedSubagents(read, true, "session-1");
+      useListedSubagents(read, true, "session-1", true);
       return null;
     }
 
@@ -205,6 +206,51 @@ describe("Wave 16 visibility-paused polling timers", () => {
       host.remove();
     }
     expect(env.timeouts.size).toBe(0);
+  });
+
+  test("an open Background tasks panel asks a chat at rest once, not every 4 s", async () => {
+    const env = installFakeDom();
+    let reads = 0;
+    let running: ListedSubagent[] = [];
+    const read = async () => {
+      reads += 1;
+      return { running, ended: [], endedOmitted: 0, seen: 0 };
+    };
+    function Probe({ working }: { working: boolean }) {
+      useListedSubagents(read, true, "session-1", working);
+      return null;
+    }
+    const host = env.doc.createElement("div");
+    env.doc.body.append(host);
+    const root = createRoot(host);
+    const draw = (working: boolean) => act(async () => root.render(<Probe working={working} />));
+    // Ten minutes of the panel's own timer.
+    const tenMinutes = async () => {
+      const before = reads;
+      for (let at = 0; at < 600_000; at += LISTED_REFRESH_MS) await act(async () => env.tickTimeouts());
+      return reads - before;
+    };
+    try {
+      await draw(false);
+      expect(reads).toBe(1);
+      expect(await tenMinutes()).toBe(0);
+
+      // A turn starts: read at once, then every 4 s.
+      await draw(true);
+      expect(reads).toBe(2);
+      expect(await tenMinutes()).toBe(150);
+
+      // The turn ended and a subagent still runs: the panel follows it until it ends.
+      running = [{ id: "a", parent: null, state: "running", background: true }];
+      await draw(false);
+      expect(await tenMinutes()).toBe(150);
+      running = [];
+      expect(await tenMinutes()).toBe(1);
+      expect(env.timeouts.size).toBe(0);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
   });
 
   test("simulateCpuContention pauses its 20Hz timer to 0 active intervals while hidden or parked", async () => {
