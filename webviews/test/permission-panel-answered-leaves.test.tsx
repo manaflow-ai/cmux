@@ -88,7 +88,7 @@ test("an answered permission leaves the panel at once, with no receipt over the 
   const panel = () => host.querySelector(".acpmux-permission-panel")?.textContent ?? null;
 
   await show(listed([edit("pending", null)]));
-  expect(panel()).toContain("Always");
+  expect(panel()).toContain("Allow for this chat");
 
   for (const decision of ["allow_once", "allow_chat", "deny"] as const) {
     await show(listed([edit("resolved", decision)]));
