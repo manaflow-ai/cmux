@@ -130,9 +130,9 @@ settings:
     # the app instead of handing over what was typed.
     CMUX_MOBILE_APP_GROUP: "NO"
     "CMUX_MOBILE_APP_GROUP[sdk=iphonesimulator*]": "YES"
-    # Whether the app carries its Share extension (verify/share-extension.md). The App Store
-    # distribution configurations leave it out until `group.<bundle id>` is registered and their
-    # profiles carry it (an extension that cannot hand files over would only say so): its target
+    # Whether the app carries its Share extension (verify/share-extension.md). AppStore (com.cmux.app)
+    # does; cmux INTERNAL's and cmux β's configurations leave it out until their `group.<bundle id>` is
+    # registered and their profiles carry it (an extension that cannot hand files over would only say so): its target
     # then builds unsigned and the app does not embed it (EXCLUDED_SOURCE_FILE_NAMES).
     CMUX_MOBILE_SHARE_EXTENSION: "YES"
     # Info.plist `CmuxMobileAppGroup`: the group only in a build signed with it,
@@ -211,7 +211,8 @@ settings:
       CMUX_MOBILE_STACK_ENVIRONMENT: development
     AppStore:
       CMUX_MOBILE_INSTANCE_LABEL: ""
-      CMUX_MOBILE_SHARE_EXTENSION: "NO"
+      # group.com.cmux.app is registered and its profiles carry it (verify/share-extension.md).
+      CMUX_MOBILE_SHARE_EXTENSION: "YES"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE
       SWIFT_OPTIMIZATION_LEVEL: -O
       CMUX_MOBILE_TAG: ""

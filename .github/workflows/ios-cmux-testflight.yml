@@ -454,6 +454,7 @@ jobs:
       CMUX_MOBILE_PROFILE_NAME: cmux App Store CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME: cmux App Store CI Notification Content
       CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME: cmux App Store CI Notification Service
+      CMUX_MOBILE_SHARE_EXTENSION_PROFILE_NAME: cmux App Store CI Share
     steps:
       - name: Checkout the builder branch (trusted signing script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -572,7 +573,7 @@ jobs:
           [ -n "$identity" ] || { echo "::error::no Apple Distribution identity for team 7WLXT3NR37 in the certificate" >&2; exit 1; }
           echo "CMUX_MOBILE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
-      # The App Store lane's ensure step: com.cmux.app and its two extensions, their capabilities, and the
+      # The App Store lane's ensure step: com.cmux.app and its three extensions, their capabilities, and the
       # "cmux App Store CI" profiles listing CI's certificate (reused when right, made when missing).
       - name: App Store profiles (asc_ensure_signing.py)
         run: |
@@ -582,11 +583,13 @@ jobs:
             --app-profile "$CMUX_MOBILE_PROFILE_NAME" \
             --content-profile "$CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME" \
             --service-profile "$CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME" \
+            --share-profile "$CMUX_MOBILE_SHARE_EXTENSION_PROFILE_NAME" \
             --certificate-sha1 "$CMUX_MOBILE_SIGN_IDENTITY" --out-dir "$dir"
           {
             echo "CMUX_MOBILE_PROFILE_PATH=$dir/app.mobileprovision"
             echo "CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_PATH=$dir/content.mobileprovision"
             echo "CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_PATH=$dir/service.mobileprovision"
+            echo "CMUX_MOBILE_SHARE_EXTENSION_PROFILE_PATH=$dir/share.mobileprovision"
           } >> "$GITHUB_ENV"
 
       - name: Download the What to Test note

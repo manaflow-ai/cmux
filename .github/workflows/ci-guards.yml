@@ -1908,7 +1908,9 @@ jobs:
 
       - name: Validate the iPhone app embeds only the extensions its archives sign
         if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ios_embedded_extensions.py
+        run: |
+          python3 tests/test_ios_embedded_extensions.py
+          python3 tests/test_ios_share_extension_signing.py
 
       - name: Validate the iOS kit's recheck excuses only tests that pass alone
         if: ${{ !cancelled() && matrix.group == 'ci' }}

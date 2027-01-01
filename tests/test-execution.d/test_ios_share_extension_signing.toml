@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ios_share_extension_signing.py"
+lane = "linux-guard"

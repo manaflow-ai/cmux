@@ -12,6 +12,7 @@ This resolves cmux-next-ios/project.yml's settings per configuration, without Xc
 from __future__ import annotations
 
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -64,10 +65,18 @@ def embedded(project: dict, config: str) -> set[str]:
     return {name for name in extensions(project) if f"{name}.appex" not in excluded}
 
 
-def signed_by_testflight_build() -> set[str]:
-    line = re.search(r'^\s*\[\[ "\$appexes" == (.+)$', TESTFLIGHT_SCRIPT.read_text(), re.M)
-    assert line, f"the exact app extension check is not in {TESTFLIGHT_SCRIPT}"
-    return set(re.findall(r"PlugIns/(\w+)\.appex", line.group(1)))
+def signed_by_testflight_build(config: str, project_yml: str | None = None) -> set[str]:
+    """The extensions testflight-build.sh signs for `config`: its own code, run on project.yml's text."""
+    script = TESTFLIGHT_SCRIPT.read_text()
+    assert '"${signed_appexes[@]}"' in script.split('[[ "$appexes" == ', 1)[1].splitlines()[0], \
+        f"the exact app extension check is not in {TESTFLIGHT_SCRIPT}"
+    setting = re.search(r"^config_setting\(\) \{.*?^\}$", script, re.S | re.M).group(0)
+    block = re.search(r"^# >>> share extension.*?^# <<< share extension$", script, re.S | re.M).group(0)
+    out = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail\nconfig=$1 project_yml=$2\n{setting}\n{block}\nprintf "%s\\n" "${{signed_appexes[@]}}"',
+         "_", config, PROJECT_YML.read_text() if project_yml is None else project_yml],
+        check=True, capture_output=True, text=True)
+    return set(out.stdout.split())
 
 
 def deleting_scripts(project: dict) -> list[str]:
@@ -87,15 +96,26 @@ class EmbeddedExtensionsTest(unittest.TestCase):
         cls.project = yaml.safe_load(PROJECT_YML.read_text())
 
     def test_distribution_builds_embed_exactly_the_extensions_that_are_signed(self):
-        signed = signed_by_testflight_build()
-        self.assertTrue(signed)
         for config in DISTRIBUTION:
             with self.subTest(config=config):
+                signed = signed_by_testflight_build(config)
+                self.assertTrue(signed)
                 self.assertIn(config, self.project["configs"])
                 self.assertEqual(
                     embedded(self.project, config), signed,
                     f"{config} embeds other extensions than testflight-build.sh signs: leave one out with "
                     "EXCLUDED_SOURCE_FILE_NAMES, or give it a profile and a check in testflight-build.sh")
+
+    def test_the_app_store_build_ships_the_share_extension(self):
+        """Aziz, 2026-12-22: "the iOS share extension doesn't work on the latest TestFlight" (com.cmux.app):
+        it was merged but left out of the AppStore configuration that TestFlight builds."""
+        self.assertIn("CmuxMobileShareExtension", embedded(self.project, "AppStore"))
+
+    def test_the_signer_takes_a_commit_from_before_the_extension(self):
+        # The builder branch's copy of the script signs whichever commit it is given.
+        old = "settings:\n  base:\n    MARKETING_VERSION: 1.2.0\n  configs:\n    AppStore:\n      MARKETING_VERSION: 1.0.4\n"
+        self.assertEqual(signed_by_testflight_build("AppStore", old),
+                         {"CmuxMobileNotificationContent", "CmuxMobileNotificationService"})
 
     def test_dev_builds_embed_every_extension(self):
         for config in ("Debug", "Demo"):
