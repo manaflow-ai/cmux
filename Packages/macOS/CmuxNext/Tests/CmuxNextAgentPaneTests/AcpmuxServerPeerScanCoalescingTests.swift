@@ -19,7 +19,7 @@ struct AcpmuxServerPeerScanCoalescingTests {
         let expected = [AcpmuxServerPeer.TCPSocket(pid: 42, localPort: 9123, remotePort: 0, listening: true, established: false)]
         let cache = AcpmuxServerPeer.TCPSocketScanCache(
             listenerTTL: .milliseconds(250),
-            fullScan: {
+            fullScan: { _ in
                 let n = scanCount.withLock { c -> Int in c += 1; return c }
                 if n == 1 {
                     entered.signal()
@@ -56,7 +56,7 @@ struct AcpmuxServerPeerScanCoalescingTests {
         let cache = AcpmuxServerPeer.TCPSocketScanCache(
             listenerTTL: .milliseconds(250),
             now: { clock.withLock { $0 } },
-            fullScan: {
+            fullScan: { _ in
                 let n = scanCount.withLock { c -> Int in c += 1; return c }
                 return [AcpmuxServerPeer.TCPSocket(pid: pid_t(n), localPort: 7777, remotePort: 0, listening: true, established: false)]
             }
@@ -89,7 +89,7 @@ struct AcpmuxServerPeerScanCoalescingTests {
         let cache = AcpmuxServerPeer.TCPSocketScanCache(
             listenerTTL: .milliseconds(250),
             now: { clock.withLock { $0 } },
-            fullScan: {
+            fullScan: { _ in
                 let n = scanCount.withLock { c -> Int in c += 1; return c }
                 // Scan 1: daemon had not bound port 43210 yet; Scan 2: daemon is listening.
                 if n == 1 { return [] }
@@ -132,7 +132,7 @@ struct AcpmuxServerPeerScanCoalescingTests {
         // Test fast path with a verified listener PID that does NOT match (simulates restart/rogue) ->
         // proves fallback triggers a fresh post-connect full scan and refuses an unknown peer.
         let cache = AcpmuxServerPeer.TCPSocketScanCache(
-            fullScan: {
+            fullScan: { _ in
                 fullScans.withLock { $0 += 1 }
                 return [
                     AcpmuxServerPeer.TCPSocket(pid: me, localPort: 50001, remotePort: 54321, listening: false, established: true,
@@ -169,6 +169,53 @@ struct AcpmuxServerPeerScanCoalescingTests {
         #expect(!wrongIPPeer.matchesAcceptedPeer(of: client))
         #expect(AcpmuxServerPeer.acceptedOwners(for: [client], among: [goodPeer]) == [200])
         #expect(AcpmuxServerPeer.acceptedOwners(for: [client], among: [wrongIPPeer]) == nil)
+    }
+
+    @Test func oneAcceptedCheckReadsNoProcessTwice() async throws {
+        let me = getpid()
+        let executable = try Self.ownExecutable()
+        let (listener, stranger): (pid_t, pid_t) = (me + 1, me + 2)
+        // The verified listener does not hold the accepted end (it restarted as `stranger`), so the
+        // check goes on to the full scan.
+        let table: [pid_t: [AcpmuxServerPeer.TCPSocket]] = [
+            me: [.init(pid: me, localPort: 50002, remotePort: 54322, listening: false, established: true)],
+            listener: [],
+            stranger: [.init(pid: stranger, localPort: 54322, remotePort: 50002, listening: false, established: true)],
+        ]
+        let reads = Mutex<[pid_t: Int]>([:])
+        let read: @Sendable (pid_t) -> [AcpmuxServerPeer.TCPSocket] = { pid in
+            reads.withLock { $0[pid, default: 0] += 1 }
+            return table[pid] ?? []
+        }
+        let scanned = Mutex<[AcpmuxServerPeer.TCPSocket]>([])
+        let cache = AcpmuxServerPeer.TCPSocketScanCache(
+            fullScan: { known in
+                let all = table.keys.flatMap { known[$0] ?? read($0) }
+                scanned.withLock { $0 = all }
+                return all
+            },
+            pidScan: read
+        )
+        cache.noteVerifiedListeners(port: 54322, pids: [listener])
+
+        let match = await AcpmuxServerPeer.verifyAccepted(port: 54322, executable: executable, scanCache: cache)
+
+        #expect(match == nil, "a process that is not this app's acpmux is refused")
+        let counts = reads.withLock { $0 }
+        #expect(Set(counts.keys).isSuperset(of: [me, listener, stranger]))
+        #expect(counts.values.allSatisfy { $0 == 1 }, "read more than once: \(counts)")
+        let ours = try #require(table[me])
+        #expect(AcpmuxServerPeer.acceptedOwners(for: ours, among: scanned.withLock { $0 }) == [stranger],
+                "the scan still finds who holds the accepted end")
+    }
+
+    @Test func theLibprocScanTakesOverAProcessAlreadyRead() {
+        let me = getpid()
+        let read = AcpmuxServerPeer.TCPSocket(pid: me, localPort: 1, remotePort: 2, listening: false, established: true)
+
+        let all = AcpmuxServerPeer.tcpSockets(known: [me: [read]])
+
+        #expect(all.filter { $0.pid == me } == [read])
     }
 
     @Test func liveLibprocBenchmarkCoalescingAndTargetedAccepted() async throws {
@@ -217,9 +264,9 @@ struct AcpmuxServerPeerScanCoalescingTests {
 
         // AFTER: coalesced single-flight + TTL scanCache x 8 panes.
         let fullScans = Mutex(0)
-        let cache = AcpmuxServerPeer.TCPSocketScanCache(fullScan: {
+        let cache = AcpmuxServerPeer.TCPSocketScanCache(fullScan: { known in
             fullScans.withLock { $0 += 1 }
-            return AcpmuxServerPeer.tcpSockets()
+            return AcpmuxServerPeer.tcpSockets(known: known)
         })
         let t1 = ContinuousClock.now
         let afterOK: [Bool] = await withTaskGroup(of: Bool.self) { group in
