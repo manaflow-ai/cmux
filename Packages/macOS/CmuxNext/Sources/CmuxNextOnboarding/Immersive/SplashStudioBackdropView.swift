@@ -46,6 +46,9 @@ final class SplashStudioBackdropNSView: NSView {
     ]
 
     private static let keyLightColors: [CGColor] = buildColors(keyLightStops)
+    private static let gradientActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(),
+    ]
     private static let floorWashColors: [CGColor] = buildColors(floorWashStops)
     private static let vignetteColors: [CGColor] = buildColors(vignetteStops)
 
@@ -67,7 +70,7 @@ final class SplashStudioBackdropNSView: NSView {
         vignette.colors = Self.vignetteColors
         for gradient in [keyLight, floorWash, vignette] {
             gradient.type = .radial
-            gradient.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(), "startPoint": NSNull(), "endPoint": NSNull()]
+            gradient.actions = Self.gradientActions
             layer?.addSublayer(gradient)
         }
         updateGradients()

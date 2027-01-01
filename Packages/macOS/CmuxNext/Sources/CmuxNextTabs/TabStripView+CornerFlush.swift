@@ -5,6 +5,7 @@ public import CmuxNextDesign
 // color and runs down to the strip's bottom, into the card, and the window root learns when the
 // selected tab is the strip's first, so the card's corner under it goes square.
 extension TabStripView: TabStripCorner {
+    private static let cornerFlushActions: [String: any CAAction] = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
     public var cornerFrameInWindow: CGRect { convert(bounds, to: nil) }
 
     public var selectsLeadingTab: Bool { leadsWithSelection }
@@ -68,10 +69,7 @@ extension TabStripView: TabStripCorner {
             tone = made
         } else {
             tone = (CAShapeLayer(), CAShapeLayer())
-            for part in [tone.shade, tone.divider] {
-                part.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
-                host.insertSublayer(part, at: 0)
-            }
+            for part in [tone.shade, tone.divider] { part.actions = Self.cornerFlushActions; host.insertSublayer(part, at: 0) }
             inCardTone = tone
         }
         let folder = selectedFolderPath(in: tone.shade)
