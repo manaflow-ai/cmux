@@ -20,6 +20,7 @@ final class AppStoreButton: ClickableButton {
         let title: String, font: NSFont, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
     }
     private var isHovered = false
+    private static let layerActions: [String: any CAAction] = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
     private var isHeld = false
     private var renderedTitleKey: TitleKey?
     private(set) var cachedIntrinsicWidth: (pad: CGFloat, width: CGFloat)?
@@ -38,7 +39,7 @@ final class AppStoreButton: ClickableButton {
         focusRingType = .none
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        layer?.actions = ["backgroundColor": NSNull()]
+        layer?.actions = Self.layerActions
         target = self
         self.action = #selector(clicked)
         setAccessibilityLabel(title)
@@ -79,7 +80,10 @@ final class AppStoreButton: ClickableButton {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: bounds.size)
+        let radius = Metrics.buttonCornerRadius(fitting: bounds.size)
+        if let layer, layer.cornerRadius != radius {
+            layer.cornerRadius = radius
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

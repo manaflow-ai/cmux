@@ -1,4 +1,5 @@
 import AppKit
+import os
 @testable import CmuxNextApps
 import Testing
 
@@ -25,5 +26,27 @@ import Testing
         // Re-enabling restores full ink once.
         button.isEnabled = true
         #expect(titleBuilds == 2)
+    }
+
+    @Test func layoutGuardsCornerRadiusWritesAcrossRepeatedBounds() throws {
+        let button = AppStoreButton("Install", style: .primary) {}
+        let layer = try #require(button.layer)
+        let writes = OSAllocatedUnfairLock(initialState: 0)
+        let observation = layer.observe(\.cornerRadius, options: [.new]) { _, _ in
+            writes.withLock { $0 += 1 }
+        }
+        defer { observation.invalidate() }
+
+        button.frame = CGRect(x: 0, y: 0, width: 120, height: 32)
+        button.layout()
+        #expect(writes.withLock { $0 } == 1)
+
+        button.layout()
+        button.layout()
+        #expect(writes.withLock { $0 } == 1, "unchanged bounds skip redundant CALayer.cornerRadius writes")
+
+        button.frame = CGRect(x: 0, y: 0, width: 120, height: 18)
+        button.layout()
+        #expect(writes.withLock { $0 } == 2, "resized bounds update CALayer.cornerRadius")
     }
 }

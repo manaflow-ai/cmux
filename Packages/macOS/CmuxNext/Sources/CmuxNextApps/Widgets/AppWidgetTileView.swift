@@ -37,6 +37,7 @@ final class AppWidgetTileView: NSView {
     let instance: String
     let mount: AppMount
     let scene: AppSceneHostingView
+    private static let cardActions: [String: any CAAction] = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     private let card = CALayer()
     private let staleHint = ChromeLabel(labelWithString: AppWidgetStrings.retrying)
     let removeBadge = AppWidgetBadgeView()
@@ -78,7 +79,7 @@ final class AppWidgetTileView: NSView {
         wantsLayer = true
         card.cornerCurve = .continuous
         card.masksToBounds = true
-        card.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        card.actions = Self.cardActions
         layer?.addSublayer(card)
         scene.wantsLayer = true
         scene.layer?.cornerCurve = .continuous

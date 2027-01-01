@@ -48,10 +48,14 @@ final class AppSceneProgressNSView: AppSceneNodeNSView {
     var layoutApplyCount = 0
     var paintApplyCount = 0
 
+    private static let barActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(),
+    ]
+
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
         for bar in [track, done] {
-            bar.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+            bar.actions = Self.barActions
             bar.cornerRadius = Self.barHeight / 2
             layer?.addSublayer(bar)
         }
