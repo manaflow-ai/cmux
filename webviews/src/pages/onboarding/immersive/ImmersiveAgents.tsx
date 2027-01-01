@@ -51,6 +51,8 @@ const AGENT_PRIORITY: Record<string, number> = {
   opencode: 3,
   antigravity: 4,
 };
+const noop = () => {};
+const emptyParams: Record<string, unknown> = {};
 
 function statusRank(row: AgentRow): number {
   if (row.install && row.install.state !== "installed") return 2;
@@ -91,15 +93,20 @@ function curateAgents(agents: AgentRow[]): AgentRow[] {
 
 // A live web reload can still be paired with the previous native payload.
 function legacyState(agents: ImmersiveAgentItem[], loaded: boolean): AgentsState {
-  return {
-    rows: agents.map((agent) => ({
+  const rows: AgentRow[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    rows.push({
       id: agent.id,
       name: agent.name,
       auth: agent.signedIn ? "signedIn" : "signedOut",
       offersSignIn: agent.installed && !agent.signedIn,
       icon: agent.icon ? { src: agent.icon, template: false } : null,
       install: agent.installed ? undefined : { state: agent.installState ?? "idle", message: agent.installMessage },
-    })),
+    });
+  }
+  return {
+    rows,
     loaded,
     signingIn: null,
     signInFailed: false,
@@ -134,7 +141,7 @@ export function ImmersiveAgentsList({
   const context = useMemo(() => ({ strings, store }), [strings, store]);
 
   useEffect(() => {
-    const focused = () => void client.call(OPS.focused, {}).catch(() => {});
+    const focused = () => void client.call(OPS.focused, emptyParams).catch(noop);
     window.addEventListener("focus", focused);
     return () => window.removeEventListener("focus", focused);
   }, [client]);

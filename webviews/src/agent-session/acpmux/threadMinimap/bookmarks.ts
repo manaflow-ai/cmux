@@ -18,6 +18,7 @@ export type BookmarkTransport = {
 };
 
 const NONE: ReadonlySet<number> = new Set();
+const EMPTY_SEQS: number[] = [];
 let transport: BookmarkTransport | undefined;
 /// Bumped with each transport, so a minimap mounted before the pane connected reads its marks then.
 let version = 0;
@@ -38,7 +39,7 @@ const emit = () => {
   }
   let snapshot = listenersSnapshot;
   if (snapshot === null) {
-    snapshot = [...listeners];
+    snapshot = Array.from(listeners);
     listenersSnapshot = snapshot;
   }
   for (let i = 0; i < snapshot.length; i += 1) {
@@ -62,10 +63,20 @@ function seqs(value: unknown): number[] | undefined {
 
 /// The marks acpmux holds for `sessionId`, with this pane's unanswered toggles over them.
 function settle(sessionId: string, list: number[]): void {
-  const next = new Set(list);
-  for (const [seq, on] of pending.get(sessionId) ?? []) {
-    if (on) next.add(seq);
-    else next.delete(seq);
+  const waiting = pending.get(sessionId);
+  const hasWaiting = waiting !== undefined && waiting.size > 0;
+  let next: ReadonlySet<number>;
+  if (list.length === 0 && !hasWaiting) {
+    next = NONE;
+  } else {
+    const built = new Set(list);
+    if (hasWaiting) {
+      for (const [seq, on] of waiting) {
+        if (on) built.add(seq);
+        else built.delete(seq);
+      }
+    }
+    next = built;
   }
   // The same marks as shown (a chat's first read finding none, most often): the set stays, so no
   // rail or pin renders again for it, a chat switch's frame included.
@@ -111,14 +122,15 @@ function load(sessionId: string): void {
   via.get(sessionId).then(
     async (reply) => {
       if (via !== transport) return;
-      const held = seqs(reply) ?? [];
+      const held = seqs(reply) ?? EMPTY_SEQS;
       settle(sessionId, held);
       const migrated = localMarks(sessionId);
       if (migrated.length === 0) return;
-      const heldSet = held.length > 0 ? new Set(held) : undefined;
+      const heldSet = held.length > 1 ? new Set(held) : undefined;
+      const heldOnly = held.length === 1 ? held[0] : undefined;
       for (let i = 0; i < migrated.length; i += 1) {
         const { key, seq } = migrated[i]!;
-        if (seq === undefined || heldSet?.has(seq)) forgetLocalMark(key);
+        if (seq === undefined || (heldSet ? heldSet.has(seq) : seq === heldOnly)) forgetLocalMark(key);
         else toggleWith(via, sessionId, seq, true, () => forgetLocalMark(key));
       }
     },

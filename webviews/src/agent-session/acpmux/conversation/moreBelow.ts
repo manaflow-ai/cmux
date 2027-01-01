@@ -25,15 +25,25 @@ function setMoreEdges(box: HTMLElement, below: boolean, above: boolean): void {
   if (box.hasAttribute(MORE_ABOVE) !== above) box.toggleAttribute(MORE_ABOVE, above);
 }
 
+const PASSIVE_SCROLL: AddEventListenerOptions = { passive: true };
+
+function flushSingle(box: HTMLElement): void {
+  if (box.isConnected) setMoreEdges(box, moreBelow(box), moreAbove(box));
+}
+
 /// Two-phase read-then-write pass across `boxes`: reads every box's scroll geometry before mutating
 /// any edge attribute so sibling tool cards never force interleaved layouts.
 function flushMoreBelow(boxes: Iterable<HTMLElement>): void {
-  const reads: Array<[HTMLElement, boolean, boolean]> = [];
+  const elements: HTMLElement[] = [];
+  const belows: boolean[] = [];
+  const aboves: boolean[] = [];
   for (const box of boxes) {
     if (!box.isConnected) continue;
-    reads.push([box, moreBelow(box), moreAbove(box)]);
+    elements.push(box);
+    belows.push(moreBelow(box));
+    aboves.push(moreAbove(box));
   }
-  for (const [box, below, above] of reads) setMoreEdges(box, below, above);
+  for (let i = 0; i < elements.length; i += 1) setMoreEdges(elements[i]!, belows[i]!, aboves[i]!);
 }
 
 type DocPool = {
@@ -53,7 +63,13 @@ function ensurePoolVisibility(pool: DocPool): void {
   if (pool.stopVisibility) return;
   pool.stopVisibility = onPageVisibilityChange((hidden) => {
     if (hidden || pool.deferred.size === 0) return;
-    const batch = [...pool.deferred];
+    if (pool.deferred.size === 1) {
+      const only = pool.deferred.values().next().value!;
+      pool.deferred.clear();
+      flushSingle(only);
+      return;
+    }
+    const batch = Array.from(pool.deferred);
     pool.deferred.clear();
     flushMoreBelow(batch);
   }, pool.doc);
@@ -128,7 +144,13 @@ function scheduleMeasure(pool: DocPool, box: HTMLElement): void {
       if (pool.deferred.size > 0) ensurePoolVisibility(pool);
       return;
     }
-    const batch = [...pool.pending];
+    if (pool.pending.size === 1) {
+      const only = pool.pending.values().next().value!;
+      pool.pending.clear();
+      flushSingle(only);
+      return;
+    }
+    const batch = Array.from(pool.pending);
     pool.pending.clear();
     flushMoreBelow(batch);
   });
@@ -181,7 +203,7 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
         onScroll();
       }
     }, doc);
-    box.addEventListener("scroll", onScroll, { passive: true });
+    box.addEventListener("scroll", onScroll, PASSIVE_SCROLL);
     pool.targetToBox.set(box, box);
     pool.resize?.observe(box);
     syncObservedChild(pool, box);

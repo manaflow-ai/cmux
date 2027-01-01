@@ -70,7 +70,19 @@ const PRESSABLE =
   'button, a[href], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], summary';
 
 const NAMED_KEY_RE = /^[A-Za-z0-9]+$/;
-const WS_SPLIT_RE = /\s+/;
+const WS_CHAR_RE = /\s/;
+const NOOP = () => {};
+const SWALLOW = () => undefined;
+
+function firstToken(text: string): string {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 128 && WS_CHAR_RE.test(text[i]!))) {
+      return text.slice(0, i);
+    }
+  }
+  return text;
+}
 
 /// Whether a key typed with `target` focused should go into the composer.
 export function routesToComposer(event: KeyLike, target: Element | null): boolean {
@@ -100,7 +112,7 @@ export function focusedArea(element: Element | null): string {
     return "composer";
   const id = element.id ? `#${element.id}` : "";
   const className =
-    typeof element.className === "string" && element.className ? `.${element.className.split(WS_SPLIT_RE, 1)[0]}` : "";
+    typeof element.className === "string" && element.className ? `.${firstToken(element.className)}` : "";
   return `${element.tagName.toLowerCase()}${id}${className}`;
 }
 
@@ -200,7 +212,7 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
               scheduleFirst();
             }
           }, document)
-        : () => {};
+        : NOOP;
     scheduleFirst();
     window.addEventListener("focus", claimOnActivation);
     window.addEventListener("blur", onWindowBlur);
@@ -221,7 +233,7 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
           if (ended) stop();
           else stopCommands = stop;
         })
-        .catch(() => undefined);
+        .catch(SWALLOW);
     return () => {
       ended = true;
       firstDone = true;

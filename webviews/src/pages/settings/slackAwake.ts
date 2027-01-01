@@ -53,8 +53,9 @@ function compareSpentRows(a: SpentRow, b: SpentRow): number {
 
 /** Today's senders, most awake time first; the owner's time counts but is never capped. */
 export function spentToday(awake: SlackAwake, today: string, names: SlackNames = EMPTY_NAMES): SpentRow[] {
-  const byUser = new Map<string, SpentRow>();
   const senders = awake.senders;
+  if (senders.length === 0) return [];
+  const byUser = new Map<string, SpentRow>();
   for (let i = 0; i < senders.length; i += 1) {
     const row = senders[i]!;
     if (row.day !== today) continue;
@@ -73,7 +74,7 @@ export function spentToday(awake: SlackAwake, today: string, names: SlackNames =
   }
   const out: SpentRow[] = [];
   for (const row of byUser.values()) out.push(row);
-  out.sort(compareSpentRows);
+  if (out.length > 1) out.sort(compareSpentRows);
   return out;
 }
 
@@ -173,7 +174,7 @@ export class SlackAwakeController {
     }
     let snapshot = this.listenersSnapshot;
     if (snapshot === null) {
-      snapshot = [...this.listeners];
+      snapshot = Array.from(this.listeners);
       this.listenersSnapshot = snapshot;
     }
     for (let i = 0; i < snapshot.length; i += 1) {

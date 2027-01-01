@@ -29,31 +29,49 @@ export type StackBox = { left: number; top: number; right: number; bottom: numbe
 /// Parts of the dock a toast may lie over: a new chat's hero lists sit in the dock's flow but are
 /// not the stack under the transcript.
 const NOT_STACK = ".acpmux-home-area";
+const NOOP = () => {};
+const PASSIVE_EVENT: AddEventListenerOptions = { passive: true };
+const OBSERVE_DOCK_OPTS: MutationObserverInit = { childList: true, attributes: true, attributeFilter: ["inert"] };
+const EMPTY_RECTS: StackBox[] = [];
 
 /// The union of the dock's drawn parts (the dock is `display: contents` outside the floating
 /// layout, so its own box is empty there), or none when no part takes room or the dock is inert
 /// (parked under a New Tab page, PaneBody.tsx). Parts matching `skip` are not the stack.
 export function bottomStackBox(dock: Element, skip: string = NOT_STACK): StackBox | undefined {
   if (dock.closest("[inert]")) return undefined;
-  let box: StackBox | undefined;
-  for (const part of dock.children) {
+  let hasBox = false;
+  let left = 0;
+  let top = 0;
+  let right = 0;
+  let bottom = 0;
+  const children = dock.children;
+  for (let i = 0; i < children.length; i += 1) {
+    const part = children[i]!;
     if (part.matches(skip)) continue;
     const rect = part.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) continue;
-    box = box
-      ? {
-          left: Math.min(box.left, rect.left),
-          top: Math.min(box.top, rect.top),
-          right: Math.max(box.right, rect.right),
-          bottom: Math.max(box.bottom, rect.bottom),
-        }
-      : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    if (!hasBox) {
+      hasBox = true;
+      left = rect.left;
+      top = rect.top;
+      right = rect.right;
+      bottom = rect.bottom;
+    } else {
+      if (rect.left < left) left = rect.left;
+      if (rect.top < top) top = rect.top;
+      if (rect.right > right) right = rect.right;
+      if (rect.bottom > bottom) bottom = rect.bottom;
+    }
   }
-  if (!box) return undefined;
+  if (!hasBox) return undefined;
   // Where the stack shows under a trackpad pinch: the App lifts its toasts above that.
-  const shown = onVisualViewport(box, dock.ownerDocument.defaultView);
-  const round = (value: number) => Math.round(value);
-  return { left: round(shown.left), top: round(shown.top), right: round(shown.right), bottom: round(shown.bottom) };
+  const shown = onVisualViewport({ left, top, right, bottom }, dock.ownerDocument.defaultView);
+  return {
+    left: Math.round(shown.left),
+    top: Math.round(shown.top),
+    right: Math.round(shown.right),
+    bottom: Math.round(shown.bottom),
+  };
 }
 
 /// One element's own box (a composer card), or none while it takes no room or is inert.
@@ -62,8 +80,12 @@ export function elementBox(element: Element | null | undefined): StackBox | unde
   const layout = element.getBoundingClientRect();
   if (!(layout.width > 0 && layout.height > 0)) return undefined;
   const rect = onVisualViewport(layout, element.ownerDocument.defaultView);
-  const round = (value: number) => Math.round(value);
-  return { left: round(rect.left), top: round(rect.top), right: round(rect.right), bottom: round(rect.bottom) };
+  return {
+    left: Math.round(rect.left),
+    top: Math.round(rect.top),
+    right: Math.round(rect.right),
+    bottom: Math.round(rect.bottom),
+  };
 }
 
 const same = (a: StackBox | undefined, b: StackBox | undefined) =>
@@ -86,7 +108,7 @@ export function watchToastAvoidance(
 ): () => void {
   const view = dock.ownerDocument.defaultView;
   if (!view || typeof view.ResizeObserver !== "function" || typeof view.requestAnimationFrame !== "function")
-    return () => {};
+    return NOOP;
   let sent: StackBox | undefined;
   let frame = 0;
   let pending = false;
@@ -144,12 +166,12 @@ export function watchToastAvoidance(
     observeParts();
     schedule();
   });
-  parts.observe(dock, { childList: true, attributes: true, attributeFilter: ["inert"] });
+  parts.observe(dock, OBSERVE_DOCK_OPTS);
   observeParts();
-  view.addEventListener("resize", schedule, { passive: true });
+  view.addEventListener("resize", schedule, PASSIVE_EVENT);
   // A trackpad pinch moves where the stack shows (onVisualViewport) without a window resize.
-  view.visualViewport?.addEventListener("resize", schedule, { passive: true });
-  view.visualViewport?.addEventListener("scroll", schedule, { passive: true });
+  view.visualViewport?.addEventListener("resize", schedule, PASSIVE_EVENT);
+  view.visualViewport?.addEventListener("scroll", schedule, PASSIVE_EVENT);
   // Cmd +/- or Interface Scale: the same CSS box sits elsewhere in the App's points.
   view.addEventListener(INTERFACE_SCALE_EVENT, schedule);
   schedule();
@@ -175,15 +197,17 @@ const reports: Report[] = [];
 let posted: StackBox | undefined | null = null;
 let unsupported = false;
 
+const markUnsupported = () => {
+  // A host that does not know the call (an older app) ends the reports.
+  unsupported = true;
+};
+
 function post(): void {
   if (unsupported) return;
-  const box = reports.at(-1)?.box;
+  const box = reports.length > 0 ? reports[reports.length - 1]!.box : undefined;
   if (posted !== null && same(box, posted)) return;
   posted = box;
-  void postNative("pane.toastAvoidance", { rects: box ? [box] : [] }).catch(() => {
-    // A host that does not know the call (an older app) ends the reports.
-    unsupported = true;
-  });
+  void postNative("pane.toastAvoidance", { rects: box ? [box] : EMPTY_RECTS }).catch(markUnsupported);
 }
 
 /// Tells the host the newest report's box again, changed or not. Each handshake (`ready`, a retry's
@@ -214,7 +238,12 @@ export function reportToastAvoidance(
   return () => {
     if (!live) return;
     live = false;
-    reports.splice(reports.indexOf(report), 1);
+    if (reports[reports.length - 1] === report) {
+      reports.pop();
+    } else {
+      const idx = reports.indexOf(report);
+      if (idx >= 0) reports.splice(idx, 1);
+    }
     stop();
     post();
   };
