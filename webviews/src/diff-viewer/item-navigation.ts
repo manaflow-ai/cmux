@@ -57,22 +57,27 @@ export function presentedItem(item: DiffItem): DiffItem {
 }
 
 export function scrollTargetForItem(itemId: string, items: DiffItem[]): string {
-  if (items.some((item) => item.id === itemId)) {
-    return itemId;
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i]!.id === itemId) return itemId;
   }
   return items[0]?.id ?? "";
 }
 
 export function adjacentItemId(activeItemId: string, items: DiffItem[], direction: -1 | 1): string {
-  if (items.length === 0) {
-    return "";
+  const len = items.length;
+  if (len === 0) return "";
+  let currentIndex = -1;
+  for (let i = 0; i < len; i += 1) {
+    if (items[i]!.id === activeItemId) {
+      currentIndex = i;
+      break;
+    }
   }
-  const currentIndex = items.findIndex((item) => item.id === activeItemId);
   if (currentIndex < 0) {
-    return direction > 0 ? items[0].id : items[items.length - 1].id;
+    return direction > 0 ? items[0]!.id : items[len - 1]!.id;
   }
   const targetIndex = currentIndex + direction;
-  return targetIndex >= 0 && targetIndex < items.length ? items[targetIndex].id : "";
+  return targetIndex >= 0 && targetIndex < len ? items[targetIndex]!.id : "";
 }
 
 /** The reader's place in the column: the file under the viewport, and how far into it they are. */
@@ -128,7 +133,7 @@ export function visibleItemId(
   let high = items.length - 1;
   let visibleIndex = items.length > 0 ? 0 : -1;
   while (low <= high) {
-    const middle = Math.floor((low + high) / 2);
+    const middle = (low + high) >>> 1;
     const top = getTopForItem(items[middle].id);
     if (top != null && top <= scrollTop + 1) {
       visibleIndex = middle;

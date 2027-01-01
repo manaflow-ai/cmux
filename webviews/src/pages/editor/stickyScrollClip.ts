@@ -12,6 +12,11 @@ import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 // mutations fires as a microtask in the same frame before paint, reads only inline `style.top`
 // (zero layout reflow), and disconnects the scroll observer whenever `stickyHeight === 0`.
 
+const NOOP = () => {};
+const STYLE_OBSERVE: MutationObserverInit = { attributes: true, attributeFilter: ["style"] };
+const STICKY_OBSERVE: MutationObserverInit = { attributes: true, attributeFilter: ["style", "class"] };
+const CHILD_LIST_OBSERVE: MutationObserverInit = { childList: true };
+
 function parsePx(value: string): number {
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -33,7 +38,7 @@ export function stickyClipInsetTop(elementTopPx: number, stickyHeightPx: number)
  * clip styles.
  */
 export function installStickyScrollClip(hostDom: HTMLElement | null): () => void {
-  if (!hostDom) return () => {};
+  if (!hostDom) return NOOP;
 
   const doc = hostDom.ownerDocument;
   let editorEl: HTMLElement | null = null;
@@ -89,8 +94,8 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     }
     if (scrollObserved) return;
     scrollObserved = true;
-    if (margin) scrollObserver.observe(margin, { attributes: true, attributeFilter: ["style"] });
-    if (linesContent) scrollObserver.observe(linesContent, { attributes: true, attributeFilter: ["style"] });
+    if (margin) scrollObserver.observe(margin, STYLE_OBSERVE);
+    if (linesContent) scrollObserver.observe(linesContent, STYLE_OBSERVE);
   };
 
   const measureStickyHeight = (fromObserver = false): number | undefined => {
@@ -153,7 +158,7 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     stickyResizeObserver?.disconnect();
     stickyWidget = found;
     if (stickyWidget) {
-      stickyStyleObserver?.observe(stickyWidget, { attributes: true, attributeFilter: ["style", "class"] });
+      stickyStyleObserver?.observe(stickyWidget, STICKY_OBSERVE);
       stickyResizeObserver?.observe(stickyWidget);
     }
     syncStickyHeight();
@@ -221,17 +226,17 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     overlayWidgets = nextOverlay;
     if (editorEl) {
       editorEl.style.setProperty("--cmux-sticky-height", "0px");
-      if (editorEl !== hostDom) editorObserver?.observe(editorEl, { childList: true });
+      if (editorEl !== hostDom) editorObserver?.observe(editorEl, CHILD_LIST_OBSERVE);
     }
     if (overlayObserver && overlayWidgets) {
-      overlayObserver.observe(overlayWidgets, { childList: true });
+      overlayObserver.observe(overlayWidgets, CHILD_LIST_OBSERVE);
     }
     bindStickyWidget();
     if (stickyHeight > 0 && !isPageHidden(doc)) setScrollObserved(true);
   };
 
   const hostObserver = typeof MutationObserver === "function" ? new MutationObserver(onViewChange) : null;
-  hostObserver?.observe(hostDom, { childList: true });
+  hostObserver?.observe(hostDom, CHILD_LIST_OBSERVE);
 
   const stopVisibility =
     doc && typeof doc.addEventListener === "function"
@@ -261,7 +266,7 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
             }
           }
         }, doc)
-      : () => {};
+      : NOOP;
 
   if (isPageHidden(doc)) {
     pendingBind = true;

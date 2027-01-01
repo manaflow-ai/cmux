@@ -36,10 +36,11 @@ export class RailRows<T extends MinimapTick> {
 
   keyIndex(key: string): number | undefined {
     if (this.pendingCount > 0) {
-      const prefix = `${this.sessionId}#pending:`;
-      if (key.startsWith(prefix)) {
-        const at = Number(key.slice(prefix.length));
-        if (Number.isInteger(at) && at >= 0 && at < this.pendingCount && key === `${prefix}${at}`) return at;
+      const sidLen = this.sessionId.length;
+      if (key.startsWith("#pending:", sidLen) && (sidLen === 0 || key.startsWith(this.sessionId))) {
+        const prefixLen = sidLen + 9;
+        const at = Number(key.slice(prefixLen));
+        if (Number.isInteger(at) && at >= 0 && at < this.pendingCount && key.slice(prefixLen) === String(at)) return at;
       }
     }
     if (this.keys === undefined) {
@@ -57,8 +58,11 @@ export class RailRows<T extends MinimapTick> {
 
   /// Search held prompts only; pending and indexed rows have no row of their own to find.
   findHeld(predicate: (item: T) => boolean): number {
-    const at = this.items.findIndex(predicate);
-    return at < 0 ? -1 : at + this.heldStart;
+    const items = this.items;
+    for (let i = 0; i < items.length; i += 1) {
+      if (predicate(items[i]!)) return i + this.heldStart;
+    }
+    return -1;
   }
 }
 
@@ -132,25 +136,26 @@ export function indexedTurn(heads: PromptHeads, sessionId: string, at: number): 
 /// Where an indexed prompt's key (`indexedTurn`) is in `heads`, or undefined. A promptId is found by a scan of the
 /// column, kept per key: hover and focus look up the same few keys on every render.
 function indexedKeyIndex(heads: PromptHeads, sessionId: string, key: string): number | undefined {
+  const sidLen = sessionId.length;
   if (
     !heads.length ||
-    key.length <= sessionId.length ||
-    key.charCodeAt(sessionId.length) !== 35 ||
-    !key.startsWith(sessionId)
+    key.length <= sidLen ||
+    key.charCodeAt(sidLen) !== 35 ||
+    (sidLen > 0 && !key.startsWith(sessionId))
   )
     return undefined;
-  const rest = key.slice(sessionId.length + 1);
-  if (rest.startsWith("user-")) {
-    const seq = Number(rest.slice("user-".length));
+  const restStart = sidLen + 1;
+  if (key.startsWith("user-", restStart)) {
+    const seq = Number(key.slice(restStart + 5));
     const at = Number.isFinite(seq) ? PromptHeads.indexOfSeq(heads, seq) : -1;
     // A prompt with a promptId keys on it, not its row.
     return at >= 0 && !PromptHeads.promptId(heads, at) ? at : undefined;
   }
-  if (!rest.startsWith("prompt-")) return undefined;
+  if (!key.startsWith("prompt-", restStart)) return undefined;
   const kept = namedOf(heads, sessionId);
   let at = kept.keys.get(key);
   if (at === undefined) {
-    at = PromptHeads.indexOfPromptId(heads, rest.slice("prompt-".length));
+    at = PromptHeads.indexOfPromptId(heads, key.slice(restStart + 7));
     if (kept.keys.size >= NAMED_KEPT) kept.keys.delete(kept.keys.keys().next().value!);
     kept.keys.set(key, at);
   }

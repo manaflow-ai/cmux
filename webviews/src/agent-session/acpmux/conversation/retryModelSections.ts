@@ -29,7 +29,8 @@ export function uniqueRetryModels(models: readonly RetryModel[], current: string
   const byName = new Map<string, number>();
   const keptKeys: Array<{ id: string; release: string; name: string }> = [];
 
-  for (const model of models) {
+  for (let m = 0; m < models.length; m += 1) {
+    const model = models[m]!;
     const release = model.release ?? model.id;
     const name = nameKey(model.name);
     let index = -1;
@@ -54,9 +55,12 @@ export function uniqueRetryModels(models: readonly RetryModel[], current: string
       if (byName.get(prev.name) === index) byName.delete(prev.name);
       kept[index] = model;
       keptKeys[index] = { id: model.id, release, name };
-      if (!byId.has(model.id) || byId.get(model.id)! > index) byId.set(model.id, index);
-      if (!byRelease.has(release) || byRelease.get(release)! > index) byRelease.set(release, index);
-      if (!byName.has(name) || byName.get(name)! > index) byName.set(name, index);
+      const curId = byId.get(model.id);
+      if (curId === undefined || curId > index) byId.set(model.id, index);
+      const curRel = byRelease.get(release);
+      if (curRel === undefined || curRel > index) byRelease.set(release, index);
+      const curName = byName.get(name);
+      if (curName === undefined || curName > index) byName.set(name, index);
     }
   }
   return kept;
@@ -74,9 +78,14 @@ export function retryModelSections(
   _harness = "",
   top?: readonly string[],
 ): RetrySections {
-  const isCurrent = (model: RetryModel) =>
-    typeof current === "string" && current.length > 0 && (model.id === current || model.release === current);
-  const available = models.filter((model) => isCurrent(model) || !model.unavailable);
+  const hasCurrent = typeof current === "string" && current.length > 0;
+  const available: RetryModel[] = [];
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i]!;
+    if (!model.unavailable || (hasCurrent && (model.id === current || model.release === current))) {
+      available.push(model);
+    }
+  }
   const unique = uniqueRetryModels(available, current);
   // A running model can be temporarily unavailable to the probe while still being the only
   // valid checked choice for this turn. Treat just that row as available for grouping; App.tsx
@@ -86,11 +95,20 @@ export function retryModelSections(
   for (let i = 0; i < unique.length; i += 1) {
     const model = unique[i]!;
     if (model.id === current) currentIdCount += 1;
-    if (isCurrent(model) && model.unavailable) clonedCurrent = true;
+    if (hasCurrent && (model.id === current || model.release === current) && model.unavailable) clonedCurrent = true;
   }
-  const candidates = clonedCurrent
-    ? unique.map((model) => (isCurrent(model) && model.unavailable ? { ...model, unavailable: undefined } : model))
-    : unique;
+  let candidates: RetryModel[] = unique;
+  if (clonedCurrent) {
+    candidates = [];
+    for (let i = 0; i < unique.length; i += 1) {
+      const model = unique[i]!;
+      candidates.push(
+        hasCurrent && (model.id === current || model.release === current) && model.unavailable
+          ? { ...model, unavailable: undefined }
+          : model,
+      );
+    }
+  }
   // A deduplicated row still represents each provider/alias identity the harness reported.
   let mappedTop: string[] | undefined;
   if (top) {
@@ -133,8 +151,15 @@ export function retryModelSections(
     const model = unique[i]!;
     original.set(model.id, model);
   }
-  return {
-    latest: shown.map((model) => original.get(model.id) ?? model),
-    more: more.map((model) => original.get(model.id) ?? model),
-  };
+  const latestOut: RetryModel[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const model = shown[i]!;
+    latestOut.push(original.get(model.id) ?? model);
+  }
+  const moreOut: RetryModel[] = [];
+  for (let i = 0; i < more.length; i += 1) {
+    const model = more[i]!;
+    moreOut.push(original.get(model.id) ?? model);
+  }
+  return { latest: latestOut, more: moreOut };
 }
