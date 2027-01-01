@@ -130,24 +130,28 @@ def test_the_volume_keeps_one_app_and_no_link_out(tmp: Path) -> None:
 
 
 def test_7zip_exit_2_passes_only_for_refused_links(tmp: Path) -> None:
-    link = ("ERROR: Dangerous symbolic link path was ignored : x.app/Contents/Helpers/h.app/Contents/Frameworks/F"
-            " : ../../../../Frameworks/F")
+    link = "x.app/Contents/Helpers/h.app/Contents/Frameworks/F : ../../../../Frameworks/F"
+    diagnostics = [
+        f"ERROR: Dangerous symbolic link path was ignored : {link}",
+        f"ERROR: Dangerous link path was ignored : {link}",
+    ]
     real_run, real_which = tool.subprocess.run, tool.shutil.which
 
-    def fake(rc: int, out: str):
+    def fake(rc: int, out: str, err: str = ""):
         def run(cmd, **_kw):
             dest = Path(next(a for a in cmd if a.startswith("-o"))[2:])
             (dest / "x.app").mkdir()
-            return subprocess.CompletedProcess(cmd, rc, out, "")
+            return subprocess.CompletedProcess(cmd, rc, out, err)
         return run
 
     tool.shutil.which = lambda _n: "/usr/bin/7z"
     try:
-        tool.subprocess.run = fake(2, link + "\nSub items Errors: 1\n")
-        app, links, removed = tool.extract(tmp / "disk.img", tmp / "v1")
-        assert app.name == "x.app" and links == [link.split(" : ", 1)[1]] and removed == [], links
-        tool.subprocess.run = fake(2, link + "\nERROR: Data Error : x.app/Contents/MacOS/x\n")
-        assert "7-Zip exit 2" in refused(tool.extract, tmp / "disk.img", tmp / "v2")
+        for diagnostic in diagnostics:
+            tool.subprocess.run = fake(2, "Sub items Errors: 1", diagnostic)
+            app, links, removed = tool.extract(tmp / "disk.img", tmp / "v1")
+            assert app.name == "x.app" and links == [link] and removed == [], links
+            tool.subprocess.run = fake(2, diagnostic, "ERROR: Data Error : x.app/Contents/MacOS/x")
+            assert "7-Zip exit 2" in refused(tool.extract, tmp / "disk.img", tmp / "v2")
         tool.subprocess.run = fake(2, "Sub items Errors: 1\n")
         assert "7-Zip exit 2" in refused(tool.extract, tmp / "disk.img", tmp / "v3")
         tool.subprocess.run = fake(1, "")
