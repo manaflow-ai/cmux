@@ -1,5 +1,4 @@
 import AppKit
-public import CmuxNextSettings
 import CmuxNextHomeModel
 import ImageIO
 
@@ -33,15 +32,11 @@ public final class HomeClipboardHistory {
         self.pasteboard = pasteboard
     }
 
-    /// The app's history over the general pasteboard, on while `home.clipboardHistory` is (read at
-    /// each event point). Nothing is read until the settings file has loaded: the empty snapshot
-    /// holds the default, on.
-    public convenience init(settings: @escaping () -> SettingsController?) {
+    /// The app's history over the general pasteboard, on while `isEnabled()` returns true (read at
+    /// each event point).
+    public convenience init(isEnabled: @escaping () -> Bool) {
         self.init()
-        isEnabled = {
-            guard let settings = settings(), settings.loadCount > 0 else { return false }
-            return settings.snapshot.homeClipboardHistory
-        }
+        self.isEnabled = isEnabled
     }
 
     /// cmux became the active app: reads what was copied elsewhere, where macOS reads without asking.

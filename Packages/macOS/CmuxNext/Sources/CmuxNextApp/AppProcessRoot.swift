@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-import CmuxNextDesign
+import CmuxNextControl
 #endif
 
 /// The process root (plans/cmux-next/crash-elimination.md, P1b): the app's one

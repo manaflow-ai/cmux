@@ -10,21 +10,21 @@ import CoreFoundation
 /// a press of its own. A wake in any other mode (a handler spinning the default mode for a helper's
 /// reply) is a stall the person feels: it is not counted, so the sample stays in the latency rows.
 @MainActor
-final class RunLoopWakeWatch {
-    init() {}
+package final class RunLoopWakeWatch {
+    package init() {}
 
     /// The run-loop modes a nested loop runs in while it waits for the person: a menu's (or a drag's)
     /// event tracking and a modal panel's (`NSEventTrackingRunLoopMode`, `NSModalPanelRunLoopMode`).
-    nonisolated static let personDrivenModes: Set<String> = ["NSEventTrackingRunLoopMode", "NSModalPanelRunLoopMode"]
+    package nonisolated static let personDrivenModes: Set<String> = ["NSEventTrackingRunLoopMode", "NSModalPanelRunLoopMode"]
 
     /// Wakes seen in a person-driven mode while at least one run watched.
-    private(set) var wakes = 0
+    package private(set) var wakes = 0
     /// Runs watching now (a run inside a nested loop watches too); one observer serves them all.
     private var watchers = 0
     private var observer: CFRunLoopObserver?
 
     /// Starts watching for one run; pair with ``end()``.
-    func begin() {
+    package func begin() {
         watchers += 1
         guard observer == nil else { return }
         let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.afterWaiting.rawValue,
@@ -41,7 +41,7 @@ final class RunLoopWakeWatch {
     }
 
     /// Stops watching for one run; the last one removes the observer.
-    func end() {
+    package func end() {
         watchers -= 1
         guard watchers == 0, let observer else { return }
         CFRunLoopObserverInvalidate(observer)
@@ -49,5 +49,5 @@ final class RunLoopWakeWatch {
     }
 
     /// The main run loop woke (the observer, or a test standing in for a nested loop).
-    func noteWake() { wakes += 1 }
+    package func noteWake() { wakes += 1 }
 }

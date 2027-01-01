@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextCompat
-import CmuxNextSignposts
 import CoreFoundation
 import Foundation
 import os
@@ -57,11 +56,11 @@ enum ResizeStepLog {
         var logNanos: UInt64 = 0
         var precommitted = false
         /// The step's `motion.resize_step` signpost (flight recorder builds).
-        var signpost: SignpostInterval?
+        var signpost: Any?
     }
 
     /// The flight recorder takes the steps (DEBUG and bench builds, once started).
-    static var isRecorded: Bool { PerfRecorder.isCompiledIn && PerfRecorder.shared.isOn }
+    static var isRecorded: Bool { ResizeStepTimes.live.perfSink?.isRecorded == true }
     /// The gesture on now (its number, kind and steps so far), for the recorder.
     private(set) static var gesture: UInt32 = 0
     private static var gestures: UInt32 = 0
@@ -102,10 +101,10 @@ enum ResizeStepLog {
         if recorded {
             gestureSteps += 1
             let pointer = NSEvent.mouseLocation
-            PerfRecorder.shared.record(PerfEvent(time: begun, kind: .step, stepKind: kind.perf, id: steps, gesture: gesture,
-                                                 a: shown.map { max(0, now - $0) * 1_000 } ?? -1,
-                                                 b: pointer.x, c: pointer.y))
-            opened.signpost = Signposter.motion.begin(.motionResizeStep, resizeStep: kind.perf, step: steps, gesture: gesture)
+            ResizeStepTimes.live.perfSink?.recordStep(time: begun, kind: kind.perf, id: steps, gesture: gesture,
+                                                      inputAgeMs: shown.map { max(0, now - $0) * 1_000 } ?? -1,
+                                                      pointerX: pointer.x, pointerY: pointer.y)
+            opened.signpost = ResizeStepTimes.live.perfSink?.beginStepSignpost(kind: kind.perf, step: steps, gesture: gesture)
         }
         step = opened
         // Where the step's transaction really commits (`step_ca_display`, `step_ca_commit`): before the run's timers
@@ -131,7 +130,7 @@ enum ResizeStepLog {
         gesture = gestures
         gestureSteps = 0
         gestureOpen = true
-        PerfRecorder.shared.gestureBegan(gesture, kind: kind.perf, mode: mode)
+        ResizeStepTimes.live.perfSink?.gestureBegan(gesture, kind: kind.perf, mode: mode)
         ResizeGestureTicks.shared.start(gesture: gesture)
     }
 
@@ -142,20 +141,20 @@ enum ResizeStepLog {
     static func endGesture() {
         guard gestureOpen else { return }
         gestureOpen = false
-        PerfRecorder.shared.gestureEnded(gesture, kind: lastKind.perf, steps: gestureSteps)
+        ResizeStepTimes.live.perfSink?.gestureEnded(gesture, kind: lastKind.perf, steps: gestureSteps)
     }
 
     /// A page's new size, with the step and gesture on now (``ResizeStepTimes/notePage(_:width:height:)``).
     static func recordPage(_ page: Int32, width: Double, height: Double) {
-        PerfRecorder.shared.record(PerfEvent(time: DispatchTime.now().uptimeNanoseconds, kind: .page, stepKind: step?.kind.perf ?? .none,
-                                             id: UInt64(max(0, page)), gesture: gestureOpen ? gesture : 0, a: width, b: height))
+        ResizeStepTimes.live.perfSink?.recordPage(time: DispatchTime.now().uptimeNanoseconds, kind: step?.kind.perf ?? .none,
+                                                  pageID: UInt64(max(0, page)), gesture: gestureOpen ? gesture : 0, width: width, height: height)
     }
 
     /// A step's Core Animation commit phase (``ResizeCommitMarks``): into the recorder and, while it streams, the log.
     /// `at`: when the commit displayed or ended (uptime ns), the record's time.
     static func commitMark(_ kind: ResizeStepTimes.StepKind, step id: UInt64, gesture: UInt32, phase: String, ms: Double, at: UInt64) {
         if isRecorded {
-            PerfRecorder.shared.record(PerfEvent(time: at, kind: .phase, stepKind: kind.perf, id: id, gesture: gesture, a: ms), label: phase)
+            ResizeStepTimes.live.perfSink?.recordPhase(time: at, kind: kind.perf, id: id, gesture: gesture, ms: ms, value: 0, label: phase)
         }
         log(kind, phase, ms, step: id)
     }
@@ -171,8 +170,8 @@ enum ResizeStepLog {
     static func write(_ kind: ResizeStepTimes.StepKind, _ phase: String, _ ms: Double, step id: UInt64? = nil, value: Double = 0,
                       detail: @autoclosure () -> String = "") {
         if isRecorded, phase != "gesture" {
-            PerfRecorder.shared.record(PerfEvent(time: DispatchTime.now().uptimeNanoseconds, kind: .phase, stepKind: kind.perf,
-                                                 id: id ?? step?.id ?? steps, gesture: gesture, a: ms, b: value), label: phase)
+            ResizeStepTimes.live.perfSink?.recordPhase(time: DispatchTime.now().uptimeNanoseconds, kind: kind.perf,
+                                                       id: id ?? step?.id ?? steps, gesture: gesture, ms: ms, value: value, label: phase)
         }
         log(kind, phase, ms, step: id, detail: detail())
     }
@@ -198,7 +197,7 @@ enum ResizeStepLog {
         ResizeStepTimes.keep(open.kind, phase, ms)
         let logMicros = Double(open.logNanos) / 1_000
         write(open.kind, phase, ms, step: open.id, detail: String(format: " lines=%ld log_us=%.1f", open.lines, logMicros))
-        if let signpost = open.signpost { Signposter.motion.end(.motionResizeStep, signpost) }
+        if let signpost = open.signpost { ResizeStepTimes.live.perfSink?.endStepSignpost(signpost) }
     }
 
     /// Before Core Animation's commit observer: the step's work up to the commit (its layout and display passes).

@@ -22,7 +22,7 @@ import Testing
     private func frame(_ view: NSView, in root: NSView) -> NSRect { root.convert(view.bounds, from: view) }
 
     @Test func theHomeFilterSectionShowsTheButtonOffAndOnTheChipAndTheEmptyList() throws {
-        let section = HomeFilterPlaygroundSection().section()
+        let section = HomeFilterPlaygroundSection { HomeSidebarView(frame: $0) }.section()
         #expect(section.looks.count == 3, "the filter off, the filter on and the empty list")
         #expect(Set(section.looks.map(\.title)).count == section.looks.count && !section.looks.contains { $0.title.isEmpty })
         guard section.looks.count == 3 else { return }

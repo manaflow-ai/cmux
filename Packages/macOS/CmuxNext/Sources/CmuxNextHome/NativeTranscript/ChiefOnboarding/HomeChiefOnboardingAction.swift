@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextHomeModel
 
 /// What a click on Meet Chief's card asks for (``HomeNativeTranscriptView/onChiefOnboarding``); the host runs it

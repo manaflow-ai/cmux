@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextHomeModel
 
 /// What Meet Chief's card shows (``HomeNativeTranscriptView/showChiefOnboarding(_:)``): a value copy of
@@ -25,9 +26,12 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
     public var renameFailed = false
     /// The Chief's name now (the customize step's field and monogram).
     public var chiefName = ""
+    /// Localized display titles for each permission mode (`chief.permissionMode`'s choices in Settings).
+    public var modeTitles: [ChiefPermissionMode: String]
 
     public init(step: ChiefOnboardingStep, index: Int, count: Int, mode: ChiefPermissionMode, canChooseMode: Bool,
-                modeManaged: Bool, autoRoute: Bool, writeFailed: Bool, engine: HomeChiefOnboardingEngine? = nil) {
+                modeManaged: Bool, autoRoute: Bool, writeFailed: Bool, engine: HomeChiefOnboardingEngine? = nil,
+                modeTitles: [ChiefPermissionMode: String] = [:]) {
         self.step = step
         self.index = index
         self.count = count
@@ -37,6 +41,7 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
         self.autoRoute = autoRoute
         self.writeFailed = writeFailed
         self.engine = engine
+        self.modeTitles = modeTitles
     }
 
     /// The card's state for `onboarding` now; nil while it does not show. Read inside observation, it follows
@@ -47,7 +52,7 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
         guard onboarding.shows else { return nil }
         self.init(step: onboarding.step, index: onboarding.index, count: onboarding.steps.count, mode: onboarding.mode,
                   canChooseMode: onboarding.canChooseMode, modeManaged: onboarding.modeManaged, autoRoute: onboarding.autoRoute,
-                  writeFailed: onboarding.writeFailed)
+                  writeFailed: onboarding.writeFailed, modeTitles: onboarding.modeTitles)
     }
 
     /// Whether Back shows.

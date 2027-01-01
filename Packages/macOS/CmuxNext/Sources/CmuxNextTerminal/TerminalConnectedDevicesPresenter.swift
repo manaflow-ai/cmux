@@ -1,17 +1,8 @@
 import AppKit
+public import CmuxNextCompat
 import CmuxNextDesign
 
-/// This Mac's Terminal Size When Shared as Connected Devices reads and writes it (`mobile.terminalSizing`,
-/// `mobile.terminalSizingOrder`): the App hands in its settings, so this module needs no settings import.
-@MainActor
-public protocol TerminalSizingSettings {
-    /// The four modes with the Settings window's titles.
-    var modes: [TerminalConnectedDevicesView.Mode] { get }
-    var mode: String { get }
-    var order: [String] { get }
-    /// One validated write; nil leaves that key.
-    func write(mode: String?, order: [String]?) async throws
-}
+public typealias TerminalSizingSettings = CmuxNextCompat.TerminalSizingSettings
 
 extension TerminalLinkSizing {
     /// Opens Connected Devices for this view's terminal under `view`'s dimensions chip (else its

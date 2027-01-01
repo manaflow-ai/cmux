@@ -1,7 +1,6 @@
 public import AppKit
 import CmuxNextCompat
 public import CmuxNextDesign
-public import CmuxNextSettings
 import os
 
 /// The Chief chat's look in the Chief Settings popover's Appearance section (Leo 2026-10-20: "being
@@ -18,6 +17,7 @@ public final class HomeChiefChatLookRows: NSObject {
     public let colors = NSButton()
     private let settings: @MainActor @Sendable () -> SettingsController?
     private let openColors: @MainActor () -> Void
+    private let chatColorsTitle: String
     /// The settings watch, in a lock so the nonisolated deinit can cancel it without a main-actor hop.
     private let watch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private var indexByValue: [String: Int] = [:]
@@ -35,9 +35,12 @@ public final class HomeChiefChatLookRows: NSObject {
     /// - Parameters:
     ///   - settings: the app's settings (nil before they load: the row shows the default).
     ///   - openColors: opens Chat Colors… for the popover's Chief chat.
-    public init(settings: @escaping @MainActor @Sendable () -> SettingsController?, openColors: @escaping @MainActor () -> Void) {
+    ///   - chatColorsTitle: localized title for Chat Colors (from ``HomeChatColorsStrings/title``).
+    public init(settings: @escaping @MainActor @Sendable () -> SettingsController?, openColors: @escaping @MainActor () -> Void,
+                chatColorsTitle: String) {
         self.settings = settings
         self.openColors = openColors
+        self.chatColorsTitle = chatColorsTitle
         super.init()
         style.font = Typography.body
         style.target = self
@@ -48,14 +51,14 @@ public final class HomeChiefChatLookRows: NSObject {
             style.lastItem?.representedObject = choice.value
             if indexByValue[choice.value] == nil { indexByValue[choice.value] = index }
         }
-        colors.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: HomeChatColorsStrings.title)
+        colors.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: chatColorsTitle)
         colors.imagePosition = .imageOnly
         colors.bezelStyle = .push
         colors.controlSize = .small
         colors.target = self
         colors.action = #selector(chatColors)
-        colors.toolTip = HomeChatColorsStrings.title
-        colors.setAccessibilityLabel(HomeChatColorsStrings.title)
+        colors.toolTip = chatColorsTitle
+        colors.setAccessibilityLabel(chatColorsTitle)
         colors.setAccessibilityIdentifier("cmux.home.chief.chatColors")
     }
 
@@ -73,7 +76,7 @@ public final class HomeChiefChatLookRows: NSObject {
     /// follows the setting while the rows live.
     public func install(addRow: (String, NSView) -> Void) {
         addRow(Self.title, style)
-        addRow(HomeChatColorsStrings.title, colors)
+        addRow(chatColorsTitle, colors)
         let settings = settings
         // task-owner: `watch`, as long as the rows (their Home view; deinit cancels it); event-driven (Observation)
         let task = Task { [weak self] in

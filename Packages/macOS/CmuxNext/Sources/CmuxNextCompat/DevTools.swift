@@ -10,7 +10,8 @@ import Foundation
 /// NIGHTLY compiles in the Release configuration like Release and RC, so a
 /// compile-time `#if DEBUG` cannot tell them apart; the bundle identifier
 /// can, and a promoted RC or stable build carries its own identifier.
-public nonisolated enum DevTools {
+public nonisolated struct DevTools {
+    public nonisolated init() {}
     public static let nightlyBundleID = "com.cmuxterm.app.nightly"
 
     /// Pure rule, for tests: a Debug compile, or a nightly bundle (tagged

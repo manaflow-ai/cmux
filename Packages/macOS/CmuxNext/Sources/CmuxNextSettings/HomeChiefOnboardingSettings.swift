@@ -1,6 +1,4 @@
-import CmuxNextDesign
-public import CmuxNextHomeModel
-public import CmuxNextSettings
+public import CmuxNextCompat
 import Foundation
 
 /// Meet Chief's settings (``ChiefOnboardingSettings``) in the app: cmux-next.json through the app's
@@ -48,5 +46,17 @@ public final class HomeChiefOnboardingSettings: ChiefOnboardingSettings {
 
     public func setAutoRouteSubagents(_ on: Bool) async throws {
         try await loaded().setSetting(at: Self.autoRoutePath, to: .bool(on), by: .user)
+    }
+
+    public var modeTitles: [ChiefPermissionMode: String] {
+        guard let descriptor = SettingsSchema.descriptor(for: Self.modePath),
+              case .choice(let choices) = descriptor.kind else { return [:] }
+        var titles: [ChiefPermissionMode: String] = [:]
+        for choice in choices {
+            if let mode = ChiefPermissionMode(rawValue: choice.value) {
+                titles[mode] = choice.title
+            }
+        }
+        return titles
     }
 }

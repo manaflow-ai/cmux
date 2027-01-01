@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextSignposts
+public import CmuxNextCompat
 
 /// The main-thread time of each resize step, by phase. A step is a window live resize's `ShellWindow.setFrame` (one per
 /// mouse event, with cmux's own layout inside it) or a divider drag's frame tick (`LayoutRootView.advanceFrame`, which
@@ -25,6 +25,9 @@ public struct ResizeStepTimes {
 
     public init() {}
 
+    /// Optional flight recorder and motion signpost sink installed at launch by `PerfRecording`.
+    public var perfSink: (any ResizeStepPerfSink)?
+
     /// The times of every window's resize steps (`debug.layout_counters` `resize_steps`).
     public static var live = ResizeStepTimes()
 
@@ -38,7 +41,7 @@ public struct ResizeStepTimes {
         case spring
 
         /// The flight recorder's kind.
-        var perf: PerfStepKind {
+        var perf: ResizeStepPerfKind {
             switch self {
             case .window: .window
             case .divider: .divider

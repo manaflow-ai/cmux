@@ -1,6 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
-import CmuxNextCompat
+public import CmuxNextCompat
 import CmuxNextSignposts
 
 /// The flight recorder of DEBUG and bench builds (`PerfRecorder`), started at launch: the launch's jsonl under
@@ -21,7 +21,8 @@ public final class PerfRecording {
     private let busySpans: PerfBusySpans?
 
     /// Starts the recorder and its activation marks; keep the value for the life of the app.
-    public init(bundleID: String?) {
+    public init(bundleID: String?, installSink: ((any ResizeStepPerfSink) -> Void)? = nil) {
+        installSink?(SignpostsResizeStepPerfSink())
         let id = bundleID ?? Bundle.main.bundleIdentifier ?? "cmux-next"
         let home = URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
         let directory = home.appending(path: "Library/Logs/\(id)/perf", directoryHint: .isDirectory)
@@ -53,6 +54,54 @@ public final class PerfRecording {
                 recorder.mark(label, window: window ? seen.0 : 0, activates: activates && !seen.1)
             })
         }
+    }
+}
+
+@MainActor
+private final class SignpostsResizeStepPerfSink: ResizeStepPerfSink {
+    var isRecorded: Bool { PerfRecorder.isCompiledIn && PerfRecorder.shared.isOn }
+
+    private static func map(_ kind: ResizeStepPerfKind) -> PerfStepKind {
+        switch kind {
+        case .none: .none
+        case .window: .window
+        case .divider: .divider
+        case .spring: .spring
+        }
+    }
+
+    func recordTick(time: UInt64, id: UInt64, gesture: UInt32, periodMs: Double, pointerX: Double, pointerY: Double) {
+        PerfRecorder.shared.record(PerfEvent(time: time, kind: .tick, id: id, gesture: gesture, a: periodMs, b: pointerX, c: pointerY))
+    }
+
+    func recordStep(time: UInt64, kind: ResizeStepPerfKind, id: UInt64, gesture: UInt32, inputAgeMs: Double, pointerX: Double, pointerY: Double) {
+        PerfRecorder.shared.record(PerfEvent(time: time, kind: .step, stepKind: Self.map(kind), id: id, gesture: gesture, a: inputAgeMs, b: pointerX, c: pointerY))
+    }
+
+    func beginStepSignpost(kind: ResizeStepPerfKind, step: UInt64, gesture: UInt32) -> Any? {
+        Signposter.motion.begin(.motionResizeStep, resizeStep: Self.map(kind), step: step, gesture: gesture)
+    }
+
+    func endStepSignpost(_ token: Any) {
+        if let interval = token as? SignpostInterval {
+            Signposter.motion.end(.motionResizeStep, interval)
+        }
+    }
+
+    func gestureBegan(_ gesture: UInt32, kind: ResizeStepPerfKind, mode: String) {
+        PerfRecorder.shared.gestureBegan(gesture, kind: Self.map(kind), mode: mode)
+    }
+
+    func gestureEnded(_ gesture: UInt32, kind: ResizeStepPerfKind, steps: Int) {
+        PerfRecorder.shared.gestureEnded(gesture, kind: Self.map(kind), steps: steps)
+    }
+
+    func recordPage(time: UInt64, kind: ResizeStepPerfKind, pageID: UInt64, gesture: UInt32, width: Double, height: Double) {
+        PerfRecorder.shared.record(PerfEvent(time: time, kind: .page, stepKind: Self.map(kind), id: pageID, gesture: gesture, a: width, b: height))
+    }
+
+    func recordPhase(time: UInt64, kind: ResizeStepPerfKind, id: UInt64, gesture: UInt32, ms: Double, value: Double, label: String) {
+        PerfRecorder.shared.record(PerfEvent(time: time, kind: .phase, stepKind: Self.map(kind), id: id, gesture: gesture, a: ms, b: value), label: label)
     }
 }
 #endif

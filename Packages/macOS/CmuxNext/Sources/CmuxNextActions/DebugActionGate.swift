@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Who is offered the debug-only actions (`ActionDescriptor.isDebugOnly`).

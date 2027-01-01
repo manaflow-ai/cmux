@@ -436,4 +436,20 @@ import Testing
         #expect(path.contains(CGPoint(x: tailX, y: body.maxY + 2.5 * scale)))
         #expect(!path.contains(CGPoint(x: otherX, y: body.maxY + 2.5 * scale)))
     }
+
+    /// Permission mode segment titles come from Settings' `chief.permissionMode` schema choices, never the long
+    /// `modeDetail` descriptions.
+    @Test func permissionModeTitlesComeFromSettingsSchema() {
+        _ = NSApplication.shared
+        let settings = HomeChiefOnboardingSettings { nil }
+        let titles = settings.modeTitles
+        #expect(titles[.bypass] == "Bypass")
+        #expect(titles[.auto] == "Auto")
+        #expect(titles[.manual] == "Manual")
+        let card = HomeChiefOnboardingCard()
+        let state = HomeChiefOnboardingState(step: .customize, index: 2, count: 3, mode: .bypass, canChooseMode: true,
+                                             modeManaged: false, autoRoute: false, writeFailed: false, modeTitles: titles)
+        card.apply(state)
+        #expect(card.modeSegments.buttons.map(\.title) == ["Bypass", "Auto", "Manual"])
+    }
 }

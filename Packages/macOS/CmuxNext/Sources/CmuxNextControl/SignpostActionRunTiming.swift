@@ -1,3 +1,4 @@
+public import CmuxNextActions
 import CmuxNextSignposts
 
 /// The App's ``ActionRunTiming``: `action.perform` around the synchronous run and `action.commit`
@@ -8,6 +9,7 @@ import CmuxNextSignposts
 ///
 /// Built once at the composition root (`AppServices`) and passed to
 /// ``ActionRegistry/standard(runTiming:)``; tests use ``NoActionRunTiming`` or a recorder.
+@MainActor
 public struct SignpostActionRunTiming: ActionRunTiming {
     private let wakes: RunLoopWakeWatch
     /// The per-action budget the runs are recorded into; nil records none.

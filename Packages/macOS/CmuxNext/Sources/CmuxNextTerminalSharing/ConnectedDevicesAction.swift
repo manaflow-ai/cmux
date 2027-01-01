@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextSettings
+public import CmuxNextCompat
 public import CmuxNextTerminal
 
 /// `terminal.connectedDevices` (Aziz, 2026-12-04): a terminal tab's Connected Devices popover, the
@@ -29,14 +29,14 @@ public struct ConnectedDevicesAction {
 
     /// Binds the action: `terminal` names the invocation's terminal session (nil: not a terminal tab,
     /// refused). The popover shows in the invocation's turn; its writes are the person's clicks later.
-    public static func bind(into registry: ActionRegistry, settings: SettingsController?, refuse: @escaping @MainActor (String) -> Void,
+    public static func bind(into registry: ActionRegistry, settings: (any TerminalSizingSettings)?, refuse: @escaping @MainActor (String) -> Void,
                             notATerminal: String, terminal: @escaping @MainActor (ActionInvocation) -> TerminalSession?) {
         registry.bindEffect(action, effect: { invocation in
             guard let session = terminal(invocation) else {
                 refuse(notATerminal)
                 return .done
             }
-            session.sizing.toggleConnectedDevices(over: session.view, settings: settings.map(TerminalSizingSettingsFile.init),
+            session.sizing.toggleConnectedDevices(over: session.view, settings: settings,
                                                   takeOver: { [weak session] in session?.takeOverSize(setLatest: $0) })
             return .done
         })
@@ -44,28 +44,5 @@ public struct ConnectedDevicesAction {
         ActionTargetVisibility.hide(action, in: registry) { [weak registry] invocation in
             hidesRow(invocation, sharing: registry?.withoutRefusals { terminal(invocation) }?.sizing.sharing)
         }
-    }
-}
-
-/// This Mac's Terminal Size When Shared as Connected Devices reads and writes it: the settings
-/// snapshot, the modes' titles from the settings schema (the Settings window's own), and one
-/// validated write as the person (a click in the popover) through the Settings window's write path.
-@MainActor
-struct TerminalSizingSettingsFile: TerminalSizingSettings {
-    let settings: SettingsController
-
-    var modes: [TerminalConnectedDevicesView.Mode] {
-        guard case .choice(let choices)? = SettingsSchema.descriptor(for: MobileSettings.terminalSizingPath)?.kind else { return [] }
-        return choices.map { TerminalConnectedDevicesView.Mode(value: $0.value, title: $0.title) }
-    }
-
-    var mode: String { settings.snapshot.mobile.terminalSizing.rawValue }
-    var order: [String] { settings.snapshot.mobile.terminalSizingOrder }
-
-    func write(mode: String?, order: [String]?) async throws {
-        var writes: [(path: [String], value: JSONValue?)] = []
-        if let order { writes.append((MobileSettings.terminalSizingOrderPath, .array(order.map(JSONValue.string)))) }
-        if let mode { writes.append((MobileSettings.terminalSizingPath, .string(mode))) }
-        try await settings.setSettings(writes, by: SettingWriter.currentRun())
     }
 }

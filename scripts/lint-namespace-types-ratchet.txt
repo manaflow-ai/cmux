@@ -6,7 +6,6 @@
 # type, or a value the caller builds), then rerun the command above.
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.swift:ActionCatalog
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionSurfaceExport.swift:ActionSurfaceExport
-Packages/macOS/CmuxNext/Sources/CmuxNextActions/DevTools.swift:DevTools
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/ShortcutRecorderStrings.swift:ShortcutRecorderStrings
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityColor.swift:AgentActivityColor
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityPageAddress.swift:AgentActivityPageAddress

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 /// What one terminal view's link says about who sizes the grid: the "Sized for" notice behind the
 /// dimensions chip, and the whole size state behind Connected Devices (the chip's popover and the
 /// tab's Connected Devices…). Both are kept even before the link is connected (a restored tab or a

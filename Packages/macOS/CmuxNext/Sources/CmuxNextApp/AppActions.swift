@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextActions
 import class CmuxNextControl.LaunchBinderLaps
 import CmuxNextAgentPane
-import CmuxNextAgentLanes
+import CmuxNextAgentLanes; import CmuxNextHome
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -44,7 +44,7 @@ enum AppActions {
         WorkspaceNotesHandlers.bind(into: registry, context: context); laps.lap("WorkspaceNotesHandlers.bind")
         WorkspaceChecklistHandlers.bind(into: registry, context: context); laps.lap("WorkspaceChecklistHandlers.bind")
         WorkspaceGroupHandlers.bind(into: registry, context: context); laps.lap("WorkspaceGroupHandlers.bind")
-        SidebarActionSet(host: services, autoArchive: services.autoArchive, settings: { [weak services] in services?.settings }, sidebar: { [weak services] in services?.windows.active?.sidebar.container.sidebarView }, themeColors: { [weak services] in services?.themes.catalog.colors ?? [:] }, playgroundSections: { [HomeFilterPlaygroundSection().section()] }).bind(into: registry); laps.lap("SidebarActionSet")
+        SidebarActionSet(host: services, autoArchive: services.autoArchive, settings: { [weak services] in services?.settings }, sidebar: { [weak services] in services?.windows.active?.sidebar.container.sidebarView }, themeColors: { [weak services] in services?.themes.catalog.colors ?? [:] }, playgroundSections: { [HomeFilterPlaygroundSection { HomeSidebarView(frame: $0) }.section()] }).bind(into: registry); laps.lap("SidebarActionSet")
         NotificationSoundActions(host: services, gate: services.notifications.soundGate).bind(into: registry); laps.lap("NotificationSoundActions")
         RoomHandlers.bind(into: registry, context: context); laps.lap("RoomHandlers.bind")
         PaletteVerbActions(host: services).bind(into: registry); laps.lap("PaletteVerbActions")

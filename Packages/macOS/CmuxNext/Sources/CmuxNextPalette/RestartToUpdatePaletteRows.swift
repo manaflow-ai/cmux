@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextActions
 
 /// Restart to Update in the Command Palette (Lawrence 2026-11-16: "we need cmd shift p restart to update").
