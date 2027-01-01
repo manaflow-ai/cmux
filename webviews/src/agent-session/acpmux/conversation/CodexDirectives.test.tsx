@@ -22,6 +22,20 @@ test("a browser completion renders its escaped title", () => {
   expect(html(done)).not.toContain("browser-complete");
 });
 
+test("browser titles restore code spans before decoding JSON escapes", () => {
+  expect(html('::browser-complete{title="Checked `a_b`"}')).toBe("<output>Checked `a_b`</output>");
+  const title = 'Checked `"a_b"` and `<page>`';
+  expect(html(`::browser-complete{title=${JSON.stringify(title)}}`)).toBe(
+    "<output>Checked `&quot;a_b&quot;` and `&lt;page&gt;`</output>",
+  );
+});
+
+test("literal Codex directives keep code spans in link labels and rejected paths", () => {
+  const label = '::browser-complete{title="Checked `a_b`"}';
+  expect(html(`[${label}](https://example.org)`)).toContain("Checked `a_b`");
+  expect(html(':codex-file-citation{path="../`a_b`.ts"}')).toContain("../`a_b`.ts");
+});
+
 const visible = (source: string) => html(source).replace(/<[^>]+>/g, "");
 
 test("code, escaped, malformed and remote directives stay literal", () => {
