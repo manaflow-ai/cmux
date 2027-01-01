@@ -66,6 +66,8 @@ public enum RemoteLocalhostStorePlan: Equatable {
 public enum RemoteLocalhostFallback: Equatable {
     /// The machine's cmux-tui lacks `loopback-forward-v1`.
     case updateMachine
+    /// A Cloud machine: it does not open its localhost over its link, and no update changes that.
+    case cloudMachine
     /// `browser.remoteLocalhost` (or the workspace override) is off.
     case turnedOff
     /// WebKit tabs cannot forward: Network.framework never sends loopback

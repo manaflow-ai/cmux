@@ -394,6 +394,137 @@
         }
       }
     },
+    "remoteLocalhost.help.cloud": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost هو جهاز Mac هذا. لا يمكن لعلامة التبويب هذه فتح localhost الخاص بـ %@ بعد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost je ovaj Mac. Ova kartica još ne može otvoriti localhost mašine %@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost er denne Mac. Denne fane kan endnu ikke åbne localhost på %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost ist dieser Mac. Dieser Tab kann localhost von %@ noch nicht öffnen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "localhost is this Mac. This tab can’t open %@’s own localhost yet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost es este Mac. Esta pestaña aún no puede abrir el localhost de %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost est ce Mac. Cet onglet ne peut pas encore ouvrir le localhost de %@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost è questo Mac. Questo pannello non può ancora aprire il localhost di %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "localhost はこの Mac です。このタブではまだ %@ の localhost を開けません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost គឺ Mac នេះ។ ផ្ទាំងនេះមិនទាន់អាចបើក localhost របស់ %@ បានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost는 이 Mac입니다. 이 탭에서는 아직 %@의 localhost를 열 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost er denne Macen. Denne fanen kan ikke åpne localhost på %@ ennå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost to ten Mac. Ta karta nie może jeszcze otworzyć localhost maszyny %@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost é este Mac. Esta aba ainda não pode abrir o localhost de %@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost — это этот Mac. Эта вкладка пока не может открыть localhost машины %@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost คือ Mac เครื่องนี้ แท็บนี้ยังเปิด localhost ของ %@ ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost bu Mac. Bu sekme henüz %@ makinesinin localhost'unu açamıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost — це цей Mac. Ця вкладка поки не може відкрити localhost машини %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost là máy Mac này. Thẻ này chưa thể mở localhost của %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost 是这台 Mac。此标签页暂时无法打开 %@ 的 localhost。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost 是這台 Mac。此分頁暫時無法開啟 %@ 的 localhost。"
+          }
+        }
+      }
+    },
     "remoteLocalhost.help.update": {
       "extractionState": "manual",
       "localizations": {

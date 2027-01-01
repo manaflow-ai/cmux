@@ -1,4 +1,6 @@
 @testable import CmuxNextApp
+import CmuxNextBrowserCore
+import CmuxNextDaemonService
 import CmuxNextRemoteLocalhostService
 import Testing
 
@@ -17,6 +19,20 @@ struct RemoteBrowserNoticeTests {
                 == "This tab runs on this Mac, and localhost is this Mac too (studio needs a cmux update).")
         #expect(RemoteStrings.browserRunsOnThisMac("studio", route: .thisMacInstead("studio", .webKit))
                 == "This tab runs on this Mac, and localhost is this Mac too (WebKit tabs cannot forward localhost).")
+    }
+
+    /// A Cloud machine never forwards its localhost over its link: an update must not be the advice.
+    @Test @MainActor func aCloudMachinesTabNamesNoUpdate() {
+        let service = RemoteLocalhostService(machines: MachineRegistry(local: DaemonService()), environment: [:])
+        let cloud = DaemonService(machineID: "cloud:fixture"), ssh = DaemonService(machineID: "ssh-fixture")
+        let route = service.route(daemon: cloud, workspace: nil, engine: .cef)
+        guard case .thisMacInstead(_, .cloudMachine) = route else { Issue.record("\(route)"); return }
+        #expect(RemoteStrings.browserRunsOnThisMac("studio", route: .thisMacInstead("studio", .cloudMachine))
+                == "This tab runs on this Mac, and localhost is this Mac too (this tab can’t open studio’s own localhost yet).")
+        // An older machine of another kind does need the update.
+        guard case .thisMacInstead(_, .updateMachine) = service.route(daemon: ssh, workspace: nil, engine: .cef) else {
+            Issue.record("the SSH machine's route changed"); return
+        }
     }
 
     @Test func noRouteKeepsTheOldText() {
