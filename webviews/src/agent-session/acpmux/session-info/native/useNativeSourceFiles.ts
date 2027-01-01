@@ -1,15 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../../../ui/visibleInterval";
 import type { Translate } from "../../i18n";
+import { useSessionScopedState } from "../../useSessionScopedState";
+
+const NO_FAILURES: Readonly<Record<string, string>> = {};
 
 type PendingClear = { deadline: number; timer?: ReturnType<typeof setTimeout> };
 
 /// Sources keeps the web row's transient failure feedback, with one bounded timer per failed file.
 export function useNativeSourceFiles(open: ((path: string) => unknown) | undefined, t: Translate) {
-  const [failures, setFailures] = useState<Readonly<Record<string, string>>>({});
+  // The parent is keyed by session. Within a chat, the local file action can disappear
+  // on move and come back with the same paths. Ordinary renders recreate the callback.
+  const available = Boolean(open);
+  const [failures, setFailures] = useSessionScopedState(available ? "local" : undefined, NO_FAILURES);
   const pending = useRef(new Map<string, PendingClear>());
   const stopVisibility = useRef<(() => void) | undefined>(undefined);
-  const live = useRef(false);
+  // Each local visit owns its pending paths. A late completion from the previous
+  // visit can only release its own set, even when the same file is open again.
+  const opening = useRef<Set<string> | undefined>(undefined);
   const detachIfEmpty = () => {
     if (pending.current.size === 0) {
       stopVisibility.current?.();
@@ -41,7 +49,7 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
   const ensureVisibility = () => {
     if (stopVisibility.current !== undefined) return;
     stopVisibility.current = onPageVisibilityChange((hidden) => {
-      if (!live.current) return;
+      if (!opening.current) return;
       if (hidden) {
         for (const entry of pending.current.values()) {
           if (entry.timer !== undefined) {
@@ -54,11 +62,12 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
       for (const [path, entry] of pending.current) armEntry(path, entry);
     });
   };
-  useEffect(() => {
-    live.current = true;
+  useLayoutEffect(() => {
+    if (!available) return;
+    opening.current = new Set();
     const owned = pending.current;
     return () => {
-      live.current = false;
+      opening.current = undefined;
       stopVisibility.current?.();
       stopVisibility.current = undefined;
       for (const entry of owned.values()) {
@@ -66,17 +75,20 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
       }
       owned.clear();
     };
-  }, []);
+  }, [available]);
   return {
     failures,
     open:
       open &&
       ((path: string) => {
+        const active = opening.current;
+        if (!active || active.has(path)) return;
+        active.add(path);
         clear(path);
         return Promise.resolve()
-          .then(() => open(path))
+          .then(() => (active === opening.current ? open(path) : undefined))
           .catch((error: unknown) => {
-            if (!live.current) return;
+            if (active !== opening.current) return;
             setFailures((current) => ({
               ...current,
               [path]: error instanceof Error ? error.message : t("changes.openFailed"),
@@ -88,6 +100,9 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
             pending.current.set(path, entry);
             ensureVisibility();
             armEntry(path, entry);
+          })
+          .finally(() => {
+            active.delete(path);
           });
       }),
   };

@@ -303,6 +303,51 @@ test("Session Info Sources navigate mixed targets and preserve expansion during 
   await click(fold());
   expect(list()).toHaveLength(4);
 });
+test("a pending local Source cannot block the same path after the chat moves away and returns", async () => {
+  const { chatOnThisMac } = await import("../src/agent-session/acpmux/chatMachine");
+  const container = installDom(true);
+  root = createRoot(container);
+  setSessionInfoSection("sources", true);
+  const calls: unknown[] = [];
+  let refuse!: (error: Error) => void;
+  const native = async (method: string, params: Record<string, unknown>) => {
+    calls.push([method, params]);
+    if (calls.length === 1)
+      await new Promise<void>((_, reject) => {
+        refuse = reject;
+      });
+  };
+  const draw = async (peer?: string) => {
+    const summary = { sessionId: "chat", cwd: "/project", hostKind: "local" as const, ...(peer ? { peer } : {}) };
+    await act(async () =>
+      root!.render(
+        <SessionInfo
+          summary={summary}
+          made={{ outputs: [], pullRequests: [], scheduled: [], sources: [{ kind: "file", label: "src/main.ts" }] }}
+          onOpenSourceFile={chatOnThisMac(summary) ? (path) => openSourceFile(path, native) : undefined}
+        />,
+      ),
+    );
+  };
+  const source = () =>
+    container.querySelector<HTMLButtonElement>("ul[data-section=sources] button.acpmux-session-info-source__link");
+  await draw();
+  await click(source()!);
+  await draw();
+  await click(source()!);
+  expect(calls).toHaveLength(1);
+  await draw("studio-peer");
+  expect(source()).toBeNull();
+  expect(container.querySelector("ul[data-section=sources]")?.textContent).toContain("src/main.ts");
+  await draw();
+  await click(source()!);
+  const open = ["file.open", { path: "/project/src/main.ts", where: "tab" }];
+  expect(calls).toEqual([open, open]);
+  await act(async () => refuse(new Error("Old local failure")));
+  expect(container.querySelector("ul[data-section=sources] [role=alert]")).toBeNull();
+  expect(source()).not.toBeNull();
+});
+
 test("file Sources use native editor fallback and show a transient failure", async () => {
   const container = installDom(true);
   // Sources starts folded (DEFAULT_SECTIONS); this test clicks its rows.
