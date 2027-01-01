@@ -314,6 +314,9 @@ impl Surface {
                 cmd.env(k, v);
             }
         }
+        if let Some(ctype) = crate::terminal_ctype::default_ctype_over_own_env(&launch.env) {
+            cmd.env("LC_CTYPE", ctype);
+        }
         cmd.terminal_identity();
         for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
             cmd.env_remove(key);

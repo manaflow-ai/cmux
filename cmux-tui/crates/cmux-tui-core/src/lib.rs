@@ -176,6 +176,7 @@ mod tasks_link;
 mod terminal_activity;
 #[cfg(unix)]
 pub(crate) use cmux_tui_apps::terminal_backend;
+mod terminal_ctype;
 pub(crate) use cmux_tui_apps::terminal_end;
 #[cfg(any(unix, windows))]
 pub(crate) use cmux_tui_hosts::terminal_loss_cause;
