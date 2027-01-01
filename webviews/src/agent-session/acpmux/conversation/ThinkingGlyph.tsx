@@ -7,7 +7,7 @@
 // holds a still under Reduce Motion. The box is sized once from the document (`glyphExtent`), so no
 // frame lays out. A new document remounts the glyph; a new trigger reaches the running player, which
 // reads it when its phase ends. Decorative: the line's words and the button's label say the state.
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Choreography } from "../../../apps/scene/choreography";
 import { mountChoreographyGlyph } from "../../../apps/scene/choreographyGlyph";
 import { sceneColor } from "../../../apps/scene/sceneStyle";
@@ -36,7 +36,7 @@ export function ThinkingGlyph({
   const controls = useRef<ReturnType<typeof mountChoreographyGlyph> | null>(null);
   const triggerRef = useRef(trigger);
   // Declared before the mount effect, so a remount starts from this render's trigger.
-  useEffect(() => {
+  useLayoutEffect(() => {
     triggerRef.current = trigger;
   });
   const extent = useMemo(() => glyphExtent(doc, size), [doc, size]);
@@ -57,7 +57,7 @@ export function ThinkingGlyph({
     };
   }, [doc, size]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     controls.current?.setRequest({ trigger });
   }, [trigger]);
 

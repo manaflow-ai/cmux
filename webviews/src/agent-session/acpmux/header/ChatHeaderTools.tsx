@@ -956,7 +956,7 @@ export function ChatMenu({
   useLayoutEffect(() => {
     showRef.current = show;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!expand) return;
     showRef.current(expand);
     onExpanded?.();
@@ -972,7 +972,7 @@ export function ChatMenu({
   const closeAnchored = useNativeRowPopupClose(anchored);
   // Each press of the native "..." opens it once, with fresh rows, as a press of the web button did.
   const anchoredSeq = anchored?.seq;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (anchoredSeq !== undefined) showRef.current();
   }, [anchoredSeq]);
   const onOpenChange = (next: boolean) => {

@@ -11,7 +11,7 @@ import type { AcpmuxRow } from "../model";
 import { noteReplyUnpainted } from "../flickerLog";
 import { finalReplyId, REPLY_SETTLE_MS, replyUnpainted } from "./replyPainted";
 import { cssEscape } from "../../../cssEscape";
-import { isPageHidden } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 export type EndedReplyCheck = {
   rows: readonly AcpmuxRow[];
@@ -49,7 +49,21 @@ export function useEndedReplyCheck({
     if (loading || !sessionId || watched.current !== sessionId) return;
     const id = finalReplyId(rows);
     if (!id || judged.current === id) return;
-    const timer = window.setTimeout(() => {
+    const dueAt = Date.now() + REPLY_SETTLE_MS;
+    let timer: number | undefined;
+    let ended = false;
+    let stopVis = () => {};
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const evaluate = () => {
+      if (ended) return;
+      ended = true;
+      clearTimer();
+      stopVis();
       const view = scroller.current;
       const thread = host.current;
       if (!view || !thread || isPageHidden(document) || !following(follow)) return;
@@ -59,8 +73,30 @@ export function useEndedReplyCheck({
       const box = view.getBoundingClientRect();
       const why = replyUnpainted(node, thread, { top: box.top, bottom: box.bottom - dockSpace });
       if (why) noteReplyUnpainted(why, Math.round(node?.getBoundingClientRect().height ?? 0));
-    }, REPLY_SETTLE_MS);
-    return () => window.clearTimeout(timer);
+    };
+    const arm = () => {
+      if (ended || timer !== undefined || isPageHidden(document)) return;
+      const left = dueAt - Date.now();
+      if (left <= 0) {
+        evaluate();
+        return;
+      }
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        evaluate();
+      }, left);
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (ended) return;
+      if (hidden) clearTimer();
+      else arm();
+    }, document);
+    arm();
+    return () => {
+      ended = true;
+      clearTimer();
+      stopVis();
+    };
   }, [rows, sessionId, working, loading, dockSpace, scroller, host, follow]);
 }
 

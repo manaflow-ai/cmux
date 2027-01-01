@@ -28,6 +28,7 @@ import { useT } from "../i18n";
 import { fileBlockKind, useBlockWrap } from "./blockWrap";
 import { WrapButton } from "./BlockParts";
 import { usePreview, useSidewaysRef } from "./blockPartsModel";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { FindReveal, foldFind } from "./chatFind";
 import { useMoreBelowOn } from "./moreBelow";
 import { EditDiffLoading } from "./EditDiffLoading";
@@ -133,19 +134,19 @@ export function EditDiffFrame({
   const [copied, setCopied] = useSessionScopedState(copyScopeKey, false);
   const mounted = useRef(true);
   const copyGeneration = useRef(0);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const copyTimer = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       copyGeneration.current += 1;
-      clearTimeout(copyTimer.current);
+      copyTimer.current?.();
       copyTimer.current = undefined;
     };
   }, []);
   useEffect(() => {
     copyGeneration.current += 1;
-    clearTimeout(copyTimer.current);
+    copyTimer.current?.();
     copyTimer.current = undefined;
   }, [file.path, patchText]);
   const slash = label ? -1 : file.path.lastIndexOf("/");
@@ -254,16 +255,52 @@ export function EditDiffFrame({
                 const id = ++copyGeneration.current;
                 void runCopyDiff(patchText).then((accepted) => {
                   if (!mounted.current || copyGeneration.current !== id) return;
-                  clearTimeout(copyTimer.current);
+                  copyTimer.current?.();
                   copyTimer.current = undefined;
                   setCopied(accepted);
                   if (accepted) {
-                    const handle = setTimeout(() => {
-                      if (copyTimer.current !== handle) return;
-                      copyTimer.current = undefined;
-                      if (mounted.current) setCopied(false);
-                    }, COPIED_MS);
-                    copyTimer.current = handle;
+                    const dueAt = Date.now() + COPIED_MS;
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    let ended = false;
+                    let stopVis = () => {};
+                    const clearTimer = () => {
+                      if (timer !== undefined) {
+                        clearTimeout(timer);
+                        timer = undefined;
+                      }
+                    };
+                    const finish = () => {
+                      if (ended) return;
+                      ended = true;
+                      clearTimer();
+                      stopVis();
+                      if (copyTimer.current === cleanup) copyTimer.current = undefined;
+                      if (mounted.current && copyGeneration.current === id) setCopied(false);
+                    };
+                    const arm = () => {
+                      if (ended || timer !== undefined || isPageHidden()) return;
+                      const left = dueAt - Date.now();
+                      if (left <= 0) {
+                        finish();
+                        return;
+                      }
+                      timer = setTimeout(() => {
+                        timer = undefined;
+                        finish();
+                      }, left);
+                    };
+                    const cleanup = () => {
+                      ended = true;
+                      clearTimer();
+                      stopVis();
+                    };
+                    copyTimer.current = cleanup;
+                    stopVis = onPageVisibilityChange((hidden) => {
+                      if (ended) return;
+                      if (hidden) clearTimer();
+                      else arm();
+                    });
+                    arm();
                   }
                 });
               }}

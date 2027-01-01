@@ -101,6 +101,11 @@ export function cacheTimeLeft(ms: number): string {
 /// the expiry, when `expiresAt` changes, and when the card unmounts. Undefined without an expiry.
 export function useCacheTimeLeft(expiresAt: number | undefined, now: () => number = Date.now): number | undefined {
   const [at, setAt] = useState(now);
+  const [prevExpiresAt, setPrevExpiresAt] = useState(expiresAt);
+  if (prevExpiresAt !== expiresAt) {
+    setPrevExpiresAt(expiresAt);
+    if (expiresAt !== undefined) setAt(now());
+  }
   useEffect(() => {
     if (expiresAt === undefined) return;
     const initial = now();

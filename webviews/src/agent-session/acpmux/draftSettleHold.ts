@@ -56,10 +56,21 @@ export function useDraftWaitOver(
     }
     let watch: MutationObserver | undefined;
     let stopVisibility: (() => void) | undefined;
+    let timer: number | undefined;
     let settled = false;
+    const dueAt = Date.now() + DRAFT_SETTLE_HOLD_MS;
+    const root = promptRoot();
+    const Observer = window.MutationObserver;
+    const doc = root?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
     const detachObserver = () => {
       watch?.disconnect();
       watch = undefined;
+    };
+    const clearCapTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
     };
     const end = (by: DraftWaitEnd) => {
       if (settled) return;
@@ -67,14 +78,22 @@ export function useDraftWaitOver(
       detachObserver();
       stopVisibility?.();
       stopVisibility = undefined;
-      window.clearTimeout(timer);
+      clearCapTimer();
       ended(by);
       setDraftWaitOver(waiting);
     };
-    const timer = window.setTimeout(() => end("cap"), DRAFT_SETTLE_HOLD_MS);
-    const root = promptRoot();
-    const Observer = window.MutationObserver;
-    const doc = root?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    const armCapTimer = () => {
+      if (settled || timer !== undefined || isPageHidden(doc)) return;
+      const left = dueAt - Date.now();
+      if (left <= 0) {
+        end("cap");
+        return;
+      }
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        end("cap");
+      }, left);
+    };
     const attachObserver = () => {
       if (settled || watch || !root || !Observer || isPageHidden(doc)) return;
       watch = new Observer(() => {
@@ -84,15 +103,18 @@ export function useDraftWaitOver(
       watch.observe(root, { childList: true, characterData: true, attributes: true, subtree: true });
     };
     attachObserver();
-    if (root && Observer && doc && typeof doc.addEventListener === "function") {
+    armCapTimer();
+    if (doc && typeof doc.addEventListener === "function") {
       stopVisibility = onPageVisibilityChange((hidden) => {
         if (settled) return;
         if (hidden) {
           detachObserver();
+          clearCapTimer();
         } else if (promptShown()) {
           end("match");
         } else {
           attachObserver();
+          armCapTimer();
         }
       }, doc);
     }
@@ -101,7 +123,7 @@ export function useDraftWaitOver(
       detachObserver();
       stopVisibility?.();
       stopVisibility = undefined;
-      window.clearTimeout(timer);
+      clearCapTimer();
     };
   }, [waiting]);
   return draftWaitOver;

@@ -81,8 +81,46 @@ export function useHeightsSettledFor(wanted: boolean, resetKey?: string): () => 
     if (!wanted || latched) return;
     // The live count: the render's `settled` was read before this commit's parts counted themselves.
     if (over || unsettled === 0) return setLatchedFor(key);
-    const timer = window.setTimeout(() => setOverFor(key), OPEN_SETTLE_MAX_MS);
-    return () => window.clearTimeout(timer);
+    const dueAt = Date.now() + OPEN_SETTLE_MAX_MS;
+    let timer: number | undefined;
+    let ended = false;
+    let stopVis = () => {};
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      clearTimer();
+      stopVis();
+      setOverFor(key);
+    };
+    const arm = () => {
+      if (ended || timer !== undefined || isPageHidden()) return;
+      const left = dueAt - Date.now();
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        finish();
+      }, left);
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (ended) return;
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      ended = true;
+      clearTimer();
+      stopVis();
+    };
   }, [wanted, settled, over, latched, key]);
   return useCallback(() => latched || over || (settled && unsettled === 0), [latched, over, settled]);
 }
