@@ -1,7 +1,7 @@
 //! `acpmux daemon watchdog-hold`: the platform's ask, just before it pauses the VM, that the
 //! running daemon hold its systemd watchdog until the machine resumes (`daemon/watchdog.rs`).
-//! One JSON line: `{"held":true,"until_resume":true}`, or `held:false` when no systemd watchdog
-//! is armed (exit 0 both). A daemon from before the method, no daemon, or no answer within
+//! One JSON line: `{"held":true,"lifts":true,"until_resume":true}`, or `held:false` when no systemd
+//! watchdog is armed (exit 0 both); no `lifts` from a daemon that cannot take a pause back. A daemon from before the method, no daemon, or no answer within
 //! [`BOUND`] (1.5 s) fails: the platform ignores a failure and pauses anyway.
 
 use std::time::Duration;
@@ -39,7 +39,12 @@ pub(crate) fn line(answer: &Value) -> Result<String> {
         anyhow!("the daemon answered `{}` without `held`: {answer}", method::MUX_WATCHDOG_HOLD)
     })?;
     let until_resume = answer.get("until_resume").and_then(Value::as_bool).unwrap_or(held);
-    Ok(json!({"held": held, "until_resume": until_resume}).to_string())
+    let mut line = json!({"held": held, "until_resume": until_resume});
+    // Whether the daemon opens its links again when the platform takes the pause back.
+    if answer.get("lifts").and_then(Value::as_bool) == Some(true) {
+        line["lifts"] = true.into();
+    }
+    Ok(line.to_string())
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

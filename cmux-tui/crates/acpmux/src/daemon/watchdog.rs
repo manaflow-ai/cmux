@@ -24,8 +24,8 @@
 //!   a SIGTERM to the daemon before this thread could ping: systemd's timer ran across the pause.
 //!   The hello goes on while held; a daemon that stops answering during a hold restarts itself
 //!   through the SIGTERM handoff. The hold ends, and [`LIMIT`] is armed again with a ping, once
-//!   this thread sees the machine resumed (a clock gap well past its interval, [`resumed`]), or
-//!   after [`HOLD_BOUND`] with no gap.
+//!   this thread sees the machine resumed (a clock gap well past its interval, [`resumed`]), the
+//!   platform takes the pause back ([`release`]), or after [`HOLD_BOUND`] with neither.
 //!
 //! It runs on its own OS thread, off the daemon's runtime: a runtime that stops scheduling stops
 //! the pings too. Every decision is one log line; the stop is a counted self-stop
@@ -76,6 +76,16 @@ pub(crate) fn hold() -> bool {
         held.take();
         true
     })
+}
+
+/// Ends the hold now: the platform took the pause back and the machine runs on.
+pub(crate) fn release() {
+    if let Some(held) = ARMED.get().and_then(|held| held.release()) {
+        tracing::info!(
+            held_s = held.as_secs(),
+            "self-check: the pause was taken back; watchdog on"
+        );
+    }
 }
 
 /// A hold of one watchdog: its notify socket, the limit it re-arms, and since when it is held.
