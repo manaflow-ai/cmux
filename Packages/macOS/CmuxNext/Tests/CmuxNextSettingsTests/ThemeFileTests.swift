@@ -200,7 +200,7 @@ import Testing
     @Test func aThemeFileCarriesItsOwnDensity() throws {
         let overlay = Self.overlay(#"""
         { "name": "Arcade", "appearance.density": "compact",
-          "density": { "tokens": { "tabCornerRadius": 2, "sidebarCornerRadius": 99, "sidebarWidth": 250, "nope": 1 }, "spacing": 0.9 } }
+          "density": { "tokens": { "tabCornerRadius": 2, "sidebarCornerRadius": 99, "sidebarWidth": 250, "nope": 1, "omnibarCornerRadius": 20 }, "spacing": 0.9 } }
         """#)
         let density = try #require(overlay.density)
         #expect(density.id == "theme-arcade")
@@ -211,6 +211,7 @@ import Testing
         #expect(density.tokens["sidebarWidth"] == 250)
         #expect(density.tokens["nope"] == nil)
         #expect(abs(density.spacing - 0.9) < 0.0001)
+        // Themes made with the playground's old address bar corner still load without a complaint; nothing draws it.
         #expect(overlay.diagnostics.map(\.path) == ["density.tokens.nope"])
         // The rest of compact's tokens stay: only what the file names changes.
         #expect(density.tokens["sidebarRowHeight"] == DensityPreset.compact.tokens.tokens["sidebarRowHeight"])

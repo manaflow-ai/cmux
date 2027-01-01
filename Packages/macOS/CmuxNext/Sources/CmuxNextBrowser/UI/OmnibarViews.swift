@@ -218,8 +218,7 @@ final class OmnibarPillView: NSView {
         let asTab = tabFillShare != nil && state != .card && !framelessCard && look.cornerRadius == nil
         let height = bounds.height > 0 ? bounds.height : OmnibarStyle.barHeight
         let radius = (state == .card || framelessCard) ? OmnibarStyle.cardCornerRadius
-            : asTab ? OmnibarStyle.tabCornerRadius(height: height)
-            : look.resolvedCornerRadius(barHeight: height)
+            : look.resolvedCornerRadius(barHeight: height) ?? OmnibarStyle.tabCornerRadius(height: height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let curve: CALayerCornerCurve = framelessCard ? .circular : (asTab ? Metrics.tabCornerCurve : .continuous)
