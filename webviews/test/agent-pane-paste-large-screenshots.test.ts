@@ -243,9 +243,29 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
     // Retry and never a failed tile (its tooltip says "Still trying" only after the house deadline).
     const loading = page.locator(`${INLINE} .acpmux-attachment[aria-busy="true"]`);
     await loading.waitFor();
-    const before = (await loading.boundingBox())!;
     const composer = page.locator(".acpmux-composer-box");
-    const composerHeight = (await composer.boundingBox())!.height;
+    // The composer's height once its climb to the chip's line is over (composerClimbs.css): read
+    // mid-climb, it is a frame of the motion, not the height the loading chip keeps.
+    const settledHeight = () =>
+      page.evaluate(async () => {
+        const box = document.querySelector<HTMLElement>(".acpmux-composer-box")!;
+        const frame = () => new Promise((done) => requestAnimationFrame(done));
+        for (let last = -1, same = 0; same < 3; ) {
+          await frame();
+          const height = box.getBoundingClientRect().height;
+          same = Math.abs(height - last) < 0.01 ? same + 1 : 0;
+          last = height;
+        }
+        await Promise.all(
+          box
+            .getAnimations({ subtree: true })
+            .filter((motion) => motion.effect?.getTiming().iterations !== Infinity)
+            .map((motion) => motion.finished.catch(() => undefined)),
+        );
+        return box.getBoundingClientRect().height;
+      });
+    const composerHeight = await settledHeight();
+    const before = (await loading.boundingBox())!;
     expect(await page.locator(FAILED).count()).toBe(0);
     expect(await page.locator(`${INLINE} .acpmux-attachment-retry`).count()).toBe(0);
     // The host takes it from now on: the next ask (its backoff, 0.5-2 s) attaches it, untouched.
@@ -258,6 +278,7 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
     const after = (await ready.boundingBox())!;
     expect(after.width).toBeCloseTo(before.width);
     expect(after.height).toBeCloseTo(before.height);
+    expect(await settledHeight()).toBeCloseTo(composerHeight);
     expect((await composer.boundingBox())!.height).toBeCloseTo(composerHeight);
     await page.close();
   });
