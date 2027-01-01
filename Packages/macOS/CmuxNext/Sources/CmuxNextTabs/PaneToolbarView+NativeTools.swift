@@ -56,6 +56,22 @@ extension PaneToolbarView {
         fadingOutNativeViews = []
     }
 
+    func makeNativeButton(for item: PaneTabRowTool, index: Int, addToReveal: Bool) -> (TitlebarBandButton, NativeGlassSurfaceView?) {
+        let button = TitlebarBandButton(symbol: item.symbol, text: item.text)
+        button.roundsAsTabBarControl = true
+        PaneToolbarHeaderGlyph.style(button, fallback: Self.packGlyph)
+        configureNativeButton(button, index: index, item: item)
+        var glassSurface: NativeGlassSurfaceView?
+        if nativeGlass {
+            let surface = NativeGlassSurfaceView(frame: .zero)
+            addSubview(surface)
+            glassSurface = surface
+        }
+        addSubview(button)
+        if addToReveal { reveal.add(button) }
+        return (button, glassSurface)
+    }
+
     func configureNativeButton(_ button: TitlebarBandButton, index: Int, item: PaneTabRowTool) {
         button.tag = index
         button.setAccessibilityLabel(item.label)
@@ -111,12 +127,18 @@ extension PaneToolbarView {
             }
             return
         }
+        if PaneToolbarChangesSlot.canAnimateToggle(from: nativeItems, to: items, nativeGlass: nativeGlass,
+                                                   glassCount: nativeGlassSurfaces.count) {
+            changesSlot.applyToggle(to: items, in: self)
+            return
+        }
         let wasEmpty = nativeButtons.isEmpty
         let outgoingButtons = nativeButtons
         let outgoingGlass = nativeGlassSurfaces
         outgoingButtons.forEach { reveal.remove($0) }
         if items.isEmpty && !wasEmpty && window != nil && Motion.tabs.duration(.crossfade) > 0 {
-            let outgoing: [NSView] = outgoingGlass + outgoingButtons
+            let outgoing: [NSView] = outgoingGlass + outgoingButtons + changesSlot.takeCollapsingViews()
+            changesSlot.snap(present: false)
             for view in outgoing {
                 if let button = view as? NSControl { button.isEnabled = false }
                 view.wantsLayer = true
@@ -129,6 +151,7 @@ extension PaneToolbarView {
                 self?.fadingOutNativeViews.removeAll { v in outgoing.contains { $0 === v } }
             })
         } else {
+            changesSlot.snap(present: items.contains(where: { $0.id == PaneToolbarChangesSlot.toolID }))
             outgoingButtons.forEach { $0.removeFromSuperview() }
             outgoingGlass.forEach { $0.removeFromSuperview() }
         }
@@ -136,17 +159,8 @@ extension PaneToolbarView {
         // A chat's own menu ("chat-menu") is a tool like the others, last in the row.
         nativeItems = items
         nativeButtons = items.enumerated().map { index, item in
-            let button = TitlebarBandButton(symbol: item.symbol, text: item.text)
-            button.roundsAsTabBarControl = true
-            PaneToolbarHeaderGlyph.style(button, fallback: Self.packGlyph)
-            configureNativeButton(button, index: index, item: item)
-            if nativeGlass {
-                let surface = NativeGlassSurfaceView(frame: .zero)
-                nativeGlassSurfaces.append(surface)
-                addSubview(surface)
-            }
-            addSubview(button)
-            reveal.add(button)
+            let (button, surface) = makeNativeButton(for: item, index: index, addToReveal: true)
+            if let surface { nativeGlassSurfaces.append(surface) }
             return button
         }
         if wasEmpty && !nativeButtons.isEmpty && window != nil {
@@ -158,4 +172,5 @@ extension PaneToolbarView {
             }
         }
     }
+
 }
