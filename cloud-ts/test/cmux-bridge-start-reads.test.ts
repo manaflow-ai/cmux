@@ -20,7 +20,7 @@ const SLOW = 250;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const HARNESSES = [{ id: "claude", name: "Claude", available: true, options: { model: "m1", models: [{ id: "m1", name: "M1" }], efforts: [{ id: "medium", name: "Medium" }], modes: [] } }];
 
-type Call = { at: number; path: string; body?: Json };
+type Call = { at: number; path: string; query: string; body?: Json };
 let server: ReturnType<typeof Bun.serve>;
 let calls: Call[] = [];
 let sockets = 0;
@@ -51,7 +51,10 @@ beforeAll(() => {
         return srv.upgrade(req, { data: {} }) ? undefined : new Response("no", { status: 400 });
       }
       const body = req.method === "GET" ? undefined : ((await req.json().catch(() => ({}))) as Json);
-      calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, body });
+      calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, query: url.search, body });
+      if (url.pathname === "/v1/threads" && req.method === "GET") return Response.json({ threads: [] });
+      if (url.pathname === "/v1/threads/parent") return Response.json({ thread: { id: "parent", agent: "claude", machineId: "m_parent", cwd: "/project" } });
+      if (url.pathname === "/v1/threads/parent/events") return Response.json({ events: [] });
       if (url.pathname === "/v1/harnesses") {
         await sleep(harnessDelay);
         harnessesAnswered++;
@@ -293,6 +296,44 @@ test("a new chat's bridge opens on the harness list another bridge kept, and ask
     second.b.close();
   } finally {
     harnessDelay = SLOW;
+  }
+});
+
+const harnessQueries = () => calls.filter((c) => c.path === "GET /v1/harnesses").map((c) => c.query);
+
+test("a machine-bound draft reopens with a workspace refresh and clearing the pick restores ordinary discovery", async () => {
+  calls = [];
+  const make = () => bridge("picked", { env: { CMUX_CLOUD_V2_WARM_START: "off" } });
+  harnessesAnswered = 0;
+  const first = make();
+  const sessionId = await first.open();
+  expect(harnessQueries()).toEqual(["?size=sm"]);
+  await first.cmux.request("session/set_config_option", { sessionId, configId: "cloud_machine", value: "m_existing:/project" });
+  first.b.close();
+  // A fresh bridge serves the kept pickers and refreshes them beside the read.
+  const second = make();
+  await second.cmux.request("session/load", { sessionId, mcpServers: [] });
+  await until(() => harnessesAnswered >= 2);
+  await second.cmux.request("session/set_config_option", { sessionId, configId: "cloud_machine", value: "" });
+  second.b.close();
+  const third = make();
+  await third.cmux.request("session/resume", { sessionId, mcpServers: [] });
+  await until(() => harnessesAnswered >= 3);
+  third.b.close();
+  expect(harnessQueries()).toEqual(["?size=sm", "?size=sm&draftKind=workspace", "?size=sm"]);
+});
+
+test("a fork is a machine-bound draft even on the first uncached picker read", async () => {
+  calls = [];
+  const folder = join(dir, "fork-discovery");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "sessions.json"), JSON.stringify({ original: { threadId: "parent", agent: "claude", mode: "default", size: "sm", createdAt: 1 } }));
+  const x = bridge("fork-discovery");
+  try {
+    await x.cmux.request("session/fork", { sessionId: "original", mcpServers: [] });
+    expect(harnessQueries()).toEqual(["?size=sm&draftKind=workspace"]);
+  } finally {
+    x.b.close();
   }
 });
 
