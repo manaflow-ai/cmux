@@ -323,3 +323,87 @@ fn only_the_platforms_own_refusals_hold_every_machine() {
     assert!(!hub_wide("the hub answered 403 mesh.forbidden"));
     assert!(!hub_wide("machine.not_found"));
 }
+
+/// The platform with one paused Cloud machine: an ask in use starts it, any other does not.
+struct Paused {
+    plain: AtomicU64,
+    used: AtomicU64,
+    answer: Mutex<Result<bool, String>>,
+}
+
+impl Paused {
+    fn new(answer: Result<bool, &str>) -> Arc<Self> {
+        Arc::new(Self {
+            plain: AtomicU64::new(0),
+            used: AtomicU64::new(0),
+            answer: Mutex::new(answer.map_err(str::to_owned)),
+        })
+    }
+
+    fn counts(&self) -> (u64, u64) {
+        (self.plain.load(Ordering::SeqCst), self.used.load(Ordering::SeqCst))
+    }
+}
+
+#[async_trait]
+impl Tickets for Paused {
+    async fn register(&self) -> Result<CarrierAnswer, String> {
+        Ok(ticket("self", 1, 300))
+    }
+
+    async fn connect(&self, peer: &str) -> Result<CarrierAnswer, String> {
+        Ok(ticket(peer, self.plain.fetch_add(1, Ordering::SeqCst), 300))
+    }
+
+    async fn connect_in_use(&self, peer: &str) -> Result<(CarrierAnswer, bool), String> {
+        let n = self.used.fetch_add(1, Ordering::SeqCst);
+        self.answer.lock().unwrap().clone().map(|starting| (ticket(peer, 100 + n, 300), starting))
+    }
+}
+
+/// A kept ticket reaches a paused machine's slot and starts nothing, so a person's act asks
+/// although one is kept; what they type within five seconds is the same ask.
+#[tokio::test(start_paused = true)]
+async fn a_persons_act_asks_although_a_ticket_is_kept_and_asks_once() {
+    let platform = Paused::new(Ok(true));
+    let cache = TicketCache::new(platform.clone());
+    cache.connect("A").await.unwrap();
+    for _ in 0..40 {
+        assert_eq!(cache.in_use("A").await, Ok(true));
+        tokio::time::advance(Duration::from_millis(100)).await;
+    }
+    assert_eq!(platform.counts(), (1, 1), "40 keystrokes in 4 s are one ask");
+    assert_eq!(cache.connect("A").await.unwrap().ticket, "t100", "the dial behind it asks nothing");
+    tokio::time::advance(super::WAKE_AGAIN).await;
+    assert_eq!(cache.in_use("A").await, Ok(true));
+    assert_eq!(platform.counts(), (1, 2));
+}
+
+/// Two machines that know each other: a day of what each daemon asks by itself (dials, relay
+/// re-authentications, pre-mints) never says a person acts, so neither starts the other.
+#[tokio::test(start_paused = true)]
+async fn what_a_daemon_asks_by_itself_never_starts_a_machine() {
+    let platform = Paused::new(Ok(true));
+    let cache = TicketCache::new(platform.clone());
+    let alive = Arc::new(());
+    let premint = tokio::spawn(cache.clone().premint_until(Arc::downgrade(&alive)));
+    for _ in 0..(24 * 60) {
+        cache.connect("A").await.unwrap();
+        cache.fresh("A").await.unwrap();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+    drop(alive);
+    premint.abort();
+    let (plain, used) = platform.counts();
+    assert!(plain >= 24 * 60, "{plain}");
+    assert_eq!(used, 0);
+}
+
+/// A machine its owner paused: the act is refused, and later dials are not held for it.
+#[tokio::test(start_paused = true)]
+async fn a_refused_act_holds_no_dial() {
+    let platform = Paused::new(Err("the hub answered 409 cloud.machine.paused"));
+    let cache = TicketCache::new(platform.clone());
+    assert!(cache.in_use("A").await.is_err());
+    assert_eq!(cache.connect("A").await.unwrap().ticket, "t0");
+}

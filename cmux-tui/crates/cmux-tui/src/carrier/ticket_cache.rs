@@ -11,7 +11,7 @@ use cmux_remote::provider::BoundCredential;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use super::answer::{CarrierAnswer, CarrierSource, now_unix};
+use super::answer::{CarrierAnswer, CarrierSource, SourceError, now_unix};
 
 /// A cached ticket is reused until this long before it expires.
 pub(super) const TICKET_MARGIN_SECS: u64 = 30;
@@ -27,6 +27,10 @@ pub(super) const TICKET_MARGIN_SECS: u64 = 30;
 /// which the relay spends once per lane, for at most [`GRANT_LANES`] lanes: the take that spends
 /// the last one also starts the renewal, with the device key, which mints a new grant. An
 /// unbound ticket is renewed by a ticket-only fetch.
+///
+/// The platform starts a paused machine when it is asked for a ticket, and a held ticket asks
+/// nothing. So a link that dropped while somebody uses it asks once beside its redial
+/// ([`Self::link_dropped`]).
 pub(super) struct TicketCache {
     source: Arc<dyn CarrierSource>,
     machine: String,
@@ -44,6 +48,12 @@ pub(super) const GRANT_LANES: u32 = 4;
 /// The longest wait before a failed renewal is tried again (a 300 s ticket's: 5 s, as the relay
 /// registration's `RENEWAL_RETRY`); a shorter ticket waits a thirtieth of its life.
 const RENEWAL_RETRY: Duration = Duration::from_secs(5);
+
+/// How often a dropped link's ask is tried until the platform answers it, and the wait between
+/// two tries: they end inside the session's resume window (`client::RESUME_DEADLINE`, 10 s),
+/// after which the next dial asks anyway.
+const DROP_TRIES: u32 = 3;
+const DROP_RETRY: Duration = Duration::from_secs(2);
 
 struct Held {
     ticket: Zeroizing<String>,
@@ -78,6 +88,11 @@ struct Renewal {
     running: bool,
     /// A failed renewal: none starts before this.
     not_before: Option<tokio::time::Instant>,
+    /// The generation of the last dropped link that asked ([`TicketCache::link_dropped`]).
+    asked_for: Option<u64>,
+    /// A link dropped while a fetch ran, which may have been answered before the drop: ask
+    /// again when that one ends.
+    owed: bool,
 }
 
 /// Whether a `v2.<claims>.<mac>` relay ticket's claims name a grant. The
@@ -190,22 +205,78 @@ impl TicketCache {
         }
         let me = self.clone();
         renewals().spawn_named("carrier ticket renewal", async move {
-            let key = bound.then_some(&me.key);
-            let answer = me.source.fetch(&me.machine, key).await;
-            let mut renewal = me.renewal.lock().unwrap_or_else(PoisonError::into_inner);
-            renewal.running = false;
-            match answer {
-                Ok(answer) => {
-                    *me.held.lock().unwrap_or_else(PoisonError::into_inner) =
-                        Some(Held::of(answer));
-                    renewal.not_before = None;
-                }
-                Err(_) => {
-                    renewal.not_before =
-                        Some(tokio::time::Instant::now() + RENEWAL_RETRY.min(life / 30));
+            let _ = me.renew(bound, life).await;
+            me.ask_if_owed(bound, life).await;
+        });
+    }
+
+    /// The link of `generation` is gone and somebody uses the session. One ask goes out beside
+    /// the redial, which starts a machine that paused; the redial goes on with the held ticket
+    /// and waits for nothing. One ask per dropped link, however often it is redialed; one the
+    /// platform did not answer is tried up to [`DROP_TRIES`] times.
+    pub(super) fn link_dropped(self: &Arc<Self>, generation: u64) {
+        let (bound, life) = self
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map_or((true, Duration::ZERO), |pair| (pair.grant.is_some(), pair.life));
+        {
+            let mut renewal = self.renewal.lock().unwrap_or_else(PoisonError::into_inner);
+            if renewal.asked_for == Some(generation) {
+                return;
+            }
+            renewal.asked_for = Some(generation);
+            renewal.owed = true;
+            if renewal.running {
+                return;
+            }
+            renewal.running = true;
+        }
+        let me = self.clone();
+        renewals().spawn_named("carrier dropped link ask", async move {
+            me.ask_if_owed(bound, life).await;
+        });
+    }
+
+    /// Asks for a link that dropped, if one did, and ends the running fetch.
+    async fn ask_if_owed(&self, bound: bool, life: Duration) {
+        loop {
+            {
+                let mut renewal = self.renewal.lock().unwrap_or_else(PoisonError::into_inner);
+                if !std::mem::take(&mut renewal.owed) {
+                    renewal.running = false;
+                    return;
                 }
             }
-        });
+            for attempt in 1..=DROP_TRIES {
+                match self.renew(bound, life).await {
+                    Err(error) if error.retryable && attempt < DROP_TRIES => {
+                        tokio::time::sleep(DROP_RETRY).await;
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    /// One fetch, which replaces the held pair; a failure leaves the held pair serving.
+    async fn renew(&self, bound: bool, life: Duration) -> Result<(), SourceError> {
+        let key = bound.then_some(&self.key);
+        let answer = self.source.fetch(&self.machine, key).await;
+        let mut renewal = self.renewal.lock().unwrap_or_else(PoisonError::into_inner);
+        match answer {
+            Ok(answer) => {
+                *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Held::of(answer));
+                renewal.not_before = None;
+                Ok(())
+            }
+            Err(error) => {
+                renewal.not_before =
+                    Some(tokio::time::Instant::now() + RENEWAL_RETRY.min(life / 30));
+                Err(error)
+            }
+        }
     }
 }
 

@@ -53,6 +53,9 @@ pub trait Dialer: Send + Sync + fmt::Debug {
     fn parallel_links(&self) -> bool {
         true
     }
+    /// The next dial serves a person's act, not a link that rebuilds itself. A carrier that can
+    /// start a paused machine does so for such a dial only ([`super::MachinePipeDialer`]).
+    fn in_use(&self) {}
     async fn dial(&self, host: &str, port: u16) -> Result<DialedStream, LinkError>;
     /// [`Self::dial`] for a route whose stream will carry TLS (`secure`: a `wss` route), which
     /// a proxy-aware carrier ([`OsTcpDialer`]) asks the system's proxy settings about as an

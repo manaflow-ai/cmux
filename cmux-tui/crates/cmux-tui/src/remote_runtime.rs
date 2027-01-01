@@ -1819,6 +1819,12 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         Some(routes.saturating_sub(1))
     }
 
+    fn redialing(&self, _generation: u64, in_use: bool) {
+        if in_use {
+            self.options.providers.in_use();
+        }
+    }
+
     async fn begin_resolution(&self) {
         self.options.ssh.connection_share.retry_unavailable(&self.ssh_targets).await;
     }

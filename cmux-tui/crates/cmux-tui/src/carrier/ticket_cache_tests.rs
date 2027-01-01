@@ -220,3 +220,139 @@ async fn handoff_gap_six_second_tickets_renew_with_no_gap() {
         assert!(gap.longest_ms < 100, "{name}: {gap:?}");
     }
 }
+
+/// A platform whose machine is paused: an ask starts it. Each ask is logged at its time after
+/// `began`; the first `lost` of them fail, and `refuses` answers every one for good.
+struct Paused {
+    began: tokio::time::Instant,
+    latency: Duration,
+    lost: usize,
+    refuses: bool,
+    asks: Mutex<Vec<Duration>>,
+}
+
+#[async_trait]
+impl CarrierSource for Paused {
+    async fn fetch(
+        &self,
+        _machine: &str,
+        _key: Option<&[u8; 32]>,
+    ) -> Result<CarrierAnswer, SourceError> {
+        let asked = {
+            let mut asks = self.asks.lock().unwrap();
+            asks.push(self.began.elapsed());
+            asks.len()
+        };
+        tokio::time::sleep(self.latency).await;
+        if self.refuses {
+            return Err(SourceError::fatal("cloud.machine.person_paused"));
+        }
+        if asked <= self.lost {
+            return Err(SourceError::retry("the platform did not answer"));
+        }
+        Ok(answer(asked + 1, true, unix() + 300))
+    }
+}
+
+fn paused(lost: usize, refuses: bool) -> (Arc<Paused>, Arc<TicketCache>) {
+    let source = Arc::new(Paused {
+        began: tokio::time::Instant::now(),
+        latency: Duration::from_millis(200),
+        lost,
+        refuses,
+        asks: Mutex::new(Vec::new()),
+    });
+    let first = answer(1, true, unix() + 300);
+    (source.clone(), TicketCache::new(source, MACHINE.into(), KEY, &first))
+}
+
+fn asked(source: &Paused) -> Vec<Duration> {
+    source.asks.lock().unwrap().clone()
+}
+
+/// A dropped link's redials every 1 s for its 10 s resume window, each taking a credential.
+/// Answers the longest a redial waited for one.
+async fn redial_for_ten_seconds(cache: &Arc<TicketCache>, generation: Option<u64>) -> Duration {
+    let mut longest = Duration::ZERO;
+    for _ in 0..10 {
+        if let Some(generation) = generation {
+            cache.link_dropped(generation);
+        }
+        let started = tokio::time::Instant::now();
+        cache.credential().await.unwrap();
+        longest = longest.max(started.elapsed());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    longest
+}
+
+/// The gap: with a ticket in hand no redial of a dropped link asked the platform, so nothing
+/// started the paused machine. Now the drop itself asks, at once and once, and no redial waits.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_link_asks_once_and_its_redials_do_not_wait() {
+    let (source, cache) = paused(0, false);
+    // Three redials, so the held grant's own lanes do not ask for a renewal.
+    for _ in 0..3 {
+        cache.credential().await.unwrap();
+    }
+    settle().await;
+    assert!(asked(&source).is_empty(), "a held ticket asks nothing, so it starts nothing");
+
+    let (source, cache) = paused(0, false);
+    for lane in 0..3 {
+        cache.link_dropped(7);
+        let started = tokio::time::Instant::now();
+        assert_eq!(cache.credential().await.unwrap().ticket.as_str(), ticket(1, true), "{lane}");
+        assert_eq!(started.elapsed(), Duration::ZERO, "redial {lane} waited for the platform");
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(asked(&source), [Duration::ZERO], "one drop, one ask, at the drop");
+    assert_eq!(cache.credential().await.unwrap().ticket.as_str(), ticket(2, true));
+}
+
+/// Redials of one drop never ask twice; a link that came back and drops again asks again.
+#[tokio::test(start_paused = true)]
+async fn one_ask_per_drop_however_often_it_is_redialed() {
+    let source = Arc::new(Counting { bound: false, keys: Mutex::new(Vec::new()) });
+    let cache =
+        TicketCache::new(source.clone(), MACHINE.into(), KEY, &answer(1, false, 4_000_000_000));
+    for (generation, asks) in [(1, 1), (1, 1), (2, 2), (3, 3)] {
+        assert_eq!(redial_for_ten_seconds(&cache, Some(generation)).await, Duration::ZERO);
+        assert_eq!(source.keys.lock().unwrap().len(), asks, "generation {generation}");
+    }
+    // The link stands: nothing more.
+    redial_for_ten_seconds(&cache, None).await;
+    assert_eq!(source.keys.lock().unwrap().len(), 3);
+}
+
+/// A bad network: an ask nobody answered is tried again inside the resume window, at most
+/// [`super::ticket_cache`]'s three times; one the platform refused is not.
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_ask_is_tried_again_and_a_refused_one_is_not() {
+    for (lost, refuses, asks) in
+        [(0, false, 1), (1, false, 2), (2, false, 3), (9, false, 3), (0, true, 1)]
+    {
+        let (source, cache) = paused(lost, refuses);
+        cache.link_dropped(1);
+        tokio::time::sleep(Duration::from_secs(9)).await;
+        let asked = asked(&source);
+        assert_eq!(asked.len(), asks, "lost {lost}, refused {refuses}: {asked:?}");
+        assert!(asked.iter().all(|at| *at < Duration::from_secs(5)), "{asked:?}");
+        cache.credential().await.expect("the held ticket still serves");
+    }
+}
+
+/// A renewal under way when the link drops may have been answered before the pause: the drop's
+/// own ask follows it.
+#[tokio::test(start_paused = true)]
+async fn a_drop_during_a_renewal_asks_after_it() {
+    let (source, cache) = paused(0, false);
+    tokio::time::sleep(Duration::from_secs(210)).await;
+    cache.credential().await.unwrap();
+    settle().await;
+    assert_eq!(asked(&source).len(), 1, "past 2/3 of its life a take renews the ticket");
+    cache.link_dropped(1);
+    cache.link_dropped(1);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(asked(&source).len(), 2, "{:?}", asked(&source));
+}
