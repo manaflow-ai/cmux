@@ -8,16 +8,38 @@ import AppKit
 /// A `Particles` child with no `frame` fills the whole stack and does not size it either (a backdrop
 /// when it comes first).
 final class AppSceneZStackNSView: AppSceneNodeNSView {
-    private var sizingChildren: [AppSceneNodeNSView] {
-        childViews.filter { !Self.isBackdrop($0) && Self.position(of: $0.node) == nil }
+    private struct PositionEntry {
+        let raw: AppJSON?
+        let position: AppScenePosition?
     }
+
+    private var cachedPositions: [ObjectIdentifier: PositionEntry] = [:]
+    var onParsePosition: (@MainActor () -> Void)?
+    var onChildFrameWrite: (@MainActor () -> Void)?
 
     /// A `Particles` child with no `frame` of its own.
     private static func isBackdrop(_ child: AppSceneNodeNSView) -> Bool { child is AppSceneParticlesNSView && child.node.props["frame"] == nil }
 
+    private func cachedPosition(for child: AppSceneNodeNSView) -> AppScenePosition? {
+        let id = ObjectIdentifier(child)
+        let raw = child.node.props["position"]
+        if let entry = cachedPositions[id], entry.raw == raw { return entry.position }
+        if cachedPositions.count > max(childViews.count * 2, 16) { prunePositionCache() }
+        let parsed = Self.position(of: child.node)
+        onParsePosition?()
+        cachedPositions[id] = PositionEntry(raw: raw, position: parsed)
+        return parsed
+    }
+
+    private func prunePositionCache() {
+        guard cachedPositions.count > childViews.count else { return }
+        let active = Set(childViews.map(ObjectIdentifier.init))
+        cachedPositions = cachedPositions.filter { active.contains($0.key) }
+    }
+
     override var contentNaturalWidth: CGFloat? {
         var widest: CGFloat = 0
-        for child in sizingChildren {
+        for child in childViews where !Self.isBackdrop(child) && cachedPosition(for: child) == nil {
             guard let width = child.naturalWidth else { return nil }
             widest = max(widest, width)
         }
@@ -25,19 +47,29 @@ final class AppSceneZStackNSView: AppSceneNodeNSView {
     }
 
     override func contentHeight(width: CGFloat) -> CGFloat {
-        sizingChildren.map { $0.height(width: min($0.naturalWidth ?? width, width)) }.max() ?? 0
+        var tallest: CGFloat = 0
+        for child in childViews where !Self.isBackdrop(child) && cachedPosition(for: child) == nil {
+            tallest = max(tallest, child.height(width: min(child.naturalWidth ?? width, width)))
+        }
+        return tallest
     }
 
     override func layoutContent(in rect: CGRect) {
+        prunePositionCache()
         for child in childViews {
+            let target: CGRect
             if Self.isBackdrop(child) {
-                child.frame = rect.integral
-                continue
+                target = rect.integral
+            } else {
+                let width = min(child.naturalWidth ?? rect.width, rect.width)
+                let height = child.height(width: width)
+                let center = cachedPosition(for: child)?.center(in: rect) ?? CGPoint(x: rect.midX, y: rect.midY)
+                target = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height).integral
             }
-            let width = min(child.naturalWidth ?? rect.width, rect.width)
-            let height = child.height(width: width)
-            let center = Self.position(of: child.node)?.center(in: rect) ?? CGPoint(x: rect.midX, y: rect.midY)
-            child.frame = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height).integral
+            if child.frame != target {
+                child.frame = target
+                onChildFrameWrite?()
+            }
         }
     }
 

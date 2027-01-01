@@ -51,29 +51,59 @@ public final class AgentCursorLayer {
     /// The visible page the cursor is in, in host-layer coordinates; nil before the host knew it
     /// (the tag then rests below-right of the tip).
     var confinement: CGRect?
+    private struct TagPlacementKey: Equatable {
+        let tag: CGPoint?
+        let chip: CGPoint?
+        let tagSize: CGSize
+        let chipSize: CGSize
+    }
+
     /// Which side of the tip the tag is on now; kept between placements so an edge flips the tag
     /// once, not on every move (``AgentCursorTagLayout``).
     private(set) var tagLayout = AgentCursorTagLayout.resting
+    private var appliedTagPlacement: TagPlacementKey?
+    var onPlaceTag: (@MainActor () -> Void)?
+
+    private static func pointsEqual(_ a: CGPoint, _ b: CGPoint) -> Bool {
+        abs(a.x - b.x) < 0.001 && abs(a.y - b.y) < 0.001
+    }
+
+    private func isTagPlacementAligned(_ key: TagPlacementKey) -> Bool {
+        let expectedTag = key.tag ?? AgentCursorKite.tagOffset
+        guard Self.pointsEqual(kite.tagFrameFromTip.origin, expectedTag) else { return false }
+        if let expectedChip = key.chip {
+            guard let actualChip = kite.chipFrameFromTip, Self.pointsEqual(actualChip.origin, expectedChip) else { return false }
+        }
+        return true
+    }
 
     /// Lays the name tag and chip out for the tip at `tip` (host-layer coordinates, where the
     /// cursor is or is about to be) so they stay inside ``confinement``.
     func layOutTag(tip: CGPoint) {
         let tag = kite.tagSize
         let chip = kite.chipSize
-        guard let bounds = confinement else {
+        let tagOffset: CGPoint?
+        let chipOffset: CGPoint?
+        if let bounds = confinement {
+            // The side fits the tag and the chip stacked under (or over) it, so the chip never has
+            // to be pushed back over the tag.
+            let gap: CGFloat = hasName && chip != .zero ? AgentCursorTagLayout.captionGap : 0
+            let block = CGSize(width: max(tag.width, chip.width), height: tag.height + gap + chip.height)
+            tagLayout = tagLayout.next(size: block, tip: tip, bounds: bounds)
+            let tagFrame = hasName ? tagLayout.frame(size: tag, tip: tip, bounds: bounds) : nil
+            let chipFrame = chip == .zero ? nil : tagLayout.captionFrame(size: chip, tag: tagFrame, tip: tip, bounds: bounds)
+            tagOffset = tagFrame.map { CGPoint(x: $0.minX - tip.x, y: $0.minY - tip.y) }
+            chipOffset = chipFrame.map { CGPoint(x: $0.minX - tip.x, y: $0.minY - tip.y) }
+        } else {
             tagLayout = .resting
-            kite.placeTag(tag: nil, chip: nil)
-            return
+            tagOffset = nil
+            chipOffset = nil
         }
-        // The side fits the tag and the chip stacked under (or over) it, so the chip never has
-        // to be pushed back over the tag.
-        let gap: CGFloat = hasName && chip != .zero ? AgentCursorTagLayout.captionGap : 0
-        let block = CGSize(width: max(tag.width, chip.width), height: tag.height + gap + chip.height)
-        tagLayout = tagLayout.next(size: block, tip: tip, bounds: bounds)
-        let tagFrame = hasName ? tagLayout.frame(size: tag, tip: tip, bounds: bounds) : nil
-        let chipFrame = chip == .zero ? nil : tagLayout.captionFrame(size: chip, tag: tagFrame, tip: tip, bounds: bounds)
-        kite.placeTag(tag: tagFrame.map { CGPoint(x: $0.minX - tip.x, y: $0.minY - tip.y) },
-                      chip: chipFrame.map { CGPoint(x: $0.minX - tip.x, y: $0.minY - tip.y) })
+        let key = TagPlacementKey(tag: tagOffset, chip: chipOffset, tagSize: tag, chipSize: chip)
+        if appliedTagPlacement == key, isTagPlacementAligned(key) { return }
+        appliedTagPlacement = key
+        kite.placeTag(tag: tagOffset, chip: chipOffset)
+        onPlaceTag?()
     }
 
     /// The chip shows what the agent types now.

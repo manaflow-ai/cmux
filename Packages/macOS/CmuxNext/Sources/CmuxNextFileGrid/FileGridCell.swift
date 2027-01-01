@@ -12,9 +12,43 @@ final class FileGridCell: NSCollectionViewItem {
     private let picture = NSImageView()
     private let name = NSTextField(labelWithString: "")
     private let badge = NSTextField(labelWithString: "")
+    struct BadgeSizeKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let badgeSize: CGSize
+        let badgeHidden: Bool
+        let cornerRadius: CGFloat
+        let thumbnailRadius: CGFloat
+        let badgeRadius: CGFloat
+    }
+
+    private struct StyleKey: Equatable {
+        let name: String
+        let textColor: CGColor
+        let tileFill: CGColor
+    }
+
+    private struct SelectionKey: Equatable {
+        let isSelected: Bool
+        let color: CGColor?
+    }
+
     private var load: Task<Void, Never>?
     private(set) var item: FileGridItem?
     private var appearanceValues = FileGridAppearance()
+    private(set) var cachedBadgeSize: (key: BadgeSizeKey, size: CGSize)?
+    private var appliedLayout: LayoutKey?
+    private var appliedStyle: StyleKey?
+    private var appliedSelection: SelectionKey?
+    var measureBadgeSize: @MainActor (NSTextField) -> CGSize = { $0.intrinsicContentSize }
+    var onLayoutApply: (@MainActor () -> Void)?
+    var onStyleApply: (@MainActor () -> Void)?
+    var onSelectionApply: (@MainActor () -> Void)?
 
     override func loadView() {
         let root = NSView()
@@ -37,23 +71,48 @@ final class FileGridCell: NSCollectionViewItem {
         view = root
     }
 
+    private func currentBadgeSize() -> CGSize {
+        let key = BadgeSizeKey(text: badge.stringValue, font: badge.font, scale: view.window?.backingScaleFactor ?? 2)
+        if let cached = cachedBadgeSize, cached.key == key { return cached.size }
+        let measured = measureBadgeSize(badge)
+        cachedBadgeSize = (key, measured)
+        return measured
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         let bounds = view.bounds
         let inset: CGFloat = 6
         let side = bounds.width - 2 * inset
-        picture.frame = CGRect(x: inset, y: bounds.height - inset - side, width: side, height: side)
-        name.frame = CGRect(x: 2, y: max(0, picture.frame.minY - Self.nameHeight), width: bounds.width - 4, height: Self.nameHeight - 2)
-        let size = badge.intrinsicContentSize
+        let pictureFrame = CGRect(x: inset, y: bounds.height - inset - side, width: side, height: side)
+        let nameFrame = CGRect(x: 2, y: max(0, pictureFrame.minY - Self.nameHeight), width: bounds.width - 4, height: Self.nameHeight - 2)
+        let size = currentBadgeSize()
         let badgeSize = CGSize(width: size.width + 8, height: size.height + 2)
-        badge.frame = CGRect(x: picture.frame.maxX - badgeSize.width - 4, y: picture.frame.minY + 4,
-                             width: badgeSize.width, height: badgeSize.height)
+        let badgeFrame = CGRect(x: pictureFrame.maxX - badgeSize.width - 4, y: pictureFrame.minY + 4,
+                                width: badgeSize.width, height: badgeSize.height)
         // Concentric: the tile takes the outer radius, the thumbnail `inset` inside it, the badge 4 pt inside that.
         let look = appearanceValues
-        view.layer?.cornerRadius = look.cornerRadius
         let thumbnail = look.nestedCornerRadius(look.cornerRadius, inset, nil)
+        let badgeRadius = look.nestedCornerRadius(thumbnail, 4, badgeSize)
+        let key = LayoutKey(bounds: bounds, badgeSize: badgeSize, badgeHidden: badge.isHidden,
+                            cornerRadius: look.cornerRadius, thumbnailRadius: thumbnail, badgeRadius: badgeRadius)
+        if appliedLayout == key,
+           picture.frame == pictureFrame,
+           name.frame == nameFrame,
+           badge.frame == badgeFrame,
+           view.layer?.cornerRadius == look.cornerRadius,
+           picture.layer?.cornerRadius == thumbnail,
+           badge.layer?.cornerRadius == badgeRadius {
+            return
+        }
+        picture.frame = pictureFrame
+        name.frame = nameFrame
+        badge.frame = badgeFrame
+        view.layer?.cornerRadius = look.cornerRadius
         picture.layer?.cornerRadius = thumbnail
-        badge.layer?.cornerRadius = look.nestedCornerRadius(thumbnail, 4, badgeSize)
+        badge.layer?.cornerRadius = badgeRadius
+        appliedLayout = key
+        onLayoutApply?()
     }
 
     override var isSelected: Bool {
@@ -67,23 +126,48 @@ final class FileGridCell: NSCollectionViewItem {
         item = nil
         picture.image = nil
         badge.isHidden = true
+        cachedBadgeSize = nil
+        appliedLayout = nil
+        appliedStyle = nil
+        appliedSelection = nil
     }
 
     /// Shows `item`, starting its thumbnail (and length) load.
     func configure(_ item: FileGridItem, appearance: FileGridAppearance, cache: ThumbnailCache,
                    icons: NSCache<NSString, NSImage>, scale: CGFloat) {
         appearanceValues = appearance
-        view.needsLayout = true // the corners follow `appearance.cornerRadius`
-        name.stringValue = item.name
-        name.textColor = appearance.text
-        picture.layer?.backgroundColor = appearance.tileFill.cgColor
-        view.setAccessibilityLabel(item.name)
+        let inset: CGFloat = 6
+        let nextThumbnail = appearance.nestedCornerRadius(appearance.cornerRadius, inset, nil)
+        let nextBadgeRadius = appliedLayout.map { appearance.nestedCornerRadius(nextThumbnail, 4, $0.badgeSize) }
+        if appliedLayout == nil
+            || appliedLayout?.cornerRadius != appearance.cornerRadius
+            || appliedLayout?.thumbnailRadius != nextThumbnail
+            || appliedLayout?.badgeRadius != nextBadgeRadius {
+            view.needsLayout = true // the corners follow `appearance.cornerRadius`
+        }
+        let textCG = appearance.text.cgColor
+        let tileFillCG = appearance.tileFill.cgColor
+        let styleKey = StyleKey(name: item.name, textColor: textCG, tileFill: tileFillCG)
+        if appliedStyle != styleKey
+            || name.stringValue != item.name
+            || name.textColor?.cgColor != textCG
+            || picture.layer?.backgroundColor != tileFillCG {
+            name.stringValue = item.name
+            name.textColor = appearance.text
+            picture.layer?.backgroundColor = tileFillCG
+            view.setAccessibilityLabel(item.name)
+            appliedStyle = styleKey
+            onStyleApply?()
+        }
         applySelection()
         guard self.item != item else { return }
         load?.cancel()
         self.item = item
         picture.image = Self.icon(for: item, cache: icons)
-        badge.isHidden = true
+        if !badge.isHidden {
+            badge.isHidden = true
+            view.needsLayout = true
+        }
         let side = appearance.tileSide
         load = Task { @MainActor [weak self] in
             if let image = await cache.thumbnail(for: item, side: side, scale: scale) {
@@ -99,7 +183,12 @@ final class FileGridCell: NSCollectionViewItem {
     }
 
     private func applySelection() {
-        view.layer?.backgroundColor = isSelected ? appearanceValues.selection.cgColor : nil
+        let color: CGColor? = isSelected ? appearanceValues.selection.cgColor : nil
+        let key = SelectionKey(isSelected: isSelected, color: color)
+        if appliedSelection == key, view.layer?.backgroundColor == color { return }
+        view.layer?.backgroundColor = color
+        appliedSelection = key
+        onSelectionApply?()
     }
 
     private static func icon(for item: FileGridItem, cache: NSCache<NSString, NSImage>) -> NSImage {
