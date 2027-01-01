@@ -42,6 +42,8 @@ export const MAX_SHELL_CONTEXT = 16 * 1024;
 /// Command chips a prompt holds; an older one goes when another command runs.
 export const MAX_SHELL_CHIPS = 3;
 
+const DEFAULT_NOW = () => Date.now();
+
 export class ShellRuns {
   private runs: ShellRun[] = [];
   private byId = new Map<string, ShellRun>();
@@ -52,7 +54,7 @@ export class ShellRuns {
 
   constructor(
     private readonly callNative: Native,
-    private readonly now: () => number = () => Date.now(),
+    private readonly now: () => number = DEFAULT_NOW,
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -68,7 +70,12 @@ export class ShellRuns {
   }
 
   forSession(sessionId: string | undefined): ShellRun[] {
-    return this.runs.filter((run) => run.sessionId === sessionId);
+    const out: ShellRun[] = [];
+    for (let i = 0; i < this.runs.length; i += 1) {
+      const run = this.runs[i]!;
+      if (run.sessionId === sessionId) out.push(run);
+    }
+    return out;
   }
 
   /// The chat's newest command still running: the one Ctrl-C stops.
@@ -231,6 +238,11 @@ export class ShellRuns {
   }
 
   private emit() {
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }
@@ -337,9 +349,14 @@ export function shellContextAttachments(
   attachments: ComposerAttachment[],
   find: (id: string) => ShellRun | undefined,
 ): ComposerAttachment[] {
-  return attachments.map((attachment) => {
+  let out: ComposerAttachment[] | undefined;
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
     const run = attachment.shellRun ? find(attachment.shellRun) : undefined;
-    if (!attachment.shellRun || !run) return attachment;
+    if (!attachment.shellRun || !run) {
+      if (out !== undefined) out.push(attachment);
+      continue;
+    }
     const state =
       run.status === "running"
         ? "still running"
@@ -350,14 +367,11 @@ export function shellContextAttachments(
             : "failed";
     const output = run.output.length > MAX_SHELL_CONTEXT ? run.output.slice(-MAX_SHELL_CONTEXT) : run.output;
     const cut = run.truncated || output.length < run.output.length;
-    const text = [
-      `The user ran this command${run.cwd ? ` in ${run.cwd}` : ""}: ${run.command}`,
-      `Result: ${state}${run.error ? ` (${run.error})` : ""}`,
-      cut ? "Output (its end):" : "Output:",
-      output.replace(TRAILING_NEWLINE_RE, ""),
-    ].join("\n");
-    return { ...attachment, name: `$ ${run.command} (${state})`, text, size: text.length };
-  });
+    const text = `The user ran this command${run.cwd ? ` in ${run.cwd}` : ""}: ${run.command}\nResult: ${state}${run.error ? ` (${run.error})` : ""}\n${cut ? "Output (its end):" : "Output:"}\n${output.replace(TRAILING_NEWLINE_RE, "")}`;
+    if (out === undefined) out = attachments.slice(0, i);
+    out.push({ ...attachment, name: `$ ${run.command} (${state})`, text, size: text.length });
+  }
+  return out ?? attachments;
 }
 
 /// Keeps the newest `MAX_SHELL_CHIPS` command chips, other attachments as they are.

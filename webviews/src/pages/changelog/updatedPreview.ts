@@ -18,6 +18,7 @@ import { GENERIC_ENTRY_ID, hasCuratedChanges, isGenericEntry, isGenericWhatsNewE
 
 const KIND: Record<ChangeGroup, WhatsNewCategory> = { new: "new", fixed: "fixed", changed: "improved" };
 const NON_ALNUM_RE = /[^\p{L}\p{N}]+/gu;
+const NOOP = () => {};
 
 /** One row of the preview: the change's title, and what its description adds (absent: none). */
 export interface PreviewEntry {
@@ -52,12 +53,10 @@ export function plainEntries(
     if (seen.has(key)) continue;
     seen.add(key);
     const { detail: _detail, ...rest } = entry;
-    rows.push({
-      ...rest,
-      title: plain.title,
-      ...(plain.detail ? { detail: plain.detail } : {}),
-      ...(plain.title === entry.title ? {} : { target: entry.target ?? entry.title }),
-    });
+    const row: PreviewEntry = { ...rest, title: plain.title };
+    if (plain.detail) row.detail = plain.detail;
+    if (plain.title !== entry.title) row.target = entry.target ?? entry.title;
+    rows.push(row);
   }
   return { entries: rows, maintenance };
 }
@@ -95,13 +94,17 @@ export function previewEntries(
     if (!key || seen.has(key) || isGenericEntry(entry.id, entry.title)) return;
     seen.add(key);
     const area = entry.area ?? areaOf(entry.title);
-    const row = { ...entry, ...(area ? { area } : {}) };
-    rows.push(row.detail && repeatsTitle(row.title, row.detail) ? { ...row, detail: undefined } : row);
+    const row: PreviewEntry = { ...entry };
+    if (area) row.area = area;
+    if (row.detail && repeatsTitle(row.title, row.detail)) row.detail = undefined;
+    rows.push(row);
   };
   if (span && span.length > 0) {
     // The generic entry leaves by its source identity before mergedView localizes its title: in
     // another language its title is not the English one (#37615 F1).
-    const view = mergedView(span.map(withoutGenericEntry), language);
+    const cleanedSpan: ReleaseNotes[] = [];
+    for (let i = 0; i < span.length; i += 1) cleanedSpan.push(withoutGenericEntry(span[i]!));
+    const view = mergedView(cleanedSpan, language);
     const addCurated = (item: NonNullable<typeof view.hero>) =>
       add({
         id: item.id,
@@ -183,8 +186,22 @@ export function repeatsTitle(title: string, detail: string): boolean {
 /** A build's notes without the generic What's New entry (``isGenericWhatsNewEntry``). */
 export function withoutGenericEntry(notes: ReleaseNotes): ReleaseNotes {
   const document = notes.whatsNew;
-  if (!document?.entries.some(isGenericWhatsNewEntry)) return notes;
-  return { ...notes, whatsNew: { ...document, entries: document.entries.filter((e) => !isGenericWhatsNewEntry(e)) } };
+  if (!document) return notes;
+  const entries = document.entries;
+  let hasGeneric = false;
+  for (let i = 0; i < entries.length; i += 1) {
+    if (isGenericWhatsNewEntry(entries[i]!)) {
+      hasGeneric = true;
+      break;
+    }
+  }
+  if (!hasGeneric) return notes;
+  const kept: typeof entries = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!isGenericWhatsNewEntry(entry)) kept.push(entry);
+  }
+  return { ...notes, whatsNew: { ...document, entries: kept } };
 }
 
 export interface IntentTimers {
@@ -196,7 +213,7 @@ function scheduleVisibleIntentTimer(run: () => void, ms: number): () => void {
   const start = Date.now();
   let done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let unsubscribe = () => {};
+  let unsubscribe = NOOP;
   const cancel = () => {
     done = true;
     unsubscribe();

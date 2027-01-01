@@ -61,14 +61,19 @@ const EMPTY: HubSnapshot = { rows: [] };
 /** The rows from the provider's state: the waiting cards, the answered one in its place (or first,
  *  once the hub no longer lists it). */
 export function hubRows(state: HubState | null | undefined, sending?: string): HubCardRow[] {
-  const cards = state?.overview?.ok ? (state.overview.approvalCards ?? []) : [];
+  const cards = state?.overview?.ok ? state.overview.approvalCards : undefined;
   const answer = state?.lastAnswer ?? undefined;
-  const rows = cards.map((card) => ({
-    card,
-    answer: answer?.approvalId === card.approvalId ? answer : undefined,
-    sending: card.approvalId === sending,
-  }));
-  if (answer && !cards.some((card) => card.approvalId === answer.approvalId)) {
+  const rows: HubCardRow[] = [];
+  let hasAnswerCard = false;
+  if (cards) {
+    for (let i = 0; i < cards.length; i += 1) {
+      const card = cards[i]!;
+      const matched = answer !== undefined && answer.approvalId === card.approvalId;
+      if (matched) hasAnswerCard = true;
+      rows.push({ card, answer: matched ? answer : undefined, sending: card.approvalId === sending });
+    }
+  }
+  if (answer && !hasAnswerCard) {
     rows.unshift({ card: answer.card, answer, sending: false });
   }
   return rows;
@@ -148,6 +153,11 @@ export class HubApprovals {
 
   private publish(): void {
     this.snapshot = { rows: hubRows(this.state, this.sending) };
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

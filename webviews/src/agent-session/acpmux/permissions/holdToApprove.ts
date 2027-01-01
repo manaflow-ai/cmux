@@ -39,7 +39,10 @@ export function isDestructiveAsk(ask: HoldAsk): boolean {
   if (ask.kind === "delete" || ask.kind === "move") return true;
   const command = ask.command?.trim();
   if (!command) return false;
-  return DESTRUCTIVE_COMMANDS.some((pattern) => pattern.test(command));
+  for (let i = 0; i < DESTRUCTIVE_COMMANDS.length; i += 1) {
+    if (DESTRUCTIVE_COMMANDS[i]!.test(command)) return true;
+  }
+  return false;
 }
 
 /// Whether an allow of these asks needs the hold under `scope`: none when off, every ask under
@@ -47,7 +50,10 @@ export function isDestructiveAsk(ask: HoldAsk): boolean {
 export function holdApplies(scope: HoldScope, asks: readonly HoldAsk[]): boolean {
   if (scope === "off") return false;
   if (scope === "all") return true;
-  return asks.some(isDestructiveAsk);
+  for (let i = 0; i < asks.length; i += 1) {
+    if (isDestructiveAsk(asks[i]!)) return true;
+  }
+  return false;
 }
 
 /// The hold's settings as the experiments give them now (the host override, the debug key, else

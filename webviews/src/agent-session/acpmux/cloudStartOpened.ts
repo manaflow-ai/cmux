@@ -33,9 +33,16 @@ export function cloudStartOpened(
   return { ...rest, opened: true, advancedAt: now };
 }
 
+const NOOP = () => undefined;
+
 /// Whether the Cloud chat's first page is drawn: its session, with a row that is not only a notice.
 export function cloudChatFirstPage(view: CloudStartOpenedView): boolean {
-  return Boolean(view.sessionId) && view.rows.some((row) => row.kind !== "notice");
+  if (!view.sessionId) return false;
+  const rows = view.rows;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.kind !== "notice") return true;
+  }
+  return false;
 }
 
 /// An opened start as the chat stands now: gone once the Cloud chat's first page is drawn; failed, in the
@@ -48,10 +55,18 @@ export function cloudStartOpenedSettled(
   if (!current?.opened || current.state !== "starting") return current;
   if (cloudChatFirstPage(view)) return undefined;
   const since = current.advancedAt ?? 0;
-  const notice = view.rows.find(
-    (row) => row.kind === "notice" && row.at >= since && typeof row.text === "string" && row.text,
-  );
-  const message = view.hostError || (notice?.text as string | undefined);
+  let noticeText: string | undefined;
+  if (!view.hostError) {
+    const rows = view.rows;
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (row.kind === "notice" && row.at >= since && typeof row.text === "string" && row.text) {
+        noticeText = row.text;
+        break;
+      }
+    }
+  }
+  const message = view.hostError || noticeText;
   if (!message) return current;
   const { opened: _opened, stalled: _stalled, ...rest } = current;
   return { ...rest, state: "failed", code: "cloud_chat_open_failed", message, retryable: false };
@@ -115,7 +130,7 @@ export function watchCloudChatShow(
   now: number = Date.now(),
   page: CloudChatShowPage = documentPage,
 ): () => void {
-  if (!start?.opened || start.state !== "starting") return () => undefined;
+  if (!start?.opened || start.state !== "starting") return NOOP;
   const key = start.key;
   let disarm: (() => void) | undefined;
   const arm = (left: number) => {
@@ -152,7 +167,11 @@ export function cloudStartClockFor(
   if (!start?.opened || start.state !== "starting" || start.startedAt === undefined) return undefined;
   if (!view.sessionId || !cloudChatFirstPage(view)) return undefined;
   // A first turn that already ended before the page drew needs no clock and must not leak onto the next turn.
-  if (!view.isWorking && view.rows.some((row) => row.kind === "turnSummary")) return undefined;
+  if (!view.isWorking) {
+    for (let i = 0; i < view.rows.length; i += 1) {
+      if (view.rows[i]!.kind === "turnSummary") return undefined;
+    }
+  }
   const clock: CloudStartClock = { sessionId: view.sessionId, startedAt: start.startedAt };
   if (view.isWorking) clock.worked = true;
   return clock;
@@ -193,12 +212,20 @@ export function withCloudStartClock<R extends ClockedRow, T extends ClockedSnaps
     if (snapshot.turnStartedAtMs !== undefined && snapshot.turnStartedAtMs <= sent) return snapshot;
     return { ...snapshot, turnStartedAtMs: sent };
   }
-  if (clock.worked || !snapshot.rows || snapshot.rows.some((row) => row.kind === "turnSummary")) return snapshot;
-  let changed = false;
-  const rows = snapshot.rows.map((row) => {
-    if (row.kind !== "user" || row.pending !== true || row.failed || row.at <= clock.startedAt) return row;
-    changed = true;
-    return { ...row, at: clock.startedAt };
-  });
-  return changed ? { ...snapshot, rows } : snapshot;
+  const existing = snapshot.rows;
+  if (clock.worked || !existing) return snapshot;
+  for (let i = 0; i < existing.length; i += 1) {
+    if (existing[i]!.kind === "turnSummary") return snapshot;
+  }
+  let rows: R[] | undefined;
+  for (let i = 0; i < existing.length; i += 1) {
+    const row = existing[i]!;
+    if (row.kind === "user" && row.pending === true && !row.failed && row.at > clock.startedAt) {
+      if (rows === undefined) rows = existing.slice(0, i);
+      rows.push({ ...row, at: clock.startedAt });
+    } else if (rows !== undefined) {
+      rows.push(row);
+    }
+  }
+  return rows !== undefined ? { ...snapshot, rows } : snapshot;
 }
