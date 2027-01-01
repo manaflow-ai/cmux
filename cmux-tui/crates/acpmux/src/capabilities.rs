@@ -48,6 +48,11 @@ pub const ACCOUNTS_EVENTS: &str = "accounts-events-v1";
 /// `sessionId`), `_acpmux/chat/route.set`, and `acp.session.fork` / `session/fork` with `routeId`,
 /// strictly under `vm_boundary::owner`.
 pub const PEER_ACCOUNT_SWITCH: &str = "peer-account-switch-v1";
+/// Owner-forwarded isolated subscription account creation on a peer or Cloud V3 home
+/// (`server/routes.rs`, `server/fork_through.rs`): `_acpmux/route/add` strictly for
+/// `kind: "direct-subscription"` with a peer-confined `~/.cmux/accounts/<id>` home under
+/// `vm_boundary::owner`.
+pub const PEER_ACCOUNT_ADD: &str = "peer-account-add-v1";
 /// The machine's fill on an attached chat (`_acpmux/fill`, `server/fill.rs`): only to a client
 /// that listed it, so nothing changes for any other.
 pub const AUTOCLOUD_FILL: &str = "autocloud-fill-v1";
@@ -796,6 +801,10 @@ pub const CAPABILITIES: &[Capability] = &[
             method::SESSION_FORK,
         ],
     },
+    // Owner-forwarded `direct-subscription` isolated account home creation on a peer/Cloud V3
+    // home (`server/routes.rs`, `server/fork_through.rs`). Older peers without it refuse cleanly
+    // (`peer.account_add_unsupported`).
+    Capability { id: PEER_ACCOUNT_ADD, wire: &[method::MUX_ROUTE_ADD] },
 ];
 
 /// The capabilities of this build, including the local stream listener.

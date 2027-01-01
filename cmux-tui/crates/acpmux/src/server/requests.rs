@@ -1001,9 +1001,7 @@ async fn handle_request_unstamped(
     if m == crate::agent_credentials::UPDATE_METHOD {
         return agent_credentials_update(hub, conn, &params).await;
     }
-    if super::agent_login::METHODS.contains(&m) {
-        super::agent_login::authorize(conn, &params)?;
-    }
+    super::fork_through::authorize_before_forward(m, conn, &params)?;
     let received = tokio::time::Instant::now();
     let checks = heap(|| prepare_request(hub, conn, m, params, sender_token));
     let (m, params, resolved, verdict) =

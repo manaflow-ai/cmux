@@ -203,3 +203,70 @@ test("the ACP sign-in fallback never names a harness that is not an installed AC
   ).toBeUndefined();
   expect(loginFor([], [{ id: "a b;rm", kind: "acp" }], "a b;rm")).toBeUndefined();
 });
+
+test("localAccountSignIn cancels unreachable Codex browser login without spending a second start and uses device flow on the next click", async () => {
+  const calls: unknown[][] = [];
+  const opened: string[] = [];
+  const via = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        calls.push(["start", ...args]);
+        if (args[3] === "browser") {
+          return {
+            account: "codex-2",
+            loginId: "login-browser",
+            url: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+            autoUrl:
+              "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+            callbackPort: 1455,
+            needsCode: false,
+            expiresAtMs: Date.now() + 60_000,
+            added: true,
+          };
+        }
+        return {
+          account: "codex-2",
+          loginId: "login-device",
+          url: "https://auth.openai.com/codex/device",
+          userCode: "ABCD-EFGH",
+          needsCode: false,
+          expiresAtMs: Date.now() + 60_000,
+          added: true,
+        };
+      },
+      accountSignInFinish: async () => ({ signedIn: true, account: "codex-2" }),
+      accountSignInCancel: async (...args) => {
+        calls.push(["cancel", ...args]);
+        return { cancelled: true };
+      },
+    }),
+    sessionId: () => "leo-home/s1",
+    flow: "browser",
+    openOnMachine: async () => false,
+    openURL: (url) => opened.push(url),
+  });
+
+  // First click: Chromium capture fails -> cancel browser login, do not issue a second start on
+  // the spent gesture, do not open the dead localhost URL, and return an error.
+  const first = await via.run({ action: "signInStart", family: "codex" });
+  expect(first.ok).toBe(false);
+  expect(calls).toEqual([
+    ["start", "codex", "leo-home/s1", undefined, "browser"],
+    ["cancel", "login-browser", "leo-home/s1"],
+  ]);
+  expect(opened).toEqual([]);
+
+  // Next click (fresh gesture): chooses device flow before spending the click.
+  const second = await via.run({ action: "signInStart", family: "codex" });
+  expect(second.ok).toBe(true);
+  if (second.ok) {
+    expect(second.value.signIn?.loginId).toBe("login-device");
+    expect(second.value.signIn?.userCode).toBe("ABCD-EFGH");
+  }
+  expect(calls).toEqual([
+    ["start", "codex", "leo-home/s1", undefined, "browser"],
+    ["cancel", "login-browser", "leo-home/s1"],
+    ["start", "codex", "leo-home/s1", undefined, "device"],
+  ]);
+  expect(opened).toEqual(["https://auth.openai.com/codex/device"]);
+});

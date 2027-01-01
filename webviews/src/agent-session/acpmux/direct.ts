@@ -1134,6 +1134,7 @@ const SECRET_GONE = ["no secret request with that id", "the agent stopped waitin
 /// Forks a subagent's context (`subagentId`, hub/fork.rs); else no fork on its chips.
 export const SUBAGENT_FORK_CAPABILITY = "acp.session.fork.subagent.v1";
 export const PEER_ACCOUNT_SWITCH_CAPABILITY = "peer-account-switch-v1";
+export const PEER_ACCOUNT_ADD_CAPABILITY = "peer-account-add-v1";
 /// Turn before/after page shots (`_acpmux/turn_shots`, hub/turn_shots.rs).
 const TURN_SHOTS_CAPABILITY = "turn-shots-v1";
 /// Holds prompts for a down machine (`_meta.acpmux.waitForLink`, `_acpmux/prompt_held`);
@@ -13367,6 +13368,7 @@ export class AcpmuxDirectClient {
       canFork: this.canFork,
       ...(this.canFork && this.capabilities?.has(SUBAGENT_FORK_CAPABILITY) ? { canForkSubagent: true as const } : {}),
       ...(this.capabilities?.has(PEER_ACCOUNT_SWITCH_CAPABILITY) ? { canSwitchPeerAccount: true as const } : {}),
+      ...(this.capabilities?.has(PEER_ACCOUNT_ADD_CAPABILITY) ? { canAddPeerAccount: true as const } : {}),
       ...(this.features.has(SIDE_CHAT_FEATURE) ? { sideChatOnMachine: true as const } : {}),
       canHandoff: this.handoffSupported,
       handoff: this.handoff.state,
@@ -15717,11 +15719,13 @@ export class AcpmuxDirectClient {
     family: "github" | "claude" | "codex" | "antigravity",
     sessionId?: string,
     name?: string,
+    flow?: "browser" | "device",
   ): Promise<unknown> {
     return this.request("_acpmux/account/sign_in", {
       family,
       ...(sessionId ? { sessionId } : {}),
       ...(name ? { name } : {}),
+      ...(flow ? { flow } : {}),
     });
   }
   /// Waits for sign-in `loginId` (`_acpmux/account/sign_in.finish`); Claude's pasted `code` with it.

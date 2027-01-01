@@ -159,7 +159,9 @@ export type AddAccountProps = {
   signIn?: AccountSignInTransport;
   /** Runs the family's own login in a terminal, for a CLI with one login of its own. */
   logIn?(): Promise<LoginOpened>;
-  kinds?: Kind[];
+  kinds?: readonly Kind[];
+  /** Set false on peer/Cloud V3 chats where only direct-subscription OAuth homes are permitted. */
+  allowToken?: boolean;
   /** The ids of the routes there are, so a new one never asks to replace one. */
   existing?: readonly string[];
   /** The way the sheet opens on, when it is one of the family's (the gallery's states). */
@@ -173,6 +175,7 @@ export function AddAccountPanel({
   add,
   family,
   kinds = ["direct-subscription", "direct-api-key"],
+  allowToken = true,
   existing = [],
   initialWay,
   harnessName,
@@ -204,7 +207,7 @@ export function AddAccountPanel({
           : (["cli"] as const)
       : []),
     // Claude's long-lived token from `claude setup-token`, the same one Settings > Cloud takes.
-    ...(kinds.includes("direct-subscription") && family === "claude" ? (["token"] as const) : []),
+    ...(allowToken && kinds.includes("direct-subscription") && family === "claude" ? (["token"] as const) : []),
     ...(kinds.includes("direct-api-key") ? (["key"] as const) : []),
   ];
   const [way, setWay] = useState<Way>(initialWay && ways.includes(initialWay) ? initialWay : (ways[0] ?? "key"));

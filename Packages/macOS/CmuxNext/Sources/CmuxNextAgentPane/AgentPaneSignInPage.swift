@@ -56,28 +56,53 @@ public struct AgentPaneSignInPage {
     /// Chromium tab of this app whose localhost is the chat's machine (``AgentPaneModel/onOpenSignInOnMachine``).
     static let chatMachineBrowser = "cmux-chat-machine"
 
-    /// The port of Claude's own listener when `url` is its automatic page: an ``allowed(_:)`` page
-    /// whose one `redirect_uri` is exactly `http://localhost:<port>/callback` (acpmux's
-    /// `agent_login::parse::auto_url`). Nil for any other page.
-    public static func callbackPort(_ url: URL) -> UInt16? { Self().claudeCallbackPort(url) }
+    /// The exact loopback callback an automatic provider sign-in redirects to on its machine.
+    public nonisolated struct CallbackTarget: Equatable, Sendable {
+        public let host: String
+        public let port: UInt16
+        public let path: String
 
-    public func claudeCallbackPort(_ url: URL) -> UInt16? {
-        guard allowed(url, forClaude: true) || (allowed(url) && url.host?.lowercased() == "accounts.google.com"),
+        public init(host: String, port: UInt16, path: String) {
+            self.host = host
+            self.port = port
+            self.path = path
+        }
+    }
+
+    /// The port of a provider's own listener when `url` is its automatic page: an ``allowed(_:)``
+    /// page whose one `redirect_uri` matches acpmux's `agent_login::parse::auto_url`. Nil otherwise.
+    public static func callbackPort(_ url: URL) -> UInt16? { Self().callbackTarget(url)?.port }
+
+    public static func callbackTarget(_ url: URL) -> CallbackTarget? { Self().callbackTarget(url) }
+
+    public func claudeCallbackPort(_ url: URL) -> UInt16? { callbackTarget(url)?.port }
+
+    public func callbackTarget(_ url: URL) -> CallbackTarget? {
+        guard allowed(url),
+              let pageHost = url.host?.lowercased(),
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-        let redirects = items.filter { $0.name == "redirect_uri" }
-        guard redirects.count == 1, let redirect = redirects[0].value,
-              redirect.hasPrefix("http://localhost:") else { return nil }
-        let rest = redirect.dropFirst("http://localhost:".count)
-        let digits: Substring
-        if rest.hasSuffix("/callback") {
-            digits = rest.dropLast("/callback".count)
-        } else if rest.hasSuffix("/oauth2callback") {
-            digits = rest.dropLast("/oauth2callback".count)
+        let expectedHost: String
+        let expectedPath: String
+        if Self.claudeHosts.contains(pageHost) {
+            expectedHost = "localhost"
+            expectedPath = "/callback"
+        } else if pageHost == "accounts.google.com" {
+            expectedHost = "localhost"
+            expectedPath = "/oauth2callback"
+        } else if pageHost == "auth.openai.com" {
+            expectedHost = "127.0.0.1"
+            expectedPath = "/auth/callback"
         } else {
             return nil
         }
+        let redirects = items.filter { $0.name == "redirect_uri" }
+        let prefix = "http://\(expectedHost):"
+        guard redirects.count == 1, let redirect = redirects[0].value,
+              redirect.hasPrefix(prefix), redirect.hasSuffix(expectedPath) else { return nil }
+        let rest = redirect.dropFirst(prefix.count)
+        let digits = rest.dropLast(expectedPath.count)
         guard let port = UInt16(digits), port > 0, String(port) == digits else { return nil }
-        return port
+        return CallbackTarget(host: expectedHost, port: port, path: expectedPath)
     }
 }
 

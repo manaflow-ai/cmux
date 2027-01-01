@@ -88,6 +88,15 @@ pub(super) fn asks_start(params: &Value) -> bool {
     set("subagentId") || set("mode") || (set("model") && !set("harness"))
 }
 
+/// Why `_acpmux/route/add` for a peer's chat cannot go to that peer: it did not list
+/// `capabilities::PEER_ACCOUNT_ADD`.
+pub(super) fn account_add_unsupported(peer: &str) -> RpcError {
+    RpcError::invalid_params(format!(
+        "{peer} runs an acpmux that cannot add isolated subscription accounts on a peer chat: update it first"
+    ))
+    .with_data(serde_json::json!({"reason": "peer.account_add_unsupported", "peer": peer}))
+}
+
 /// Why a subagent's fork (or a start mode) of a peer's chat cannot go to that peer: it did not
 /// list `fork_subagent::FEATURE`.
 pub(super) fn start_unsupported(peer: &str) -> RpcError {
@@ -99,6 +108,25 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
 
 /// Whether a `session/fork` of a chat on `peer` may be sent there: refused here where that machine
 /// would drop part of it and answer with an ordinary fork.
+/// Checks owner and caller boundaries for agent login and account sign-in methods before peer
+/// routing can lose the original caller identity (`agent_login.rs`, `account_sign_in.rs`).
+pub(super) fn authorize_before_forward(
+    m: &str,
+    conn: &Conn,
+    params: &Value,
+) -> Result<(), RpcError> {
+    if super::agent_login::METHODS.contains(&m) {
+        super::agent_login::authorize(conn, params)?;
+    } else if super::account_sign_in::METHODS.contains(&m)
+        && (conn.caller().is_some()
+            || conn.agent_side()
+            || !super::account_sign_in::allowed(conn.origin, conn.auth, params))
+    {
+        return Err(super::account_sign_in::refused());
+    }
+    Ok(())
+}
+
 /// Checks peer capability and owner boundary for account-switch route calls and `session/fork`
 /// before forwarding them to `peer` (`peer_forward.rs`). Returns the pinned link epoch when the
 /// call relies on `capabilities::PEER_ACCOUNT_SWITCH` so a reconnect cannot drop `routeId` on an
@@ -118,6 +146,19 @@ pub(super) fn check_peer_forward(
         }
         let Some(epoch) = peer.supports_peer_account_switch_on() else {
             return Err(account_switch_unsupported(&peer.name));
+        };
+        return Ok(Some(epoch));
+    }
+    if m == method::MUX_ROUTE_ADD {
+        if !super::routes::peer_switch_allowed(conn, params) {
+            return Err(super::routes::route_origin_refused());
+        }
+        super::routes::validate_peer_add_params(params)?;
+        if !peer.ready() {
+            return Err(peer.unreachable_error());
+        }
+        let Some(epoch) = peer.supports_peer_account_add_on() else {
+            return Err(account_add_unsupported(&peer.name));
         };
         return Ok(Some(epoch));
     }

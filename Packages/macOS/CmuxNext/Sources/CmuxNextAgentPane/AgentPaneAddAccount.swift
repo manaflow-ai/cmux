@@ -10,16 +10,19 @@ import Foundation
 public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
     /// The kind of a Claude setup token's account (acpmux `RouteKind::ClaudeToken`).
     static let claudeTokenKind = "claude-token"
+    /// The only kind that may target a remote peer/Cloud V3 session (`peer-account-add-v1`).
+    static let directSubscriptionKind = "direct-subscription"
 
     public let id: String
     public let kind: String
     public let family: String
+    public let sessionId: String?
     public let fields: [String: String]
     /// A Codex login in a shadow home of the CLI's own (`shadow: true` on `_acpmux/route/add`).
     public let shadow: Bool
 
     init?(params: [String: Any]?) {
-        let allowed: Set<String> = ["id", "kind", "family", "name", "accountHome", "secret", "shadow"]
+        let allowed: Set<String> = ["id", "kind", "family", "name", "accountHome", "secret", "shadow", "sessionId"]
         guard var params, Set(params.keys).isSubset(of: allowed) else { return nil }
         let shadow = params.removeValue(forKey: "shadow")
         guard shadow == nil || shadow is Bool,
@@ -28,11 +31,19 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
               let kind = fields["kind"], !kind.isEmpty, kind.utf8.count <= 128,
               let family = fields["family"], !family.isEmpty, family.utf8.count <= 128,
               fields.values.allSatisfy({ $0.utf8.count <= 4096 }) else { return nil }
+        let sessionId = fields["sessionId"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if fields["sessionId"] != nil {
+            guard let sessionId, !sessionId.isEmpty, sessionId.utf8.count <= 256,
+                  kind == Self.directSubscriptionKind, fields["secret"] == nil else { return nil }
+        }
         self.id = id
         self.kind = kind
         self.family = family
+        self.sessionId = sessionId
         self.shadow = shadow as? Bool ?? false
-        self.fields = fields.merging(Self.expandedHome(fields["accountHome"])) { _, home in home }
+        // Remote/peer sessions resolve `~/.cmux/accounts/<id>` against the peer's own home dir.
+        let expanded = sessionId == nil ? Self.expandedHome(fields["accountHome"]) : [:]
+        self.fields = fields.merging(expanded) { _, home in home }
     }
 
     /// The page offers a new login a folder of its own as `~/.cmux/accounts/<id>`: it knows no home
@@ -44,7 +55,16 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
 
     @MainActor
     func reply(in model: AgentPaneModel, keys: any ClaudeTokenStoring = AcpmuxClaudeTokenStore()) async -> [String: Any] {
-        guard !model.remoteChat else { return AgentPaneModel.unsupported("account.add") }
+        if let sessionId {
+            // Owner-forwarded peer/Cloud V3 isolated subscription home only; never over a remote wire
+            // and never outside this pane's active sessions.
+            guard kind == Self.directSubscriptionKind, !model.transport.remoteWire,
+                  model.transport.sessions.contains(sessionId) else {
+                return AgentPaneModel.unsupported("account.add")
+            }
+        } else {
+            guard !model.remoteChat else { return AgentPaneModel.unsupported("account.add") }
+        }
         // The App records native input; no parameter supplied by the page can grant this.
         guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         guard let socket = model.transport.acpmuxSocket else { return AgentPaneModel.transportFailure(.noConnection) }

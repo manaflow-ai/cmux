@@ -83,6 +83,22 @@ struct AgentPaneAddAccountTests {
         #expect(shadow?.fields["shadow"] == nil)
         #expect(AgentPaneAddAccount(params: params)?.shadow == false)
         #expect(AgentPaneAddAccount(params: (params as [String: Any]).merging(["shadow": "yes"]) { _, value in value }) == nil)
+
+        // Remote peer sessionId is accepted only for direct-subscription (with ~/ left for the peer to expand).
+        let remoteSub = AgentPaneAddAccount(params: [
+            "id": "claude-2", "kind": "direct-subscription", "family": "claude",
+            "accountHome": "~/.cmux/accounts/claude-2", "sessionId": "leo-home/s1",
+        ])
+        #expect(remoteSub?.sessionId == "leo-home/s1")
+        #expect(remoteSub?.fields["accountHome"] == "~/.cmux/accounts/claude-2")
+        #expect(AgentPaneAddAccount(params: [
+            "id": "key-1", "kind": "direct-api-key", "family": "claude",
+            "secret": "sk-ant-123", "sessionId": "leo-home/s1",
+        ]) == nil)
+        #expect(AgentPaneAddAccount(params: [
+            "id": "sub-bad", "kind": "direct-subscription", "family": "claude",
+            "secret": "sk-ant-123", "sessionId": "leo-home/s1",
+        ]) == nil)
     }
 
     @Test func remoteChatCannotCreateLocalAccounts() async {

@@ -37,13 +37,25 @@ function isLocalSignInFamily(family: string): family is LocalSignInFamily {
 /// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
 /// this Mac's, whatever chat the menu opened from).
 export type LocalSignInClient = {
-  accountSignInStart(family: LocalSignInFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInStart(
+    family: LocalSignInFamily,
+    sessionId?: string,
+    name?: string,
+    flow?: "browser" | "device",
+  ): Promise<unknown>;
   accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
 };
 
 type Options = {
   client: () => LocalSignInClient | undefined;
+  /// Optional session id for owner-forwarded sign-in on a remote peer / Cloud V3 home.
+  sessionId?: () => string | undefined;
+  /// Optional sign-in flow preference (e.g. `"browser"` for in-app Chromium OAuth capture).
+  flow?: "browser" | "device";
+  /// Opens an automatic localhost-callback approval page in a Chromium tab bound to the chat's
+  /// machine (`cmux-chat-machine`). Returns false when unavailable so the caller falls back cleanly.
+  openOnMachine?: (url: string) => Promise<boolean>;
   /// Opens the provider's page beside the chat (the start that took the click may open it).
   openURL(url: string): void;
   /// A finished sign-in: acpmux checks the harnesses again and the model list reads again.
@@ -66,7 +78,20 @@ export function pageToOpen(reply: unknown): string | undefined {
   return started.url;
 }
 
-export function localAccountSignIn({ client, openURL, onSignedIn }: Options): AccountSignInTransport {
+function withoutAutoCallback(reply: SignInStartWire): SignInStartWire {
+  const { autoUrl: _autoUrl, callbackPort: _callbackPort, ...rest } = reply;
+  return rest;
+}
+
+export function localAccountSignIn({
+  client,
+  sessionId,
+  flow,
+  openOnMachine,
+  openURL,
+  onSignedIn,
+}: Options): AccountSignInTransport {
+  let codexBrowserUnavailable = false;
   const call = async (step: (live: LocalSignInClient) => Promise<unknown>) => {
     const live = client();
     if (!live) return { ok: false as const, error: { reason: "other" } };
@@ -78,23 +103,46 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
   };
   return {
     async run(params: AccountRunParams): Promise<AccountRunResult> {
+      const sid = sessionId?.();
       switch (params.action) {
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
           if (!family || !isLocalSignInFamily(family) || params.account)
             return { ok: false, error: { reason: "unsupported" } };
-          const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
+          const requestedFlow = params.flow ?? flow;
+          const askedFlow =
+            family === "codex" && requestedFlow === "browser" && codexBrowserUnavailable ? "device" : requestedFlow;
+          const step = await call((live) => live.accountSignInStart(family, sid, params.name, askedFlow));
           if (step.ok === false) return step;
           // An older daemon: no sign-in, so the dialog adds the route as it did before.
           if (step.ok === "missing") return { ok: true, value: {} };
-          const page = pageToOpen(step.reply);
+          let reply = step.reply as SignInStartWire;
+          const started = parseSignInStart(reply);
+          const auto = started?.way.kind === "approve" ? autoSignIn(reply.autoUrl) : undefined;
+          if (auto && reply.opensItself !== true && openOnMachine) {
+            const opened = await openOnMachine(auto.url);
+            if (opened) return { ok: true, value: { signIn: reply } };
+            // Codex's browser flow has no manual paste page, and this click's gesture was already
+            // spent on the browser start. Cancel it, remember to choose device code before spending
+            // the next click, and return an error rather than returning the cancelled browser login.
+            if (family === "codex" && askedFlow === "browser" && reply.url === reply.autoUrl) {
+              if (reply.loginId) await call((live) => live.accountSignInCancel(reply.loginId, sid));
+              codexBrowserUnavailable = true;
+              return { ok: false, error: { reason: "other" } };
+            }
+            reply = withoutAutoCallback(reply);
+            const manual = pageToOpen(reply);
+            if (manual) openURL(manual);
+            return { ok: true, value: { signIn: reply } };
+          }
+          const page = pageToOpen(reply);
           if (page) openURL(page);
-          return { ok: true, value: { signIn: step.reply as SignInStartWire } };
+          return { ok: true, value: { signIn: reply } };
         }
         case ACCOUNT_ACTIONS.finish: {
           const loginId = params.loginId;
           if (!loginId) return { ok: false, error: { reason: "unknown_login" } };
-          const step = await call((live) => live.accountSignInFinish(loginId, undefined, params.code));
+          const step = await call((live) => live.accountSignInFinish(loginId, sid, params.code));
           if (step.ok === false) return step;
           if (step.ok === "missing") return { ok: false, error: { reason: "unsupported" } };
           const finished = step.reply as SignInFinishWire;
@@ -103,7 +151,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
         }
         case ACCOUNT_ACTIONS.cancel: {
           const loginId = params.loginId;
-          if (loginId) await call((live) => live.accountSignInCancel(loginId));
+          if (loginId) await call((live) => live.accountSignInCancel(loginId, sid));
           return { ok: true, value: {} };
         }
         default:

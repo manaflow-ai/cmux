@@ -186,13 +186,13 @@ public final class RemoteLocalhostService {
 
     struct SignInBinding {
         enum Callback {
-            case active(port: UInt16, owner: String?, current: @MainActor () -> Bool)
+            case active(host: String, port: UInt16, path: String, owner: String?, current: @MainActor () -> Bool)
             case restored
 
             func allows(_ url: URL) -> Bool {
-                guard case .active(let port, _, let current) = self else { return false }
-                return url.scheme == "http" && url.host == "localhost" && url.port == Int(port)
-                    && url.path == "/callback" && url.user == nil && url.password == nil && current()
+                guard case .active(let host, let port, let path, _, let current) = self else { return false }
+                return url.scheme == "http" && url.host?.lowercased() == host && url.port == Int(port)
+                    && url.path == path && url.user == nil && url.password == nil && current()
             }
         }
 
@@ -229,10 +229,8 @@ public final class RemoteLocalhostService {
     }
 
     /// An approval can reach only its active machine's callback.
-    package func expectCallbackPage(_ page: AnyObject, machine: String?, port: UInt16, owner: String? = nil,
-                                    current: @escaping @MainActor () -> Bool, closePending: (@MainActor () -> Void)? = nil) {
-        expectPage(page, binding: SignInBinding(machine: machine, callback: .active(port: port, owner: owner, current: current)),
-                   close: closePending)
+    package func expectCallbackPage(_ page: AnyObject, machine: String?, port: UInt16, host: String = "localhost", path: String = "/callback", owner: String? = nil, current: @escaping @MainActor () -> Bool, closePending: (@MainActor () -> Void)? = nil) {
+        expectPage(page, binding: SignInBinding(machine: machine, callback: .active(host: host.lowercased(), port: port, path: path, owner: owner, current: current)), close: closePending)
     }
 
     /// Invalidate the callback before closing its live tab, including one still being adopted.
@@ -251,7 +249,7 @@ public final class RemoteLocalhostService {
     }
 
     private static func isApproval(_ binding: SignInBinding, ownedBy owner: String) -> Bool {
-        if case .active(_, let boundOwner, _) = binding.callback { return boundOwner == owner }
+        if case .active(_, _, _, let boundOwner, _) = binding.callback { return boundOwner == owner }
         return false
     }
 

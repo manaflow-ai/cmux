@@ -1472,12 +1472,8 @@ impl Hub {
             }
             self.append(session, "mux", "fork_child", child);
         }
-        // The forked agent session lives in the parent's process. Load it in
-        // its own process so one session keeps one child. Fork Conversation
-        // (`start_later`) answers first: the fork's model, effort, env and
-        // history are all in its meta and log by now, a harness start takes
-        // seconds, and the fork's first prompt waits for this start (`child_for`
-        // holds the spawn lock). A start that fails says why at that prompt.
+        // Load the forked session in its own process (`start_later` answers first; the first
+        // prompt waits on `child_for`'s spawn lock, and any start failure surfaces at that prompt).
         // Cancelled once the copy was done: still discarded whole, before its agent starts.
         if super::fork_cancel::cancelled() {
             return Err(super::fork_cancel::cancelled_refusal());
@@ -1575,6 +1571,8 @@ impl Hub {
         } else if let Err(e) = self.child_for(&new).await {
             tracing::warn!(session = %new.id, "fork child start failed: {e}");
         }
+        let switched = route_override.is_some() && before.is_none() && through.is_none();
+        self.reparent_if_account_switch(session, &new, switched);
         Ok(new)
     }
 }

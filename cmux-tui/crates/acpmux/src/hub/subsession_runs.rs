@@ -84,13 +84,75 @@ impl Runs {
         true
     }
 
+    /// Transfers any active run slot or wait count for `child` from `old_parent` to `new_parent`
+    /// while the caller holds `child.meta` (so it is atomic with `take_run_slot` and
+    /// `mark_waiting_for_slot`). Returns whether any slot or wait moved; caller calls [`Self::wake`]
+    /// after dropping `child.meta`.
+    pub(in crate::hub) fn reparent_locked(
+        &self,
+        old_parent: &str,
+        new_parent: &str,
+        child: &str,
+    ) -> bool {
+        if old_parent == new_parent {
+            return false;
+        }
+        let mut changed = false;
+        let mut s = self.lock();
+        let moved_run = if let Some(set) = s.running.get_mut(old_parent) {
+            let had = set.remove(child);
+            if set.is_empty() {
+                s.running.remove(old_parent);
+            }
+            had
+        } else {
+            false
+        };
+        if moved_run {
+            s.running.entry(new_parent.to_owned()).or_default().insert(child.to_owned());
+            changed = true;
+        }
+        let moved_wait = if let Some(map) = s.waiting.get_mut(old_parent) {
+            let count = map.remove(child);
+            if map.is_empty() {
+                s.waiting.remove(old_parent);
+            }
+            count
+        } else {
+            None
+        };
+        if let Some(count) = moved_wait {
+            *s.waiting
+                .entry(new_parent.to_owned())
+                .or_default()
+                .entry(child.to_owned())
+                .or_default() += count;
+            changed = true;
+        }
+        changed
+    }
+
     fn release(&self, parent: &str, child: &str) {
         {
             let mut s = self.lock();
+            let mut removed = false;
             if let Some(set) = s.running.get_mut(parent) {
-                set.remove(child);
+                removed = set.remove(child);
                 if set.is_empty() {
                     s.running.remove(parent);
+                }
+            }
+            // If `child` was reparented while its turn held a slot, release it from its new parent.
+            if !removed {
+                let moved_parent =
+                    s.running.iter().find_map(|(p, set)| set.contains(child).then(|| p.clone()));
+                if let Some(p) = moved_parent
+                    && let Some(set) = s.running.get_mut(&p)
+                {
+                    set.remove(child);
+                    if set.is_empty() {
+                        s.running.remove(&p);
+                    }
                 }
             }
         }
@@ -115,8 +177,15 @@ impl Runs {
     /// before a caller marks the v1 row.
     fn unmark(&self, parent: &str, child: &str) -> bool {
         let mut state = self.lock();
+        let key = if state.waiting.get(parent).is_some_and(|m| m.contains_key(child)) {
+            Some(parent.to_owned())
+        } else {
+            state.waiting.iter().find_map(|(p, m)| m.contains_key(child).then(|| p.clone()))
+        };
         let mut edge = false;
-        if let Some(map) = state.waiting.get_mut(parent) {
+        if let Some(key) = key
+            && let Some(map) = state.waiting.get_mut(&key)
+        {
             if let Some(count) = map.get_mut(child) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
@@ -125,7 +194,7 @@ impl Runs {
                 }
             }
             if map.is_empty() {
-                state.waiting.remove(parent);
+                state.waiting.remove(&key);
             }
         }
         edge
@@ -266,33 +335,63 @@ impl Hub {
     }
 
     /// A run slot for a turn of `session`: `Ok(None)` when it needs none, `Err(parent)` when
-    /// the parent's slots are all taken.
+    /// the parent's slots are all taken. Acquires `session.meta` before `subsession_runs` (the
+    /// same lock order as reparenting) so a concurrent account-switch reparent never strands a
+    /// slot on the old parent or bypasses the successor's `maxRunning`.
     pub(super) fn take_run_slot(
         &self,
         session: &Session,
         provenance: Option<&Value>,
     ) -> Result<Option<RunSlot>, String> {
-        let Some((parent, max)) = self.run_gate(session, provenance) else {
-            return Ok(None);
-        };
-        if !self.subsession_runs.take(&parent, &session.id, max) {
-            return Err(parent);
+        for _ in 0..16 {
+            let Some((parent, max)) = self.run_gate(session, provenance) else {
+                return Ok(None);
+            };
+            let meta = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match meta.subsession.as_ref() {
+                Some(link) if !link.offered && link.started_by == parent => {
+                    if !self.subsession_runs.take(&parent, &session.id, max) {
+                        return Err(parent);
+                    }
+                    return Ok(Some(RunSlot {
+                        runs: self.subsession_runs.clone(),
+                        parent,
+                        child: session.id.clone(),
+                    }));
+                }
+                Some(link) if !link.offered => continue,
+                _ => return Ok(None),
+            }
         }
-        Ok(Some(RunSlot { runs: self.subsession_runs.clone(), parent, child: session.id.clone() }))
+        // Concurrent reparenting kept changing the parent; never insert under a stale parent.
+        let current = session
+            .read_meta(|m| m.subsession.as_ref().map(|l| l.started_by.clone()))
+            .unwrap_or_default();
+        Err(current)
     }
 
-    /// Counts `session` as waiting for a slot of `parent` until the mark is dropped.
+    /// Counts `session` as waiting for a slot of its current parent until the mark is dropped.
     pub(super) fn mark_waiting_for_slot<'a>(
         &'a self,
         parent: &str,
         session: &'a Session,
     ) -> WaitMark<'a> {
-        if self.subsession_runs.mark(parent, &session.id) {
+        let (actual_parent, edge) = {
+            let meta = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let actual = meta
+                .subsession
+                .as_ref()
+                .map(|l| l.started_by.clone())
+                .unwrap_or_else(|| parent.to_owned());
+            let edge = self.subsession_runs.mark(&actual, &session.id);
+            (actual, edge)
+        };
+        if edge {
             self.events.row_changed(session);
         }
         WaitMark {
             runs: self.subsession_runs.clone(),
-            parent: parent.to_owned(),
+            parent: actual_parent,
             child: session,
             events: &self.events,
         }

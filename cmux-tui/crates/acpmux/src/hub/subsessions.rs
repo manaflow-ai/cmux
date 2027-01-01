@@ -92,12 +92,12 @@ use cmux_json::JsonSet as _;
 
 #[path = "subsession_index.rs"]
 mod index;
-pub use index::Index;
-
 pub use crate::subsession_settings::{
     Catalog, NumberSetting, SETTING_ANSWER_QUESTIONS, SETTING_ENABLED, SETTING_MAX_CHILDREN,
     SETTING_MAX_DEPTH, SETTING_MAX_RUNNING, catalog, enabled,
 };
+pub use index::Index;
+pub(in crate::hub) use index::Reservation;
 
 /// Longest short name, in characters.
 const MAX_SHORT_NAME: usize = 40;
@@ -489,11 +489,11 @@ impl Hub {
             }
         };
         let (child, reply, worktree) = self.start_reserved(parent, &pm, lineage, req).await?;
-        slot.settle(&child);
+        let effective_parent = self.settle_and_follow_reparent(slot, parent, &child);
         // A stop_session close:true of an ancestor that ran while this start
         // was in flight did not see the child: close it now, not orphaned
         // (and its worktree, dropped unkept, is removed).
-        if parent.read_meta(|m| m.status) == SessionStatus::Closed {
+        if effective_parent.read_meta(|m| m.status) == SessionStatus::Closed {
             let why =
                 crate::close_why::CloseWhy::by("daemon", "its parent closed while it started");
             let _ = self.kill_why(&child, false, why).await;

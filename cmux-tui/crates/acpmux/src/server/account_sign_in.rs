@@ -147,7 +147,7 @@ pub fn allowed(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     super::agent_login::allowed(origin, auth, params)
 }
 
-fn refused() -> RpcError {
+pub(super) fn refused() -> RpcError {
     RpcError::new(
         -32000,
         "accounts sign in only from this machine, its cmux app, or its owner's own machine",
@@ -486,7 +486,7 @@ pub(super) async fn handle(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    if !allowed(conn.origin, conn.auth, params) {
+    if conn.caller().is_some() || conn.agent_side() || !allowed(conn.origin, conn.auth, params) {
         return Err(refused());
     }
     // A named chat this daemon does not have (module docs); a cancel stops a sign-in by its id.
