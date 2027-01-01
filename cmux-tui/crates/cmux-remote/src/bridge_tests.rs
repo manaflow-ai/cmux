@@ -186,3 +186,78 @@ async fn write_coalesced_line_keeps_buffer_bounded_for_oversized_lines() -> Resu
     assert!(out.ends_with(&huge));
     Ok(())
 }
+
+/// cmux#64681: a replayed snapshot headed to the app must never travel back as
+/// terminal input, even when the app has stopped draining its output socket.
+#[tokio::test]
+async fn replay_while_output_is_blocked_only_uploads_typed_bytes()
+-> Result<(), Box<dyn std::error::Error>> {
+    use base64::Engine as _;
+    use tokio::io::AsyncWriteExt as _;
+
+    crate::acpmux_bridge::tests::within(async {
+        let (left, right) = endpoint_pair();
+        let client = ServiceMultiplexer::new(left, EndpointRole::Client);
+        let daemon = ServiceMultiplexer::new(right, EndpointRole::Daemon);
+        let (opened, stream) = tokio::join!(OpenedMuxControl::open(&client), async {
+            let stream = daemon.accept().await?.ok_or("missing mux open")?.stream;
+            let marker = Bytes::from_static(
+                br#"{"type":"opened","service":"mux-control","features":["mux-input-v1"]}"#,
+            );
+            for lane in [Lane::Interactive, Lane::Control, Lane::Bulk] {
+                stream.send_on(lane, marker.clone()).await?;
+            }
+            Ok::<_, Box<dyn std::error::Error>>(stream)
+        });
+        let stream = stream?;
+
+        // Each send line is longer than the socket buffer, forcing split reads.
+        let (mut app, side) = tokio::io::duplex(19);
+        let (reader, writer) = tokio::io::split(side);
+        let bridge = tokio::spawn(opened?.bridge(reader, writer));
+
+        // Force a multi-packet snapshot, then replay it. Read just one byte
+        // so we know output is in flight and cannot fit in the app's buffer.
+        let ready = serde_json::json!({
+            "event": "snapshot", "surface": 7, "phase": "ready",
+            "generation": 3, "offset": 0, "version": 1, "cols": 80, "rows": 24,
+            "marker_epoch": 0, "active_top_marker": 0, "colors": {"bg": "#0e1a33"},
+            "data": "A".repeat(cmux_remote_protocol::MAX_FRAME_PAYLOAD),
+        });
+        let snapshot = format!("{ready}\n");
+        for message in [1, 2] {
+            for packet in crate::mux_codec::encode_line(message, snapshot.as_bytes())? {
+                stream.send_on(Lane::Control, packet).await?;
+            }
+        }
+        let mut output = vec![0; snapshot.len() * 2];
+        let (first, rest) = output.split_at_mut(1);
+        app.read_exact(first).await?;
+
+        // Do not filter by content: a user can intentionally type JSON too.
+        for (id, typed) in [(1, "a"), (2, "{\"event\":\"snapshot\"}"), (3, "β\r")] {
+            let send = serde_json::json!({
+                "cmd": "send", "id": id, "surface": 7, "no_reply": true,
+                "bytes": base64::engine::general_purpose::STANDARD.encode(typed),
+            });
+            app.write_all(format!("{send}\n").as_bytes()).await?;
+            let chunk = stream.receive().await?.ok_or("missing input")?;
+            assert_eq!(chunk.lane, Lane::Interactive);
+            let input =
+                crate::mux_input::decode_packet(&chunk.payload)?.ok_or("expected mux-input-v1")?;
+            assert_eq!((input.request, input.surface), (id, 7));
+            assert_eq!(input.bytes, typed.as_bytes());
+        }
+        app.read_exact(rest).await?;
+        assert_eq!(output, snapshot.repeat(2).as_bytes());
+        app.shutdown().await?;
+        bridge.await??;
+        while let Some(chunk) = stream.receive().await? {
+            assert!(chunk.payload.is_empty(), "unexpected trailing terminal input");
+        }
+        client.shutdown().await;
+        daemon.shutdown().await;
+        Ok(())
+    })
+    .await
+}
