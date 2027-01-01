@@ -1,0 +1,30 @@
+/* What a phone needs of the Mac app's Cloud chat page; its look is its own. */
+html {
+  background: var(--cmux-surface-background);
+}
+/* iOS zooms the whole client in when a field under 16px takes the caret. */
+@media (pointer: coarse) {
+  .acpmux-composer-prompt,
+  .acpmux-composer-prompt *,
+  .nt-field,
+  .nt-field * {
+    font-size: 16px !important;
+  }
+}
+/* The composer's 28px controls take a finger's tap around them; they look as on the Mac. */
+@media (pointer: coarse) {
+  .acpmux-send,
+  .acpmux-composer-plus,
+  .acpmux-model,
+  .acpmux-access-trigger {
+    position: relative;
+  }
+  .acpmux-send::after,
+  .acpmux-composer-plus::after,
+  .acpmux-model::after,
+  .acpmux-access-trigger::after {
+    content: "";
+    position: absolute;
+    inset: -8px -6px;
+  }
+}
