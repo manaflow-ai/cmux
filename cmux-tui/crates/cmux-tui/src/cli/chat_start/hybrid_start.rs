@@ -263,6 +263,9 @@ fn local_harness_of(global: &GlobalArgs, named: Option<&str>) -> (Result<(), Off
 /// beside the account, never after it.
 pub(super) fn start(global: &GlobalArgs, start: &Start, machine: &Machine) -> Option<i32> {
     let target = takes(start, machine, start.attach.is_empty() || attach_on())?;
+    if super::agent_cloud::agent_caller(|name| std::env::var(name).ok()) {
+        return None;
+    }
     let flag = flag();
     if flag == Some(false) {
         return None;
