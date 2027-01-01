@@ -1,5 +1,9 @@
 use super::super::*;
 
+#[cfg(unix)]
+#[path = "transfer_antigravity_wake_tests.rs"]
+mod wake;
+
 const AGY_SID: &str = "019a5b7e-1c2d-7e3f-8a9b-0c1d2e3f4a5c";
 
 fn private_tempdir() -> tempfile::TempDir {
