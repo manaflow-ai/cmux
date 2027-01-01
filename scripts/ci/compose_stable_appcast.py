@@ -72,6 +72,10 @@ def with_element(item: re.Match[str], element: str) -> str:
 def compose(universal: str, arm64: str, x86_64: str) -> tuple[str, str]:
     """Returns (legacy appcast.xml, arm64 appcast with its hardware requirement)."""
     universal_item = single_item(universal, "cmux-macos.dmg", "universal")
+    requirement = "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>"
+    # Match the prepared publisher's existing bytes when the producer marked the item.
+    # Keep the surrounding whitespace and reinsert the requirement at the canonical position.
+    arm64 = arm64.replace(requirement, "")
     arm64_item = single_item(arm64, "cmux-macos-arm64.dmg", "arm64")
     x86_64_item = single_item(x86_64, "cmux-macos-x86_64.dmg", "x86_64")
     versions = {VERSION.search(item.group("body")).group(1) for item in (universal_item, arm64_item, x86_64_item)}
@@ -80,7 +84,6 @@ def compose(universal: str, arm64: str, x86_64: str) -> tuple[str, str]:
     if SPARKLE_NS not in universal:
         raise AppcastError("universal appcast does not declare the sparkle namespace")
 
-    requirement = "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>"
     arm64_with_requirement = with_element(arm64_item, requirement)
     items = "\n".join([
         with_element(
