@@ -359,9 +359,14 @@ export function App({ config, initialStatus }: ConfigProps) {
   );
   // The kind pill names each group, but only where there is more than one group to tell apart.
   const kindOfItem = useMemo(() => {
-    if (!grouped) return undefined;
-    const kinds = new Set(visibleItems.map((item) => diffItemKind(item, generatedPathSet)));
-    return kinds.size > 1 ? (item: DiffItem) => diffItemKind(item, generatedPathSet) : undefined;
+    if (!grouped || visibleItems.length < 2) return undefined;
+    const firstKind = diffItemKind(visibleItems[0]!, generatedPathSet);
+    for (let i = 1; i < visibleItems.length; i += 1) {
+      if (diffItemKind(visibleItems[i]!, generatedPathSet) !== firstKind) {
+        return (item: DiffItem) => diffItemKind(item, generatedPathSet);
+      }
+    }
+    return undefined;
   }, [generatedPathSet, grouped, visibleItems]);
   const visibleItemsRef = useSyncedRef(visibleItems);
   // What CodeView renders: a collapsed file as plain text, so no highlight
@@ -378,7 +383,14 @@ export function App({ config, initialStatus }: ConfigProps) {
       ),
     [canPreview, state.options.richPreview, visibleItems],
   );
-  const itemsById = useMemo(() => new Map(visibleItems.map((item) => [item.id, item])), [visibleItems]);
+  const itemsById = useMemo(() => {
+    const map = new Map<string, DiffItem>();
+    for (let i = 0; i < visibleItems.length; i += 1) {
+      const item = visibleItems[i]!;
+      map.set(item.id, item);
+    }
+    return map;
+  }, [visibleItems]);
   // Selected code annotates the chat that owns the tab (DiffChatAnnotations.tsx); the review
   // comments in the gutter stay as they are.
   const annotationRoot = useSyncedRef(payload.commentsSend === true ? commentRepoRoot : null);
@@ -386,17 +398,21 @@ export function App({ config, initialStatus }: ConfigProps) {
   const annotationHost = useMemo<DiffAnnotationHost>(
     () => ({
       root: () => annotationRoot.current ?? null,
-      files: () =>
-        (codeViewRef.current?.getInstance()?.getRenderedItems() ?? []).flatMap((rendered) =>
-          rendered.type === "diff"
-            ? [
-                {
-                  element: rendered.element,
-                  item: annotationItems.current.get(rendered.id) ?? (rendered.item as DiffItem),
-                },
-              ]
-            : [],
-        ),
+      files: () => {
+        const renderedItems = codeViewRef.current?.getInstance()?.getRenderedItems();
+        if (!renderedItems || renderedItems.length === 0) return [];
+        const out: { element: HTMLElement; item: DiffItem }[] = [];
+        for (let i = 0; i < renderedItems.length; i += 1) {
+          const rendered = renderedItems[i]!;
+          if (rendered.type === "diff") {
+            out.push({
+              element: rendered.element,
+              item: annotationItems.current.get(rendered.id) ?? (rendered.item as DiffItem),
+            });
+          }
+        }
+        return out;
+      },
       scroller: () => codeViewRef.current?.getInstance()?.getContainerElement() ?? null,
       annotate: diffAnnotate,
     }),

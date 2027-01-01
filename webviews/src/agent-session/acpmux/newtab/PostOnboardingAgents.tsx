@@ -148,19 +148,32 @@ export function PostOnboardingAgents({
   const seededHealth = useMemo(() => indexHealthRows(initialHealthRows), [initialHealthRows]);
   const effectiveHealth = useMemo(() => ({ ...seededHealth, ...health }), [seededHealth, health]);
 
-  const installedIds = useMemo(
-    () =>
-      catalog.harnesses
-        .filter((entry) => entry.installed && entry.pickable && !HIDDEN_HARNESSES.has(entry.acpmuxHarness ?? entry.id))
-        .map((entry) => entry.acpmuxHarness ?? entry.id)
-        .join("\n"),
-    [catalog],
-  );
+  const installedIds = useMemo(() => {
+    let out = "";
+    for (let i = 0; i < catalog.harnesses.length; i += 1) {
+      const entry = catalog.harnesses[i]!;
+      const id = entry.acpmuxHarness ?? entry.id;
+      if (entry.installed && entry.pickable && !HIDDEN_HARNESSES.has(id)) {
+        out = out ? `${out}\n${id}` : id;
+      }
+    }
+    return out;
+  }, [catalog]);
 
-  const idsToCheck = useMemo(
-    () => (installedIds ? installedIds.split("\n") : []).filter((id) => checks > 0 || !seededHealth[id]).join("\n"),
-    [checks, installedIds, seededHealth],
-  );
+  const idsToCheck = useMemo(() => {
+    if (!installedIds) return "";
+    if (checks > 0) return installedIds;
+    let out = "";
+    for (let start = 0; start <= installedIds.length;) {
+      const nl = installedIds.indexOf("\n", start);
+      const end = nl === -1 ? installedIds.length : nl;
+      const id = installedIds.slice(start, end);
+      if (!seededHealth[id]) out = out ? `${out}\n${id}` : id;
+      if (nl === -1) break;
+      start = nl + 1;
+    }
+    return out;
+  }, [checks, installedIds, seededHealth]);
 
   useEffect(() => {
     let active = true;
@@ -207,9 +220,12 @@ export function PostOnboardingAgents({
   );
   const canExpand = expanded || selectPostOnboardingRows(allRows, checking, effectiveHealth, true).length > rows.length;
 
-  const waiting = Object.keys(progress)
-    .filter((harness) => progress[harness]?.kind === "waiting")
-    .join("\n");
+  let waiting = "";
+  for (const harness in progress) {
+    if (Object.hasOwn(progress, harness) && progress[harness]?.kind === "waiting") {
+      waiting = waiting ? `${waiting}\n${harness}` : harness;
+    }
+  }
 
   useEffect(() => {
     if (!waiting) return;
