@@ -5,7 +5,7 @@ import { newId } from "@cloud-ts/protocol";
 import { type Json, slashCommands } from "./map.ts";
 import { harnessProcess } from "../procs.ts";
 import { type AcpState, applyUpdate, stateFrom, toOptions } from "./options.ts";
-import { type AcpKind, HARNESSES, type Harness, harnessAvailable, harnessCommand } from "./registry.ts";
+import { type AcpKind, HARNESSES, type Harness, harnessAvailable, harnessCommand, incompatibleHarness } from "./registry.ts";
 import { AcpSession } from "./session.ts";
 import type { AgentHost, AgentSession, Emit, McpServerEntry, StartOpts } from "./types.ts";
 import type { LoadWatch } from "../ext/move-load.ts";
@@ -169,6 +169,7 @@ export class AcpProcess {
   abortInitialization() {
     this.rejectPending("session closed");
     this.onNotify = () => {};
+    this.onRequest = async () => ({});
     if (this.exited) return;
     this.proc.kill("SIGTERM");
     // Same grace as terminal close. Keep the child handle, never look up a replacement by session or PID.
@@ -424,7 +425,7 @@ export class AcpHost implements AgentHost {
 
   async start(opts: StartOpts, emit: Emit): Promise<{ session: AgentSession; warmHit: boolean }> {
     // Account pickers may group harnesses whose saved sessions are incompatible.
-    if (opts.resume && opts.resume.agent !== this.kind && (this.harness.requireSavedSession || HARNESSES[opts.resume.agent as AcpKind]?.requireSavedSession)) {
+    if (opts.resume && incompatibleHarness(opts.resume.agent, this.kind)) {
       throw new Error("Reopen this chat with its original harness.");
     }
     // Env is fixed at spawn, so a start with its own env needs its own process: unless the adapter takes a new
@@ -435,13 +436,17 @@ export class AcpHost implements AgentHost {
     if (!w && !ownProcess && this.making.length) {
       // The warm instance is still being made (a machine's first moments): wait for it, do not start a second.
       await this.making[0];
+      opts.signal?.throwIfAborted();
       w = this.takeWarm();
     }
     this.used = true;
     this.refill(); // in the background
     const want = { model: opts.model, effort: opts.effort, mode: opts.mode, config: opts.config };
     const session = new AcpSession(this, opts.sessionId, emit, want, opts.env);
+    const abandon = () => session.close(true);
+    opts.signal?.addEventListener("abort", abandon);
     try {
+      opts.signal?.throwIfAborted();
       if (opts.load || opts.resume) {
         // An existing harness session, loaded on the warm process when there is one: a chat moved
         // here (`load`: its replay past what the thread has is shown, and it must load), or one this
@@ -468,7 +473,7 @@ export class AcpHost implements AgentHost {
         const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
         mkdirSync(cwd, { recursive: true });
         try {
-          const acp = await this.spawnInitialized(cwd, opts.env);
+          const acp = await this.spawnInitialized(cwd, opts.env, undefined, opts.signal);
           try {
             live = await this.newSession(acp, cwd);
           } catch (e) {
@@ -476,6 +481,7 @@ export class AcpHost implements AgentHost {
             throw e;
           }
         } catch (e) {
+          if (opts.signal?.aborted) throw e;
           this.known.error = (e as Error).message; // the harness itself does not start here
           this.onWarmChange();
           throw e;
@@ -493,6 +499,7 @@ export class AcpHost implements AgentHost {
       w?.acp.kill();
       throw e;
     } finally {
+      opts.signal?.removeEventListener("abort", abandon);
       opts.load?.watch?.end();
     }
   }

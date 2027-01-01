@@ -150,6 +150,11 @@ export const HARNESSES: Record<AcpKind, Harness> = {
   muse: { id: "muse", name: "Muse Code", command: ["muse-acp"], envVar: "CLOUD_TS_MUSE_ACP" },
 };
 
+/** A picker family can include harnesses with incompatible session stores. */
+export function incompatibleHarness(a: string, b: string): boolean {
+  return a !== b && !!(HARNESSES[a as AcpKind]?.requireSavedSession || HARNESSES[b as AcpKind]?.requireSavedSession);
+}
+
 export const ACP_KINDS = Object.keys(HARNESSES) as AcpKind[];
 
 /** The adapter from this checkout's node_modules when present (development), else from PATH (image). */

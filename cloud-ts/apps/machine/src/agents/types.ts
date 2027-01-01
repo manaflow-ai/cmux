@@ -43,6 +43,8 @@ export interface AgentSession {
 
 export type StartOpts = {
   sessionId: string;
+  /** Released while the machine is still opening this session. */
+  signal?: AbortSignal;
   model?: string;
   effort?: Effort;
   mode?: PermissionMode;

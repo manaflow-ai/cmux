@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import type { ChatEvent, PromptPart, QueuedPrompt, SessionOptions, SessionResume, SlashCommand } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import type { AcpHost, AcpProcess, Live } from "./acp.ts";
@@ -231,7 +231,10 @@ export class AcpSession implements AgentSession {
   async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; cwd?: string; replay?: { skipUserTurns: number; watch?: LoadWatch } } = {}): Promise<void> {
     const cwd = o.cwd ?? this.cwd;
     const wanted = o.acpSessionId ?? this.acpSessionId;
-    mkdirSync(cwd, { recursive: true });
+    if (!o.replay && this.host.harness.requireSavedSession) {
+      // An empty replacement at the same path is not the original project.
+      if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error("Restore the original chat folder, then try again.");
+    } else mkdirSync(cwd, { recursive: true });
     const watch = o.replay?.watch;
     const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch, this.lifetime.signal));
     // A move can release this session after initialize answered but before we own the process.
@@ -269,6 +272,7 @@ export class AcpSession implements AgentSession {
         // fall through to load
       }
     }
+    this.lifetime.signal.throwIfAborted();
     if (how === "new" && wanted && caps.load) {
       this.replay = "drop";
       try {
@@ -280,12 +284,12 @@ export class AcpSession implements AgentSession {
         this.replay = null;
       }
     }
+    this.lifetime.signal.throwIfAborted();
     // Replacing the saved ID would strand the original chat even if its CLI store comes back.
     // ACP load normally omits the ID. Reject a reply that explicitly names a different one.
     const loaded = result && typeof result === "object" && !Array.isArray(result) && (result.sessionId === undefined || result.sessionId === wanted);
     if (!o.replay && this.host.harness.requireSavedSession && (how === "new" || !loaded)) {
       this.onExit(acp);
-      acp.onRequest = async () => ({});
       acp.abortInitialization();
       throw new Error(`${this.host.harness.name} couldn't reopen this chat. Check the account and saved session in the original folder, then try again or start a new chat.`);
     }
@@ -427,12 +431,13 @@ export class AcpSession implements AgentSession {
     return this.chain as Promise<void>;
   }
 
-  close() {
+  close(opening = false) {
     this.lifetime.abort();
     this.settleCards();
     const acp = this.acp;
     this.acp = null;
-    acp?.kill();
+    if (opening) acp?.abortInitialization();
+    else acp?.kill();
   }
 }
 
