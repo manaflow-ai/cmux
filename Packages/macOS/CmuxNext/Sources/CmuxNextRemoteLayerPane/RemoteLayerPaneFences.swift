@@ -74,6 +74,7 @@ final class RemoteLayerPaneFences {
     private var source: (any RemoteLayerFenceSource)?
     /// When each fence still unanswered, and each of the newest few, was sent (uptime nanoseconds).
     private var sentAt: [UInt64: UInt64] = [:]
+    var trackedSentCount: Int { sentAt.count }
     /// For the newest fences the helper's commits carried: how long after cmux sent each one the helper's commit went
     /// out (nanoseconds). cmux's own commit follows its send by the rest of its frame, so this bounds the hold.
     private(set) var helperLag: [UInt64] = []
@@ -127,8 +128,16 @@ final class RemoteLayerPaneFences {
         guard missed == nil else { return }
         if !answers.isAnswered(number) {
             miss(number)
-        } else if let next = sentAt.keys.filter({ $0 > number && !answers.isAnswered($0) }).min() {
-            time(next)
+        } else {
+            var nextFence: UInt64?
+            for key in sentAt.keys where key > number && !answers.isAnswered(key) {
+                if let current = nextFence {
+                    if key < current { nextFence = key }
+                } else {
+                    nextFence = key
+                }
+            }
+            if let nextFence { time(nextFence) }
         }
     }
 
@@ -175,11 +184,13 @@ final class RemoteLayerPaneFences {
     func resized(_ resized: RemoteLayerMessage.Resized) {
         guard let fence = resized.fence else { return }
         carried += 1
-        if let sentAt = sentAt[fence], let committed = resized.committed, committed >= sentAt {
-            helperLag.append(committed - sentAt)
+        if let sentAtTime = sentAt.removeValue(forKey: fence), let committed = resized.committed, committed >= sentAtTime {
+            helperLag.append(committed - sentAtTime)
             if helperLag.count > Self.timings { helperLag.removeFirst(helperLag.count - Self.timings) }
         }
-        sentAt = sentAt.filter { $0.key > fence }
+        if !sentAt.isEmpty && sentAt.keys.contains(where: { $0 < fence }) {
+            sentAt = sentAt.filter { $0.key > fence }
+        }
     }
 
     /// The helper is gone: nothing may stay held for it.

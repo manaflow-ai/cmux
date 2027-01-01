@@ -42,6 +42,7 @@ package final class KeyRequests {
     @ObservationIgnored private var waiting: [(request: Request, end: (Outcome) -> Void)] = []
     /// Ids ended before their ask was added (the asker's connection closed first); bounded.
     @ObservationIgnored private var endedEarly: [String] = []
+    @ObservationIgnored private var endedEarlySet: Set<String> = []
     /// Bumped on every change, so a page watching it reads the list again (no value in it).
     package private(set) var revision = 0
     /// Run on every change with the new ``revision`` (Settings > Keys' event stream).
@@ -73,24 +74,31 @@ package final class KeyRequests {
     @discardableResult
     package func add(id: String = KeyRequests.newID(), name: String, purpose: String, hosts: [String], ttl: String?, requester: String,
                      at date: Date = Date(), end: @escaping (Outcome) -> Void) -> String {
-        if let early = endedEarly.firstIndex(of: id) {
-            endedEarly.remove(at: early)
+        if endedEarlySet.remove(id) != nil {
+            if let early = endedEarly.firstIndex(of: id) { endedEarly.remove(at: early) }
             end(.cancelled)
             return id
         }
         // Same name: the newer ask wins; the older one's agent hears cancelled.
-        let replaced = waiting.filter { $0.request.name == name }
-        waiting.removeAll { $0.request.name == name }
-        var dropped: [(request: Request, end: (Outcome) -> Void)] = []
-        while waiting.count >= Self.limit, let oldest = waiting.first {
-            dropped.append(oldest)
-            waiting.removeFirst()
+        var kept: [(request: Request, end: (Outcome) -> Void)] = []
+        kept.reserveCapacity(min(waiting.count + 1, Self.limit))
+        var ended: [(request: Request, end: (Outcome) -> Void)] = []
+        for entry in waiting {
+            if entry.request.name == name {
+                ended.append(entry)
+            } else {
+                kept.append(entry)
+            }
+        }
+        while kept.count >= Self.limit {
+            ended.append(kept.removeFirst())
         }
         let request = Request(id: id, name: name, purpose: purpose, hosts: hosts, ttl: ttl, requester: requester, askedAt: date)
-        waiting.append((request, end))
+        kept.append((request, end))
+        waiting = kept
         changed()
         onAdded?(request)
-        for old in replaced + dropped {
+        for old in ended {
             onEnded?(old.request.id)
             old.end(.cancelled)
         }
@@ -112,8 +120,13 @@ package final class KeyRequests {
     /// yet, as soon as it is.
     package func abandon(_ id: String) {
         guard !finish(id, .cancelled) else { return }
+        if !endedEarlySet.insert(id).inserted {
+            if let index = endedEarly.firstIndex(of: id) { endedEarly.remove(at: index) }
+        }
         endedEarly.append(id)
-        if endedEarly.count > Self.limit { endedEarly.removeFirst() }
+        while endedEarly.count > Self.limit {
+            endedEarlySet.remove(endedEarly.removeFirst())
+        }
     }
 
     /// Adds `ask` as request `id` and waits for its end. A cancel of the calling task (the request's

@@ -29,7 +29,8 @@ public actor ImportedDataStore {
     @discardableResult
     public func save(_ batch: ImportBatch) throws -> (saved: ImportBatch, displaced: ImportBatch?) {
         var batch = batch
-        if let earlier = sources().first(where: { $0.sourceKey == batch.source.sourceKey }) {
+        let existing = sources()
+        if let earlier = existing.first(where: { $0.sourceKey == batch.source.sourceKey }) {
             batch.source = batch.source.fences(adding: earlier)
             // A re-import that brought no cookies (bookmarks only, or none written) keeps the cookies' sync.
             if batch.source.syncedCookieFile == nil { batch.source.syncedCookieFile = earlier.syncedCookieFile }
@@ -39,11 +40,18 @@ public actor ImportedDataStore {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONCoders.encodeSecondsSince1970Sorted(batch).write(to: file, options: .atomic)
         var displaced: ImportBatch?
-        for old in sources() where old.sourceKey == batch.source.sourceKey && old.targetProfileID != batch.source.targetProfileID {
-            displaced = (try? Data(contentsOf: batchFile(old))).flatMap { try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: $0) }
-            try? FileManager.default.removeItem(at: batchFile(old))
+        var records: [ImportSourceRecord] = []
+        records.reserveCapacity(existing.count + 1)
+        for old in existing {
+            if old.sourceKey == batch.source.sourceKey {
+                if old.targetProfileID != batch.source.targetProfileID {
+                    displaced = (try? Data(contentsOf: batchFile(old))).flatMap { try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: $0) }
+                    try? FileManager.default.removeItem(at: batchFile(old))
+                }
+            } else {
+                records.append(old)
+            }
         }
-        var records = sources().filter { $0.sourceKey != batch.source.sourceKey }
         records.append(batch.source)
         try JSONCoders.encodeSecondsSince1970Sorted(records).write(to: sourcesFile, options: .atomic)
         return (batch, displaced)
@@ -144,11 +152,13 @@ public actor ImportedDataStore {
     public func removeImported(profile: String) throws -> [ImportBatch] {
         let removed = batches(profile: profile)
         try? FileManager.default.removeItem(at: directory.appending(path: profile, directoryHint: .isDirectory))
-        try stopSync(profile: profile)
-        // Its cookies stop coming over too: a removed import is not brought back by a change in the browser.
-        for record in sources() where record.targetProfileID == profile && record.syncedCookieFile != nil {
-            try stopCookieSync(sourceKey: record.sourceKey)
+        // Both history and cookie sync stop in one atomic sources.json rewrite.
+        var records = sources()
+        for index in records.indices where records[index].targetProfileID == profile {
+            records[index].syncedHistoryFile = nil
+            records[index].syncedCookieFile = nil
         }
+        try JSONCoders.encodeSecondsSince1970Sorted(records).blockingWrite(to: sourcesFile, options: .atomic)
         return removed
     }
 
@@ -195,13 +205,24 @@ public actor ImportedDataStore {
     /// `ranges` sorted, with overlapping and touching ones merged: each Clear History
     /// ends now, so repeated clears collapse into a few fences instead of growing the record.
     public static func coalesced(_ ranges: [DateInterval]) -> [DateInterval] {
-        ranges.sorted { $0.start < $1.start }.reduce(into: []) { merged, range in
-            if let last = merged.last, range.start <= last.end {
-                merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, range.end))
+        guard ranges.count > 1 else { return ranges }
+        let sorted = ranges.sorted { $0.start < $1.start }
+        var iterator = sorted.makeIterator()
+        guard var current = iterator.next() else { return [] }
+        var merged: [DateInterval] = []
+        merged.reserveCapacity(sorted.count)
+        while let range = iterator.next() {
+            if range.start <= current.end {
+                if range.end > current.end {
+                    current = DateInterval(start: current.start, end: range.end)
+                }
             } else {
-                merged.append(range)
+                merged.append(current)
+                current = range
             }
         }
+        merged.append(current)
+        return merged
     }
 
     /// Every batch imported into `profile`.

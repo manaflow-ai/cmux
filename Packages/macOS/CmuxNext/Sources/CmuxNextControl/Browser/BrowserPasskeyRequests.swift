@@ -40,9 +40,17 @@ public actor BrowserPasskeyRequests {
     private let ttl: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
     private var pending: [String: Pending] = [:]
-    /// How the last answered requests ended, newest last, so an agent that waits reads `triggered` or `failed`
-    /// after the person's click instead of `unknown` (at most ``outcomeLimit``).
-    private var outcomes: [(id: String, status: BrowserPasskeyStatus)] = []
+    private struct OutcomeNode {
+        var status: BrowserPasskeyStatus
+        var prev: String?
+        var next: String?
+    }
+
+    /// How the last answered requests ended (O(1) bounded FIFO map), so an agent that waits reads `triggered`
+    /// or `failed` after the person's click instead of `unknown` (at most ``outcomeLimit``).
+    private var outcomes: [String: OutcomeNode] = [:]
+    private var outcomeHead: String?
+    private var outcomeTail: String?
     private static let outcomeLimit = 64
 
     /// - Parameters:
@@ -70,8 +78,12 @@ public actor BrowserPasskeyRequests {
     public func raise(tabID: String, agent: String, site: String, reason: String? = nil,
                       trigger: @escaping @Sendable () async throws -> Void) async throws -> Raised {
         let instant = now()
-        let replaced = pending.filter { $0.value.request.tabID == tabID || $0.value.expires <= instant }.map(\.key).sorted()
-        for id in replaced { pending[id] = nil }
+        var replaced: [String] = []
+        for (id, entry) in pending where entry.request.tabID == tabID || entry.expires <= instant {
+            replaced.append(id)
+        }
+        replaced.sort()
+        for id in replaced { pending.removeValue(forKey: id) }
         for id in replaced { await host.withdraw(id) }
         let id = UUID().uuidString
         if await host.isInFront(tabID: tabID) {
@@ -111,12 +123,33 @@ public actor BrowserPasskeyRequests {
     /// Whether request `id` still waits for the person (`pending`), how it ended (`triggered`: the person clicked
     /// it, or the tab was in front; `failed`; `expired`), or `unknown` (replaced, or never raised).
     public func status(_ id: String) -> BrowserPasskeyStatus {
-        guard let request = pending[id] else { return outcomes.last { $0.id == id }?.status ?? .unknown }
+        guard let request = pending[id] else { return outcomes[id]?.status ?? .unknown }
         return now() < request.expires ? .pending : .expired
     }
 
     private func remember(_ id: String, _ status: BrowserPasskeyStatus) {
-        outcomes.append((id, status))
-        if outcomes.count > Self.outcomeLimit { outcomes.removeFirst(outcomes.count - Self.outcomeLimit) }
+        if var existing = outcomes[id] {
+            existing.status = status
+            outcomes[id] = existing
+            return
+        }
+        if outcomes.count >= Self.outcomeLimit, let oldest = outcomeHead {
+            if let removed = outcomes.removeValue(forKey: oldest) {
+                outcomeHead = removed.next
+                if let next = removed.next {
+                    outcomes[next]?.prev = nil
+                } else {
+                    outcomeTail = nil
+                }
+            }
+        }
+        let oldTail = outcomeTail
+        outcomes[id] = OutcomeNode(status: status, prev: oldTail, next: nil)
+        if let oldTail {
+            outcomes[oldTail]?.next = id
+        } else {
+            outcomeHead = id
+        }
+        outcomeTail = id
     }
 }

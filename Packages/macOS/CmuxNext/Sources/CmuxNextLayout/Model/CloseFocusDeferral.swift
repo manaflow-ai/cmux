@@ -6,7 +6,7 @@ public struct CloseFocusDeferral {
     private var isDeferring = false
     private var expectingStandIn: PaneID?
     private var provisional: PaneID?
-    private var closedGenerations: [PendingPaneClose: UInt64] = [:]
+    private var closedGenerations: [PaneID: (transaction: LayoutTransactionID, generation: UInt64)] = [:]
 
     public init() {}
 
@@ -25,26 +25,29 @@ public struct CloseFocusDeferral {
 
     /// Records the focus `generation` when an optimistic `close` hid the focused pane.
     public mutating func rememberClosed(_ close: PendingPaneClose, generation: UInt64) {
-        closedGenerations = closedGenerations.filter { $0.key.pane != close.pane }
-        closedGenerations[close] = generation
+        closedGenerations[close.pane] = (close.transaction, generation)
     }
 
     /// Returns and clears the remembered focus `generation` for `close`, if it hid the focused pane.
     public mutating func takeClosed(_ close: PendingPaneClose) -> UInt64? {
-        closedGenerations.removeValue(forKey: close)
+        guard let entry = closedGenerations[close.pane], entry.transaction == close.transaction else { return nil }
+        closedGenerations.removeValue(forKey: close.pane)
+        return entry.generation
     }
 
     /// Rekeys a remembered focus generation when a handed-off hold is adopted under a replacement close.
     mutating func rekeyClosed(from oldTransaction: LayoutTransactionID, to replacement: PendingPaneClose) {
-        guard let match = closedGenerations.first(where: { $0.key.pane == replacement.pane && $0.key.transaction == oldTransaction }) else { return }
-        closedGenerations.removeValue(forKey: match.key)
-        closedGenerations[replacement] = match.value
+        guard let entry = closedGenerations[replacement.pane], entry.transaction == oldTransaction else { return }
+        closedGenerations[replacement.pane] = (replacement.transaction, entry.generation)
     }
 
     mutating func prune(_ paneCloses: [PaneID: PaneCloseHold]) {
-        if !closedGenerations.isEmpty {
-            closedGenerations = closedGenerations.filter { paneCloses[$0.key.pane]?.transaction == $0.key.transaction }
+        guard !closedGenerations.isEmpty else { return }
+        var stale: [PaneID] = []
+        for (pane, entry) in closedGenerations where paneCloses[pane]?.transaction != entry.transaction {
+            stale.append(pane)
         }
+        for pane in stale { closedGenerations.removeValue(forKey: pane) }
     }
 
     mutating func noteOverlaid(focused: PaneID?, paneCloses: [PaneID: PaneCloseHold], screens: [LayoutScreen]) {
