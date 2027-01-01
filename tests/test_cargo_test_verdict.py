@@ -355,6 +355,14 @@ class Scope(unittest.TestCase):
                                     f"cmux-tui-spec.yml's acpmux tests job misses acpmux's tests/{name}.rs, which "
                                     f"holds a test a plain run starts: add `--test {name}` to its suites")
             self.assertIn("v2_gate_home", found)
+            # acpmux's Linux sandbox targets alone start a chat in the real sandbox. No job ran them on a merge, so
+            # nothing showed that every chat another device started on a Cloud machine was refused (cmux#88864).
+            linux = {posixpath.basename(path)[:-3] for path in tree.files(f"{self.CRATE}/tests", ".rs")
+                     if posixpath.dirname(path) == f"{self.CRATE}/tests" and "sandbox" in posixpath.basename(path)
+                     and 'target_os = "linux"' in tree.text(path)}
+            self.assertIn("remote_sandbox", linux)
+            self.assertEqual(linux - named["--test"], set(),
+                             "cmux-tui-spec.yml's acpmux tests job runs none of these: add `--test NAME` to its suites")
             # tests/transfer_cli is the session-move matrix (moving chats between machines, their histories, the
             # pausing; cmuxterm-hq session-move-matrix-probe.yml runs it every 3 h) and no pull request job ran it:
             # cmux#56653 sent a new hidden first-turn block the test agents did not strip, merged green, and every
