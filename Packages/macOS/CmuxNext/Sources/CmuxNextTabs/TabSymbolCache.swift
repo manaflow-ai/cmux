@@ -27,8 +27,13 @@ final class TabSymbolCache {
         let scale: CGFloat
     }
 
+    private static let limit = 256
     private var cache: [ImageKey: CGImage] = [:]
+    private var cacheOrder: [ImageKey] = []
+    private var cacheHead = 0
     private var layerCache: [LayerKey: Any] = [:]
+    private var layerOrder: [LayerKey] = []
+    private var layerHead = 0
 
     func image(named name: String, tint: NSColor, pointSize: CGFloat, size: CGFloat, scale: CGFloat) -> CGImage? {
         let resolved = tint.usingColorSpace(.sRGB) ?? tint
@@ -63,8 +68,16 @@ final class TabSymbolCache {
         symbol.draw(in: CGRect(x: (size - drawSize.width) / 2, y: (size - drawSize.height) / 2, width: drawSize.width, height: drawSize.height))
         NSGraphicsContext.restoreGraphicsState()
         guard let image = context.makeImage() else { return nil }
-        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
+        while cache.count >= Self.limit, cacheHead < cacheOrder.count {
+            cache.removeValue(forKey: cacheOrder[cacheHead])
+            cacheHead += 1
+        }
+        if cacheHead >= Self.limit {
+            cacheOrder.removeFirst(cacheHead)
+            cacheHead = 0
+        }
         cache[key] = image
+        cacheOrder.append(key)
         return image
     }
 
@@ -96,8 +109,16 @@ final class TabSymbolCache {
             .layerContents(forContentsScale: scale) else {
             return nil
         }
-        if layerCache.count > 256 { layerCache.removeAll(keepingCapacity: true) }
+        while layerCache.count >= Self.limit, layerHead < layerOrder.count {
+            layerCache.removeValue(forKey: layerOrder[layerHead])
+            layerHead += 1
+        }
+        if layerHead >= Self.limit {
+            layerOrder.removeFirst(layerHead)
+            layerHead = 0
+        }
         layerCache[key] = contents
+        layerOrder.append(key)
         return contents
     }
 }

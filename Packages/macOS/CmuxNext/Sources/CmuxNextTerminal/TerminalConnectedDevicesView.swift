@@ -60,7 +60,10 @@ public final class TerminalConnectedDevicesView: NSView {
     public private(set) var content: Content?
     private let stack = NSStackView()
     private let strings = ModuleResourceBundle.terminal
+    private static let symbolCacheLimit = 32
     private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    private var symbolOrder: [SymbolKey] = []
+    private var symbolHead = 0
     private var cachedFittingHeight: (content: Content?, height: CGFloat)?
     var resolveSymbol: @MainActor (String, String?) -> NSImage? = {
         NSImage(systemSymbolName: $0, accessibilityDescription: $1)
@@ -115,8 +118,16 @@ public final class TerminalConnectedDevicesView: NSView {
         let key = SymbolKey(name: name, accessibilityDescription: accessibilityDescription)
         if let cached = cachedSymbols[key] { return cached }
         guard let image = resolveSymbol(name, accessibilityDescription) else { return NSImage() }
-        if cachedSymbols.count >= 32 { cachedSymbols.removeAll(keepingCapacity: true) }
+        while cachedSymbols.count >= Self.symbolCacheLimit, symbolHead < symbolOrder.count {
+            cachedSymbols.removeValue(forKey: symbolOrder[symbolHead])
+            symbolHead += 1
+        }
+        if symbolHead >= Self.symbolCacheLimit {
+            symbolOrder.removeFirst(symbolHead)
+            symbolHead = 0
+        }
         cachedSymbols[key] = image
+        symbolOrder.append(key)
         return image
     }
 

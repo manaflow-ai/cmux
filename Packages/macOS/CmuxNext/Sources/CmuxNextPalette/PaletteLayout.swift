@@ -348,7 +348,8 @@ enum PaletteText {
     /// configuration costs a millisecond or more in the symbol catalog.
     /// Tinting is per image view (`contentTintColor`), so one image serves
     /// every row. Bounded by the catalog's symbol names.
-    private static var symbols: [SymbolKey: NSImage] = [:]
+    private static let symbolCacheLimit = 1_024
+    private static var symbols: (entries: [SymbolKey: NSImage], order: [SymbolKey], head: Int) = ([:], [], 0)
     private struct SymbolKey: Hashable {
         let name: String
         let size: CGFloat
@@ -356,7 +357,7 @@ enum PaletteText {
 
     static func symbol(_ name: String, size: CGFloat) -> NSImage? {
         let key = SymbolKey(name: name, size: size)
-        if let cached = symbols[key] { return cached }
+        if let cached = symbols.entries[key] { return cached }
         let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
         guard let image = NSImage.packOverride(forSymbol: name, pointSize: size)
             ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
@@ -364,8 +365,16 @@ enum PaletteText {
             ?? (name.hasPrefix("brand:") ? AgentBrandCatalog.templateImage(brand: String(name.dropFirst(6)), size: size, fill: 1) : nil) else {
             return nil
         }
-        if symbols.count >= 1_024 { symbols.removeAll() }
-        symbols[key] = image
+        while symbols.entries.count >= Self.symbolCacheLimit, symbols.head < symbols.order.count {
+            symbols.entries.removeValue(forKey: symbols.order[symbols.head])
+            symbols.head += 1
+        }
+        if symbols.head >= Self.symbolCacheLimit {
+            symbols.order.removeFirst(symbols.head)
+            symbols.head = 0
+        }
+        symbols.entries[key] = image
+        symbols.order.append(key)
         return image
     }
 }

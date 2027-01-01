@@ -43,4 +43,29 @@ import Testing
         ]
         #expect(chipMeasures == 4)
     }
+
+    @Test func evictsOldestChipSizesFIFOInsteadOfWipingCache() {
+        let overlay = ShortcutHintOverlayView(fader: ImmediateFader())
+        overlay.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        var chipMeasures = 0
+        overlay.onMeasureChipSize = { chipMeasures += 1 }
+
+        let total = ShortcutHintOverlayView.chipSizeCacheLimit + 4
+        for i in 0..<total {
+            overlay.hints = [.init(text: "K\(i)", rect: CGRect(x: 20, y: 200, width: 120, height: 24), row: .target)]
+        }
+        #expect(chipMeasures == total)
+
+        // Entries inserted before the cap (K4..K63) stay warm across FIFO eviction, which a full removeAll() wipe would drop.
+        overlay.hints = [
+            .init(text: "K4", rect: CGRect(x: 40, y: 200, width: 120, height: 24), row: .target),
+            .init(text: "K\(ShortcutHintOverlayView.chipSizeCacheLimit - 1)", rect: CGRect(x: 40, y: 240, width: 120, height: 24), row: .target),
+            .init(text: "K\(total - 1)", rect: CGRect(x: 40, y: 280, width: 120, height: 24), row: .target),
+        ]
+        #expect(chipMeasures == total)
+
+        // Oldest entry was evicted FIFO.
+        overlay.hints = [.init(text: "K0", rect: CGRect(x: 40, y: 200, width: 120, height: 24), row: .target)]
+        #expect(chipMeasures == total + 1)
+    }
 }
