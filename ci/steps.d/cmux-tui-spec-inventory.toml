@@ -1,0 +1,34 @@
+# #91536 added fs-changed without stream metadata. Both cmux-tui-spec and cmux-next-guards
+# skip the affected landing tier. Run just the inventory on the merged tree, without cargo.
+# The checker stops at its first error: the same error on the base can hide a new one.
+[step.cmux-tui-spec-inventory]
+job = "linux"
+title = "cmux-tui runtime matches the spec inventory"
+about = "Check the runtime producers, spec metadata and inventory checker tests before landing"
+timeout = 120
+land_gate = true
+reads_diff = false
+inputs = [
+  "cmux-tui/scripts/check-spec-inventory.py",
+  "cmux-tui/scripts/test_check_spec_inventory.py",
+  "cmux-tui/bindings/styles/python.md",
+  "cmux-tui/spec/**",
+  "cmux-tui/crates/cmux-tui-core/src/**/*.rs",
+  "cmux-tui/crates/cmux-tui-hosts/src/**/*.rs",
+  "cmux-tui/crates/cmux-tui-apps/src/**/*.rs",
+  "cmux-tui/crates/cmux-tui-git/src/**/*.rs",
+  "cmux-tui/crates/cmux-tui-stores/src/**/*.rs",
+  "cmux-tui/crates/cmux-tui-runtime/src/**/*.rs",
+  "cmux-tui/crates/cmux-tui-cloud-conversations/src/stream.rs",
+  "cmux-tui/crates/cmux-tui/src/app.rs",
+  "cmux-tui/crates/cmux-tui/src/app/**/*.rs",
+  "cmux-tui/crates/cmux-tui/src/config.rs",
+  "cmux-tui/crates/cmux-tui/src/config/*.rs",
+  "cmux-tui/crates/cmux-terminal-host-protocol/src/terminal_host_protocol.rs",
+  "cmux-tui/crates/cmux-tui-machine-protocol/src/lib.rs",
+  "cmux-tui/crates/cmux-tui-machine-agent-protocol/src/lib.rs",
+]
+run = '''
+python3 cmux-tui/scripts/check-spec-inventory.py
+python3 cmux-tui/scripts/test_check_spec_inventory.py
+'''
