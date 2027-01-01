@@ -2514,20 +2514,30 @@ export const onlyCompaction = (rows: readonly AcpmuxRow[]) => {
 };
 
 /// The calls `rows` made, as a fold's line counts them.
-const callsIn = (rows: readonly AcpmuxRow[]) =>
-  rows
-    .flatMap(withoutDrafts)
-    .reduce((n, row) => n + (row.kind === "activity" ? (row.items ?? []).filter((item) => item.tool).length : 0), 0);
+function callsIn(rows: readonly AcpmuxRow[]): number {
+  let count = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = withoutDraftsRow(rows[i]!);
+    if (!row || row.kind !== "activity" || !row.items) continue;
+    for (let j = 0; j < row.items.length; j += 1) {
+      if (row.items[j]!.tool) count += 1;
+    }
+  }
+  return count;
+}
 
 /// Names of the subagents `body` draws a row for (groups, started and done lines).
-const shownAgentNames = (body: readonly AcpmuxRow[]): ReadonlySet<string> =>
-  new Set(
-    body.flatMap((row) =>
-      isSubagentGroup(row) || row.kind === SUBAGENT_STARTED || row.kind === SUBAGENT_DONE
-        ? (row.subagents ?? []).map((agent) => agent.name.trim())
-        : [],
-    ),
-  );
+function shownAgentNames(body: readonly AcpmuxRow[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (let i = 0; i < body.length; i += 1) {
+    const row = body[i]!;
+    if (!(isSubagentGroup(row) || row.kind === SUBAGENT_STARTED || row.kind === SUBAGENT_DONE)) continue;
+    const subagents = row.subagents;
+    if (!subagents) continue;
+    for (let j = 0; j < subagents.length; j += 1) names.add(subagents[j]!.name.trim());
+  }
+  return names;
+}
 
 /// An activity row whose items are all Agent calls (agentCalls.ts) for a subagent `shown` already draws
 /// a row for, matched by call name. An Agent call with no subagent row (failed before acpmux named one) never counts.
@@ -2541,19 +2551,25 @@ const onlySpawnsShownAgents = (row: AcpmuxRow, shown: ReadonlySet<string>) =>
 
 /// A segment's work that is only subagents: their rows and the Agent calls that spawned them
 /// (`onlySpawnsShownAgents`). Started and failed lines stay beside the fold (`staysOut`), so the work may hold only the call.
-const subagentsOnly = (work: readonly AcpmuxRow[], shown: ReadonlySet<string>) => {
-  const rows = work.flatMap(withoutDrafts);
-  return (
-    rows.length > 0 &&
-    rows.every(
-      (row) =>
+function subagentsOnly(work: readonly AcpmuxRow[], shown: ReadonlySet<string>): boolean {
+  let sawAny = false;
+  for (let i = 0; i < work.length; i += 1) {
+    const row = withoutDraftsRow(work[i]!);
+    if (!row) continue;
+    sawAny = true;
+    if (
+      !(
         isSubagentGroup(row) ||
         row.kind === SUBAGENT_STARTED ||
         row.kind === SUBAGENT_DONE ||
-        onlySpawnsShownAgents(row, shown),
-    )
-  );
-};
+        onlySpawnsShownAgents(row, shown)
+      )
+    ) {
+      return false;
+    }
+  }
+  return sawAny;
+}
 
 const isUnsent = (row: AcpmuxRow) => Boolean(row.pending || row.failed);
 
@@ -2680,40 +2696,69 @@ function aroundReplies(
   const flush = () => {
     // A call with no input draws as nothing, as in the open fold (withoutDrafts, after mergeShortNotes),
     // so a draft-only row still ends a run there.
-    const all = stretch.flatMap((row) => (isEdit(row) ? (lineWork(row) ?? []) : [row]));
+    const all: AcpmuxRow[] = [];
+    for (let i = 0; i < stretch.length; i += 1) {
+      const row = stretch[i]!;
+      if (isEdit(row)) {
+        const extra = lineWork(row);
+        if (extra) all.push(extra);
+      } else {
+        all.push(row);
+      }
+    }
     stretch = [];
     // Another agent's message keeps its line only beside a run, which it folds with (messageRuns.ts);
     // messages alone fold under Worked for, as work does.
     if (arm === "runs") {
-      const drawn = mergeShortNotes(all, keep, edits).flatMap(withoutDrafts);
-      if (!drawn.some(isRun)) return;
-      shaped.push(
-        ...drawn.filter((row) => isRun(row) || isReceivedLine(row)).map((row) => (isRun(row) ? line(row) : row)),
-      );
+      const merged = mergeShortNotes(all, keep, edits);
+      const drawn: AcpmuxRow[] = [];
+      let hasRun = false;
+      for (let i = 0; i < merged.length; i += 1) {
+        const row = withoutDraftsRow(merged[i]!);
+        if (!row) continue;
+        drawn.push(row);
+        if (isRun(row)) hasRun = true;
+      }
+      if (!hasRun) return;
+      for (let i = 0; i < drawn.length; i += 1) {
+        const row = drawn[i]!;
+        if (isRun(row)) shaped.push(line(row));
+        else if (isReceivedLine(row)) shaped.push(row);
+      }
       return;
     }
-    const work = all.flatMap(withoutDrafts);
+    const work: AcpmuxRow[] = [];
     let from = -1;
     let to = -1;
     let toolCount = 0;
-    for (let i = 0; i < work.length; i += 1) {
-      const row = work[i]!;
+    for (let i = 0; i < all.length; i += 1) {
+      const row = withoutDraftsRow(all[i]!);
+      if (!row) continue;
+      const idx = work.length;
+      work.push(row);
       if (isRun(row)) {
-        if (from === -1) from = i;
-        to = i;
+        if (from === -1) from = idx;
+        to = idx;
         toolCount += row.toolCount ?? 0;
       }
     }
     if (from === -1) return;
-    const receivedBefore: typeof work = [];
-    const receivedAfter: typeof work = [];
-    const parts: typeof work = [];
+    const receivedBefore: AcpmuxRow[] = [];
+    const receivedAfter: AcpmuxRow[] = [];
+    const items: AcpmuxActivity[] = [];
     const joined: string[] = [];
     let version = 0;
     for (let i = 0; i < work.length; i += 1) {
       const row = work[i]!;
       if (i >= from && i <= to && (isRun(row) || isShortNote(row))) {
-        parts.push(row);
+        if (isRun(row)) {
+          const rowItems = row.items;
+          if (rowItems) {
+            for (let j = 0; j < rowItems.length; j += 1) items.push(rowItems[j]!);
+          }
+        } else {
+          items.push({ kind: "note", text: row.text!.trim() });
+        }
         joined.push(row.id);
         version = mixVersion(version, row.version);
       }
@@ -2722,17 +2767,17 @@ function aroundReplies(
         else if (i > from) receivedAfter.push(row);
       }
     }
+    for (let i = 0; i < receivedBefore.length; i += 1) shaped.push(receivedBefore[i]!);
     shaped.push(
-      ...receivedBefore,
       line({
         ...work[from]!,
-        items: parts.flatMap((row) => (isRun(row) ? (row.items ?? []) : [{ kind: "note", text: row.text!.trim() }])),
+        items,
         toolCount,
         joined,
         version,
       }),
-      ...receivedAfter,
     );
+    for (let i = 0; i < receivedAfter.length; i += 1) shaped.push(receivedAfter[i]!);
   };
   for (const row of rows) {
     if (out(row)) {
@@ -3109,21 +3154,29 @@ function shapeTurn(
   // whose question another agent's message cut off stays out (`cutOff`). A turn with no answer (a
   // Codex turn failed before `final_answer`) keeps its last reply out so the fold never hides everything.
   const repliesArm = experimentArm(turnFoldReplies);
-  const lastWords = answer
-    ? undefined
-    : [...body].reverse().find((row) => replies.has(row.id) && row.inBackground === undefined);
+  let lastWords: AcpmuxRow | undefined;
+  if (!answer) {
+    for (let i = body.length - 1; i >= 0; i -= 1) {
+      const row = body[i]!;
+      if (replies.has(row.id) && row.inBackground === undefined) {
+        lastWords = row;
+        break;
+      }
+    }
+  }
   // Under every arm, the fold never hides a reply the person is meant to read (`answerProse`): Lawrence's
   // "everything but final assistant message" is the narration and work around it, not an answer written
   // before a call (Leo: "bro the text getting overly hidden bug is here again", over a closed "Worked for
   // 16s" that hid a bulleted answer sent on by SendMessage, only its one-line receipt beside it).
-  const keptByArm: ReadonlySet<string> =
-    repliesArm === "answer"
-      ? new Set([
-          ...(cutOff ? [cutOff.reply.id] : []),
-          ...(lastWords ? [lastWords.id] : []),
-          ...answerProse(body, answer),
-        ])
-      : replies;
+  let keptByArm: ReadonlySet<string>;
+  if (repliesArm === "answer") {
+    const keptSet = new Set<string>(answerProse(body, answer));
+    if (cutOff) keptSet.add(cutOff.reply.id);
+    if (lastWords) keptSet.add(lastWords.id);
+    keptByArm = keptSet;
+  } else {
+    keptByArm = replies;
+  }
   const allSteerDialogue = steerDialogueIn(body);
   // The `stacked` and `inline` arms (turnFoldSteered.experiment.ts) fold the whole turn under one
   // Worked for: `stacked` keeps steers under the prompt (`stackSteers`), `inline` folds them in place.
@@ -3217,10 +3270,21 @@ function shapeTurn(
           keptOut.has(row.id) ||
           (row.kind === "activity" && (row.items ?? []).some((item) => awaitsPermission(item.tool)))));
     const out = outWhen(open);
-    const work = [...before, ...after].filter((row) => !out(row));
+    const work: AcpmuxRow[] = [];
+    for (let i = 0; i < before.length; i += 1) {
+      const row = before[i]!;
+      if (!out(row)) work.push(row);
+    }
+    for (let i = 0; i < after.length; i += 1) {
+      const row = after[i]!;
+      if (!out(row)) work.push(row);
+    }
     // A row drawn beside the closed fold is not in the card: the card takes its first row's id.
     // A file change with no input changed nothing (toolGroups.ts `isDraftCall`).
-    edits.push(...work.flatMap(withoutDrafts).filter(isEdit));
+    for (let i = 0; i < work.length; i += 1) {
+      const drawn = withoutDraftsRow(work[i]!);
+      if (drawn && isEdit(drawn)) edits.push(drawn);
+    }
     // A turn of only the agent's replies and the person's steers did no work to fold: it draws as it
     // ran (agent-pane-steer-split.test.ts). Reports from other agents fold like work.
     const dialogue = work.every(isDialogue);
@@ -3317,8 +3381,27 @@ function shapeTurn(
     // Such a line with nothing under it when closed reads as words alone, "Worked for 3s" with no
     // chevron and no toggle (`foldEmpty`, TurnRows.tsx `WorkedFor`), as a failed turn's does: a
     // chevron over nothing promises rows the line never opens to.
-    const holdsNothing =
-      holdsHeader && [...before, ...after].filter((row) => !outWhen(false)(row)).flatMap(withoutDrafts).length === 0;
+    let holdsNothing = false;
+    if (holdsHeader) {
+      const outClosed = outWhen(false);
+      holdsNothing = true;
+      for (let i = 0; i < before.length; i += 1) {
+        const row = before[i]!;
+        if (!outClosed(row) && withoutDraftsRow(row) !== undefined) {
+          holdsNothing = false;
+          break;
+        }
+      }
+      if (holdsNothing) {
+        for (let i = 0; i < after.length; i += 1) {
+          const row = after[i]!;
+          if (!outClosed(row) && withoutDraftsRow(row) !== undefined) {
+            holdsNothing = false;
+            break;
+          }
+        }
+      }
+    }
     if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader) {
       if (!promptOnly) folded = style.conclusion;
     } else if (lone) {
@@ -3331,21 +3414,26 @@ function shapeTurn(
       // and ran 8 commands"), as every workedLine arm but `time` does. Its arms count edits too, so
       // they read every call the fold holds.
       const lineArm = experimentArm(workedLine);
-      const workedRuns =
-        steeredArm === "header" || lineArm !== "time"
-          ? hidden
-              .flatMap(withoutDrafts)
-              .flatMap((row) =>
-                isRun(row) || (lineArm !== "time" && row.kind === "activity")
-                  ? (row.items ?? []).filter((item) => item.tool)
-                  : [],
-              )
-          : [];
+      const collectWorkedRuns = steeredArm === "header" || lineArm !== "time";
+      const workedRuns: AcpmuxActivity[] = [];
       // The calls the fold hides, for the line's counts when Settings > Advanced > Experiments > Fold
       // Summary Counts is on (`workedCountsText`): the switch is read at draw, so flipping it redraws.
-      const foldCalls = hidden
-        .flatMap(withoutDrafts)
-        .flatMap((row) => (row.kind === "activity" ? (row.items ?? []).filter((item) => item.tool) : []));
+      const foldCalls: AcpmuxActivity[] = [];
+      for (let i = 0; i < hidden.length; i += 1) {
+        const row = withoutDraftsRow(hidden[i]!);
+        if (!row) continue;
+        const isActivity = row.kind === "activity";
+        const includeInWorked = collectWorkedRuns && (isRun(row) || (lineArm !== "time" && isActivity));
+        if (!isActivity && !includeInWorked) continue;
+        const rowItems = row.items;
+        if (!rowItems) continue;
+        for (let j = 0; j < rowItems.length; j += 1) {
+          const item = rowItems[j]!;
+          if (!item.tool) continue;
+          if (includeInWorked) workedRuns.push(item);
+          if (isActivity) foldCalls.push(item);
+        }
+      }
       const labelVersion = mixVersion(
         (version * 2 + (open ? 1 : 0)) * PREVIOUS_SPAN + Math.min(PREVIOUS_SPAN - 1, previous ?? 0),
         named ? sent() * 1_000 + received + 1 : 0,
@@ -4178,11 +4266,23 @@ const backgroundTurnRows = new PrefixFilter<AcpmuxRow>((row) => row.kind === BAC
 /// (Leo, 2026-10-20: never auto-collapse messages into "N previous
 /// messages"). Its edits still close as one card with Undo.
 function settledWithoutSummary(turn: AcpmuxRow[]): AcpmuxRow[] {
-  const rows = turn.filter((row) => row.kind !== "typing");
-  return [
-    ...withRenderRows(rows.filter((row) => !isEdit(row)).flatMap(withoutDrafts)),
-    ...editsCard(rows.filter(isEdit)),
-  ];
+  const nonEdits: AcpmuxRow[] = [];
+  const edits: AcpmuxRow[] = [];
+  for (let i = 0; i < turn.length; i += 1) {
+    const row = turn[i]!;
+    if (row.kind === "typing") continue;
+    if (isEdit(row)) {
+      edits.push(row);
+    } else {
+      const drawn = withoutDraftsRow(row);
+      if (drawn) nonEdits.push(drawn);
+    }
+  }
+  const rendered = withRenderRows(nonEdits);
+  const cards = editsCard(edits);
+  if (cards.length === 0) return rendered;
+  if (rendered.length === 0) return cards;
+  return [...rendered, ...cards];
 }
 
 /// The person's own message into a running turn that the agent took (a landed steer, or one sent
@@ -4311,13 +4411,31 @@ function workedSpan(began: number, ended: number): Pick<AcpmuxRow, "durationMs" 
 /// that was all, so bare "Running a command" rows never stack (Leo,
 /// 2026-10-21: they should replace each other, as Thinking does). A running turn's live line names
 /// the newest (codexLiveTurn); an ended turn's never got input. The version stands: dropped calls follow from items.
+function withoutDraftsRow(row: AcpmuxRow): AcpmuxRow | undefined {
+  if (isVisiblyEmptyMessage(row)) return undefined;
+  if (row.kind !== "activity") return row;
+  const items = row.items;
+  if (!items || items.length === 0) return row;
+  let hasDraft = false;
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (tool && isDraftCall(tool)) {
+      hasDraft = true;
+      break;
+    }
+  }
+  if (!hasDraft) return row;
+  const kept: AcpmuxActivity[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (!(item.tool && isDraftCall(item.tool))) kept.push(item);
+  }
+  return kept.length ? { ...row, items: kept } : undefined;
+}
+
 function withoutDrafts(row: AcpmuxRow): AcpmuxRow[] {
-  if (isVisiblyEmptyMessage(row)) return [];
-  if (row.kind !== "activity") return [row];
-  const items = row.items ?? [];
-  const kept = items.filter((item) => !(item.tool && isDraftCall(item.tool)));
-  if (kept.length === items.length) return [row];
-  return kept.length ? [{ ...row, items: kept }] : [];
+  const kept = withoutDraftsRow(row);
+  return kept ? [kept] : [];
 }
 
 /// The live status: the turn's last row from send to end, as Claude desktop draws it: what the agent
@@ -5910,23 +6028,35 @@ function earlierRun(row: AcpmuxRow, named: string | undefined, fold = true): Acp
   const own = namedIn(row, named);
   const kept = earlierRuns.get(row);
   if (kept && kept.named === own && kept.fold === fold) return kept.out;
-  const out = withoutDrafts(row).flatMap((drawn) => {
+  const drawn = withoutDraftsRow(row);
+  let out: AcpmuxRow[] = [];
+  if (drawn) {
     const items = drawn.items ?? [];
-    const shown = own === undefined ? items : items.filter((item) => item.tool?.id !== own);
-    if (!shown.length) return [];
-    // Its version says whether the line holds its command, which moves without the row's, and differs
-    // from every other `RUN_STATES` state.
-    const lined = shown.length !== items.length;
-    return [
-      {
-        ...drawn,
-        items: shown,
-        settled: true,
-        foldRun: fold,
-        version: row.version * RUN_STATES + (lined ? 4 : 2),
-      },
-    ];
-  });
+    let shown: AcpmuxActivity[];
+    if (own === undefined) {
+      shown = items;
+    } else {
+      shown = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]!;
+        if (item.tool?.id !== own) shown.push(item);
+      }
+    }
+    if (shown.length > 0) {
+      // Its version says whether the line holds its command, which moves without the row's, and differs
+      // from every other `RUN_STATES` state.
+      const lined = shown.length !== items.length;
+      out = [
+        {
+          ...drawn,
+          items: shown,
+          settled: true,
+          foldRun: fold,
+          version: row.version * RUN_STATES + (lined ? 4 : 2),
+        },
+      ];
+    }
+  }
   earlierRuns.set(row, { named: own, fold, out });
   return out;
 }

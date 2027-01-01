@@ -107,9 +107,18 @@ function curve(text: string): Curve {
   } else {
     // Unlike the curve editor's parser, CSS permits arbitrary y control points. Include
     // derivative roots, so an overshooting custom curve is bounded by its extrema too.
-    const cubic = cssCurves[easing] ?? RE_CUBIC_BEZIER.exec(easing)?.[1]?.split(",").map(Number);
+    let cubic: readonly number[] | undefined = cssCurves[easing];
+    if (!cubic) {
+      const cubicRaw = RE_CUBIC_BEZIER.exec(easing)?.[1];
+      if (cubicRaw !== undefined) {
+        const parts = cubicRaw.split(",");
+        const nums: number[] = [];
+        for (let i = 0; i < parts.length; i += 1) nums.push(Number(parts[i]));
+        cubic = nums;
+      }
+    }
     const linearMatch = !cubic ? RE_LINEAR.exec(easing)?.[1] : undefined;
-    const linear = linearMatch !== undefined ? linearMatch.split(",").map((n) => n.trim()) : undefined;
+    const linear = linearMatch !== undefined ? linearMatch.split(",") : undefined;
     const linearPoints = linear ? parseLinearStops(linear) : undefined;
     if (cubic?.length === 4 && cubic.every(Number.isFinite)) {
       const bezier = cubic as unknown as CubicBezier;
