@@ -11,6 +11,7 @@ import { installScrollingMarks } from "../../scrollers";
 import { deriveAppTheme } from "../../theme/appTheme";
 import { setLastingGrace } from "../../ui/lasting";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
+import { setDocumentLanguage } from "../../pages/shared/i18n";
 import { installGalleryClock } from "../clock";
 import { DEFAULT_ENV, type GalleryEnv, WIDTHS } from "../env";
 import type { ComponentEntry, ComponentVariant, GalleryEntry } from "../format";
@@ -24,6 +25,7 @@ import "./card.css";
 
 export type CardBootConfig = {
   initialVariant?: string;
+  locale: string;
   initialScheme: "auto" | "dark" | "light";
   darkThemeName: string;
   lightThemeName: string;
@@ -160,12 +162,14 @@ function buildContext(
   darkTheme: GhosttyTheme,
   lightTheme: GhosttyTheme,
   onLog: (method: string, params?: unknown) => void,
+  locale: string,
 ): StageContext {
   const theme = scheme === "dark" ? darkTheme : lightTheme;
   const tokens = themeTokens(theme, "neutral");
   const pair = { dark: darkTheme, light: lightTheme };
   const env: GalleryEnv = {
     ...DEFAULT_ENV,
+    locale,
     theme: theme.name,
     colorScheme: scheme,
   };
@@ -181,8 +185,13 @@ function buildContext(
   };
 }
 
-function applyThemeForScheme(scheme: Scheme, darkTheme: GhosttyTheme, lightTheme: GhosttyTheme): StageContext {
-  const context = buildContext(scheme, darkTheme, lightTheme, () => undefined);
+function applyThemeForScheme(
+  scheme: Scheme,
+  darkTheme: GhosttyTheme,
+  lightTheme: GhosttyTheme,
+  locale: string,
+): StageContext {
+  const context = buildContext(scheme, darkTheme, lightTheme, () => undefined, locale);
   applyCardMediaScheme(scheme);
   document.documentElement.dataset.cmuxCardScheme = scheme;
   document.documentElement.style.colorScheme = scheme;
@@ -205,6 +214,7 @@ export async function bootGalleryCard(
   if (!app) return;
 
   try {
+    setDocumentLanguage(config.locale);
     installGalleryClock();
     setLastingGrace(0);
     setLinkDownSaidMs(0);
@@ -287,7 +297,7 @@ export async function bootGalleryCard(
     }
     app.append(stageWrap);
 
-    applyThemeForScheme(currentScheme, darkTheme, lightTheme);
+    applyThemeForScheme(currentScheme, darkTheme, lightTheme, config.locale);
 
     if (entry.host === "component") {
       const componentEntry = entry as ComponentEntry<Record<string, unknown>>;
@@ -320,7 +330,7 @@ export async function bootGalleryCard(
         if (variant.experiments) {
           globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, ...variant.experiments };
         }
-        const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog);
+        const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog, config.locale);
         const merged = {
           ...(applyOptions(componentEntry.options, ctx.options, variant.props) as Record<string, unknown>),
         };
@@ -343,7 +353,7 @@ export async function bootGalleryCard(
       ) {
         currentScheme = initialVariantObj.props.theme;
         syncThemeButton();
-        applyThemeForScheme(currentScheme, darkTheme, lightTheme);
+        applyThemeForScheme(currentScheme, darkTheme, lightTheme, config.locale);
       }
       renderComponentVariant();
 
@@ -355,18 +365,18 @@ export async function bootGalleryCard(
         currentScheme = currentScheme === "dark" ? "light" : "dark";
         schemeOverriddenByUser = true;
         syncThemeButton();
-        applyThemeForScheme(currentScheme, darkTheme, lightTheme);
+        applyThemeForScheme(currentScheme, darkTheme, lightTheme, config.locale);
         renderComponentVariant();
       });
     } else if (mountHost) {
-      const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog);
+      const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog, config.locale);
       await mountHost(entry.variants[currentVariant], ctx);
       applyCardMediaScheme(currentScheme);
       themeBtn.addEventListener("click", () => {
         currentScheme = currentScheme === "dark" ? "light" : "dark";
         schemeOverriddenByUser = true;
         syncThemeButton();
-        applyThemeForScheme(currentScheme, darkTheme, lightTheme);
+        applyThemeForScheme(currentScheme, darkTheme, lightTheme, config.locale);
       });
     } else {
       throw new Error(`No gallery card host wired for ${entry.id} (host: ${entry.host}).`);
