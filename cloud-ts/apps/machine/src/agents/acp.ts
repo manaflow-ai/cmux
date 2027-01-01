@@ -165,8 +165,8 @@ export class AcpProcess {
     this.pending.clear();
   }
 
-  /** A released session will never adopt this child. Cancel the wait even if the adapter ignores SIGTERM. */
-  abortInitialization() {
+  /** Detach callbacks and settle pending calls immediately, even if the adapter ignores SIGTERM. */
+  abort() {
     this.rejectPending("session closed");
     this.onNotify = () => {};
     this.onRequest = async () => ({});
@@ -315,7 +315,7 @@ export class AcpHost implements AgentHost {
     signal?.throwIfAborted();
     const acp = new AcpProcess(harnessCommand(this.harness, this.env, env), { ...this.env, ...env }, cwd);
     acp.onNotify = (method, params) => this.preNotify(method, params);
-    const stop = () => acp.abortInitialization();
+    const stop = () => acp.abort();
     signal?.addEventListener("abort", stop);
     try {
       watch?.step("program_started", acp);
@@ -443,7 +443,12 @@ export class AcpHost implements AgentHost {
     this.refill(); // in the background
     const want = { model: opts.model, effort: opts.effort, mode: opts.mode, config: opts.config };
     const session = new AcpSession(this, opts.sessionId, emit, want, opts.env);
-    const abandon = () => session.close(true);
+    // Between initialize and adoption, the session cannot yet reach the child waiting on session/new.
+    let creating: AcpProcess | undefined;
+    const abandon = () => {
+      creating?.abort();
+      session.close(true);
+    };
     opts.signal?.addEventListener("abort", abandon);
     try {
       opts.signal?.throwIfAborted();
@@ -465,6 +470,7 @@ export class AcpHost implements AgentHost {
         // Its own folder or its own env, or a warm process with no session yet: a session of its own on it.
         const cwd = opts.cwd ?? (sessionless(w) ? join(this.chatsDir, opts.sessionId) : w.cwd);
         mkdirSync(cwd, { recursive: true });
+        creating = w.acp;
         live = await this.newSession(w.acp, cwd, env);
         // The warm session's own folder goes only when the chat did not take it.
         this.discard(w.acp, w.acpSessionId, resolve(cwd) === resolve(w.cwd || cwd) ? undefined : w.cwd);
@@ -475,6 +481,7 @@ export class AcpHost implements AgentHost {
         try {
           const acp = await this.spawnInitialized(cwd, opts.env, undefined, opts.signal);
           try {
+            creating = acp;
             live = await this.newSession(acp, cwd);
           } catch (e) {
             acp.kill();
@@ -487,6 +494,7 @@ export class AcpHost implements AgentHost {
           throw e;
         }
       }
+      creating = undefined;
       session.adopt(live);
       // The thread's model, effort and mode are in place before its first prompt, or the start fails:
       // a turn never runs on a setting the thread did not ask for.

@@ -208,6 +208,15 @@ export class AcpSession implements AgentSession {
 
   // ---------- coming back ----------
 
+  private requireProject(cwd: string, opening?: AcpProcess) {
+    if (!this.host.harness.requireSavedSession || statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return;
+    if (opening) {
+      this.onExit(opening);
+      opening.abort();
+    }
+    throw new Error("Restore the original chat folder, then try again.");
+  }
+
   private ensure(reason: string): Promise<void> {
     if (this.lifetime.signal.aborted) return Promise.reject(new Error("session closed"));
     if (this.reviving) return this.reviving; // wired for load updates, still waiting for the saved session
@@ -233,13 +242,13 @@ export class AcpSession implements AgentSession {
     const wanted = o.acpSessionId ?? this.acpSessionId;
     if (!o.replay && this.host.harness.requireSavedSession) {
       // An empty replacement at the same path is not the original project.
-      if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error("Restore the original chat folder, then try again.");
+      this.requireProject(cwd);
     } else mkdirSync(cwd, { recursive: true });
     const watch = o.replay?.watch;
     const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch, this.lifetime.signal));
     // A move can release this session after initialize answered but before we own the process.
     if (this.lifetime.signal.aborted) {
-      acp.abortInitialization();
+      acp.abort();
       throw new Error("session closed");
     }
     watch?.step("program_answered", acp);
@@ -265,6 +274,7 @@ export class AcpSession implements AgentSession {
         this.replay = null;
       }
     } else if (wanted && caps.resume) {
+      this.requireProject(cwd, acp);
       try {
         result = await acp.request<Json>("session/resume", { sessionId: wanted, cwd, mcpServers });
         how = "resume";
@@ -274,6 +284,7 @@ export class AcpSession implements AgentSession {
     }
     this.lifetime.signal.throwIfAborted();
     if (how === "new" && wanted && caps.load) {
+      this.requireProject(cwd, acp);
       this.replay = "drop";
       try {
         result = await acp.request<Json>("session/load", { sessionId: wanted, cwd, mcpServers });
@@ -290,7 +301,7 @@ export class AcpSession implements AgentSession {
     const loaded = result && typeof result === "object" && !Array.isArray(result) && (result.sessionId === undefined || result.sessionId === wanted);
     if (!o.replay && this.host.harness.requireSavedSession && (how === "new" || !loaded)) {
       this.onExit(acp);
-      acp.abortInitialization();
+      acp.abort();
       throw new Error(`${this.host.harness.name} couldn't reopen this chat. Check the account and saved session in the original folder, then try again or start a new chat.`);
     }
     if (how === "new") {
@@ -336,6 +347,7 @@ export class AcpSession implements AgentSession {
   }
 
   private blocks(item: Item): Json[] {
+    this.requireProject(this.cwd);
     const { blocks, dropped } = toAcpPrompt(item.text, item.content, this.acp?.caps ?? {});
     if (dropped.length) this.emit({ t: "error", message: `${this.host.harness.name} does not take ${dropped.join(" or ")}; the prompt was sent without.` });
     return blocks;
@@ -436,7 +448,7 @@ export class AcpSession implements AgentSession {
     this.settleCards();
     const acp = this.acp;
     this.acp = null;
-    if (opening) acp?.abortInitialization();
+    if (opening || this.host.harness.requireSavedSession) acp?.abort();
     else acp?.kill();
   }
 }
