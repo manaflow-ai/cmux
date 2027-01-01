@@ -52,6 +52,32 @@ import Testing
         #expect(value.y == layer.position.y)
     }
 
+    @Test func diagonalTimingFunctionsAreExactlyLinear() {
+        // A cubic Bezier with x(s) == y(s) has y(x^-1(t)) == t, including
+        // the explicit linear timing function used by sampled keyframes.
+        let linear = MotionPath.Ease(CAMediaTimingFunction(name: .linear))
+        for sample in -10...110 {
+            let t = Double(sample) / 100
+            #expect(MotionPath.ease(linear, t) == CGFloat(min(max(t, 0), 1)))
+        }
+        for a in 0...10 {
+            for b in 0...10 {
+                let x1 = Float(a) / 10, x2 = Float(b) / 10
+                let diagonal = MotionPath.Ease(CAMediaTimingFunction(controlPoints: x1, x1, x2, x2))
+                for sample in -10...110 {
+                    let t = Double(sample) / 100
+                    #expect(MotionPath.ease(diagonal, t) == CGFloat(min(max(t, 0), 1)))
+                }
+            }
+        }
+    }
+
+    @Test func offDiagonalTimingStillSolvesTheCurve() {
+        let easeIn = MotionPath.Ease(CAMediaTimingFunction(name: .easeIn))
+        let progress = MotionPath.ease(easeIn, 0.5)
+        #expect(progress > 0.30 && progress < 0.33)
+    }
+
     @Test func aSpringStartsAtFromAndSettlesAtTo() {
         let layer = Self.layer(size: CGSize(width: 10, height: 20))
         let spring = CASpringAnimation(keyPath: "bounds.size.width")
