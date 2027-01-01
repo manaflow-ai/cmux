@@ -39,6 +39,19 @@ struct RefreshRejectionTests {
         }
     }
 
+    /// The log line a rejection writes (2026-11-30: an update's launch found no stored tokens, and
+    /// nothing said whether the server had refused the session or the store had read empty). It keeps
+    /// the status and the server's identifier, never free text or anything token-shaped.
+    @Test("a rejection's log summary names the status and the server's reason, nothing else")
+    func rejectionSummaryNamesTheReason() {
+        #expect(APIClient.refreshRejectionSummary(statusCode: 401, body: body(["code": "REFRESH_TOKEN_NOT_FOUND_OR_EXPIRED", "error": "Refresh token not found for this project, or the session has expired/been revoked."])) == "HTTP 401, REFRESH_TOKEN_NOT_FOUND_OR_EXPIRED")
+        #expect(APIClient.refreshRejectionSummary(statusCode: 400, body: body(["error": "invalid_grant"])) == "HTTP 400, invalid_grant")
+        #expect(APIClient.refreshRejectionSummary(statusCode: 400, body: Data()) == "HTTP 400, no reason given")
+        #expect(APIClient.refreshRejectionSummary(statusCode: 401, body: body(["error": "the token abc.def.ghi was revoked"])) == "HTTP 401, no reason given")
+        #expect(APIClient.refreshRejectionSummary(statusCode: 401, body: body(["error": String(repeating: "a", count: 65)])) == "HTTP 401, no reason given")
+        #expect(APIClient.refreshRejectionSummary(statusCode: 401, body: body(["error": "eyJhbGciOi.eyJzdWIi.c2ln"])) == "HTTP 401, no reason given")
+    }
+
     @Test("other statuses never revoke")
     func otherStatusesNeverRevoke() {
         for status in [200, 403, 404, 429, 500, 503] {

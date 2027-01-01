@@ -32,6 +32,9 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
     /// or definitively not finding it (`errSecItemNotFound`). See
     /// ``TokenReadFailureReporting``.
     private var readFailures: UInt64 = 0
+    /// Accounts whose "not found" this store already logged: once each per process, so a signed-out
+    /// app's repeated reads do not flood the log.
+    private var notFoundLogged: Set<String> = []
 
     /// Creates a Keychain store writing under one exact signed access group.
     ///
@@ -55,6 +58,11 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
     /// found or not found. A nil token from a read that bumped this is
     /// unknown, not absent.
     public func tokenReadFailureCount() async -> UInt64 { readFailures }
+
+    /// Whether `account`'s "not found" is the first this store logs (and records it).
+    static func firstNotFound(of account: String, logged: inout Set<String>) -> Bool {
+        logged.insert(account).inserted
+    }
 
     /// Whether a keychain status says "not readable right now" rather than
     /// "nothing here" or a refusal that repeats on every read:
@@ -119,7 +127,9 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
     }
 
     public func clearTokens() async {
-        log.log("clearTokens called")
+        // Persisted: a launch that later finds no tokens must be able to say whether this process (or the
+        // one before it) cleared them, and from which store (2026-11-30: an update came back signed out).
+        log.notice("keychain CLEAR service=\(service) group=\(accessGroup == nil ? "none" : "set")")
         cachedAccessToken = nil
         cachedRefreshToken = nil
         if !hardenTokensBeforeClear() {
@@ -274,6 +284,10 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
             if status != errSecItemNotFound {
                 noteReadStatus(status)
                 log.log("keychain READ status=\(status) account=\(account)")
+            } else if Self.firstNotFound(of: account, logged: &notFoundLogged) {
+                // Which store answered "nothing here": a session kept under another service or access
+                // group (another build's names) reads as not found too.
+                log.notice("keychain READ not found service=\(service) group=\(accessGroup == nil ? "none" : "set") account=\(account)")
             }
             return nil
         }
