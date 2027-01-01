@@ -107,6 +107,14 @@ const { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } = await import("../chatSnapshot/sha
 const { turnView } = await import("../conversation/turns");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { TRANSCRIPT_ROW } = await import("../transcriptSelectors");
+const {
+  completeHideSnapshot,
+  createWarmTabRetentionTimer,
+  registerHideSnapshotOwner,
+  setHiddenReleasePolicy,
+  TRANSCRIPT_ROWS_RESTORED_EVENT,
+  WARM_TAB_RETENTION_MS,
+} = await import("../transcript/hiddenReleasePolicy");
 
 afterAll(async () => {
   performance.now = pageClock;
@@ -253,11 +261,18 @@ async function show() {
   });
 }
 
+let restorePolicy: (() => void) | undefined;
 beforeEach(() => {
   dom.window.localStorage.clear();
   delete doc.documentElement.dataset.agentMotion;
+  restorePolicy = setHiddenReleasePolicy(doc, {
+    retentionMs: 0,
+    timer: createWarmTabRetentionTimer(dom.window as unknown as Window),
+  });
 });
 afterEach(async () => {
+  restorePolicy?.();
+  restorePolicy = undefined;
   delete (dom.window as unknown as { __cmuxDrawnAway?: unknown }).__cmuxDrawnAway;
   delete (doc as unknown as Record<string, unknown>).visibilityState;
   releaseReaderScroll();
@@ -360,6 +375,80 @@ for (const list of LISTS) {
       expect(chat.ids()).toEqual(before);
       await act(task);
       expect(chat.read()).toMatchObject({ count: 0, released: true });
+    });
+
+    test("snapshot safety is event-driven even with zero warm-tab retention: rows wait for the snapshot owner", async () => {
+      const unregister = registerHideSnapshotOwner(doc);
+      try {
+        const chat = await mount(list);
+        const before = chat.ids();
+        await hide();
+        // Even with retentionMs === 0, rows stay mounted until the hide-snapshot owner signals completion.
+        expect(chat.read().released).toBe(false);
+        expect(chat.ids()).toEqual(before);
+
+        await act(async () => {
+          completeHideSnapshot(doc);
+          await task();
+        });
+        expect(chat.read()).toMatchObject({ count: 0, released: true });
+      } finally {
+        unregister();
+      }
+    });
+
+    test("warm-tab retention keeps rows mounted on quick switch-back, releases at retention expiry, and emits restore event", async () => {
+      const scheduled: { delayMs: number; callback: () => void; cancelled: boolean }[] = [];
+      const restoreVirtual = setHiddenReleasePolicy(doc, {
+        retentionMs: WARM_TAB_RETENTION_MS,
+        timer: {
+          schedule(callback, delayMs) {
+            const entry = { delayMs, callback, cancelled: false };
+            scheduled.push(entry);
+            return () => {
+              entry.cancelled = true;
+            };
+          },
+        },
+      });
+      let restoredEvents = 0;
+      const onRestored = () => {
+        restoredEvents += 1;
+      };
+      dom.window.addEventListener(TRANSCRIPT_ROWS_RESTORED_EVENT, onRestored);
+      try {
+        const chat = await mount(list);
+        const before = chat.ids();
+        await hide();
+        expect(scheduled.length).toBe(1);
+        expect(scheduled[0]!.delayMs).toBe(WARM_TAB_RETENTION_MS);
+        expect(chat.read().released).toBe(false);
+        expect(chat.ids()).toEqual(before);
+
+        // Quick switch-back cancels the retention timer; firing it later must not release rows.
+        await show();
+        expect(scheduled[0]!.cancelled).toBe(true);
+        expect(chat.read().released).toBe(false);
+        expect(chat.ids()).toEqual(before);
+
+        // Staying hidden until the warm-tab retention window expires releases rows.
+        await hide();
+        expect(scheduled.length).toBe(2);
+        expect(chat.read().released).toBe(false);
+        await act(async () => {
+          scheduled[1]!.callback();
+        });
+        expect(chat.read()).toMatchObject({ count: 0, released: true });
+
+        // Returning restores rows synchronously and signals the transcript-restored event.
+        await show();
+        expect(chat.read().released).toBe(false);
+        expect(chat.read().count).toBeGreaterThan(0);
+        expect(restoredEvents).toBe(1);
+      } finally {
+        dom.window.removeEventListener(TRANSCRIPT_ROWS_RESTORED_EVENT, onRestored);
+        restoreVirtual();
+      }
     });
 
     test("a focused row keeps the rows", async () => {

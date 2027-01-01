@@ -14,12 +14,13 @@ extension AgentPaneView {
     }
 
     /// Holds any unpainted Chromium page outside the window over `launchImageView` until painted so see-through text never overlaps the saved picture.
-    public func holdChromiumPageUntilPainted(rebuilt: Bool = false) {
+    public func holdChromiumPageUntilPainted(rebuilt: Bool = false, beforeReveal: (@MainActor () -> Void)? = nil) {
         guard pageDrawsOverCovers, !model.hasPainted, !(model.newTab != nil && !rebuilt && model.hasBootPainted) else { return }
+        if let beforeReveal { ground.beforeHeldPageReveal = beforeReveal }
         // A page its pane's paint hold has drawing out of sight (``drawUnseenForPaintHold()``) stays there for this picture:
         // the hold's end leaves it where it is (``endDrawingUnseen()``), and it comes back when it painted.
         if drawsUnseenForHold, holdsPageAway, chromiumMove == nil, chromiumMoveWait == nil { drawsUnseenForHold = false } else if holdsPageAway { return }
-        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() }, bootReveals: model.newTab != nil && !rebuilt)
+        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() }, bootReveals: model.newTab != nil && !rebuilt, beforeReveal: beforeReveal)
     }
 
     /// Shows a page ``hideMovedPage(until:)`` keeps clear.

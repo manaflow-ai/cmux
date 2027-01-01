@@ -103,6 +103,8 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { createWarmTabRetentionTimer, setHiddenReleasePolicy } =
+  await import("../src/agent-session/acpmux/transcript/hiddenReleasePolicy");
 
 afterEach(() => {
   vis = "visible";
@@ -199,6 +201,10 @@ test("premounted spare transcript that released rows while hidden restores immed
   const rows = turnView(turnsOf(12), new Set());
   const root = createRoot(dom.window.document.getElementById("root")!);
   const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const restorePolicy = setHiddenReleasePolicy(dom.window.document, {
+    retentionMs: 0,
+    timer: createWarmTabRetentionTimer(dom.window as unknown as Window),
+  });
   try {
     // Premount as parked spare (no sessionId yet) and hide it so useHiddenRelease sets released=true.
     await act(async () =>
@@ -232,6 +238,7 @@ test("premounted spare transcript that released rows while hidden restores immed
     expect(scroller().hasAttribute("data-pending-scroll")).toBe(false);
     expect(scroller().querySelectorAll(".acpmux-row").length).toBeGreaterThan(0);
   } finally {
+    restorePolicy();
     await act(async () => root.unmount());
   }
 });

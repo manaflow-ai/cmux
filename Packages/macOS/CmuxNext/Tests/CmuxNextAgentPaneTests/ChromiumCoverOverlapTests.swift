@@ -130,5 +130,111 @@ struct ChromiumCoverOverlapTests {
         #expect(oldest.pageContent.frame.intersects(oldest.bounds),
                 "Chromium chat did not return in place after clearing its saved picture")
     }
+
+    /// On a transparent (wallpaper/glass) Chromium pane, clearing `launchImageView` must happen BEFORE
+    /// `pageContent` moves back on screen when `markPainted()` fires — never leaving the old transparent
+    /// snapshot and the live transparent Chromium page composited together.
+    @Test func seeThroughChromiumClearsLaunchImageBeforeMovingPageOnScreen() async throws {
+        let (view, _, window, host) = try await makeChat(painted: false)
+        defer { view.page?.close(); window.close() }
+        let scope = ThemeScope(level: .workspace)
+        scope.root(host)
+        scope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.agentPane: SurfaceBackground(opacity: 0.5)]))
+        try #require(view.isPageSeeThrough, "setup: pane should be see-through with 0.5 opacity surface background")
+
+        var events: [String] = []
+        var sawPageAwayWhenCleared = false
+        view.standOverPicture()
+        view.holdChromiumPageUntilPainted(beforeReveal: { [weak view] in
+            events.append("clearLaunchImage")
+            sawPageAwayWhenCleared = view?.holdsPageAway == true && view?.pageContent.frame.intersects(view?.bounds ?? .zero) == false
+            view?.pictureBelowWent()
+        })
+        view.layoutSubtreeIfNeeded()
+        #expect(view.holdsPageAway)
+        #expect(!view.pageContent.frame.intersects(view.bounds))
+
+        view.model.markPainted()
+        #expect(events == ["clearLaunchImage"], "launch image must clear synchronously on paint for see-through panes")
+        #expect(sawPageAwayWhenCleared, "launch image must clear while Chromium page is still held off-screen")
+        #expect(!view.holdsPageAway, "Chromium page must return on-screen after clearing the launch image")
+        #expect(view.pageContent.frame.intersects(view.bounds))
+    }
+
+    /// Even when `holdsPageAway` was already armed (e.g. spare adoption waking a hibernated chat),
+    /// `holdChromiumPageUntilPainted(beforeReveal:)` must still clear the transparent launch picture
+    /// before the held page returns on screen.
+    @Test func seeThroughAlreadyHeldChromiumStillClearsBeforeReveal() async throws {
+        let (view, _, window, host) = try await makeChat(painted: false)
+        defer { view.page?.close(); window.close() }
+        let scope = ThemeScope(level: .workspace)
+        scope.root(host)
+        scope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.agentPane: SurfaceBackground(opacity: 0.5)]))
+        try #require(view.isPageSeeThrough)
+
+        view.holdPageAway(moved: { [weak view] in view?.page?.chromiumWindowMoved() })
+        #expect(view.holdsPageAway)
+
+        var clearedWhileAway = false
+        view.standOverPicture()
+        view.holdChromiumPageUntilPainted(beforeReveal: { [weak view] in
+            clearedWhileAway = view?.holdsPageAway == true
+        })
+        view.model.markPainted()
+        #expect(clearedWhileAway, "already-held Chromium page did not clear launch image before revealing")
+        #expect(!view.holdsPageAway)
+    }
+
+    /// On a see-through pane, `clearPictureWhenShown` must clear immediately once revealed (not wait
+    /// for 2 in-place frames / up to 3 s while both transparent text layers composite together).
+    @Test func seeThroughClearPictureWhenShownDoesNotWaitForExtraInPlaceFrames() async throws {
+        let (view, chromium, window, host) = try await makeChat(painted: false)
+        defer { view.page?.close(); window.close() }
+        let scope = ThemeScope(level: .workspace)
+        scope.root(host)
+        scope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.agentPane: SurfaceBackground(opacity: 0.5)]))
+        try #require(view.isPageSeeThrough)
+        chromium.drawsInWindow = false
+
+        var cleared = false
+        let mayClear = view.clearPictureWhenShown(limit: .seconds(30)) { cleared = true }
+        #expect(!cleared)
+        view.model.markPainted()
+        #expect(cleared, "see-through pane waited for in-place frames while live transparent page was visible")
+        #expect(mayClear())
+    }
+
+    /// A chat that went hidden in `AgentPageDrawnParking` preserves its pre-hide cover picture for
+    /// `AgentPaneHibernationCapture.frame()`, avoiding a redundant or row-released blank snapshot.
+    @Test(.timeLimit(.minutes(1)))
+    func hibernationCaptureReusesDrawnParkingHiddenCover() async throws {
+        var chats: [(AgentPaneView, FakeChromiumPage, NSWindow, NSView)] = []
+        for _ in 0...AgentPageDrawnParking.limit { chats.append(try await makeChat(painted: true)) }
+        let (oldest, _, window, host) = chats[0]
+        defer { for chat in chats { chat.0.page?.close(); chat.2.close() } }
+        for chat in chats.dropFirst() {
+            chat.0.removeFromSuperview()
+            chat.0.frame = host.bounds
+            host.addSubview(chat.0)
+        }
+
+        let ctx = try #require(CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let cg = try #require(ctx.makeImage())
+        let picture = NSImage(cgImage: cg, size: Self.size)
+
+        #expect(AgentPageDrawnParking.park(oldest))
+        let keeper = try #require(AgentPageDrawnParking.of(window))
+        keeper.snapshotOverride = { _ in picture }
+        for chat in chats.dropFirst() { #expect(AgentPageDrawnParking.park(chat.0)) }
+        for _ in 0..<100 where !oldest.isHidden { await Task.yield() }
+        try #require(oldest.isHidden)
+
+        #expect(AgentPageDrawnParking.hiddenCover(of: oldest) === picture)
+        let captured = await AgentPaneHibernationCapture(view: oldest).frame()
+        #expect(captured != nil, "hibernation capture should reuse drawn-parking pre-hide cover")
+        #expect(captured?.size == Self.size)
+    }
 }
 #endif

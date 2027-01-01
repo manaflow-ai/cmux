@@ -8,38 +8,33 @@ import CmuxNextWakeups
 /// report left frames of an empty pane before the chat (Leo, paraphrased: the loading after restarting is really bad;
 /// 2026-11-30, frames 31 to 38 of a relaunch blank).
 extension AgentPaneView {
-    /// Wires the clearing of a picture of this chat that stands in under its pane (a relaunch's last frame): `clear`
-    /// runs once the page painted and shows in place (``whenPageShown(limit:_:)``), or once its loading state left
-    /// (``AgentPaneLoadingView/whenRevealed(_:)``, a page that never reported) and its frames show in place. Answers
-    /// whether the picture's own limit may take it now: only once the page showed.
+    /// Wires a launch picture standing under this pane: holds Chromium off-screen until painted, raises opaque pictures
+    /// on WebKit reveal (or clears see-through pictures atomically before live transparent content appears), and clears
+    /// once the page shows. Returns the post-paint clear guard for the pane's launch-image deadline.
+    public func attachLaunchPicture(in scope: NSView, newTab: Bool, rebuilt: Bool, limit: Duration, raise: @escaping @MainActor () -> Void, clear: @escaping @MainActor () -> Void) -> () -> Bool {
+        let seeThrough = !Self.pageIsOpaque(newTab ? .newTabPage : .agentPane, in: scope)
+        standOverPicture(); holdChromiumPageUntilPainted(rebuilt: rebuilt, beforeReveal: seeThrough ? clear : nil)
+        whenPageShowsOverPicture { [weak self] in if seeThrough { if self?.holdsPageAway != true { clear() } } else { raise() } }
+        return clearPictureWhenShown(limit: limit, clear)
+    }
+
+    /// Wires clearing of a launch picture once painted/revealed in place; returns whether the deadline may clear it.
     package func clearPictureWhenShown(limit: Duration, _ clear: @escaping @MainActor () -> Void) -> () -> Bool {
         let shown = PictureShown()
-        loadingView.whenRevealed { [weak self] in
-            PictureShown.handleReveal(self, limit: limit, clear)
-        }
-        whenPageShown(limit: limit) {
-            shown.value = true
-            clear()
-        }
+        loadingView.whenRevealed { [weak self] in PictureShown.handleReveal(self, limit: limit, clear) }
+        whenPageShown(limit: limit) { shown.value = true; clear() }
         return { [weak self] in self.map { ($0.model.hasPainted || ($0.model.newTab != nil && $0.model.hasBootPainted)) && shown.value } ?? true }
     }
 
-    /// Runs `body` once, when the page has painted (``AgentPaneModel/whenPainted(_:)``) and the window shows it in
-    /// place (``whenPageDrawsInPlace(limit:_:)``), or `limit` after the paint at the latest.
+    /// Runs `body` once the page has painted and shows in place (or `limit` after paint at the latest).
     package func whenPageShown(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
         (model.newTab != nil ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self else { return body() }
-            whenPageDrawsInPlace(limit: limit, body)
+            if isPageSeeThrough, !holdsPageAway { return body() }; whenPageDrawsInPlace(limit: limit, body)
         }
     }
 
-    /// Runs `body` once the page reports frames (an animation frame and a task, ``PageWebView/afterNextFrame(_:)``;
-    /// in WebKit, its presentation too) begun while it lay where it shows: in a window, not hidden, not held away
-    /// (``holdsPageAway``, a move's wait), revealed (its loading state left, its fade done), inside the window, and, in
-    /// Chromium, drawing in that window (``PageChromiumPage/drawsInWindow``). In Chromium two such frames in a row: the
-    /// first can be the one it hands the window as it attaches. At `limit` it runs all the same; at once with no page.
-    /// WebKit waits too: a relaunched chat's WebKit page reported its paint at alpha 0, under its loading state, and
-    /// the picture going then left 3 to 4 frames of the bare ground (2026-11-30, cmux#68720's frames).
+    /// Runs `body` once the page presents in-place frames (2 consecutive in Chromium, 1 in WebKit) or at `limit`.
     package func whenPageDrawsInPlace(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
         guard page != nil else { return body() }
         let wait = PageShownWait(body)
@@ -50,13 +45,9 @@ extension AgentPaneView {
     private func nextFrameInPlace(_ wait: PageShownWait, counted: Int) {
         guard !wait.done else { return }
         guard let page else { return wait.finish() }
-        // Out of place it draws no frame that counts, and a WebKit page at alpha 0 may draw none at all: a frame asked
-        // for then never came, and the page that showed after it was never counted (cmux#68720's hold step). Look again
-        // a frame later, and ask the page for frames only once it lies in place.
         guard pageLiesInPlace else {
             return wait.recheck.schedule(after: isHiddenOrHasHiddenAncestor || page.isDrawnAway ? .milliseconds(250) : .milliseconds(16)) { @MainActor [weak self, wait] in
-                guard let self else { return wait.finish() }
-                nextFrameInPlace(wait, counted: 0)
+                guard let self else { return wait.finish() }; nextFrameInPlace(wait, counted: 0)
             }
         }
         page.afterNextFrame { [weak self, wait] in
@@ -109,6 +100,7 @@ private final class PictureShown {
         guard let view else { return clear() }
         let painted = view.model.hasPainted || (view.model.newTab != nil && view.model.hasBootPainted)
         guard painted || view.loadingView.leftFading != nil else { return }
+        if view.isPageSeeThrough, !view.holdsPageAway { return clear() }
         view.whenPageDrawsInPlace(limit: limit, clear)
     }
 }

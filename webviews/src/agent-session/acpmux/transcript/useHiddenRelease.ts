@@ -8,7 +8,12 @@
 // Only a page the engine stopped drawing releases: one the host keeps drawn out of sight
 // (AgentPageDrawnParking.swift) reads "hidden" too, and releasing there showed an empty transcript
 // under the composer on switch back (https://github.com/manaflow-ai/cmux/issues/66573).
-// Release waits one task: the hide work (chat copy, chatSnapshot/live.ts) reads the rows first.
+// Snapshot safety and warm-tab retention are strictly separate (hiddenReleasePolicy.ts):
+// - Snapshot safety is event-driven: release waits until registered snapshot owners (chatSnapshot/live.ts)
+//   signal hide-snapshot completion (and AgentPageDrawnParking keeps `pageDrawn(doc)` true until its
+//   pre-hide cover capture finishes).
+// - Warm-tab retention (`WARM_TAB_RETENTION_MS` = 20 s) is the product idle-memory policy that keeps
+//   recently backgrounded tabs instant across quick tab switches while idle tabs still reclaim RAM.
 // A focused row or selected transcript text keeps rows mounted to avoid losing them.
 //
 // One rule for both lists: VirtualTranscript's TranscriptView and the anchored list (list/AnchoredList.tsx).
@@ -17,30 +22,42 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import { flushSync } from "react-dom";
 import { pageDrawn } from "../../../pages/shared/drawnAway";
 import { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "../chatSnapshot/shared";
+import {
+  type HiddenReleasePolicy,
+  resolveHiddenReleasePolicy,
+  TRANSCRIPT_ROWS_RESTORED_EVENT,
+  whenHideSnapshotReady,
+} from "./hiddenReleasePolicy";
 
 /**
  * Whether the transcript in the scroller `ref` has released its rows: a render that reads true mounts none.
  * `onShow` runs in the `flushSync` that takes the rows back, for state the same render reads.
  */
-export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: () => void, sessionId?: string): boolean {
+export function useHiddenRelease(
+  ref: RefObject<HTMLElement | null>,
+  onShow?: () => void,
+  sessionId?: string,
+  policyOverride?: HiddenReleasePolicy,
+): boolean {
   const [rowsReleased, setRowsReleased] = useState(false);
   const rowsReleasedRef = useRef(false);
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const wasReleasedRef = useRef(false);
+  const cancelPendingRef = useRef<(() => void) | undefined>(undefined);
   const prevSessionRef = useRef(sessionId);
   const shown = useRef(onShow);
   useLayoutEffect(() => {
     shown.current = onShow;
   });
   // A prewarmed spare adopted into a real chat (or switched while drawn) must never stay stuck with
-  // its rows released or let a queued hide timer release rows right after adoption.
+  // its rows released or let a pending hide release rows right after adoption.
   useLayoutEffect(() => {
     const prev = prevSessionRef.current;
     prevSessionRef.current = sessionId;
     const adopted = prev === undefined && sessionId !== undefined;
     const doc = ref.current?.ownerDocument ?? document;
     if (adopted || pageDrawn(doc)) {
-      clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = undefined;
+      cancelPendingRef.current?.();
+      cancelPendingRef.current = undefined;
     }
     if (!rowsReleasedRef.current) return;
     if (pageDrawn(doc) || adopted) {
@@ -52,9 +69,9 @@ export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: ()
   useEffect(() => {
     const node = ref.current;
     const doc = node?.ownerDocument ?? document;
-    const cancelHide = () => {
-      clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = undefined;
+    const cancelPending = () => {
+      cancelPendingRef.current?.();
+      cancelPendingRef.current = undefined;
     };
     const set = (released: boolean) => {
       rowsReleasedRef.current = released;
@@ -63,33 +80,47 @@ export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: ()
         if (!released) shown.current?.();
       });
     };
+    const releaseIfEligible = () => {
+      cancelPendingRef.current = undefined;
+      const scroller = ref.current;
+      if (pageDrawn(doc) || !scroller || rowsReleasedRef.current) return;
+      const active = doc.activeElement;
+      if (active && active !== scroller && scroller.contains(active)) return;
+      const selection = doc.getSelection();
+      if (selection && !selection.isCollapsed && selection.anchorNode && scroller.contains(selection.anchorNode))
+        return;
+      set(true);
+    };
     const changed = () => {
-      cancelHide();
+      cancelPending();
       // Hidden to the reader but still drawn (chat tab parked drawn, ../../pages/shared/drawnAway.ts):
       // rows stay, since the pane shows the last drawing the moment the tab returns.
       if (pageDrawn(doc)) {
         if (rowsReleasedRef.current) set(false);
         return;
       }
-      hideTimerRef.current = setTimeout(() => {
-        hideTimerRef.current = undefined;
-        const scroller = ref.current;
-        if (pageDrawn(doc) || !scroller || rowsReleasedRef.current) return;
-        const active = doc.activeElement;
-        if (active && active !== scroller && scroller.contains(active)) return;
-        const selection = doc.getSelection();
-        if (selection && !selection.isCollapsed && selection.anchorNode && scroller.contains(selection.anchorNode))
-          return;
-        set(true);
-      }, 0);
+      // Step 1 (snapshot safety): wait for any registered snapshot owner to signal completion.
+      // Step 2 (warm-tab policy): once snapshot-safe, run the separate cancellation-aware idle retention window.
+      let cancelRetention: (() => void) | undefined;
+      let cancelled = false;
+      const cancelGate = whenHideSnapshotReady(doc, () => {
+        if (cancelled || pageDrawn(doc)) return;
+        const policy = policyOverride ?? resolveHiddenReleasePolicy(doc);
+        cancelRetention = policy.timer.schedule(releaseIfEligible, policy.retentionMs);
+      });
+      cancelPendingRef.current = () => {
+        cancelled = true;
+        cancelGate();
+        cancelRetention?.();
+      };
     };
     const restoreIfDrawn = () => {
       if (!pageDrawn(doc)) return;
-      cancelHide();
+      cancelPending();
       if (rowsReleasedRef.current) set(false);
     };
     const restoreOnAdopt = () => {
-      cancelHide();
+      cancelPending();
       if (rowsReleasedRef.current) set(false);
     };
     doc.addEventListener("visibilitychange", changed);
@@ -98,20 +129,28 @@ export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: ()
     view?.addEventListener("focus", restoreIfDrawn);
     view?.addEventListener("acpmux-session-adopt", restoreOnAdopt);
     return () => {
-      cancelHide();
+      cancelPending();
       doc.removeEventListener("visibilitychange", changed);
       view?.removeEventListener("pageshow", restoreIfDrawn);
       view?.removeEventListener("focus", restoreIfDrawn);
       view?.removeEventListener("acpmux-session-adopt", restoreOnAdopt);
     };
-  }, [ref]);
-  // The released state is also on the scroller for the chat copy's writer (chatSnapshot/live.ts): a
-  // transcript with rows released is not what the chat shows, so the copy written on hide stays.
+  }, [ref, policyOverride]);
+  // The released state is also on the scroller for the chat copy's writer (chatSnapshot/live.ts) and
+  // the host's event-driven row-restoration wait (PageDrawnSize.rowsRestoredScript).
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    if (rowsReleased) node.setAttribute(TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE, "");
-    else node.removeAttribute(TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE);
+    if (rowsReleased) {
+      node.setAttribute(TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE, "");
+    } else {
+      node.removeAttribute(TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE);
+      if (wasReleasedRef.current) {
+        const view = node.ownerDocument.defaultView;
+        if (view) view.dispatchEvent(new view.Event(TRANSCRIPT_ROWS_RESTORED_EVENT));
+      }
+    }
+    wasReleasedRef.current = rowsReleased;
   }, [ref, rowsReleased]);
   return rowsReleased;
 }

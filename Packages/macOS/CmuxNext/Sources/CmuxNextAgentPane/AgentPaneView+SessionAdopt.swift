@@ -110,17 +110,16 @@ extension AgentPaneView {
 
     /// Lays the page outside the window now, before the pane shows this view, and back in place in
     /// the turn it reports the chat drawn (or the loading state's give-up marks it painted).
-    func holdPageAway(moved: (@MainActor () -> Void)?, bootReveals: Bool = false) {
+    func holdPageAway(moved: (@MainActor () -> Void)?, bootReveals: Bool = false, beforeReveal: (@MainActor () -> Void)? = nil) {
+        if let beforeReveal { ground.beforeHeldPageReveal = beforeReveal }
         holdsPageAway = true
         pageContent.frame = Self.awayFrame(of: topBar.pageFrame(in: bounds))
         moved?()
         (bootReveals ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self, holdsPageAway else { return }
-            pageContent.frame = topBar.pageFrame(in: bounds) // back on-screen BEFORE clearing holdsPageAway so didSet syncs Chromium visible
-            holdsPageAway = false
-            applyNativeRects() // the tab row's holes, taken while it was away, follow it back
-            needsLayout = true
-            moved?()
+            CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+            let before = ground.beforeHeldPageReveal; ground.beforeHeldPageReveal = nil; before?()
+            pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; applyNativeRects(); needsLayout = true; moved?()
         }
     }
 }
