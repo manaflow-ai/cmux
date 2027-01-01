@@ -30,9 +30,10 @@ enum DebugDialog {
     /// (it admits a client to the whole daemon, cx-hnmbt.2), an iPhone pairing, an ssh:// link from another app (it connects to a host
     /// a web page chose), a cmux://session link's new tab (any page or app can open the link), a guest link an agent or script asked
     /// for (it exposes the chat's transcript, #30263), and cmux Remote's `remote.confirm` (its Allow may sign a share approval).
+    /// A Chromium passkey request too (`CEFWebAuthnPrompts.dialogIdentifier`): only the person may sign in.
     static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, CloudPresenter.environmentConfirmIdentifier,
                                             DaemonPairingStrings.identifier, IPhoneHostService.pairDialogIdentifier, ExternalLinkGate.sshDialogIdentifier,
-                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers).union(AgentPaneView.renderActionIdentifiers)
+                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier, "browser.webauthnRequest"]).union(CmuxRemoteActionEnvironment.setupIdentifiers).union(AgentPaneView.renderActionIdentifiers)
 
     /// `debug.key`, `debug.view_key`, `debug.mouse` while a ``userOnly`` dialog shows (`CmuxDialogKeys.syntheticInputRefusal`).
     static func syntheticInputRefusal(onlyCancels: Bool) -> JSONValue? {

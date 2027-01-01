@@ -28,15 +28,21 @@ struct ForkWindowRequest {
   const char* profile_path;
 };
 
+PendingPopups& pending_popups();
+
 int WindowRequestTrampoline(void*, const void* raw) {
   Host& h = host();
   const auto* request = static_cast<const ForkWindowRequest*>(raw);
   if (!h.window_request || !request || request->size < sizeof(ForkWindowRequest)) {
     return 0;
   }
-  return h.window_request(h.ctx, request->kind, request->disposition, request->source_browser_id,
-                          request->has_bounds, request->x, request->y, request->width, request->height,
-                          request->user_gesture ? 1 : 0, request->url ? request->url : "", request->profile_path ? request->profile_path : "");
+  const std::string url = request->url ? request->url : "";
+  const int source = request->source_browser_id;
+  const int anchor = h.window_request(h.ctx, request->kind, request->disposition, source, request->has_bounds, request->x,
+                                      request->y, request->width, request->height, request->user_gesture ? 1 : 0, url.c_str(),
+                                      request->profile_path ? request->profile_path : "");
+  if (anchor == 0) pending_popups().ForgetWindowLinkOpen(source, url);  // no tab comes for a Shift-click
+  return anchor;
 }
 
 PendingPopups& pending_popups() {

@@ -175,6 +175,8 @@ pub async fn serve(
             let tabs = daemon_query(&socket, query.as_bytes(), "cmux-mobile-site-data");
             crate::site_data::serve(tabs, &args, &control::emit, &sender).await
         }
+        // The Mac's passkey requests, answered on the person's iPhone (passkey.rs).
+        crate::passkey::SERVICE => crate::passkey::serve(&peer.device_id, &sender, receiver).await,
         _ => Err(Refusal::new("unknown_service", format!("no service {service}"))),
     };
     match result {
@@ -302,6 +304,8 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     // `folders-switch-v1` once the app reported Let iPhones Browse Folders, and
     // `folders-v1` while it is on (folders.rs).
     out.extend_from_slice(crate::folders::capabilities());
+    // `passkey-approval-v1` while phones may answer this Mac's passkey requests (passkey.rs).
+    out.extend_from_slice(crate::passkey::capabilities());
     out
 }
 

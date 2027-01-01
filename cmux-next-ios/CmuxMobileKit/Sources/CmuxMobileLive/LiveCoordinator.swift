@@ -198,6 +198,10 @@ public final class LiveCoordinator {
     public internal(set) var relayAvailable: Bool?
     /// The focused Mac's theme and wallpaper for the chrome (ask-87d30da8e5).
     @ObservationIgnored let appearance = MacAppearanceFeed()
+    #if DEBUG
+    /// Passkey requests of the Macs' browsers, asked on this phone.
+    public let passkeys = MacPasskeyApprovals(authenticator: TestPasskeyAuthenticator())
+    #endif
     /// The focused Mac's Feed source.
     public var feed: LiveFeed { focused.feed }
     /// The focused Mac's terminal agents' events in the Feed.

@@ -2,6 +2,11 @@ import Foundation
 import os
 
 extension MobileHostSupervisor {
+    func sendAcpmux(_ child: MobileHostProcess, inputs: Inputs) async {
+        guard let endpoint = await inputs.acpmux() else { return }
+        child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token))
+    }
+
     /// Starts a browser host for hostd without holding up its other requests.
     func startBrowser(_ child: MobileHostProcess, inputs: Inputs, request: UInt64, tab: String, url: String) {
         guard let hosts = inputs.browserHosts else {

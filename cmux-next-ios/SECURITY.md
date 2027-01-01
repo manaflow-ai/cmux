@@ -156,6 +156,50 @@ Not changed: which identity the terminal daemon, its holders and acpmux run as i
 (their own, or the app that first started them, as before); a phone's terminal and a Mac's share
 it, so they share its grants.
 
+### Browser passkeys on the phone (2026-12-22, DEBUG builds)
+
+A page in the Mac's browser asks for a passkey; the person clicks "Use iPhone" in the Mac's dialog,
+and the phone shows the site and signs. The request goes over the encrypted link between the Mac
+and the approved phone (PROTOCOL.md, `passkey-approval`), so it needs no Bluetooth. That also means
+it has no proof that the phone is near the Mac, which the standard QR code flow gets from Bluetooth.
+Pairing, the person's click on the Mac and the site's name on the phone take its place.
+
+What stands against each attack:
+
+- **A page that lies about its site.** The origin and RP ID come from the browser engine, which
+  checks that the page may use the RP ID. hostd and the phone take only an RP ID that is the page's
+  host or a parent of it (so not a related origin, which the engine allows). The phone signs client
+  data it builds from the origin it showed, so a signature for one site is worth nothing at another.
+- **A page that asks on its own.** The Mac offers the phone only for a request with a user gesture,
+  in the tab's main frame. Requests of cross-origin frames are refused.
+- **An agent.** A tab an agent acts in refuses passkeys, as before. An agent can hand its page to the
+  person (`browser.page.passkey`), and then the Mac's dialog can come up without the person's click in
+  the page. The dialog names the site, takes no answer from the control socket and has no default
+  button. "Use iPhone" takes no key and no Accessibility press. A click that another process posts
+  (computer use) does press it, so the Mac's dialog is not the grant; the phone is. Only the sheet's buttons answer on the phone, and nothing in acpmux, the daemon or the
+  browser commands reaches them. A DEBUG Mac app launched with `CMUX_NEXT_PASSKEY_E2E=use-iphone` (the
+  end-to-end test) skips the Mac's dialog; the phone still asks.
+- **Another machine.** Paired Macs and Cloud VMs never get the service, only the person's phones.
+- **A changed or replayed answer.** hostd and then the browser engine check the challenge, origin,
+  RP ID hash, user presence, required user verification and allowed credentials. An `id` is random
+  and works once, for at most 120 seconds.
+- **A sheet that outlives its request.** Navigation, a closed tab, Cancel on the Mac, a lost link
+  and the time limit each close the sheet. An answer that Face ID allows after that is not sent.
+- **Secrets.** Extensions (`prf`, `largeBlob`), whose results are secrets, are not forwarded.
+  Challenges, credentials and signatures are not logged.
+
+While a phone listens, a person's tabs ask cmux instead of Chromium's own passkey UI: requests from
+frames, from autofill or without a gesture then get `NotAllowedError`. That ends when the phone goes.
+
+Not covered: a Mac that malware controls can ask for a passkey as it likes, and can name another
+site to the phone. The person sees that name and must refuse; the page's own session on that Mac
+is as exposed as it is with any passkey used there.
+
+Test keys: the phone signs with P-256 keys the app makes (Secure Enclave with user presence on an
+iPhone, software keys on the simulator). They are not the person's iCloud Keychain passkeys; those
+need Apple's browser entitlement for the iPhone app. Do not turn this on outside DEBUG builds
+before that, and before an outside security review.
+
 ## A paired phone has the Mac app's own powers (2026-12-05)
 
 Aziz, with Lawrence and Leo, 2026-12-05: a paired iPhone must not be restricted beyond the

@@ -92,6 +92,8 @@ public actor MobileHostSupervisor {
     var siteDataReads = MobileHostSiteDataReads()
     /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
     var phoneFolderAccess = true
+    /// The passkey asks in flight (`MobileHostPasskeys.swift`).
+    var passkeys = MobileHostPasskeyAsks()
     /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
     var standbyEnabled: Bool?
     /// The account the running hostd serves (its launch's user), nil with none running.
@@ -372,6 +374,7 @@ public actor MobileHostSupervisor {
         defer {
             endOfflineWaits() // hostd is gone: no went_offline comes
             cancelSiteData()
+            endPasskeys()
             (process, processUser, siteDataReads.hasExporter) = (nil, nil, false)
         }
         // A new hostd knows none of the old one's browser hosts.
@@ -452,6 +455,7 @@ public actor MobileHostSupervisor {
                 }
             case let .needSiteData(request):
                 readSiteData(child, inputs: inputs, request: request)
+            case let .passkeyEnded(request, outcome): passkeyEnded(request, outcome)
             case .pairRequest, .unpaired:
                 await pairingQueue.send(event)
             case let .wentOffline(reason, noted): wentOffline(reason, noted: noted)
@@ -491,6 +495,7 @@ public actor MobileHostSupervisor {
         if let chiefLine { child.send(chiefLine) }
         sendSiteDataHandoff(to: child, inputs: inputs)
         sendPhoneFolderAccess(to: child)
+        sendPasskeyApproval(to: child)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
         if let askingLine = askingForNextHostd() { child.send(askingLine) }
@@ -501,11 +506,6 @@ public actor MobileHostSupervisor {
         if let standbyEnabled { child.send(MobileHostLaunch.standbyLine(enabled: standbyEnabled)) }
         await tokens.request()
         await sendAcpmux(child, inputs: inputs)
-    }
-
-    private func sendAcpmux(_ child: MobileHostProcess, inputs: Inputs) async {
-        guard let endpoint = await inputs.acpmux() else { return }
-        child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token))
     }
 
     private func publish(_ change: (inout MobileHostState) -> Void) {

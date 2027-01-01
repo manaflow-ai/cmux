@@ -221,6 +221,9 @@ public struct RootView: View {
         .onChange(of: billingOn) { _, _ in
             syncBilling(signedIn: auth.isResolved ? auth.isSignedIn : nil)
         }
+        #if DEBUG
+        .passkeyApprovals(live?.passkeys)
+        #endif
         // Settings → Require Face ID (audit B11).
         .cmuxMobileAppLock(enabled: settings.requireFaceID)
         .task {

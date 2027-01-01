@@ -162,6 +162,8 @@ mod tests {
         assert_eq!(need_for("site-data"), None);
         let all = [Grant::View, Grant::Control, Grant::Run, Grant::Install, Grant::Move];
         assert_eq!(allows(&all, "site-data"), Err("not_offered"));
+        // Only the person's own iPhone answers a passkey request (passkey.rs).
+        assert_eq!(allows(&all, crate::passkey::SERVICE), Err("not_offered"));
     }
 
     #[test]

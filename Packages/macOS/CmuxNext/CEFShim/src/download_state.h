@@ -239,6 +239,17 @@ class PendingPopups {
     return false;
   }
 
+  // Chromium made no tab for the Shift-click just remembered (the App loaded or downloaded the link itself): its
+  // record, the newest one of `opener` with this URL and no disposition, goes with no later tab.
+  void ForgetWindowLinkOpen(int opener, const std::string& url) {
+    for (size_t i = entries_.size(); i-- > 0;) {
+      const Entry& entry = entries_[i];
+      if (entry.opener != opener || entry.popup.popup_id != kLinkOpen || entry.popup.disposition != 0 || entry.popup.url != url) continue;
+      entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(i));
+      return;
+    }
+  }
+
   // Non-destructively finds the opener of a live link open matching `url`, so OnBeforeBrowse on
   // a Command-clicked tab can inherit the opener's navigation guard before ForkObserver inserts it.
   int PeekLinkOpenOpener(const std::string& url, int64_t now_ms) {

@@ -48,7 +48,7 @@ pub enum Kind {
     Appearance,
     /// This Mac's channels to another of the person's machines (`cmux machine`, `link_socket.rs`).
     Remote,
-    /// `auth`, `echo`, `version`, `machine`, `needs-you`.
+    /// `auth`, `echo`, `version`, `machine`, `needs-you`, `passkey-approval`.
     Control,
     /// Anything else (refused names included).
     Other,
@@ -112,7 +112,7 @@ impl Kind {
             "file" | "file-preview" | "upload" | "folders" => Kind::File,
             "localhost" => Kind::Localhost,
             "appearance" | "appearance-wallpaper" => Kind::Appearance,
-            "auth" | "echo" | "version" | "machine" | "needs-you" => Kind::Control,
+            "auth" | "echo" | "version" | "machine" | "needs-you" | "passkey-approval" => Kind::Control,
             _ => Kind::Other,
         }
     }

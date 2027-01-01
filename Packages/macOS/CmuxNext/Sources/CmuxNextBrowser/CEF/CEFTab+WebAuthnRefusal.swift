@@ -26,7 +26,7 @@ extension CEFTab {
         // The page is the person's until the agent acts again; the agent's reads keep it so (``markAgentReading()``).
         webAuthnAgentActs = false
         guard webAuthnRefused else { return }
-        webAuthnRefused = !setWebAuthnMode(0)
+        CEFTabPasskeyRoute(tab: self).allowPerson()
     }
 
     /// An agent acts in the page again: a person's hand-over ends and WebAuthn is refused. The same as
@@ -51,7 +51,7 @@ extension CEFTab {
     }
 
     /// Sets the fork's WebAuthn mode of this tab's browser; true when the fork took it.
-    private func setWebAuthnMode(_ mode: Int32) -> Bool {
+    func setWebAuthnMode(_ mode: Int32) -> Bool {
         guard let browserID, runtime.state == .ready, let shim = runtime.shim else { return false }
         guard shim.setWebAuthnMode(browserID, mode) == 1 else {
             // Fails open only on a fork without the call; say so (no URL in the line).

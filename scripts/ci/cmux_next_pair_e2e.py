@@ -72,6 +72,7 @@ from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_pro
 from cmux_next_pair_mac_order import mac_order_leg, mac_window_shot  # noqa: E402
 from cmux_next_pair_start_on_send import start_on_send_leg  # noqa: E402
 from cmux_next_pair_move import move_leg  # noqa: E402
+from cmux_next_pair_passkey import MAC_ENV as PASSKEY_MAC_ENV, passkey_leg  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -787,6 +788,9 @@ def main():
     # hub machine, and a chat moved mid-turn from A to B and back with agent.moveToMachine (cmux#78245). On with the
     # commit's `Pair-E2E-Move: 1` trailer (below), as for mac-order.
     ap.add_argument("--move", action="store_true")
+    # The passkey leg (cmux_next_pair_passkey.py): only that leg after pairing: a page in the Mac's Chromium asks for a
+    # passkey and the phone answers. On with the commit's `Pair-E2E-Passkey: 1` trailer (below), as for mac-order.
+    ap.add_argument("--passkey", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
     # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
     # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
@@ -972,13 +976,16 @@ def main():
     a.mac_order = a.mac_order or commit_trailer("Pair-E2E-Mac-Order") == "1"
     a.start_on_send = a.start_on_send or commit_trailer("Pair-E2E-Start-On-Send") == "1"
     a.move = a.move or commit_trailer("Pair-E2E-Move") == "1"
+    a.passkey = a.passkey or commit_trailer("Pair-E2E-Passkey") == "1"
+    if a.passkey:
+        env.update(PASSKEY_MAC_ENV)
     move_ok, move_ends = None, []
     if a.move:
         # A launch with CMUX_NEXT_NO_ACTIVATE never follows its sign-in into acpmux ("an agent-launched build enrolls
         # no machine", AppDelegate), so neither Mac would join the hub (run 48413025731: userId null on both).
         env.pop("CMUX_NEXT_NO_ACTIVATE", None)
     # A run of one leg after pairing: the theme, upload, attach, reconnect, flap and restart legs are the ordinary runs'.
-    one_leg = a.web_pane or a.terminal or a.mac_order or a.start_on_send
+    one_leg = a.web_pane or a.terminal or a.mac_order or a.start_on_send or a.passkey
     if a.hold:
         # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
         a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
@@ -1167,6 +1174,18 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the run still tears down
                     theme_ok = False
                     note(f"- start-on-send: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            elif paired and a.passkey:
+                uploaded, attach_ok, restart_ok = True, True, True
+                try:
+                    theme_ok = passkey_leg(
+                        simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env, phone_log=phone_log,
+                        live=re.compile(r"live data on"), rpc=rpc, ui_nodes=_ui_nodes, ui_tap=_ui_tap, screens=screens,
+                        phone_shot=phone_shot, setup_done=SETUP_DONE, note=note,
+                        mac_shot=lambda path: (mac_window_shot(a.mac_app, sock, pwd.getpwuid(os.getuid()).pw_dir, path),
+                                               "screens/" + os.path.basename(path))[1])
+                except Exception as error:  # noqa: BLE001  the leg fails; the run still tears down
+                    theme_ok = False
+                    note(f"- passkey: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             elif paired and a.mac_order:
                 # Only the mac-order leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True

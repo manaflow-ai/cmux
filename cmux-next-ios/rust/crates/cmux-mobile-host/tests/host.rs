@@ -25,6 +25,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 mod fake_rb_host;
 #[path = "support/fake_surface_source.rs"]
 mod fake_surface_source;
+#[path = "support/passkey_approval.rs"]
+mod passkey_approval;
 
 struct Fixture {
     _server: FakeSignaling,

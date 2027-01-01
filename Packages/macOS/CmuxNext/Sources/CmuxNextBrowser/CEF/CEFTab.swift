@@ -477,7 +477,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         CEFAgentURLGuard.applyShimGuard(self)
         // Before any load: an agent tab's page never reaches a passkey ceremony. A new browser starts allowed.
         webAuthnRefused = false
-        applyWebAuthnRefusal()
+        CEFTabPasskeyRoute(tab: self).attached(openerRefused: runtime.orphans.takePasskeyRefusal(browser))
         historyActorMarked = false
         applyHistoryActor()
         // Apply background color & see-through flag before any navigation starts.
