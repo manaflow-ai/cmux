@@ -41,7 +41,7 @@ final class SidebarPriorityRowView: NSView {
     private let preview = ChromeLabel(wrappingLabelWithString: "")
     private let chip = ChromeLabel(labelWithString: "")
     private let indicator = StatusIndicatorView()
-    private let unreadDot = CALayer()
+    let unreadDot = CALayer()
     private let markRead = SidebarIconButton(symbol: "checkmark.circle", label: Strings.priorityMarkRead)
     private let pin = SidebarIconButton(symbol: "pin", label: Strings.priorityPin)
     private let snooze = SidebarIconButton(symbol: "moon.zzz", label: Strings.prioritySnooze)
@@ -69,9 +69,9 @@ final class SidebarPriorityRowView: NSView {
         preview.maximumNumberOfLines = 2
         preview.truncatesLastVisibleLine = true
         [agentIcon, machineIcon, title, placeLabel, preview, chip, indicator].forEach(addSubview)
+        unreadDot.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
         layer?.addSublayer(unreadDot)
-        for button in actionButtons { addSubview(button) }
-        addSubview(answers)
+        actionButtons.forEach(addSubview); addSubview(answers)
         answers.onAnswer = { [weak self] allow in self?.answer(allow: allow) }
         markRead.onPress = { [weak self] in self.map { $0.onAction?(.markRead($0.entry.id)) } }
         pin.onPress = { [weak self] in self.map { $0.onAction?(.togglePin($0.entry.id)) } }

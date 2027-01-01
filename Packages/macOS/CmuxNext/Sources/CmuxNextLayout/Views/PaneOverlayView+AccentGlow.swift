@@ -12,6 +12,16 @@ extension PaneOverlayView {
         if let accentGlowLayer { return accentGlowLayer }
         guard accentGlow != nil, let root = layer else { return nil }
         let glowLayer = CALayer()
+        glowLayer.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "hidden": NSNull(),
+            "shadowColor": NSNull(),
+            "shadowPath": NSNull(),
+            "shadowRadius": NSNull(),
+            "shadowOpacity": NSNull(),
+            "mask": NSNull(),
+        ]
         glowLayer.opacity = 0
         glowLayer.shadowOffset = .zero
         glowLayer.isHidden = !showsContentFrame
@@ -37,7 +47,11 @@ extension PaneOverlayView {
         let path = CGMutablePath()
         path.addRect(CGRect(origin: .zero, size: reach.size))
         path.addPath(shape, transform: CGAffineTransform(translationX: spill, y: spill))
-        let mask = (glowLayer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        let mask = (glowLayer.mask as? CAShapeLayer) ?? {
+            let layer = CAShapeLayer()
+            layer.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull()]
+            return layer
+        }()
         mask.fillRule = .evenOdd
         mask.frame = reach
         mask.path = path
