@@ -185,10 +185,20 @@ function sameMembers(kept: readonly AcpmuxRow[], rows: readonly AcpmuxRow[], sta
 }
 
 /// The ids of the messages a received row brought: a message's `msgId`, an inbox notice's prompt ids.
+const EMPTY_IDS: readonly string[] = [];
+
 function receivedIds(row: AcpmuxRow): readonly string[] {
-  if (row.incoming?.kind === "inbox") return row.incoming.notice.threads.flatMap((thread) => thread.promptIds);
+  if (row.incoming?.kind === "inbox") {
+    const threads = row.incoming.notice.threads;
+    const ids: string[] = [];
+    for (let i = 0; i < threads.length; i += 1) {
+      const promptIds = threads[i]!.promptIds;
+      for (let j = 0; j < promptIds.length; j += 1) ids.push(promptIds[j]!);
+    }
+    return ids;
+  }
   const message = row.incoming?.kind === "message" ? row.incoming.message : undefined;
-  return message?.msgId ? [message.msgId] : [];
+  return message?.msgId ? [message.msgId] : EMPTY_IDS;
 }
 
 function foldedRun(members: readonly AcpmuxRow[]): FoldedRun {
@@ -425,22 +435,41 @@ export function messageRunSummary(t: Translate, run: AcpmuxMessageRun): string {
   // end while the run runs, and reads the same once it ended: a message sent after a command never
   // jumps in before it. A finished background task's lead stays first (toolRunSummary.ts).
   const categories = toolRunCategories(run.work) as string[];
-  const lead = work.slice(0, work.length - categories.length);
-  const byKind = new Map<string, string>([
-    ...(sent.length ? [["sent", sent[0]!] as const] : []),
-    ...(received.length ? [["received", received[0]!] as const] : []),
-    ...categories.map((category, at) => [category, work[lead.length + at]!] as const),
-  ]);
-  const ordered = (run.order ?? []).flatMap((kind) => {
-    const phrase = byKind.get(kind);
-    byKind.delete(kind);
-    return phrase === undefined ? [] : [phrase];
-  });
+  const leadCount = work.length - categories.length;
+  const phrases = work.slice(0, leadCount);
+  const byKind = new Map<string, string>();
+  if (sent.length) byKind.set("sent", sent[0]!);
+  if (received.length) byKind.set("received", received[0]!);
+  for (let at = 0; at < categories.length; at += 1) {
+    byKind.set(categories[at]!, work[leadCount + at]!);
+  }
+  const order = run.order;
+  if (order) {
+    for (let i = 0; i < order.length; i += 1) {
+      const kind = order[i]!;
+      const phrase = byKind.get(kind);
+      if (phrase !== undefined) {
+        byKind.delete(kind);
+        phrases.push(phrase);
+      }
+    }
+  }
   // A run read before it kept its order draws as it did: messages sent, the work, then received.
-  const rest = [...sent, ...work.slice(lead.length), ...received].filter((phrase) =>
-    [...byKind.values()].includes(phrase),
-  );
-  const phrases = [...lead, ...ordered, ...rest];
+  if (byKind.size > 0) {
+    const remaining = new Set(byKind.values());
+    for (let i = 0; i < sent.length; i += 1) {
+      const phrase = sent[i]!;
+      if (remaining.has(phrase)) phrases.push(phrase);
+    }
+    for (let i = leadCount; i < work.length; i += 1) {
+      const phrase = work[i]!;
+      if (remaining.has(phrase)) phrases.push(phrase);
+    }
+    for (let i = 0; i < received.length; i += 1) {
+      const phrase = received[i]!;
+      if (remaining.has(phrase)) phrases.push(phrase);
+    }
+  }
   const text = phrases.join(t("toolRun.separator"));
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
