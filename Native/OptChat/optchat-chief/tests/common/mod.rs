@@ -145,6 +145,7 @@ pub struct Owner {
     pub ledger: Option<BTreeMap<String, String>>,
     /// Rejections for the next `read_cursor.set` ops, in order (None: accept).
     pub cursor_rejects: VecDeque<Option<String>>,
+    pub reaction_error: Option<OpError>,
     /// Attachment bytes (base64) by (hash, variant), and every read: (hash, variant, bytes).
     pub attachments: BTreeMap<(String, String), String>,
     pub attachment_reads: Vec<(String, String, u64)>,
@@ -455,6 +456,10 @@ impl ConversationPort for FakeDaemon {
                     .insert("agent_mux".into(), *seq);
                 Ok(None)
             }
+            Op::ReactionAdd { .. } => match owner.reaction_error.take() {
+                Some(e) => Err(e),
+                None => Ok(None),
+            },
             Op::MessageSend { parts, .. } => {
                 if let Some(Some(reason)) = owner.rejects.pop_front() {
                     return Err(OpError::Rejected(reason));

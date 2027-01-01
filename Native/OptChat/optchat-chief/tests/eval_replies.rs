@@ -90,6 +90,81 @@ fn prompts(h: &Harness) -> usize {
 }
 
 #[test]
+fn a_tapback_from_before_retry_cannot_dismiss_an_edited_question() {
+    let mut h = Harness::new(silent());
+    h.connect();
+    let m = h.say("user_local", "thanks");
+    h.settle_posts();
+    let line = line_of(&h, 1);
+    let sp = spawner(&h);
+    run(&mut h, move || sp.react(line, "like")).unwrap();
+    assert!(h.brain.awaiting_replies().is_empty());
+    h.owner.lock().unwrap().messages[0].parts = vec![cmux_conversation::Part::Text {
+        text: "What was the result?".into(),
+        runs: None,
+    }];
+    h.agents.hold(true);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Retry {
+        reply,
+        message: m.id,
+    });
+    assert_eq!(answer.try_recv().unwrap()["retried"], true);
+    h.step_to_prompts(2);
+    let sp = spawner(&h);
+    let result = run(&mut h, move || sp.react(line, "like")).unwrap();
+    assert!(result.starts_with("outcome: noop"), "{result}");
+    assert_eq!(h.brain.awaiting_replies().len(), 1);
+    let sp = spawner(&h);
+    assert!(run(&mut h, move || sp.stop_turn()).is_err());
+    h.agents.hold(false);
+    h.settle_posts();
+}
+
+#[test]
+fn a_tapback_awaiting_reconnect_cannot_race_a_watchdog_retry() {
+    check_pending_reaction(false);
+}
+
+#[test]
+fn a_tapback_refused_after_reconnect_releases_the_watchdog() {
+    check_pending_reaction(true);
+}
+
+fn check_pending_reaction(refused: bool) {
+    let mut h = Harness::new(silent());
+    running(&mut h, "thanks");
+    let line = line_of(&h, 1);
+    h.owner.lock().unwrap().reaction_error =
+        Some(optchat_chief::daemon::OpError::Transport("offline".into()));
+    let sp = spawner(&h);
+    let answer = run(&mut h, move || sp.react(line, "like")).unwrap();
+    assert!(answer.starts_with("outcome: queued"), "{answer}");
+    h.agents.hold(false);
+    h.settle();
+    let due = h.brain.awaiting_replies()[0].due_ms.unwrap();
+    h.brain.fire_reply_checks_at(due + 1);
+    assert_eq!(h.brain.awaiting_replies()[0].tries, 0);
+    if refused {
+        h.owner.lock().unwrap().reaction_error =
+            Some(optchat_chief::daemon::OpError::Rejected("not_found".into()));
+    }
+    h.connect();
+    h.settle_posts();
+    if refused {
+        let next = h.brain.awaiting_replies()[0].due_ms.unwrap();
+        h.brain.fire_reply_checks_at(next + 1);
+        h.settle_posts();
+        assert_eq!(prompts(&h), 2);
+        assert_eq!(h.brain.awaiting_replies()[0].tries, 1);
+        return;
+    }
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert_eq!(prompts(&h), 1);
+    assert!(h.owner.lock().unwrap().sends().is_empty());
+}
+
+#[test]
 fn a_tapback_answers_the_message_it_is_on() {
     let mut h = Harness::new(silent());
     h.connect();

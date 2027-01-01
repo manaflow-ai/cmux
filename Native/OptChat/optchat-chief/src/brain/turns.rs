@@ -1700,6 +1700,17 @@ impl Brain {
     }
 
     pub(super) fn turn_ended(&mut self, key: &str, mut outcome: TurnOutcome) {
+        if let Some(mut update) = self.completed_run.take_if(|u| u.turn == key) {
+            // A refused steer can supersede a tool completion while
+            // waiting for its receipt. Keep the reusable session, but
+            // publish the interruption together with the turn decision.
+            if outcome.cancelled && self.stop_wanted {
+                update
+                    .run
+                    .insert("status".into(), serde_json::json!("cancelled"));
+            }
+            self.turn_run(*update);
+        }
         self.price_unpriced(&mut outcome);
         let claude_turn = self
             .turn_engine
@@ -3333,7 +3344,7 @@ impl Brain {
         let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         match pending {
             Some((_, sig, view_identity))
-                if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
+                if !self.owner_stopped && !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
             {
                 self.state.kept_session = Some(kept.session.clone());
                 let turn = KeptTurn {

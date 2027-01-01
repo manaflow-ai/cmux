@@ -159,18 +159,35 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
 }
 
 fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
-    use std::sync::{Arc, Mutex, mpsc};
+    carry_with_receipt(restart_first, None, false)
+}
+
+fn carry_with_receipt(
+    restart_first: bool,
+    duplicate: Option<&'static str>,
+    hold_first: bool,
+) -> (Harness, Vec<serde_json::Value>) {
+    use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
-    let cfg = settings(dir.path());
+    let mut cfg = settings(dir.path());
+    cfg.keep_turn_session = hold_first;
     let owner = Arc::new(Mutex::new(Owner {
         summary: Some(summary()),
         ..Owner::default()
     }));
     // Wait for the original answer to be processed, not merely queued.
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let script = default_script();
     let mut h = Harness::configured(
         dir,
-        default_script(),
+        Box::new(move |turn, blocks| {
+            let mut events = script(turn, blocks);
+            if duplicate == Some("cancelled") {
+                let end = events.iter_mut().find(|e| e["kind"] == "turn_end").unwrap();
+                end["msg"]["stopReason"] = json!("cancelled");
+            }
+            events
+        }),
         owner,
         cfg,
         Arc::new(move |s| {
@@ -195,6 +212,10 @@ fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
     }
     let mut events = carried_events();
     let later = events.split_off(2);
+    if duplicate == Some("cancelled") {
+        events[0]["msg"]["status"] = json!("cancelled");
+        events[0]["msg"]["stopReason"] = json!("cancelled");
+    }
     if restart_first {
         // acpmux settles a turn it could not restore with a turn_result
         // alone. Its first prompt's successful receipt still exists.
@@ -204,6 +225,20 @@ fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
             .unwrap();
     }
     h.agents.append_events("s1", events);
+    if let Some(status) = duplicate {
+        let reason = if status == "completed" {
+            "end_turn"
+        } else {
+            "cancelled"
+        };
+        h.agents.inner.lock().unwrap().answer = Some(json!({
+            "stopReason":reason,"_meta":{"acpmux":{"duplicate":true,"status":status}}
+        }));
+    }
+    if hold_first {
+        h.agents.inner.lock().unwrap().ignore_cancels = 1;
+        return (h, later);
+    }
     h.agents.hold(false);
     while rx.try_recv().is_err() {
         h.poll_step();
@@ -294,4 +329,62 @@ fn missing_carry(restart_first: bool, stop: bool) {
         assert_eq!(all.len(), 1);
         assert!(all[0].contains("confirm"), "{all:?}");
     }
+}
+
+#[test]
+fn a_tool_stop_of_a_live_carry_is_not_a_duplicate_cancel_of_the_first_prompt() {
+    finish_carry("completed", false);
+}
+
+#[test]
+fn a_tool_stop_of_a_live_carry_after_send_now_keeps_its_own_receipt() {
+    finish_carry("cancelled", false);
+}
+
+#[test]
+fn a_tool_stop_cannot_confirm_a_live_carry_from_a_cancelled_predecessor() {
+    finish_carry("cancelled", true);
+}
+
+fn finish_carry(first: &'static str, unreadable: bool) {
+    use optchat_chief::brain::Input;
+    use std::sync::mpsc;
+
+    let (mut h, _) = carry_with_receipt(false, Some(first), unreadable);
+    let id = h.log().iter().position(|(kind, _)| kind == "user").unwrap() as u64;
+    let (reply, result) = mpsc::channel();
+    h.brain.step(Input::React {
+        id,
+        reaction: "like".to_string(),
+        reply,
+    });
+    result.try_recv().unwrap().unwrap();
+    let (reply, result) = mpsc::channel();
+    h.brain.step(Input::StopTurn { reply });
+    let outcome = result.try_recv().unwrap().unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
+    h.agents.wait_cancels(1);
+    if unreadable {
+        h.agents.inner.lock().unwrap().events_error = Some("journal unavailable".into());
+        h.agents.hold(false);
+        loop {
+            let input = h.rx.recv_timeout(WAIT).unwrap();
+            if let Input::TurnEnded { outcome, .. } = &input {
+                assert!(outcome.kept.is_none(), "reused an unconfirmed carry");
+                h.brain.step(input);
+                break;
+            }
+            h.brain.step(input);
+        }
+        let owner = h.owner.lock().unwrap();
+        assert_ne!(owner.runs.last().unwrap()["status"], "done");
+        return;
+    }
+    h.agents.push_events("s1", vec![
+        json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"t2","stopReason":"cancelled"}}),
+        json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"t2","promptId":"optchat-steer:x:1","status":"cancelled","stopReason":"cancelled"}}),
+    ]);
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    assert_eq!(owner.runs.last().unwrap()["status"], "done");
 }

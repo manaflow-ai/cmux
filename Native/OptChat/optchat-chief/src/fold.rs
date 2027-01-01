@@ -149,6 +149,12 @@ pub struct TurnFold {
     /// The `turn_result` that follows the last `turn_end` was read: it says
     /// whether another carried turn follows.
     result_after_end: bool,
+    /// The journal can retain a forced termination even when a
+    /// recovered prompt answer has lost its live metadata.
+    pub(crate) forced_end: bool,
+    // A duplicate receipt can be reconstructed from just the request
+    // to stop. Only a matching terminal result confirms the cancel.
+    pub(crate) cancelled_prompt: Option<String>,
     /// Inside a turn Claude Code ran on its own (acpmux `background_turn`
     /// started .. ended: a task notification, a scheduled wakeup, a hook)
     /// between two Chief turns of a kept session: its lines are not this
@@ -305,6 +311,17 @@ impl TurnFold {
             match event.kind.as_str() {
                 "turn_result" => {
                     self.result_after_end = true;
+                    if event.msg.get("status").and_then(Value::as_str) == Some("cancelled")
+                        && event.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                    {
+                        self.cancelled_prompt = event
+                            .msg
+                            .get("promptId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                    }
+                    self.forced_end |=
+                        event.msg.get("cancelForced").and_then(Value::as_bool) == Some(true);
                     if event.msg.get("carriedTo").is_some_and(|c| !c.is_null()) {
                         self.expect_carry = true;
                     }
@@ -548,6 +565,7 @@ impl TurnFold {
         }
         self.ended = None;
         self.carries += 1;
+        self.cancelled_prompt = None;
         self.expect_carry = false;
         self.result_after_end = false;
     }
@@ -555,7 +573,9 @@ impl TurnFold {
     /// The prompt's answer says Claude Code runs on into a carried turn
     /// (`_meta.claude.carried`): wait for its `turn_started`, unless it came.
     pub fn expect_carry(&mut self) {
-        if self.ended.is_some() && self.carries == 0 {
+        // The live receipt can arrive before the journal has even
+        // delivered the first turn_end. It still announces more work.
+        if self.carries == 0 {
             self.expect_carry = true;
         }
     }
