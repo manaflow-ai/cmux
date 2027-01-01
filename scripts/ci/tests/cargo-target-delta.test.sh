@@ -145,4 +145,43 @@ host_cpu=$(python3 -I -c 'import importlib.util,sys; s=importlib.util.spec_from_
 [[ -n "$host_cpu" && "$(cat "$saved/delta/.cmux-testbox-cpu" 2>/dev/null)" == "$host_cpu" ]] || fail "host: the delta records this CPU"
 leg
 [[ $compiled == 0 && $fresh == 3 ]] || fail "host, same CPU: 0 compiled, 3 fresh; got $compiled/$fresh"
+
+# CARGO_DELTA_UNITS: pack keeps an applied unit only when this run's builds used it. A feature flip moves side's
+# hash; the old unit, still in the applied delta, used to ride along in every delta after it (the a0882faa25fd00a7
+# clippy seed carried 13 hashes of each acpmux target, 83,833 files). With the run's JSON it is left out; the one
+# side unit the build used stays, fresh or built, and the next leg is warm.
+rm -rf "$saved/delta"
+sed -i 's/^edition = "2021"$/edition = "2021"\n[features]\nextra = []/' "$repo/ws/side/Cargo.toml"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -qam features
+units="$RUNNER_TEMP/units.jsonl"
+# `cargo check`, as the seed's clippy runs: check mode names every unit's hashed output (a `cargo build` bin
+# reports only its unhashed copy, so a list from one is not for this filter).
+units_leg() { # <cargo check args...>: a leg whose check also writes Cargo's JSON to $units
+  sleep 1.1; rm -rf "$target" "$TMP/restored" "$stamp" "$stamp.list"
+  find "$repo/ws" -exec touch {} +
+  if [[ -d "$saved/delta" ]]; then cp -a "$saved/delta" "$TMP/restored"; fi
+  delta apply "$target" "$TMP/restored" "$stamp" > "$TMP/apply.log"
+  (cd "$repo/ws" && CARGO_INCREMENTAL=0 cargo check --target-dir "$target" --offline -v --message-format=json "$@" \
+    2> "$TMP/build.log" > "$units")
+  compiled=$(grep -cE '^ +(Compiling|Checking) ' "$TMP/build.log" || true)
+  CARGO_DELTA_UNITS="${UNITS_LIST-$units $TMP/absent.jsonl}" delta pack "$target" "$stamp" "$TMP/out" > "$TMP/pack.log" 2>&1
+  rm -rf "$saved/delta"; cp -a "$TMP/out" "$saved/delta"
+}
+side_units() { find "$saved/delta" -path '*/.fingerprint/side-*' -maxdepth 4 -type d | wc -l; }
+units_leg --features side/extra
+[[ $compiled == 3 ]] || fail "units, cold: 3 crates compile, got $compiled"
+[[ $(side_units) == 1 ]] || fail "units: one side unit after the first leg, got $(side_units)"
+units_leg
+grep -qE '^ +Checking side ' "$TMP/build.log" || fail "units: the feature flip rechecks side"
+grep -q "left out [1-9][0-9]* applied files of 1 units it did not use" "$TMP/pack.log" \
+  || fail "units: pack names the unit it left out: $(cat "$TMP/pack.log")"
+[[ $(side_units) == 1 ]] || fail "units: the old side unit is left out, got $(side_units)"
+units_leg
+[[ $compiled == 0 ]] || fail "units: the filtered delta is warm, got $compiled"
+grep -q "left out 0 applied files" "$TMP/pack.log" || fail "units: a fresh leg keeps every unit it used: $(cat "$TMP/pack.log")"
+# Without a usable list every applied file stays (the other delta writers set none): the old side unit too.
+units_leg --features side/extra
+UNITS_LIST="" units_leg
+grep -q "left out" "$TMP/pack.log" && fail "units: no list filters nothing: $(cat "$TMP/pack.log")"
+[[ $(side_units) == 2 ]] || fail "units: no list keeps both side units, got $(side_units)"
 echo "cargo-target-delta: ok"
