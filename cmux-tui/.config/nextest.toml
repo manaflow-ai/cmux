@@ -33,6 +33,10 @@ path = "junit.xml"
 # 120 s); a test that waits a fixed 30 s is a bug for its owner
 # (cx-ngrtv, cx-086x8), and leaves this list when it is fixed.
 [[profile.default.overrides]]
+filter = "test(profile_bench_)"
+slow-timeout = { period = "7000s" }
+
+[[profile.default.overrides]]
 filter = 'test(=open_file_limit::cmux_next_owner_runs_300_terminals_with_a_256_open_file_soft_limit)'
 priority = 100
 # 101 s on a quiet start, 120 s when it started beside the 100-terminal tests

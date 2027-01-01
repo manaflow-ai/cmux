@@ -29,3 +29,4 @@ fn every_test_file_in_tests_is_registered() {
         "unregistered tests/*.rs files (autotests = false): {missing:?}. Add them to tests/it/main.rs or as [[test]] in Cargo.toml."
     );
 }
+mod profile_bench;
