@@ -9,21 +9,17 @@ extension NewWorkspaceDecision {
     /// The decisions for `spawn` and `facts`; with no answer, the plain create: shown unless `focus` is false,
     /// in a picked window, holding no keys.
     @MainActor init(_ spawn: WorkspaceSpawn, facts: Facts) {
-        if let decision = WorkspaceCreationFFI.call("new_workspace", Request(spawn: Spawn(spawn), facts: facts), as: Self.self) {
-            self = decision
-            return
-        }
-        let shows = facts.focus ?? true
-        byPerson = (facts.runOrigin ?? facts.origin) == ActionOrigin.user.rawValue
-        opensNewTabPage = byPerson && spawn.opensNewTabPage
+        var bridged = spawn; _ = bridged.workStyle(terminals: facts.terminalFirst)
+        if let decision = WorkspaceCreationFFI.call("new_workspace", Request(spawn: Spawn(bridged), facts: facts), as: Self.self) { self = decision; return }
+        self = Self(fallback: spawn, facts: facts)
+    }
+
+    @MainActor init(fallback spawn: WorkspaceSpawn, facts: Facts) {
+        let shows = facts.focus ?? true; byPerson = (facts.runOrigin ?? facts.origin) == ActionOrigin.user.rawValue
+        opensNewTabPage = byPerson && spawn.opensNewTabPage && !facts.terminalFirst
         focus = NewWorkspaceFocus(shows: shows, activatesApp: shows && facts.activate == true)
-        inheritsCwd = false
-        picksTarget = true
+        (inheritsCwd, picksTarget, opensPage, holdsPageKeys, holdsTerminalKeys, quiet) = (false, true, false, false, false, false)
         refusal = facts.hasMachine && !facts.machineConnected ? WorkspaceVerbStrings.machineNotConnected : nil
-        opensPage = false
-        holdsPageKeys = false
-        holdsTerminalKeys = false
-        quiet = false
     }
 
     /// The parts of `WorkspaceSpawn` the decisions read.

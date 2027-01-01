@@ -94,7 +94,7 @@ enum TabLifecycle {
               !workspace.isAnyHome, workspace.screens.allSatisfy(\.panes.isEmpty), let key = workspace.key, let daemon = ctx.services.machines.daemon(forWorkspace: workspace.id), let connection = daemon.connection else { return false }
         let repair = ctx.services.machines.emptyWorkspaceRepair(daemon.machineID, local: ctx.services.emptyWorkspaces), services = ctx.services, cwd = invocation["cwd"]?.stringValue
         guard repair.states[key] == nil else { return true } // its first tab is in flight
-        let page = page && services.agentTabs.opensFirstPage(on: daemon)
+        let page = page && WorkspaceSpawner.opensFirstPage(on: daemon, services: services)
         ctx.registry.track(Task { @MainActor in
             do {
                 _ = try await repair.fillFirstTab(key) {
