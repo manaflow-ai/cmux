@@ -34,6 +34,7 @@ SUITES = {
     }},
     "preview": {"test/net.test.ts": {
         "preview answers a GET from a port on the machine, sandboxed": 7,
+        "preview distinguishes a surviving server from a restart on the same port": 6,
     }},
 }
 

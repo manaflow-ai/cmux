@@ -19,9 +19,14 @@ python3 verify/check.py mux "$out/mux.json" --mux /path/to/cmux-acpmux-v3-mux
 | --- | --- | --- |
 | client | V3 controller, tail pagination, offline outbox, same-ID retries and stale epochs against stand-ins | Bun |
 | terminal | Cloud TS local driver, real shell, exact-offset reattach with output produced while away, another team's refusal | Bun, Unix PTY and `cloud-ts` dependencies |
-| preview | Cloud TS local driver and loopback HTTP server, response body, sandbox, cookies and missing path | Bun and `cloud-ts` dependencies |
+| preview | Cloud TS local driver and loopback HTTP server, body, sandbox, cookies, missing path, and server identity across fresh HTTP connections and a same-port restart | Bun and `cloud-ts` dependencies |
 | home | Existing Worker day fixture with independent synthetic logins, restart, same Home ID and epoch, wrong owner and build-space denial | Authorized platform checkout with its Node 24, Miniflare and esbuild dependencies |
 | mux | Real V3 TypeScript client against a real local Rust mux. Only the framed echo guest and its identities are synthetic | Bun on Unix and a trusted local mux executable |
+
+The preview check compares a child server's startup ID and in-memory request count
+through the same machine URL. Restarting it on the same port serves identical content
+with a new ID and a reset count. This exercises local HTTP reconnection only.
+It does not exercise VM park/resume or a local-to-Cloud move.
 
 Install Cloud TS dependencies with `(cd ../../../cloud-ts && bun install --frozen-lockfile)`.
 The Home check runs `node fixtures/check-dev-home.cjs --day` in the platform Cloud v2

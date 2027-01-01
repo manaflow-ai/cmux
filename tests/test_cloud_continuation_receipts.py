@@ -17,10 +17,15 @@ HOME = dict(case="day", host="synthetic", commandOnly=True, starts=1, commands=6
             duplicateTicketsRefused=6, consentRenewed=True, birthsPaused=True, staleDestinationRefused=True,
             usageFacts=2, runningUsd=1.25, pausedDiskUsd=0.2, epoch=2, clean=True, elapsedMs=47)
 MUX = {"guestCalls": 2, "replyMs": 3, "bunVersion": "1.4.4"}
-REPORT = """<testsuites tests="1" assertions="7" failures="0" skipped="0" time="0.5">
+STATIC_REPORT = """<testsuites tests="1" assertions="7" failures="0" skipped="0" time="0.5">
 <testsuite file="test/net.test.ts" tests="1" assertions="7" failures="0" skipped="0" time="0.4">
 <testcase file="test/net.test.ts" name="preview answers a GET from a port on the machine, sandboxed"
  assertions="7" time="0.3" /></testsuite></testsuites>"""
+SERVER_CASE = """<testcase file="test/net.test.ts"
+ name="preview distinguishes a surviving server from a restart on the same port"
+ assertions="6" time="0.1" />"""
+REPORT = (STATIC_REPORT.replace('tests="1"', 'tests="2"').replace('assertions="7" failures', 'assertions="13" failures')
+          .replace("</testsuite>", SERVER_CASE + "</testsuite>"))
 
 
 class Receipts(unittest.TestCase):
@@ -131,9 +136,9 @@ class Receipts(unittest.TestCase):
     def test_junit_outcomes_belong_to_cases(self):
         case = '<testcase file="test/net.test.ts" name="filtered-{}" assertions="0" time="0">{}</testcase>'
         filtered = "".join(case.format(i, "<skipped/>") for i in range(7))
-        valid = (REPORT.replace('tests="1"', 'tests="8"').replace('skipped="0"', 'skipped="7"')
+        valid = (REPORT.replace('tests="2"', 'tests="9"').replace('skipped="0"', 'skipped="7"')
                  .replace("</testsuite>", filtered + "</testsuite>"))
-        self.assertEqual(len(self.check("preview", valid, ok=True)["tests"]), 1)
+        self.assertEqual(len(self.check("preview", valid, ok=True)["tests"]), 2)
         for marker in ("<skipped/><skipped/>", "<failure/>", "<error/>"):
             with self.subTest(orphan=marker):
                 bad = valid.replace("</testsuite>", marker + "</testsuite>")
@@ -145,13 +150,22 @@ class Receipts(unittest.TestCase):
                 bad = valid.replace("<skipped/>", marker, 1)
                 self.check("preview", bad.replace('skipped="7"', f'skipped="{count}"'))
 
+    def test_preview_server_changed_during_check(self):
+        server = self.cmux / "cloud-ts/test/preview-server.ts"
+        self.check("preview", REPORT, during=lambda: server.write_text("changed"))
+
+    def test_static_page_alone_cannot_prove_server_continuity(self):
+        self.check("preview", STATIC_REPORT)
+        self.check("preview", REPORT.replace('assertions="6"', 'assertions="5"').replace('assertions="13"', 'assertions="12"'))
+        self.check("preview", REPORT.replace("same port", "different port"))
+
     def test_junit_contract(self):
-        for source, bad in [('tests="1"', 'tests="0"'), ('failures="0"', 'failures="1"'),
+        for source, bad in [('tests="2"', 'tests="0"'), ('failures="0"', 'failures="1"'),
                             ('sandboxed"', 'sandboxed incorrectly"'), ('assertions="7"', 'assertions="1"'),
                             ('time="0.3"', 'time="NaN"'), ("net.test.ts", "other.test.ts")]:
             with self.subTest(bad=bad):
                 self.check("preview", REPORT.replace(source, bad))
-        self.assertEqual(len(self.check("preview", REPORT, ok=True)["tests"]), 1)
+        self.assertEqual(len(self.check("preview", REPORT, ok=True)["tests"]), 2)
 
 
 if __name__ == "__main__":
