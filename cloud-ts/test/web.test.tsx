@@ -97,6 +97,7 @@ test("new thread: failed inventory offers an in-place retry without enabling a c
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
     expect(html).toContain("Keep this first prompt");
     expect(html).not.toContain("Checking machine");
+    expect(html).toContain(rows.length ? "Source (unconfirmed)" : "Unconfirmed machine");
     expect(html).not.toContain("refresh the page");
   }
   expect(newThreadForm([source], false)).not.toContain("Retry machine list");
