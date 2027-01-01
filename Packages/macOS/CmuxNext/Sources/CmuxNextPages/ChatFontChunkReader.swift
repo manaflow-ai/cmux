@@ -145,7 +145,7 @@ public nonisolated struct ChatFontChunkReader: Sendable {
         let start = marker.upperBound
         guard let end = chunk[start...].firstIndex(where: { $0 == 0x22 || $0 == 0x27 }) else { return nil }
         guard end > start,
-              let decoded = Data(base64Encoded: Data(chunk[start..<end])),
+              let decoded = Data(base64Encoded: chunk[start..<end]),
               decoded.starts(with: woff2Magic) else { return nil }
         return decoded
     }
@@ -156,8 +156,10 @@ public nonisolated struct ChatFontChunkReader: Sendable {
 /// the resolved chunks directory path so updates never mix).
 @MainActor
 final class ChatFontResourceResolver {
-    private let maxCacheEntries = 32
+    private let maxCacheEntries: Int
     private var cache: [String: Data] = [:]
+    private var inbox: [String] = []
+    private var outbox: [String] = []
     var overlay: WebBundleOverlay
     var servedViews: WebBundleServedViews
     var bundledAgentPaneRoot: () -> URL?
@@ -165,13 +167,37 @@ final class ChatFontResourceResolver {
     init(
         overlay: WebBundleOverlay = .shared,
         servedViews: WebBundleServedViews = .shared,
+        maxCacheEntries: Int = 32,
         bundledAgentPaneRoot: @escaping () -> URL? = {
             Bundle.main.resourceURL.map(PageDescriptor.agentPaneResources(inAppResources:))
         }
     ) {
         self.overlay = overlay
         self.servedViews = servedViews
+        self.maxCacheEntries = max(1, maxCacheEntries)
         self.bundledAgentPaneRoot = bundledAgentPaneRoot
+    }
+
+    var cachedCount: Int { cache.count }
+
+    func cachedData(for key: String) -> Data? { cache[key] }
+
+    func store(_ data: Data, for key: String) {
+        if cache[key] != nil {
+            cache[key] = data
+            return
+        }
+        while cache.count >= maxCacheEntries {
+            if outbox.isEmpty {
+                guard !inbox.isEmpty else { break }
+                outbox = inbox.reversed()
+                inbox.removeAll(keepingCapacity: true)
+            }
+            guard let evicted = outbox.popLast() else { break }
+            cache.removeValue(forKey: evicted)
+        }
+        cache[key] = data
+        inbox.append(key)
     }
 
     func response(for request: PageResourceRequest, page: PageDescriptor, live: WebDevOverride, webView: WKWebView?) async -> PageChromiumResponse? {
@@ -194,10 +220,7 @@ final class ChatFontResourceResolver {
         guard let data = await ChatFontChunkReader(chunksDirectory: chunksDir).readFont(named: name) else {
             return .notFound
         }
-        if cache[key] == nil, cache.count >= maxCacheEntries {
-            cache.removeAll(keepingCapacity: true)
-        }
-        cache[key] = data
+        store(data, for: key)
         return PageChromiumResponse(status: 200, mimeType: "font/woff2", body: data)
     }
 }
