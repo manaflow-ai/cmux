@@ -153,6 +153,42 @@ struct ChatTailDiskTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 30)
     }
 
+    @Test func aBestEffortDeletionReseedsTheDirectoryBudget() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = AgentPaneTailDisk(directory: directory, files: 1)
+        let tail = Self.json(ChatTailCacheTests.tail(2))
+        disk.write(tail, for: "old")
+        await disk.settled()
+        disk.write(nil, for: "old")
+        await disk.settled()
+        // Recreate the on-disk state of a failed best-effort deletion.
+        let oldFile = disk.url(for: "old")
+        try tail.utf8JSONData().write(to: oldFile)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)],
+                                              ofItemAtPath: oldFile.path)
+        disk.write(tail, for: "new")
+        #expect(await disk.read("new") == tail)
+        #expect(await disk.read("old") == nil)
+    }
+
+    @Test func growingAStoredTailEvictsTheOlderChatWhenTheByteBudgetIsExceeded() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let small = Self.json(ChatTailCacheTests.tail(2))
+        let large = Self.json(ChatTailCacheTests.tail(5))
+        let disk = AgentPaneTailDisk(directory: directory, totalBytes: small.compactText.utf8.count * 2)
+        disk.write(small, for: "old")
+        await disk.settled()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)],
+                                              ofItemAtPath: disk.url(for: "old").path)
+        disk.write(small, for: "chat")
+        #expect(await disk.read("old") == small)
+        disk.write(large, for: "chat")
+        #expect(await disk.read("chat") == large)
+        #expect(await disk.read("old") == nil)
+    }
+
     /// The folder's bound is its files' bytes: the oldest go first once the newest add up past it,
     /// however few chats that is, and the newest is kept even alone over it.
     @Test func theDiskIsBoundedByBytes() async throws {

@@ -14,8 +14,13 @@ public struct PageHostMessage {
     public var frameURL: URL?
     /// True when the sender is the page's top-level document.
     public var isMainFrame: Bool
-    /// The envelope, JSON-compatible.
-    public var body: Any
+    private var rawBody: Any?
+    /// The envelope, JSON-compatible. Materialized lazily from ``json`` when the bridge built
+    /// the message directly from UTF-8 JSON without a Foundation object graph.
+    public var body: Any {
+        get { rawBody ?? json?.foundationObject ?? NSNull() }
+        set { rawBody = newValue }
+    }
     /// The envelope as a ``JSONValue`` when the engine bridge made it off the main actor (Chromium parses
     /// each binding call off it); nil when the main actor converts ``body`` (a WebKit message is a
     /// non-Sendable object graph that only the main actor may read).
@@ -24,7 +29,14 @@ public struct PageHostMessage {
     public init(frameURL: URL?, isMainFrame: Bool, body: Any, json: JSONValue? = nil) {
         self.frameURL = frameURL
         self.isMainFrame = isMainFrame
-        self.body = body
+        self.rawBody = body
+        self.json = json
+    }
+
+    public init(frameURL: URL?, isMainFrame: Bool, json: JSONValue) {
+        self.frameURL = frameURL
+        self.isMainFrame = isMainFrame
+        self.rawBody = nil
         self.json = json
     }
 }

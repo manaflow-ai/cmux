@@ -112,7 +112,7 @@ public final class AgentPaneChatSnapshots {
     /// Keeps `snapshot` for chat `sessionId`; nil, or one this does not hold, forgets the one kept.
     public func remember(_ snapshot: JSONValue?, for sessionId: String) {
         guard AgentPaneTailCache.shared.acceptsTails else { return }
-        let held: JSONValue? = if let snapshot, Self.holds(snapshot), snapshot.compactText.utf8.count <= Self.bytes { snapshot } else { nil }
+        let held: JSONValue? = if let snapshot, Self.holds(snapshot), snapshot.fitsCompactUTF8(maxBytes: Self.bytes) { snapshot } else { nil }
         if disk != nil { holdInMemory(held, for: sessionId) }
         else { holdInMemory(nil, for: sessionId) }
         disk?.write(held, for: sessionId)

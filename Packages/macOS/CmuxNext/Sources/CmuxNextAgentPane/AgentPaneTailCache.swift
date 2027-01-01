@@ -238,8 +238,6 @@ public final class AgentPaneTailCache {
     nonisolated static func holds(_ tail: JSONValue) -> Bool {
         guard case .object(let fields) = tail, case .array(let events)? = fields["events"] else { return false }
         guard !events.isEmpty, events.count <= Self.events else { return false }
-        var text = ""
-        tail.appendCompactText(to: &text)
-        return text.utf8.count <= Self.bytes
+        return tail.fitsCompactUTF8(maxBytes: Self.bytes)
     }
 }
