@@ -8,10 +8,13 @@
 ///   other submenus included.
 /// - ``hidden`` rows keep their place in ``items`` and are left out of the menu; a hidden submenu
 ///   takes what it holds with it. Showing one again puts it back where it was.
+/// - A row can be one of the person's own actions (``isOwn(_:)``), which the app puts in no menu by
+///   itself: it keeps its place here whether that action exists now or not, and is drawn while it does.
 ///
 /// A row the layout does not name keeps its generated place: inside the submenu the app makes it
-/// in, wherever the person put that submenu, after the row it follows there (an action the app
-/// adds later shows up where the app puts it). A named row the app no longer places is dropped;
+/// in, wherever the person put that submenu, after the row it follows there and any own action under
+/// that one (an action the app adds later shows up where the app puts it). A named row that is not the
+/// person's own action and that the app no longer places is dropped;
 /// a submenu the app no longer makes leaves its rows where it was. A row submenu (an action that
 /// opens one, such as Move to Group ▸) and a choices row move whole.
 public nonisolated struct ContextMenuLayout: Sendable, Hashable {
@@ -125,9 +128,9 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
         return order
     }
 
-    /// This layout against the generated `entries`: rows the app no longer places dropped, each
-    /// named once (hidden ones kept in place), and the generated rows it does not name inserted
-    /// where the app puts them. What the Settings editor starts from, and what ``applied(to:)`` draws.
+    /// This layout against the generated `entries`: rows the app no longer places dropped (never an own
+    /// action), each named once (hidden ones kept in place), and the generated rows it does not name inserted
+    /// where the app puts them. What the Settings editor starts from, and what ``applied(to:own:)`` draws.
     public func normalized(against entries: [ContextMenuEntry]) -> ContextMenuLayout {
         normalized(against: entries, units: Self.units(in: entries))
     }
@@ -150,7 +153,8 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
                 case .separator:
                     result.append(.separator)
                 case .item(let key):
-                    if known.contains(key), !folders.contains(key), seen.insert(key).inserted { result.append(node) }
+                    let placed = known.contains(key) ? !folders.contains(key) : Self.isOwn(key)
+                    if placed, seen.insert(key).inserted { result.append(node) }
                 case .folder(let key, let title, let items):
                     if Self.isGroup(key), seen.insert(key).inserted {
                         result.append(.folder(key: key, title: title ?? "", items: clean(items)))
@@ -167,7 +171,8 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
         var tree = clean(items)
         // Every row stays in the tree, hidden ones too, so a hidden row shows again where it was.
         var hiddenSeen: Set<String> = []
-        let hidden = self.hidden.filter { (known.contains($0) || Self.isGroup($0) && seen.contains($0)) && hiddenSeen.insert($0).inserted }
+        let isPersons = { Self.isGroup($0) || Self.isOwn($0) }
+        let hidden = self.hidden.filter { (known.contains($0) || isPersons($0) && seen.contains($0)) && hiddenSeen.insert($0).inserted }
         var missing: [Unit] = []
         for unit in units where !seen.contains(unit.key) {
             seen.insert(unit.key)
@@ -274,7 +279,7 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
 
     /// Where a generated row (at `index` of its container's generated keys, separators included)
     /// goes among `keys`:
-    /// 1. after the row it follows in its generated section, else
+    /// 1. after the row it follows in its generated section, and the own actions under that row, else
     /// 2. before the row that follows it there (a divider before it when the row above is of
     ///    another section), else (its section has no row here yet)
     /// 3. after the run of rows holding the nearest earlier row, as a section of its own, else
@@ -290,7 +295,7 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
         var sectionStart = 0
         for i in stride(from: index - 1, through: 0, by: -1) where generated[i] == separator { sectionStart = i + 1; break }
         for i in stride(from: index - 1, through: sectionStart, by: -1) {
-            if let at = indexOf(generated[i]) { return Insertion(index: at + 1) }
+            if let at = indexOf(generated[i]) { return Insertion(index: endOfOwnRows(from: at + 1, in: keys)) }
         }
         var sectionEnd = generated.count
         for i in (index + 1)..<generated.count where generated[i] == separator { sectionEnd = i; break }
@@ -326,8 +331,8 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
     }
 
     /// The menu `entries` arranged by this layout (``normalized(against:)`` first). A submenu left
-    /// with no rows disappears; runs of separators collapse.
-    public func applied(to entries: [ContextMenuEntry]) -> [ContextMenuEntry] {
+    /// with no rows disappears; runs of separators collapse. `own`: whether the own action of a key exists now.
+    public func applied(to entries: [ContextMenuEntry], own: (String) -> Bool = { _ in false }) -> [ContextMenuEntry] {
         let units = Self.units(in: entries)
         let layout = normalized(against: entries, units: units)
         var byKey: [String: ContextMenuEntry] = [:]
@@ -342,7 +347,7 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
                 case .separator:
                     return .separator
                 case .item(let key):
-                    return byKey[key]
+                    return byKey[key] ?? (Self.isOwn(key) && own(key) ? .action(ActionID(rawValue: key)) : nil)
                 case .folder(let key, let title, let items):
                     if Self.isGroup(key) { return .group(ContextMenuGroup(key: key, title: title ?? ""), render(items)) }
                     guard case .folder(let folder, _)? = byKey[key] else { return nil }

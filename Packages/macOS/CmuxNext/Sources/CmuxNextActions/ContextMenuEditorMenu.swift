@@ -9,13 +9,14 @@ public nonisolated struct ContextMenuEditorMenu: Sendable, Hashable {
         /// An SF Symbol, or nil for a row without its own icon.
         public let symbol: String?
         public let kind: Kind
-        /// The folder key the app generates the row in; nil for the top level.
+        /// The folder key the app generates the row in; nil for the top level, and for an own action.
         public let home: String?
     }
 
     public let context: ActionMenuContext
     public let title: String
     public let area: ActionMenuContext.MenuArea
+    /// Every row the app generates, then the person's own actions the layout places here.
     public let rows: [Row]
     /// The generated menu (``ContextMenuLayout/generated(_:)``): what Reset draws.
     public let generated: ContextMenuLayout
@@ -25,10 +26,12 @@ public nonisolated struct ContextMenuEditorMenu: Sendable, Hashable {
 
     /// The menus built for one set of inputs (``ActionRegistry/contextMenuEditorState()``).
     struct Built {
-        /// What the rows and layouts come from: the person's layouts, and the registry's
+        /// What the rows and layouts come from: the person's layouts, the rows of their own actions in
+        /// them (a cmux.json edit retitles one with every count the same), and the registry's
         /// descriptors, actions and aliases (titles and icons; the catalog's menus never change).
         struct Inputs: Equatable {
             let layouts: [ActionMenuContext: ContextMenuLayout]
+            let own: [ActionMenuContext: [Row]]
             let descriptors: Int, actions: Int, aliases: Int
         }
 
@@ -50,23 +53,23 @@ extension ActionRegistry {
     /// main-thread record on cmux-lawrence-2), so the same generation means the same menus. Reading
     /// the inputs keeps an observer of this registry told when the menus change.
     public func contextMenuEditorState() -> (menus: [ContextMenuEditorMenu], generation: UInt64) {
-        let inputs = ContextMenuEditorMenu.Built.Inputs(layouts: contextMenuLayouts, descriptors: descriptors.count,
-                                                        actions: actions.count, aliases: aliases.count)
+        let own = contextMenuLayouts.mapValues { OwnActionRow.editorRows(of: $0, in: self) }
+        let inputs = ContextMenuEditorMenu.Built.Inputs(layouts: contextMenuLayouts, own: own, descriptors: descriptors.count, actions: actions.count, aliases: aliases.count)
         if let built = editorMenus, built.inputs == inputs { return (built.menus, built.generation) }
-        let built = ContextMenuEditorMenu.Built(inputs: inputs, menus: buildEditorMenus(),
+        let built = ContextMenuEditorMenu.Built(inputs: inputs, menus: buildEditorMenus(own: own),
                                                 generation: (editorMenus?.generation ?? 0) &+ 1)
         editorMenus = built
         return (built.menus, built.generation)
     }
 
-    private func buildEditorMenus() -> [ContextMenuEditorMenu] {
+    private func buildEditorMenus(own: [ActionMenuContext: [ContextMenuEditorMenu.Row]]) -> [ContextMenuEditorMenu] {
         ActionMenuContext.editorOrder.compactMap { context in
             let generated = ContextMenuCatalog.shared.entries(for: context)
             guard !generated.isEmpty else { return nil }
             let labels = ContextMenuCatalog.shared.labels(for: context)
             let rows = ContextMenuLayout.units(in: generated).map { unit in
                 editorRow(unit, labels: labels)
-            }
+            } + (own[context] ?? [])
             let saved = contextMenuLayouts[context]
             let layout = (saved ?? .generated(generated)).normalized(against: generated)
             return ContextMenuEditorMenu(context: context, title: context.menuName, area: context.menuArea, rows: rows,

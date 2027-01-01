@@ -1,3 +1,4 @@
+import CmuxNextActions
 public import Foundation
 
 /// Icon of a tab bar button or config action from cmux.json.
@@ -49,8 +50,8 @@ public struct ConfigCommandAction: Sendable, Hashable, Identifiable {
         self.cwd = cwd
     }
 
-    /// Prefix of every registry ID made from cmux.json actions.
-    public static let actionIDPrefix = "cmuxConfig."
+    /// Prefix of every registry ID made from cmux.json actions; a menu layout knows a row of one by it.
+    public static let actionIDPrefix = ContextMenuLayout.ownPrefix
 
     public static func actionID(forName name: String) -> String { actionIDPrefix + name }
 }

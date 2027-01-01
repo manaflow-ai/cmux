@@ -2,9 +2,11 @@
 // row goes anywhere at any depth. Customize Menu… opens the page on its menu; a row moves to any
 // submenu (Move to…) or by drag (before or after any row, into a submenu's middle); a submenu moves
 // into another with its rows; rows hide and show in place; the person makes, names, fills and
-// deletes their own submenus; separators add and go; Reset saves no layout. Every change saves the
-// whole tree through cmux.settings.context_menus.set.
+// deletes their own submenus; a row of the person's own action does what the app's rows do;
+// separators add and go; Reset saves no layout. Every change saves the whole tree through
+// cmux.settings.context_menus.set.
 import { afterAll, expect, test } from "bun:test";
+import { mockOwnRow, withOwnRow } from "./mockMenus";
 import type { MenuLayout, MenuNode } from "./ops";
 import { installDom } from "./testDom";
 
@@ -259,6 +261,33 @@ test("a hidden row stays in place, dimmed, and Show brings it back there", async
   // Back as the app made it: no layout at all.
   expect(saved(page.provider)).toBeNull();
   expect(row(page.container, "workspace.duplicate").hasAttribute("data-hidden")).toBe(false);
+  page.unmount();
+});
+
+test("a row of the person's own action moves, hides and stays through a save of another row", async () => {
+  const page = await renderPage({
+    path: "/settings/menus?focus=terminalSelection",
+    setup: (provider) => {
+      const menus = provider.host.context_menus!;
+      provider.host = { ...provider.host, context_menus: withOwnRow(menus, "terminalSelection") };
+    },
+  });
+  await settle();
+  const own = mockOwnRow.key;
+  expect(drawn(page.container)[0]).toBe(`0:${own}`);
+  expect(row(page.container, own).textContent).toContain("Run Tests");
+  // Another row's save keeps it where it is.
+  await click(action(row(page.container, "clearTerminal"), "hide"));
+  expect(keys(saved(page.provider)?.items).slice(0, 2)).toEqual([own, "copy"]);
+  // It moves and hides like any row.
+  await dragRow(page.container, own, liftedY(page.container, "paste", own) + 2);
+  expect(keys(saved(page.provider)?.items).slice(0, 3)).toEqual(["copy", own, "paste"]);
+  await click(action(row(page.container, own), "hide"));
+  expect(saved(page.provider)).toEqual({
+    items: ["copy", own, "paste", "-", "splitRight", "splitDown", "-", "clearTerminal"],
+    hidden: ["clearTerminal", own],
+  });
+  expect(row(page.container, own).hasAttribute("data-hidden")).toBe(true);
   page.unmount();
 });
 

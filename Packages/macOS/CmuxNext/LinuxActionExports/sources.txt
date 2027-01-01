@@ -23,6 +23,7 @@ ActionID+PaletteOnly.swift
 ActionInvocation+OpeningBehind.swift
 ActionInvocation.swift
 ActionKeyTier.swift
+ActionMenuIcon.swift
 ActionRecovery.swift
 ActionResultValue.swift
 ActionRunInput.swift
@@ -46,6 +47,7 @@ BareKeys.swift
 ContextMenuCatalog+Essentials.swift
 ContextMenuCatalog+Export.swift
 ContextMenuCatalog.swift
+ContextMenuLayout+OwnRows.swift
 ContextMenuLayout.swift
 ContextMenuPlacement.swift
 DebugActionGate.swift

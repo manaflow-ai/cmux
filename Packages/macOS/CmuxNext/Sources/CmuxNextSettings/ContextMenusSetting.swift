@@ -18,7 +18,9 @@ public import CmuxNextActions
 ///
 /// A menu without a layout is drawn as the app generates it (``ContextMenuLayout``). An unknown
 /// menu or a malformed layout is dropped with a diagnostic; unknown row keys are dropped when the
-/// layout is applied, so a row the app retired never breaks the menu.
+/// layout is applied, so a row the app retired never breaks the menu. A row can be one of the person's
+/// own `actions` (`cmuxConfig.<name>`): it is drawn while that action exists and never dropped, so the
+/// order in which settings and those actions load does not matter.
 public nonisolated struct ContextMenusSetting: Sendable, Hashable {
     public static let configPath = ["contextMenus"]
     public static let layoutsPath = configPath + ["layouts"]

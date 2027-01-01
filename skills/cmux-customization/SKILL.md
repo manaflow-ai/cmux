@@ -40,6 +40,18 @@ If a request can be handled by Ghostty config, say so and use Ghostty config ins
 
 Key surface: `actions`, named entries with `type: "command"` (`command`) or `type: "agent"` (`agent`, optional `args`), plus optional `title`, `tooltip`, `icon` and `target` (`newTabInCurrentPane` or `currentTerminal`). Each registers as `cmuxConfig.<name>` for the Command Palette, shortcuts and `cmux action run`.
 
+An own action is in no menu until the person's layout names it. To put one in a right-click menu, or in the menu of the arrow beside a pane's New Tab button (`newTab`), list it in `contextMenus.layouts.<menu>.items` under the row it should follow:
+
+```json
+{
+  "contextMenus": {
+    "layouts": { "newTab": { "items": ["palette.newAgentChat", "cmuxConfig.run-tests"] } }
+  }
+}
+```
+
+The rows the layout does not name keep the places the app gives them. The row runs in the pane the menu was opened on, and shows only while its action is defined. Once it is in a layout, the person can move or hide it in Settings > Menus. If that menu already has a layout, add the key to its `items` instead of replacing the list.
+
 ## Yolo path: a speculative chat UI change is a pack, never a core edit
 
 An opinionated or speculative change to how the chat looks does not edit the default UI. It ships as a pack the

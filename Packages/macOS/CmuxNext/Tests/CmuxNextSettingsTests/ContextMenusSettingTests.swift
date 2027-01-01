@@ -59,6 +59,28 @@ import Testing
         #expect(try Self.file(home)?["contextMenus"] == nil)
     }
 
+    /// At launch the settings apply first and the person's `actions` register after them: a menu row that names one
+    /// waits in the layout and draws once the action is there, also after the file is read again without it.
+    @Test func aRowOfAnOwnActionWaitsForItsAction() async throws {
+        let (settings, registry, home) = try Self.settings(#"""
+        {"actions": {"run-tests": {"type": "command", "title": "Run Tests", "command": "make test"}},
+         "contextMenus": {"layouts": {"newTab": {"items": ["newSurface", "cmuxConfig.run-tests"]}}}}
+        """#)
+        defer { try? FileManager.default.removeItem(at: home) }
+        await settings.reload()
+        let own = try #require(settings.snapshot.commandActions.first)
+        #expect(own.actionID == "cmuxConfig.run-tests")
+        let row = ContextMenuEntry.action(ActionID(rawValue: own.actionID))
+        #expect(!registry.contextMenuEntries(for: .newTab).contains(row))
+        registry.register(Action(id: ActionID(rawValue: own.actionID), title: own.title) {})
+        #expect(registry.contextMenuEntries(for: .newTab).prefix(2) == [.action("newSurface"), row])
+        registry.unbind(ActionID(rawValue: own.actionID))
+        await settings.reload()
+        #expect(!registry.contextMenuEntries(for: .newTab).contains(row))
+        registry.register(Action(id: ActionID(rawValue: own.actionID), title: own.title) {})
+        #expect(registry.contextMenuEntries(for: .newTab).prefix(2) == [.action("newSurface"), row])
+    }
+
     /// The Customize Menu… switch is a schema row (palette, `cmux settings`, MCP), agents may set it
     /// (looks only), and the Settings page leaves it to the Menus card's own switch.
     @Test func theCustomizeMenuSwitchIsASettingOnEverySurface() async throws {

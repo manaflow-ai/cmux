@@ -6,7 +6,8 @@ import Observation
 /// Registers the command `actions` from cmux.json (and inline command
 /// entries of `ui.surfaceTabBar.buttons`) in the registry as
 /// `cmuxConfig.<name>`, live: the settings watcher reloads the snapshot.
-/// The palette, shortcuts and the CLI run them. The tab strip draws no
+/// The palette, shortcuts, the CLI and the menus the person puts them in
+/// (`contextMenus.layouts`) run them. The tab strip draws no
 /// buttons for them (TAB-STRIP-TRAILING-BUTTONS-REMOVED).
 @MainActor
 public final class ConfigActionsController {
@@ -62,14 +63,28 @@ struct CommandActionSet {
         }
         for command in commands {
             let run = run
-            registry.register(Action(
+            var action = Action(
                 id: ActionID(rawValue: command.actionID),
                 title: command.title,
                 keywords: [command.name, command.command] + extra,
                 invoke: { run(command, $0) },
                 handler: {}
-            ))
+            )
+            action.menuIcon = command.menuIcon
+            registry.register(action)
+            OwnActionRow.loadPicture(of: action, in: registry)
         }
         registered = commands
+    }
+}
+
+private extension ConfigCommandAction {
+    /// ``icon`` as the row of a right-click menu draws it.
+    var menuIcon: ActionMenuIcon? {
+        switch icon {
+        case .symbol(let name): .symbol(name)
+        case .image(let file): .image(file)
+        case nil: nil
+        }
     }
 }

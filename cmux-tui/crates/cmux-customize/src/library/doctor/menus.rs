@@ -5,7 +5,8 @@
 //!
 //! The rules are the app's own readers' (`ConfigActionParser.swift`, `ContextMenusSetting.swift`,
 //! `WorkspaceGroupConfig+Parse.swift`); a row key is known when the action catalog has it (or a
-//! legacy alias of it), or it is a submenu (`group:`, `folder:`) or a separator.
+//! legacy alias of it), the file's own `actions` do (`cmuxConfig.<name>`), or it is a submenu
+//! (`group:`, `folder:`) or a separator.
 
 use serde_json::{Map, Value};
 
@@ -32,6 +33,8 @@ enum Look {
 pub(super) const SECTIONS: &[&str] = &["actions", "contextMenus.layouts", "workspaceGroups"];
 
 const SEPARATOR: &str = "-";
+/// What the id of an `actions` entry starts with in the app's registry.
+const OWN_PREFIX: &str = "cmuxConfig.";
 const TARGETS: &[&str] = &["newTabInCurrentPane", "currentTerminal"];
 const MAX_DEPTH: usize = 8;
 
@@ -49,7 +52,7 @@ pub(super) fn problems(root: &Value) -> Vec<MenuProblem> {
     if let Some(layouts) =
         cmux_config::value::value_at(root, &cmux_config::keypath::key_path("contextMenus.layouts"))
     {
-        layout_problems(layouts, &mut out);
+        layout_problems(layouts, &names, &mut out);
     }
     if let Some(groups) =
         cmux_config::value::value_at(root, &cmux_config::keypath::key_path("workspaceGroups.byCwd"))
@@ -155,15 +158,16 @@ fn action_problems(actions: &Value, out: &mut Vec<MenuProblem>) {
     }
 }
 
-/// A row key cmux can draw: a catalog action, a submenu or a separator.
-fn known_row(row: &str) -> bool {
+/// A row key cmux can draw: a catalog action, an own action of `names`, a submenu or a separator.
+fn known_row(row: &str, names: &[String]) -> bool {
     row == SEPARATOR
         || row.starts_with("group:")
         || row.starts_with("folder:")
+        || row.strip_prefix(OWN_PREFIX).is_some_and(|own| names.iter().any(|name| name == own))
         || cmux_action_catalog::find(row).is_some()
 }
 
-fn layout_problems(layouts: &Value, out: &mut Vec<MenuProblem>) {
+fn layout_problems(layouts: &Value, names: &[String], out: &mut Vec<MenuProblem>) {
     let Some(menus) = layouts.as_object() else {
         push(out, "contextMenus.layouts".into(), Level::Warning, "contextMenus.layouts is not an object, so every right-click menu is drawn as the app makes it".into(), key("layouts"));
         return;
@@ -184,7 +188,7 @@ fn layout_problems(layouts: &Value, out: &mut Vec<MenuProblem>) {
             continue;
         }
         let mut said = BTreeSet::new();
-        for row in rows.into_iter().filter(|row| !known_row(row)) {
+        for row in rows.into_iter().filter(|row| !known_row(row, names)) {
             if !said.insert(row.clone()) {
                 continue;
             }
@@ -278,7 +282,7 @@ fn group_menu_problems(path: &str, rows: &Value, names: &[String], out: &mut Vec
             );
             continue;
         };
-        let own = action.strip_prefix("cmuxConfig.").unwrap_or(action);
+        let own = action.strip_prefix(OWN_PREFIX).unwrap_or(action);
         // `newWorkspace` is the group's own row (`workspaceGroup.newWorkspace` in the app).
         if action != "newWorkspace"
             && cmux_action_catalog::find(action).is_none()
