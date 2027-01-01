@@ -10,9 +10,11 @@ import { removeDir, tempDir } from "./tmp.ts";
 
 const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 
-test("cloud_prewarm is answered only once the backend has the ask, so a session ended on the answer still made the standby", async () => {
+test.each(["empty", "probing", "changed"])("cloud_prewarm waits for the ask without opening the draft twice (%s)", async (scenario) => {
   const dir = tempDir("bridge-prewarm-ask-test");
   const posts: Json[] = [];
+  let reads = 0;
+  let probes = 0;
   const backend = Bun.serve({
     port: 0,
     async fetch(req) {
@@ -24,7 +26,12 @@ test("cloud_prewarm is answered only once the backend has the ask, so a session 
         posts.push((await req.json()) as Json);
         return Response.json({ state: "made", machineId: "m_spare" });
       }
-      if (path === "/v1/harnesses") return Response.json({ harnesses: [] });
+      if (path === "/v1/harnesses") {
+        reads++;
+        // An available agent that has not yet reported its options is deliberately not cached.
+        return Response.json({ harnesses: scenario === "empty" ? [] : [{ id: "echo", name: "Echo", available: true }] });
+      }
+      if (path === "/v1/harnesses/echo/probe") probes++;
       if (path === "/v1/machines") return Response.json({ machines: [] });
       if (path === "/v1/threads") return Response.json({ threads: [] });
       return Response.json({});
@@ -62,11 +69,22 @@ test("cloud_prewarm is answered only once the backend has the ask, so a session 
   })();
   try {
     await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-    const s = await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
-    await peer.request("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: "md:claude" });
+    const s = await peer.request<Json & { sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    if (scenario === "changed") await peer.request("session/set_mode", { sessionId: s.sessionId, modeId: "plan" });
+    const answer = await peer.request<Json>("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: "md:claude" });
     // The page ends the session here.
     proc.kill();
     expect(posts).toEqual([{ size: "md", agent: "claude" }]);
+    expect(probes).toBe(scenario === "empty" ? 0 : 1);
+    if (scenario === "changed") {
+      expect(answer.modes).toMatchObject({ currentModeId: "plan" });
+      expect(reads).toBeGreaterThan(1);
+    } else {
+      expect(answer.configOptions).toEqual(s.configOptions);
+      expect(answer.models).toEqual(s.models);
+      expect(answer.modes).toEqual(s.modes);
+      expect(reads).toBe(1);
+    }
   } finally {
     proc.kill();
     backend.stop(true);
