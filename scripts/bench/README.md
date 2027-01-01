@@ -82,6 +82,40 @@ with both numbers. It skips an issue with the same title that is still open.
 
 Tests: `python3 -m unittest discover -s scripts/bench/tests -p 'test_*.py'` (pure Python, no app).
 
+## Swift optimization and inactive detector
+
+Preview the fixture without submitting work.
+
+```sh
+python3 scripts/measure/swift_policy.py --plan
+scripts/bench/cmux-bench swift-policy --build "$(git rev-parse HEAD)" --no-ledger --dry-run
+```
+
+Only after confirming spare capacity on a healthy fleet bench worker, replace
+`--dry-run` with `--arg spare=confirmed`. Keep `--no-ledger`. One exclusive GUI
+job runs sequentially for at most 20 minutes with two SwiftPM jobs. It refuses
+a starting one-minute load over 4 or less than 8 GiB free. It checks out the
+locked Atomics revision before timing. No signing command, release step or
+installed app is involved.
+
+The probe builds the checkout's CmuxNextCompat and a small AppKit executable.
+Compare speed vs size with the detector fixed, or absent vs disabled with
+optimization fixed. The detector is compiled with `-DCMUX_BLOCKING_CHECKS`
+in the disabled arms. All arms use distinct RC-suffixed fixture identifiers
+to keep the runtime check off. The probe rejects an active detector. Each arm
+has a private build and module cache. The four rounds balance positions and
+adjacent pairs. The first pass times one clean build per arm, followed by
+three warm no-change builds. All four launches start new processes with
+the OS file cache intact.
+
+Rows cover fixture executable and bundle bytes, build time, process start
+through the first visible window display call, two seconds of process CPU,
+100,000 calls through the blocking wrapper, and 32 synthetic text updates
+through display submission per launch. These are proxies. They exclude full
+cmux startup, physical keyboard input, compositor presentation and the
+Nightly hot-target mix. The raw report includes job, commit, SDK, compiler,
+Atomics revision, arm order and samples.
+
 ## Workspace open on NIGHTLY
 
 ```sh
