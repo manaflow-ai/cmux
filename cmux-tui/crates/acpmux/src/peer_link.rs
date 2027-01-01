@@ -1089,14 +1089,13 @@ pub fn unreachable_error(name: &str, link: &Link, error: Option<&str>, now: u64)
 
 /// The `host ls` state column: `state` from a daemon that sends it, else
 /// `connected`/`offline` from `connected`; a peer that is down adds when it
-/// was last seen.
+/// was last seen. A sleeping Cloud machine (`link: "paused"`, `state: "offline"`) reads `paused`,
+/// as in the Cloud list.
 pub fn state_label(peer: &Value, now: u64) -> String {
     let connected = peer.get("connected").and_then(Value::as_bool).unwrap_or(false);
-    let state = peer.get("state").and_then(Value::as_str).unwrap_or(if connected {
-        "connected"
-    } else {
-        "offline"
-    });
+    let word = |key: &str| peer.get(key).and_then(Value::as_str);
+    let state = word("link").filter(|link| *link == "paused").or_else(|| word("state"));
+    let state = state.unwrap_or(if connected { "connected" } else { "offline" });
     match peer.get("lastSeen").and_then(Value::as_u64) {
         Some(at) if !connected => format!("{state} (seen {} ago)", ago(now.saturating_sub(at))),
         _ => state.to_owned(),

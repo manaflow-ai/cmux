@@ -91,6 +91,7 @@ fn a_bounced_target_reads_as_the_hub_row_it_names() {
     let hub = Hub::new(config, store);
     let id = "01a223d7-32c8-764b-80b7-10ac52096b06";
     let book = crate::mesh::AddressBook {
+        asleep: None,
         daemons: vec![crate::mesh::BookDaemon {
             daemon_id: "d-b".into(),
             host: "lane-host-b".into(),

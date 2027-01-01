@@ -19,6 +19,7 @@ fn row(host: &str, name: &str, former: &[&str], roles: &[(&str, u64)]) -> BookSe
 
 fn book(daemons: &[&str], sessions: Vec<BookSession>) -> AddressBook {
     AddressBook {
+        asleep: None,
         daemons: daemons
             .iter()
             .map(|h| BookDaemon { host: (*h).into(), ..BookDaemon::default() })

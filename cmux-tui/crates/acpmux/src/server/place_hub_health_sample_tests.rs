@@ -274,6 +274,7 @@ async fn refresh_background_triggers_pull_for_live_hub_peer_with_stale_health() 
     let stale_at = now.saturating_sub(85 * 60_000);
     hub.apply_mesh_book(
         AddressBook {
+            asleep: None,
             daemons: vec![BookDaemon {
                 daemon_id: "d-b".into(),
                 host: "machine-b".into(),
@@ -323,6 +324,7 @@ async fn refresh_background_triggers_pull_for_live_hub_peer_with_stale_health() 
     // An offline peer (stale lastSeen) does not trigger background refreshes.
     hub.apply_mesh_book(
         AddressBook {
+            asleep: None,
             daemons: vec![BookDaemon {
                 daemon_id: "d-b".into(),
                 host: "machine-b".into(),

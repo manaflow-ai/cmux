@@ -135,6 +135,7 @@ async fn call(hub: &Arc<Hub>, params: Value) -> Result<Value, Value> {
 
 fn live(hosts: &[&str], sessions: Vec<BookSession>) -> AddressBook {
     AddressBook {
+        asleep: None,
         daemons: hosts
             .iter()
             .map(|h| BookDaemon { host: (*h).into(), ..BookDaemon::default() })
