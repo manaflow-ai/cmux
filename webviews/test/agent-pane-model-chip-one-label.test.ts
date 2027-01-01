@@ -49,6 +49,8 @@ await requireBrowserLane("agent-pane-model-chip-one-label.test.ts", async () => 
       const lagging = await page.evaluate(async () => {
         const out: string[] = [];
         const labels = [...document.querySelectorAll<HTMLElement>('button[data-menu="Model"] .acpmux-fit-label')];
+        // raf-read: the read is getComputedStyle, a synchronous style resolve, not a painted-layout read;
+        // the frame only paces the next visibility flip into its own frame.
         // raf-read: the read is a style read made in the same task as the write; the frame only paces the next change.
         const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
         for (const label of labels) {
