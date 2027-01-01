@@ -54,3 +54,9 @@ test("App.tsx gates every line under the header by the record the transcript rea
     expect(line).toStartWith("underHeader.");
   }
 });
+
+test("a watched session does not draw the live take-over choice", () => {
+  const body = fs.readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/pane/PaneBody.tsx"), "utf8");
+  expect(body).toContain("underHeader.liveChat && snapshot.liveChat");
+  expect(body).not.toContain("underHeader.watching && snapshot.liveTakeOver");
+});
