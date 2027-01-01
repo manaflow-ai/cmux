@@ -41,6 +41,10 @@ import Testing
         guard let layer else { return [] }
         return [layer] + (layer.sublayers ?? []).flatMap { layers(under: $0) }
     }
+    /// Draws every node under `view`: a window that is not on screen lays its views out and never draws them.
+    private static func draw(_ view: NSView) {
+        for node in all(in: view).compactMap({ $0 as? AppSceneNodeNSView }) { node.updateLayer() }
+    }
     private static func keys(_ layer: CALayer?) -> [String] { layer?.animationKeys() ?? [] }
     static func hasDisplay() -> Bool { !NSScreen.screens.isEmpty }
 
@@ -146,10 +150,11 @@ import Testing
         let stack = try #require(Self.node("stack", in: root))
         let button = try #require(Self.node("button", in: root))
         root.layoutSubtreeIfNeeded()
+        CATransaction.flush() // The layers take the views' y-down geometry when they are committed.
 
         #expect(button.frame == CGRect(x: 40, y: 10, width: 20, height: 20), "layout stays in the stack")
         #expect(stack.hitTest(NSPoint(x: 90, y: 20)) === button, "the offset drawing receives a tap")
-        #expect(stack.hitTest(NSPoint(x: 50, y: 20)) == nil, "the old untransformed area does not")
+        #expect(stack.hitTest(NSPoint(x: 50, y: 20)) === stack, "the old untransformed area is the stack's own")
     }
 
     @Test func trimDrawsPartOfAStrokedCircleFromTwelveOClock() throws {
@@ -160,6 +165,7 @@ import Testing
         let (window, root) = Self.host(model)
         defer { window.contentView = nil; window.close() }
         let ring = try #require(Self.node("ring", in: root))
+        Self.draw(root)
         let shape = try #require(Self.layers(under: ring.layer).compactMap { $0 as? CAShapeLayer }.first { $0.path != nil })
         #expect(shape.strokeEnd == 0.25)
         #expect(shape.strokeStart == 0)
@@ -220,6 +226,7 @@ import Testing
         #expect(layer.shadowOffset == .zero)
         #expect(!layer.masksToBounds, "a glow is not clipped by the rounded corners")
         let orb = try #require(Self.node("orb", in: root))
+        Self.draw(root)
         let orbFill = try #require(Self.layers(under: orb.layer).compactMap { $0 as? CAGradientLayer }.first)
         #expect(orbFill.mask is CAShapeLayer, "a shape's gradient shows through its outline")
         #expect(Self.layers(under: orb.layer).contains { $0.shadowRadius == 6 && $0.shadowOpacity == 1 })
@@ -231,7 +238,15 @@ import Testing
         defer { window.contentView = nil; window.close() }
         let text = try #require(Self.node("t", in: root))
         #expect(text.contentFilters.first?.name == "blur")
-        #expect((text.contentFilters.first as? CIGaussianBlur)?.radius == 4)
+        func radii() -> [Float?] { text.contentFilters.map { ($0.value(forKey: kCIInputRadiusKey) as? NSNumber)?.floatValue } }
+        #expect(radii() == [4])
+        let first = text.contentFilters.first
+        model.apply([.update(id: "t", props: ["text": "softer"])])
+        root.layoutSubtreeIfNeeded()
+        #expect(text.contentFilters.first === first, "an unchanged blur keeps its filter")
+        model.apply([.update(id: "t", props: ["blur": 8])])
+        root.layoutSubtreeIfNeeded()
+        #expect(radii() == [8], "a changed blur replaces it")
         model.apply([.update(id: "t", props: ["blur": .null])])
         root.layoutSubtreeIfNeeded()
         #expect(text.contentFilters.isEmpty)
