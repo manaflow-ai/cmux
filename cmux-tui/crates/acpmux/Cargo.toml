@@ -312,6 +312,10 @@ getrandom.workspace = true
 glob.workspace = true
 base64 = "0.22"
 bytes.workspace = true
+# The joined route's forwarder for sandboxed remote chains (`joined_forward.rs`).
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 tempfile = "3"
 # Online WAL-safe SQLite backup when cloning Antigravity Desktop conversations on adopt (`adopt_antigravity.rs`).
 rusqlite = { workspace = true, features = ["backup"] }
