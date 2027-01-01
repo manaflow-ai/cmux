@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.agentUnknown" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The machine has no agent by the name the chat asked for.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لم يتم إعداد هذا الوكيل على ذلك الجهاز. اختر وكيلًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj agent nije postavljen na tom uređaju. Odaberite drugog agenta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agent er ikke sat op på den maskine. Vælg en anden agent."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Agent ist auf diesem Rechner nicht eingerichtet. Wähle einen anderen Agenten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This agent isn't set up on that machine. Pick another agent."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente no está configurado en esa máquina. Elige otro agente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cet agent n'est pas configuré sur cette machine. Choisissez un autre agent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questo agente non è configurato su quella macchina. Scegli un altro agente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このエージェントはそのマシンに設定されていません。別のエージェントを選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារនេះមិនត្រូវបានរៀបចំនៅលើម៉ាស៊ីននោះទេ។ ជ្រើសភ្នាក់ងារផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 에이전트는 해당 컴퓨터에 설정되어 있지 않습니다. 다른 에이전트를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agenten er ikke satt opp på den maskinen. Velg en annen agent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ten agent nie jest skonfigurowany na tej maszynie. Wybierz innego agenta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente não está configurado nessa máquina. Escolha outro agente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Этот агент не настроен на той машине. Выберите другого агента."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ยังไม่ได้ตั้งค่าเอเจนต์นี้บนเครื่องนั้น เลือกเอเจนต์อื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu ajan o makinede kurulu değil. Başka bir ajan seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Цей агент не налаштований на тій машині. Виберіть іншого агента."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tác nhân này chưa được thiết lập trên máy đó. Hãy chọn tác nhân khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "该机器上未设置此代理。请选择其他代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "該機器上未設定此代理程式。請選擇其他代理程式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

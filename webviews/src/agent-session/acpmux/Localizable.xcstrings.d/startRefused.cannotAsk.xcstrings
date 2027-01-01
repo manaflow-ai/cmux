@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.cannotAsk" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The agent has no mode that asks before it acts, and the chat's permissions need one.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لا يمكن لهذا الوكيل أن يسأل قبل أن يتصرف، لذا لا يمكنه البدء بهذه الأذونات. اختر وكيلًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj agent ne može pitati prije nego što djeluje, pa se ne može pokrenuti s ovim dozvolama. Odaberite drugog agenta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agent kan ikke spørge, før den handler, så den kan ikke starte med disse tilladelser. Vælg en anden agent."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Agent kann nicht nachfragen, bevor er handelt, und startet daher nicht mit diesen Berechtigungen. Wähle einen anderen Agenten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This agent can't ask before it acts, so it can't start with these permissions. Pick another agent."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente no puede preguntar antes de actuar, así que no puede iniciarse con estos permisos. Elige otro agente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cet agent ne peut pas demander avant d'agir et ne peut donc pas démarrer avec ces autorisations. Choisissez un autre agent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questo agente non può chiedere prima di agire, quindi non può avviarsi con questi permessi. Scegli un altro agente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このエージェントは実行前に確認できないため、この権限設定では開始できません。別のエージェントを選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារនេះមិនអាចសួរមុនពេលធ្វើសកម្មភាពបានទេ ដូច្នេះវាមិនអាចចាប់ផ្តើមជាមួយការអនុញ្ញាតទាំងនេះបានទេ។ ជ្រើសភ្នាក់ងារផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 에이전트는 작업 전에 물어볼 수 없어 이 권한으로 시작할 수 없습니다. 다른 에이전트를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agenten kan ikke spørre før den handler, så den kan ikke starte med disse tillatelsene. Velg en annen agent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ten agent nie potrafi pytać przed działaniem, więc nie może uruchomić się z tymi uprawnieniami. Wybierz innego agenta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente não consegue perguntar antes de agir, então não pode iniciar com estas permissões. Escolha outro agente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Этот агент не умеет спрашивать перед действием, поэтому не может запуститься с этими разрешениями. Выберите другого агента."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เอเจนต์นี้ถามก่อนลงมือทำไม่ได้ จึงเริ่มด้วยสิทธิ์เหล่านี้ไม่ได้ เลือกเอเจนต์อื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu ajan işlem yapmadan önce soramaz, bu yüzden bu izinlerle başlayamaz. Başka bir ajan seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Цей агент не вміє питати перед дією, тому не може запуститися з цими дозволами. Виберіть іншого агента."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tác nhân này không thể hỏi trước khi hành động nên không thể bắt đầu với các quyền này. Hãy chọn tác nhân khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此代理无法在操作前询问，因此无法以这些权限启动。请选择其他代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此代理程式無法在操作前詢問，因此無法以這些權限啟動。請選擇其他代理程式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
