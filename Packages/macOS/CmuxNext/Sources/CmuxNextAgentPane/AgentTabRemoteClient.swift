@@ -5,21 +5,28 @@ public import Foundation
 public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
     public let client: AgentSessionAttachClient
     public let mode: AgentSessionAttachClient.Mode
+    /// A new chat on an SSH machine the person granted Full access: raised once its first attach
+    /// holds (``AgentRemoteFullAccessRaise``), before the page sends its first prompt.
+    public let fullAccess: AgentRemoteFullAccessRaise?
 
-    public init(client: AgentSessionAttachClient, mode: AgentSessionAttachClient.Mode) {
+    public init(client: AgentSessionAttachClient, mode: AgentSessionAttachClient.Mode,
+                fullAccess: AgentRemoteFullAccessRaise? = nil) {
         self.client = client
         self.mode = mode
+        self.fullAccess = fullAccess
     }
 
     public var isReadOnly: Bool { mode == .observe }
 
     public func attach(_ page: AgentSessionPage, events handler: @escaping @Sendable (AgentSessionRemoteEvent) -> Void) async throws -> Data {
-        try await mapped {
+        let attached = try await mapped {
             try await client.attach(afterSeq: page.afterSeq, beforeSeq: page.beforeSeq, limit: page.limit, kinds: page.kinds,
                                     maxBytes: page.maxBytes) { event, line in
                 handler(Self.event(event, line))
             }
         }
+        if let fullAccess, mode == .attach { await fullAccess.runOnce(AgentSessionPolicyRaise(client: client)) }
+        return attached
     }
 
     public func events(_ page: AgentSessionPage) async throws -> Data {

@@ -237,6 +237,7 @@ pub(super) fn call(
             let params = json!({"configId": config_id, "value": value});
             setting(attachment, ok, "session/set_config_option", params)
         }
+        AgentSessionCommand::SetPolicy(params) => settings::set_policy(attachment, params),
         AgentSessionCommand::Login(params) => Ok(login(attachment, params)?),
         AgentSessionCommand::Context(params) => Ok(context::call(attachment, params)?),
         AgentSessionCommand::Btw(BtwParams { question, .. }) => Ok(btw(attachment, question)?),

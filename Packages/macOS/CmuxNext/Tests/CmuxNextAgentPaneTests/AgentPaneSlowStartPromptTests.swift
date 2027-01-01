@@ -84,7 +84,7 @@ struct AgentPaneSlowStartPromptTests {
         // A prompt after the start credit's lifetime goes too.
         pane.transport.gestures.record()
         #expect(await Self.start(pane, id: 3) == nil)
-        pane.clock.now += AgentPaneTransport.startCreditLifetime + 1
+        pane.clock.now += AgentPaneGestureCredit.startLifetime + 1
         #expect(await pane.transport.send(connection: pane.id, frames: [Self.prompt(id: 4, promptId: "p-2")]) == nil)
     }
 
