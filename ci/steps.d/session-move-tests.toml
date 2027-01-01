@@ -36,7 +36,8 @@ inputs = [
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
-  "scripts/ci/cmux-tui-test-target.sh",
+  "scripts/ci/r2-cache.sh",
+  ".github/actions/cargo-build-r2/action.yml",
 ]
 # acpmux compiles SKILL.md and docs/*.md via include_str!, so **/*.md must not be ignored wholesale (Wave 16 false-hit closure).
 run = '''
@@ -52,7 +53,17 @@ fi
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 export CARGO_INCREMENTAL=0
-bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true
+# The build session-move-tests.yml saves for this very test (1.4 GB), under the key its cargo-build-r2 action makes. The
+# daemon tests' target this step restored before is 25 to 30 GB of other builds: it often had no entry or was cut after
+# 420 s, and then the cold build ran past this step's 15 min (7 of its 12 reds on the base in the week to 2026-12-25).
+# A target an earlier step of the job left is kept. A miss or a restore past 2 min builds cold.
+target="$root/cmux-tui/target"
+if [[ "${GITHUB_ACTIONS:-}" == true && "${CARGO_TARGET_DIR:-$target}" == "$target" && ! -d "$target/debug/.fingerprint" ]]; then
+  checkout="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+  prefix="cmux-tui-session-move-cargo-v1-$checkout-"
+  CI_CACHE_R2_PUBLIC_URL=https://ci-cache-next.cmux.com \
+    timeout -k 5s 120s bash "$root/scripts/ci/r2-cache.sh" restore "$target" "${prefix}newest" "$prefix" || true
+fi
 if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
   threads="$(env -u CARGO_BUILD_JOBS bash "$root/scripts/ci/cargo-mem-jobs.sh" --mib-per-job 512 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
   if [[ -n "$threads" ]]; then
