@@ -6197,7 +6197,7 @@ jobs:
     needs: [tree-preflight, publish-tree]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') && inputs.rc_dry != 'intel' && !inputs.no_publish }}
     # This gate writes R2 objects and signed Linux release aliases. Keep it on the same
-    # credentialed deploy route as publish, away from Nightly's promotion controls (cmux-infra#11696).
+    # credentialed deploy route as publish, away from Nightly's promotion controls (owner #11696; staged test #11700).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # frozen-label: credentialed job (R2 publish and release aliases)
     timeout-minutes: 10
     permissions:
