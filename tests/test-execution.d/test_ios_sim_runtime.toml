@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ios_sim_runtime.py"
+lane = "linux-guard"
