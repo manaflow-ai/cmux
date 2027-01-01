@@ -10,7 +10,7 @@ import { diffStat, lineDiff, looksLikeDiff, parseUnifiedDiff } from "../apps/web
 import { Markdown, parseBlocks, safeHref } from "../apps/web/src/markdown.tsx";
 import { match } from "../apps/web/src/router.tsx";
 import { searchThreads } from "../apps/web/src/search.ts";
-import { forgetSavedThreads, Store } from "../apps/web/src/store.ts";
+import { forgetSavedThreads, Store, type Transport } from "../apps/web/src/store.ts";
 import { apply, emptyTranscript, plainTerminal, splitAttachments, startSteps, withAttachments } from "../apps/web/src/transcript.ts";
 
 // The web app's data layer and renderers, without a browser.
@@ -55,14 +55,15 @@ function harness(kv = new Kv()) {
 
 const source: MachineInfo = { id: "m_source", name: "Source", state: "ready", size: "sm", pooled: false, driver: "local", createdAt: 1, lastActiveAt: 1 };
 
-function newThreadForm(rows: MachineInfo[], loaded = true, search = "?machine=m_source") {
+function newThreadForm(rows: MachineInfo[], loaded = true, search = "?machine=m_source", initialLoadFailed = false) {
   const machines = Object.fromEntries(rows.map((m) => [m.id, m]));
   const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   const drafts = new Kv();
   drafts.setItem("cloud-ts.draft.new", "Keep this first prompt");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: drafts });
   try {
-    return renderToStaticMarkup(<NewThreadForm lists={{ machines, loaded }} search={search} />);
+    const lists = { machines, loaded, initialLoadFailed };
+    return renderToStaticMarkup(<NewThreadForm lists={lists} search={search} />);
   } finally {
     if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
     else Reflect.deleteProperty(globalThis, "sessionStorage");
@@ -86,6 +87,61 @@ test("new thread: wait for the server to confirm a target even if it was cached"
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
     expect(html).toContain("Checking machine");
   }
+});
+
+test("new thread: failed inventory offers an in-place retry without enabling a cached target", () => {
+  for (const rows of [[], [source]]) {
+    const html = newThreadForm(rows, false, "?machine=m_source", true);
+    expect(html).toContain("Could not load the machine list");
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*>Retry machine list<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toContain("Keep this first prompt");
+    expect(html).not.toContain("Checking machine");
+    expect(html).not.toContain("refresh the page");
+  }
+  expect(newThreadForm([source], false)).not.toContain("Retry machine list");
+});
+
+test("new thread: only a failed initial read needs retry and a late failure cannot undo success", async () => {
+  const kv = new Kv();
+  kv.setItem("cloud-ts.lists", JSON.stringify({ machines: [source], threads: [] }));
+  const reads: ((r: Awaited<ReturnType<Transport["lists"]>>) => void)[] = [];
+  const s = new Store({
+    send: () => {},
+    createThread: async () => { throw new Error("unexpected submit"); },
+    lists: () => new Promise((resolve) => reads.push(resolve)),
+  }, kv);
+  const late = s.refreshLists();
+  for (let i = 0; i < 2; i++) {
+    const pending = s.refreshLists();
+    expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: false });
+    reads.pop()!(null);
+    await pending;
+    expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: true });
+    expect(s.lists.machines[source.id]).toEqual(source);
+  }
+  const retry = s.refreshLists();
+  reads.pop()!({ threads: [], machines: [source] });
+  await retry;
+  reads.pop()!(null);
+  await late;
+  expect(s.lists).toMatchObject({ loaded: true, initialLoadFailed: false, unauthorized: false });
+});
+
+test("new thread: interrupted inventory can retry, unauthorized still requires sign-in", async () => {
+  let reads = 0;
+  const s = new Store({
+    send: () => {},
+    createThread: async () => thread(),
+    lists: async () => {
+      if (++reads === 1) throw new Error("response interrupted");
+      return { unauthorized: true };
+    },
+  });
+  await s.refreshLists();
+  expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: true, unauthorized: false });
+  await s.refreshLists();
+  expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: false, unauthorized: true });
 });
 
 test("new thread: a confirmed ready or paused machine and an explicit fresh start remain usable", () => {
