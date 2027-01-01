@@ -38,11 +38,15 @@ PY
 
 work="$(mktemp -d)"
 cleanup() {
-  git -C "$repo" worktree remove --force "$work/tree" > /dev/null 2>&1 || rm -rf "$work"
+  if [[ -d "$work/tree" ]]; then
+    find "$work/tree" -mindepth 2 -maxdepth 2 -print0 2>/dev/null | xargs -0 -P 8 -n 8 rm -rf -- 2>/dev/null || true
+    rm -rf -- "$work/tree" 2>/dev/null || true
+    git -C "$repo" worktree prune > /dev/null 2>&1 || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
-git -C "$repo" worktree add --quiet --detach "$work/tree" "$head" > /dev/null 2>&1 || {
+git -C "$repo" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$work/tree" "$head" > /dev/null 2>&1 || {
   echo "car $car: cannot check out $head" >&2
   exit 2
 }

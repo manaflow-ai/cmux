@@ -1590,6 +1590,40 @@ def added_files() -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def _git_show_batch(specs: list[str], *, timeout: int = 60) -> dict[str, str] | None:
+    """Read many `<rev>:<path>` git blobs in one `git cat-file --batch` call."""
+    if not specs or any("\n" in s or "\r" in s for s in specs):
+        return None
+    payload = "".join(f"{s}\n" for s in specs).encode("utf-8")
+    try:
+        proc = run_bounded(["git", "cat-file", "--batch"], input=payload, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    stdout = proc.stdout if isinstance(proc.stdout, (bytes, bytearray)) else proc.stdout.encode("utf-8", errors="replace")
+    out: dict[str, str] = {}
+    pos = 0
+    n = len(stdout)
+    obj_types = (b"blob", b"tree", b"commit", b"tag")
+    for s in specs:
+        if pos >= n:
+            break
+        nl = stdout.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = stdout[pos:nl]
+        pos = nl + 1
+        parts = header.split(b" ")
+        if len(parts) == 3 and parts[1] in obj_types and parts[2].isdigit():
+            size = int(parts[2])
+            body = stdout[pos:pos + size]
+            pos += size + 1
+            if parts[1] == b"blob":
+                out[s] = body.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return out
+
+
 def base_source(added: list[str]) -> str:
     """The first parent's text of each web or Swift source file the merge commit changes or deletes (not ADDED),
     joined; the place a component or Swift view a PR moves into its own file came from. "" when unread."""
@@ -1598,7 +1632,7 @@ def base_source(added: list[str]) -> str:
     need_swift = any(p.endswith(".swift") and kind(p) == "app" for p in added)
     if not (need_web or need_swift):
         return ""
-    texts = []
+    targets = []
     for path in changed_files() or []:
         if path in added_set:
             continue
@@ -1606,8 +1640,17 @@ def base_source(added: list[str]) -> str:
         is_swift = need_swift and path.endswith(".swift") and kind(path) == "app"
         if not (is_web or is_swift):
             continue
+        targets.append(path)
+    if not targets:
+        return ""
+    specs = [f"HEAD^1:{path}" for path in targets]
+    batched = _git_show_batch(specs, timeout=60) if len(targets) > 1 else None
+    if batched is not None:
+        return "\n".join(batched[s] for s in specs if s in batched)
+    texts = []
+    for s in specs:
         try:
-            texts.append(run_bounded(["git", "show", f"HEAD^1:{path}"], check=True, capture_output=True, text=True,
+            texts.append(run_bounded(["git", "show", s], check=True, capture_output=True, text=True,
                                      errors="replace", timeout=60).stdout)
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             continue

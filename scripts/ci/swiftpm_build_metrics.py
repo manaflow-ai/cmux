@@ -215,7 +215,7 @@ def scratch_state(package: Path) -> dict:
 
 def dependency_state(package: Path) -> dict:
     return {
-        name: hashlib.sha256((package / name).read_bytes()).hexdigest() if (package / name).is_file() else None
+        name: _sha256_file(package / name) if (package / name).is_file() else None
         for name in ("Package.resolved", ".build/workspace-state.json")
     }
 
@@ -410,19 +410,28 @@ def purge_build_outputs(package: Path) -> list[str]:
     build = package / ".build"
     if not build.is_dir():
         return []
-    cleared = []
-    for entry in sorted(build.iterdir(), key=lambda path: path.name):
-        if entry.name in PRESERVED_BUILD_ENTRIES:
-            continue
+    targets = [
+        entry for entry in sorted(build.iterdir(), key=lambda path: path.name)
+        if entry.name not in PRESERVED_BUILD_ENTRIES
+    ]
+
+    def _remove_entry(entry: Path) -> str | None:
         try:
             if entry.is_dir() and not entry.is_symlink():
                 shutil.rmtree(entry)
             else:
                 entry.unlink()
-            cleared.append(entry.name)
+            return entry.name
         except OSError as error:
             print(f"::warning::could not clear {entry}: {error}", file=sys.stderr)
-    return cleared
+            return None
+
+    if len(targets) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            removed = list(pool.map(_remove_entry, targets))
+    else:
+        removed = [_remove_entry(entry) for entry in targets]
+    return [name for name in removed if name is not None]
 
 
 def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], bool, bool, object]:

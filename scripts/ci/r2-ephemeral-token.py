@@ -23,6 +23,8 @@ never printed. Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 from __future__ import annotations
 
 import argparse
+import atexit
+import concurrent.futures
 import datetime as dt
 import hashlib
 import json
@@ -38,6 +40,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import deadline_http  # noqa: E402  (scripts/ci: every call ends by its deadline)
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
 
 PERMISSIONS = ("Workers R2 Storage Bucket Item Write", "Workers R2 Storage Bucket Item Read")
 BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
@@ -66,7 +72,10 @@ def api(path, method="GET", value=None, *, account_scoped=True):
         headers={"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}", "Content-Type": "application/json"},
         method=method)
     try:
-        _, raw, _ = deadline_http.request(request, 30, raise_errors=True)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            _, raw, _ = _HTTP_POOL.request(request, 30, raise_errors=True)
+        else:
+            _, raw, _ = deadline_http.request(request, 30, raise_errors=True)
         body = json.loads(raw)
     except urllib.error.HTTPError as error:
         try:
@@ -110,24 +119,24 @@ def append(path_var: str, lines: list[str]) -> None:
 
 
 def probe(endpoint: str, bucket: str, key: str, access_key: str, secret_key: str, deadline_s: int = 90,
-          session_token: str = "") -> None:
+          session_token: str = "", *, sleep=time.sleep) -> None:
     env = dict(os.environ, AWS_ACCESS_KEY_ID=access_key, AWS_SECRET_ACCESS_KEY=secret_key)
     env.pop("AWS_SESSION_TOKEN", None)
     if session_token:
         env["AWS_SESSION_TOKEN"] = session_token
     presign = [sys.executable, str(HERE / "r2-presign.py"), "--endpoint-url", endpoint, "--bucket", bucket,
                "--key", key, "--expires", "600"]
+    url = subprocess.run(presign + ["--method", "PUT"], env=env, check=True, capture_output=True, text=True).stdout.strip()
     end = time.monotonic() + deadline_s
     code = ""
     while True:
-        url = subprocess.run(presign + ["--method", "PUT"], env=env, check=True, capture_output=True, text=True).stdout.strip()
         code = subprocess.run(["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "-X", "PUT",
                                "--data-binary", "probe", url], capture_output=True, text=True).stdout.strip()
         if code.startswith("2"):
             break
         if time.monotonic() > end:
             raise RuntimeError(f"the new token still cannot PUT {bucket}/{key} after {deadline_s}s (last HTTP {code})")
-        time.sleep(5)
+        sleep(5)
     print(f"probe PUT {bucket}/{key}: HTTP {code}")
 
 
@@ -175,17 +184,20 @@ def mint_temporary(args, acct: str) -> None:
 
 def mint(args) -> None:
     acct = account()
-    try:
-        api(f"r2/buckets/{args.bucket}")
-    except CloudflareError as error:
-        raise RuntimeError(f"bucket {args.bucket} is not readable in this account (HTTP {error.status})") from None
-    try:
-        groups = api("tokens/permission_groups")
-    except CloudflareError as error:
-        if error.status != 403:
-            raise
-        mint_temporary(args, acct)
-        return
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        bucket_fut = pool.submit(api, f"r2/buckets/{args.bucket}")
+        groups_fut = pool.submit(api, "tokens/permission_groups")
+        try:
+            bucket_fut.result()
+        except CloudflareError as error:
+            raise RuntimeError(f"bucket {args.bucket} is not readable in this account (HTTP {error.status})") from None
+        try:
+            groups = groups_fut.result()
+        except CloudflareError as error:
+            if error.status != 403:
+                raise
+            mint_temporary(args, acct)
+            return
     ids = []
     for permission in PERMISSIONS:
         group = next((g for g in groups if g.get("name") == permission), None)

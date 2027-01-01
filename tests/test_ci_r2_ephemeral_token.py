@@ -7,8 +7,10 @@ import importlib.util
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/r2-ephemeral-token.py"
@@ -123,6 +125,61 @@ class PresignSessionTokenTest(unittest.TestCase):
         with_token = self.run_presign("sess/tok+en")
         self.assertIn("X-Amz-Security-Token=sess%2Ftok%2Ben", with_token)
         self.assertNotEqual(with_token.split("X-Amz-Signature=")[1], self.run_presign(None).split("X-Amz-Signature=")[1])
+
+
+class Wave158R2EphemeralPerfTest(unittest.TestCase):
+    def test_api_uses_keepalive_pool_and_respects_monkeypatch(self) -> None:
+        env = {"CLOUDFLARE_API_TOKEN": "tok", "CLOUDFLARE_ACCOUNT_ID": ACCT}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(mod._HTTP_POOL, "request", return_value=(200, b'{"success":true,"result":{"ok":1}}', {})) as pooled:
+            self.assertEqual(mod.api("r2/buckets/b-ok"), {"ok": 1})
+        pooled.assert_called_once()
+
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(mod.deadline_http, "request", return_value=(200, b'{"success":true,"result":{"ok":2}}', {})) as patched, \
+                mock.patch.object(mod._HTTP_POOL, "request", side_effect=AssertionError("should honor monkeypatch")):
+            self.assertEqual(mod.api("r2/buckets/b-ok"), {"ok": 2})
+        patched.assert_called_once()
+
+    def test_mint_overlaps_bucket_and_permission_groups_concurrently(self) -> None:
+        barrier = threading.Barrier(2, timeout=5)
+        called: list[str] = []
+        lock = threading.Lock()
+
+        def fake_api(path, method="GET", value=None, *, account_scoped=True):
+            with lock:
+                called.append(path)
+            if path in ("r2/buckets/cmux-fleet-artifacts", "tokens/permission_groups"):
+                barrier.wait()
+                if path == "tokens/permission_groups":
+                    raise mod.CloudflareError(method, path, 403, [9109])
+            return {}
+
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": ACCT}), \
+                mock.patch.object(mod, "api", side_effect=fake_api), \
+                mock.patch.object(mod, "mint_temporary") as temp_fn:
+            mod.mint(type("A", (), {"bucket": "cmux-fleet-artifacts"})())
+        self.assertEqual(sorted(called), ["r2/buckets/cmux-fleet-artifacts", "tokens/permission_groups"])
+        temp_fn.assert_called_once()
+
+    def test_probe_presigns_once_across_retries(self) -> None:
+        calls: list[list[str]] = []
+        curl_codes = iter(["403", "403", "200"])
+
+        def fake_run(argv, **_kwargs):
+            calls.append(list(argv))
+            if argv[0] == "curl":
+                return subprocess.CompletedProcess(argv, 0, stdout=next(curl_codes), stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="https://r2.example.invalid/signed\n", stderr="")
+
+        with mock.patch.object(mod.subprocess, "run", side_effect=fake_run), \
+                mock.patch("builtins.print"):
+            mod.probe("https://acct.r2.cloudflarestorage.com", "b-ok", "k", "ak", "sk", deadline_s=90,
+                      sleep=lambda _s: None)
+        presign_calls = [c for c in calls if any("r2-presign.py" in a for a in c)]
+        curl_calls = [c for c in calls if c[0] == "curl"]
+        self.assertEqual(len(presign_calls), 1)
+        self.assertEqual(len(curl_calls), 3)
 
 
 if __name__ == "__main__":

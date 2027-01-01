@@ -343,6 +343,72 @@ class _PrismUnixConn(http.client.HTTPConnection):
         self.sock = s
 
 
+class _PrismUnixSession:
+    """Reusable HTTP/1.1 keep-alive connection over AF_UNIX to prismd (auto-reconnects once on EOF)."""
+
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        self._sock_path = sock_path
+        self._timeout = timeout
+        self._conn: _PrismUnixConn | None = None
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+    def __enter__(self) -> "_PrismUnixSession":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        max_read: int = 65536,
+    ) -> tuple[int, bytes] | None:
+        req_headers = dict(headers) if headers else {}
+        req_headers.setdefault("Connection", "keep-alive")
+        for attempt in range(2):
+            conn = self._conn
+            reused = conn is not None
+            if conn is None:
+                conn = _PrismUnixConn(self._sock_path, timeout=self._timeout)
+                self._conn = conn
+            try:
+                conn.request(method, path, body=body, headers=req_headers)
+                resp = conn.getresponse()
+                raw = resp.read(max_read + 1)
+                if len(raw) > max_read or resp.will_close:
+                    self.close()
+                return resp.status, raw[:max_read]
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                http.client.CannotSendRequest,
+                http.client.ResponseNotReady,
+                BrokenPipeError,
+                ConnectionResetError,
+                EOFError,
+            ):
+                self.close()
+                if reused and attempt == 0:
+                    continue
+                return None
+            except Exception:  # noqa: BLE001
+                self.close()
+                return None
+        return None
+
+
+
 def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
     e = os.environ if env is None else env
     if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
@@ -404,51 +470,66 @@ def _prism_resolve_socket(env: dict[str, str] | None = None) -> str:
     return ""
 
 
-def _prism_ac_has_batch(sock_path: str, digests: list[str]) -> set[str] | None:
+def _prism_ac_has_batch(
+    sock_path: str,
+    digests: list[str],
+    *,
+    session: _PrismUnixSession | None = None,
+) -> set[str] | None:
     if not sock_path or not digests:
         return set()
     prefix = f"{_PRISM_LANE_AC_SCOPE}/"
     present: set[str] = set()
-    for i in range(0, len(digests), _PRISM_HAS_BATCH_SIZE):
-        chunk = digests[i : i + _PRISM_HAS_BATCH_SIZE]
-        body = json.dumps({"keys": [prefix + d for d in chunk]}, separators=(",", ":")).encode("utf-8")
-        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
-        try:
-            conn.request(
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
+    try:
+        for i in range(0, len(digests), _PRISM_HAS_BATCH_SIZE):
+            chunk = digests[i : i + _PRISM_HAS_BATCH_SIZE]
+            body = json.dumps({"keys": [prefix + d for d in chunk]}, separators=(",", ":")).encode("utf-8")
+            res = active.request(
                 "POST",
                 "/v1/ac/has",
                 body=body,
                 headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+                max_read=262144,
             )
-            resp = conn.getresponse()
-            raw = resp.read(262144)
-            if resp.status != 200:
+            if res is None:
                 return None
-            data = json.loads(raw.decode("utf-8"))
+            status, raw = res
+            if status != 200:
+                return None
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                return None
             if not isinstance(data, dict) or not isinstance(data.get("present"), list):
                 return None
             for k in data["present"]:
                 if isinstance(k, str):
                     present.add(k[len(prefix):] if k.startswith(prefix) else k)
-        except Exception:  # noqa: BLE001 - fail-open local cache
-            return None
-        finally:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
-    return present
+        return present
+    finally:
+        if own_session is not None:
+            own_session.close()
 
 
-def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+def _prism_ac_get(
+    sock_path: str,
+    digest_hex: str,
+    *,
+    session: _PrismUnixSession | None = None,
+) -> dict | None:
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request("GET", f"/v1/ac/{_PRISM_LANE_AC_SCOPE}/{digest_hex}")
-        resp = conn.getresponse()
-        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
-        if resp.status != 200:
+        res = active.request(
+            "GET",
+            f"/v1/ac/{_PRISM_LANE_AC_SCOPE}/{digest_hex}",
+            max_read=_PRISM_MAX_BODY_BYTES + 16384,
+        )
+        if res is None or res[0] != 200:
             return None
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(res[1].decode("utf-8"))
         if not isinstance(data, dict):
             return None
         if data.get("schema") != _PRISM_LANE_AC_SCHEMA or data.get("ok") is not True:
@@ -459,22 +540,27 @@ def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
     except Exception:  # noqa: BLE001 - fail-open local cache
         return None
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
-def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+def _prism_ac_put(
+    sock_path: str,
+    digest_hex: str,
+    payload: dict,
+    *,
+    session: _PrismUnixSession | None = None,
+) -> bool:
     try:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError):
         return False
     if len(body) > _PRISM_MAX_BODY_BYTES:
         return False
-    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    own_session = _PrismUnixSession(sock_path, timeout=_PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request(
+        res = active.request(
             "PUT",
             f"/v1/ac/{_PRISM_LANE_AC_SCOPE}/{digest_hex}",
             body=body,
@@ -483,17 +569,14 @@ def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
                 "Content-Length": str(len(body)),
                 "X-Prism-TTL-Seconds": str(_PRISM_LANE_AC_TTL_S),
             },
+            max_read=4096,
         )
-        resp = conn.getresponse()
-        resp.read(4096)
-        return 200 <= resp.status < 300
+        return res is not None and 200 <= res[0] < 300
     except Exception:  # noqa: BLE001 - fail-open local cache
         return False
     finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
 def _prism_git(repo: Path, *args: str) -> str | None:
@@ -518,13 +601,16 @@ def _prism_is_overlay_rel(rel: str) -> bool:
     return False
 
 
-def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] | None:
-    """Return `(overlay_map, overlay_digest)` when dirty/untracked paths exist ONLY under ci-stable overlay roots.
+def _prism_is_pycache_rel(rel: str) -> bool:
+    parts = rel.rstrip("/").split("/")
+    return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
 
-    ci-stable overlays (RFD 0284) write `scripts/ci/` and `tests/` onto the checkout without committing them.
-    Every modified/untracked/deleted overlay path is hashed from disk and merged into `stage_map` (Tier A) and
-    `overlay_digest` (Tier B). Any dirty/untracked path outside `scripts/ci/` and `tests/`, or any overlay symlink,
-    returns None (fail closed).
+
+def _prism_overlay_scan(repo: Path) -> dict[str, bool] | None:
+    """Validate repo cleanliness (only `_PRISM_OVERLAY_ROOTS` dirty, zero symlinks/special files).
+
+    Returns `{rel: exists_as_regular_file}` without eagerly hashing every overlay file's bytes,
+    ignoring untracked `__pycache__` / `.pyc` / `.pyo` files created by running Python tests.
     """
     try:
         proc = subprocess.run(
@@ -551,6 +637,8 @@ def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] |
         rel = os.fsdecode(rec[3:])
         if not _prism_is_overlay_rel(rel):
             return None
+        if code == "??" and _prism_is_pycache_rel(rel):
+            continue
         overlay_rels.add(rel)
         if code[0] in ("R", "C") or code[1] in ("R", "C"):
             if idx >= len(tokens) or not tokens[idx]:
@@ -561,26 +649,69 @@ def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] |
                 return None
             overlay_rels.add(orig)
 
-    overlay_map: dict[str, tuple[str, str]] = {}
+    scanned: dict[str, bool] = {}
     for rel in sorted(overlay_rels):
         p = repo / rel
         if p.is_symlink():
             return None
         if not p.exists():
-            overlay_map[rel] = ("deleted", "")
+            scanned[rel] = False
             continue
         if not p.is_file():
             return None
-        try:
-            dig = hashlib.sha256(p.read_bytes()).hexdigest()
-        except OSError:
-            return None
-        overlay_map[rel] = ("overlay-file", dig)
+        scanned[rel] = True
+    return scanned
 
-    digest = hashlib.sha256(
+
+def _prism_hash_overlay_subset(
+    repo: Path,
+    scanned: dict[str, bool],
+    rels: Iterable[str] | None = None,
+    cache: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, tuple[str, str]] | None:
+    target = scanned.keys() if rels is None else (r for r in rels if r in scanned)
+    out: dict[str, tuple[str, str]] = {}
+    for rel in sorted(set(target)):
+        if cache is not None and rel in cache:
+            out[rel] = cache[rel]
+            continue
+        if not scanned[rel]:
+            val = ("deleted", "")
+        else:
+            p = repo / rel
+            if p.is_symlink() or not p.is_file():
+                return None
+            try:
+                val = ("overlay-file", hashlib.sha256(p.read_bytes()).hexdigest())
+            except OSError:
+                return None
+        if cache is not None:
+            cache[rel] = val
+        out[rel] = val
+    return out
+
+
+def _prism_overlay_digest_for_map(overlay_map: dict[str, tuple[str, str]]) -> str:
+    return hashlib.sha256(
         json.dumps(sorted(overlay_map.items()), separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return overlay_map, digest
+
+
+def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] | None:
+    """Return `(overlay_map, overlay_digest)` when dirty/untracked paths exist ONLY under ci-stable overlay roots.
+
+    ci-stable overlays (RFD 0284) write `scripts/ci/` and `tests/` onto the checkout without committing them.
+    Every modified/untracked/deleted overlay path is hashed from disk and merged into `stage_map` (Tier A) and
+    `overlay_digest` (Tier B). Any dirty/untracked path outside `scripts/ci/` and `tests/`, or any overlay symlink,
+    returns None (fail closed).
+    """
+    scanned = _prism_overlay_scan(repo)
+    if scanned is None:
+        return None
+    overlay_map = _prism_hash_overlay_subset(repo, scanned)
+    if overlay_map is None:
+        return None
+    return overlay_map, _prism_overlay_digest_for_map(overlay_map)
 
 
 def _prism_repo_is_clean(repo: Path) -> bool:
@@ -620,6 +751,8 @@ def _prism_build_test_cache_keys(
     *,
     overlay_map: dict[str, tuple[str, str]] | None = None,
     overlay_digest: str = "",
+    overlay_scan: dict[str, bool] | None = None,
+    overlay_usage: dict[str, object] | None = None,
 ) -> dict[str, str]:
     """Compute per-test content-addressed prismd AC keys for clean-tree Python lane tests.
 
@@ -636,19 +769,55 @@ def _prism_build_test_cache_keys(
     if not head_tree:
         return {}
     parent_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^1^{tree}") or "none"
-    if overlay_map is None:
-        state = _prism_overlay_state(repo)
-        if state is None:
+    lazy_scan = overlay_scan
+    if overlay_map is None and lazy_scan is None:
+        lazy_scan = _prism_overlay_scan(repo)
+        if lazy_scan is None:
             return {}
-        overlay_map, overlay_digest = state
     stage_map = _prism_stage_map(repo)
     if stage_map is None:
         return {}
-    for rel, entry_val in overlay_map.items():
-        if entry_val[0] == "deleted":
-            stage_map.pop(rel, None)
-        else:
-            stage_map[rel] = entry_val
+    ov_cache: dict[str, tuple[str, str]] = {} if overlay_map is None else dict(overlay_map)
+    full_overlay_digest: list[str | None] = [overlay_digest if overlay_map is not None else None]
+    used_overlay_rels: set[str] = set()
+    used_full_overlay = False
+    if overlay_map is not None:
+        for rel, entry_val in overlay_map.items():
+            if entry_val[0] == "deleted":
+                stage_map.pop(rel, None)
+            else:
+                stage_map[rel] = entry_val
+    elif lazy_scan:
+        for rel, exists_flag in lazy_scan.items():
+            if not exists_flag:
+                stage_map.pop(rel, None)
+            else:
+                stage_map[rel] = ("overlay-lazy", "")
+
+    def _resolve_stage_entry(rel: str) -> tuple[str, str] | None:
+        val = stage_map[rel]
+        if val[0] != "overlay-lazy":
+            return val
+        assert lazy_scan is not None
+        hashed = _prism_hash_overlay_subset(repo, lazy_scan, (rel,), ov_cache)
+        if hashed is None or rel not in hashed:
+            return None
+        resolved = hashed[rel]
+        stage_map[rel] = resolved
+        used_overlay_rels.add(rel)
+        return resolved
+
+    def _get_full_overlay_digest() -> str | None:
+        nonlocal used_full_overlay
+        used_full_overlay = True
+        if full_overlay_digest[0] is not None:
+            return full_overlay_digest[0]
+        assert lazy_scan is not None
+        full_map = _prism_hash_overlay_subset(repo, lazy_scan, None, ov_cache)
+        if full_map is None:
+            return None
+        full_overlay_digest[0] = _prism_overlay_digest_for_map(full_map)
+        return full_overlay_digest[0]
     try:
         runner_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
     except OSError:
@@ -717,10 +886,16 @@ def _prism_build_test_cache_keys(
                     continue
                 if not inp.whole and not inp.opaque:
                     matched: list[list[str]] = []
+                    resolve_ok = True
                     for rel in all_tracked_sorted:
                         if rel == path or inp.reaches(rel):
-                            mode, oid = stage_map[rel]
-                            matched.append([rel, mode, oid])
+                            resolved = _resolve_stage_entry(rel)
+                            if resolved is None:
+                                resolve_ok = False
+                                break
+                            matched.append([rel, resolved[0], resolved[1]])
+                    if not resolve_ok:
+                        continue
                     # Also bind any explicit non-existent files named by inp.files/inp.data
                     for rel in sorted((inp.files | inp.data) - stage_map.keys()):
                         matched.append([rel, "absent", ""])
@@ -729,16 +904,24 @@ def _prism_build_test_cache_keys(
         if scoped_inputs is not None:
             key_doc = {**base_doc, "tier": "scoped", "inputs": scoped_inputs}
         else:
+            ov_dig = _get_full_overlay_digest()
+            if ov_dig is None:
+                continue
             key_doc = {
                 **base_doc,
                 "tier": "repo-tree",
                 "head_tree": head_tree,
                 "parent_tree": parent_tree,
-                "overlay_digest": overlay_digest,
+                "overlay_digest": ov_dig,
             }
         keys[path] = hashlib.sha256(
             json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
+    if overlay_usage is not None:
+        overlay_usage["rels"] = used_overlay_rels
+        overlay_usage["full"] = used_full_overlay
+        overlay_usage["full_digest"] = full_overlay_digest[0]
+        overlay_usage["bound_map"] = {r: ov_cache[r] for r in used_overlay_rels if r in ov_cache}
     return keys
 
 def main(argv: list[str]) -> int:
@@ -815,34 +998,36 @@ def main(argv: list[str]) -> int:
     planned = [(str(entry["path"]), environment_for(entry), entry.get("serial") is True) for entry in tests]
     prism_sock = ""
     prism_head_sha = ""
-    prism_overlay_digest = ""
+    prism_overlay_usage: dict[str, object] = {}
     prism_keys: dict[str, str] = {}
     prism_cached_results: dict[str, Result] = {}
     if not args.no_prism_cache and planned:
         prism_sock = _prism_resolve_socket()
-        overlay_state = _prism_overlay_state(ROOT) if prism_sock else None
-        if prism_sock and overlay_state is not None:
+        overlay_scan = _prism_overlay_scan(ROOT) if prism_sock else None
+        if prism_sock and overlay_scan is not None:
             prism_head_sha = _prism_git(ROOT, "rev-parse", "--verify", "HEAD") or ""
             if prism_head_sha:
-                overlay_map, prism_overlay_digest = overlay_state
                 prism_keys = _prism_build_test_cache_keys(
-                    ROOT, tests, overlay_map=overlay_map, overlay_digest=prism_overlay_digest
+                    ROOT, tests, overlay_scan=overlay_scan, overlay_usage=prism_overlay_usage
                 )
                 if prism_keys:
-                    present = _prism_ac_has_batch(prism_sock, list(dict.fromkeys(prism_keys.values())))
-                    for path, _, _ in planned:
-                        ck = prism_keys.get(path)
-                        if ck and (present is None or ck in present):
-                            t_hit = time.monotonic()
-                            cached_doc = _prism_ac_get(prism_sock, ck)
-                            if cached_doc is not None:
-                                prism_cached_results[path] = Result(
-                                    path,
-                                    0,
-                                    time.monotonic() - t_hit,
-                                    cached_doc["output"],
-                                    cached=True,
-                                )
+                    with _PrismUnixSession(prism_sock, timeout=_PRISM_IO_TIMEOUT_S) as prism_session:
+                        present = _prism_ac_has_batch(
+                            prism_sock, list(dict.fromkeys(prism_keys.values())), session=prism_session
+                        )
+                        for path, _, _ in planned:
+                            ck = prism_keys.get(path)
+                            if ck and (present is None or ck in present):
+                                t_hit = time.monotonic()
+                                cached_doc = _prism_ac_get(prism_sock, ck, session=prism_session)
+                                if cached_doc is not None:
+                                    prism_cached_results[path] = Result(
+                                        path,
+                                        0,
+                                        time.monotonic() - t_hit,
+                                        cached_doc["output"],
+                                        cached=True,
+                                    )
 
     serial = [item for item in planned if item[2]]
     concurrent = [item for item in planned if not item[2]]
@@ -938,19 +1123,30 @@ def main(argv: list[str]) -> int:
             and r.path in prism_keys
             and len(r.output.encode("utf-8", errors="replace")) <= _PRISM_MAX_OUTPUT_BYTES
         ]
-        post_state = _prism_overlay_state(ROOT) if to_put else None
+        post_scan = _prism_overlay_scan(ROOT) if to_put else None
+        post_ok = False
+        if post_scan is not None:
+            if prism_overlay_usage.get("full"):
+                post_full = _prism_hash_overlay_subset(ROOT, post_scan)
+                post_ok = post_full is not None and _prism_overlay_digest_for_map(post_full) == prism_overlay_usage.get("full_digest")
+            else:
+                bound_rels = prism_overlay_usage.get("rels") or set()
+                bound_map = prism_overlay_usage.get("bound_map") or {}
+                post_sub = _prism_hash_overlay_subset(ROOT, post_scan, bound_rels)
+                post_ok = post_sub == bound_map
         if (
             to_put
-            and post_state is not None
-            and post_state[1] == prism_overlay_digest
+            and post_ok
             and _prism_git(ROOT, "rev-parse", "--verify", "HEAD") == prism_head_sha
         ):
-            for ck, out_text in to_put:
-                _prism_ac_put(
-                    prism_sock,
-                    ck,
-                    {"schema": _PRISM_LANE_AC_SCHEMA, "ok": True, "output": out_text},
-                )
+            with _PrismUnixSession(prism_sock, timeout=_PRISM_IO_TIMEOUT_S) as prism_session:
+                for ck, out_text in to_put:
+                    _prism_ac_put(
+                        prism_sock,
+                        ck,
+                        {"schema": _PRISM_LANE_AC_SCHEMA, "ok": True, "output": out_text},
+                        session=prism_session,
+                    )
 
     failed = [result for result in results if result.returncode != 0]
     cached_count = sum(1 for result in results if result.cached)

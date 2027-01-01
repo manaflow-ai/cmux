@@ -19,6 +19,7 @@ mirror on this host", so the job's checkout came from github.com): the runner cl
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import re
 import subprocess
 import sys
@@ -49,18 +50,29 @@ def gh(*args: str) -> str:
 
 
 def run_logs(repo: str, run: str):
-    for job in gh_pages.items(gh_pages.gh_json, f"repos/{repo}/actions/runs/{run}/jobs?filter=latest"):
-        if job.get("conclusion") in (None, "skipped"):
-            continue
+    eligible = [
+        job for job in gh_pages.items(gh_pages.gh_json, f"repos/{repo}/actions/runs/{run}/jobs?filter=latest")
+        if job.get("conclusion") not in (None, "skipped")
+    ]
+
+    def _read_job(job: dict) -> tuple[str, str | None]:
         # this host's glaeda-gh keeps job logs: no API read for one its daemon saw
         log = glaeda_log.cached_job_log(repo, job["id"])
         if log is None:
             try:
                 log = gh("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
             except subprocess.CalledProcessError:
-                yield job["name"], None
-                continue
-        yield job["name"], log
+                return job["name"], None
+        return job["name"], log
+
+    if len(eligible) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(eligible))) as pool:
+            futs = [pool.submit(_read_job, job) for job in eligible]
+            for fut in futs:
+                yield fut.result()
+    else:
+        for job in eligible:
+            yield _read_job(job)
 
 
 def main(argv: list[str]) -> int:

@@ -3,13 +3,41 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import shutil
+import signal
+import subprocess
+import sys
 import tarfile
+import tempfile
 from typing import Any, Mapping
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+try:
+    from ci_process_tree import terminate as _terminate_proc
+except ImportError:
+    def _terminate_proc(proc: subprocess.Popen) -> None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+_DEFAULT_TARFILE_OPEN = tarfile.open
 
 
 CHANNELS = {
@@ -132,27 +160,102 @@ def _under(path: PurePosixPath, root: PurePosixPath) -> bool:
     return path == root or root in path.parents
 
 
+def _decompress_binary() -> str | None:
+    if os.environ.get("CMUX_DISABLE_PIGZ") == "1":
+        return None
+    return shutil.which("pigz") or shutil.which("gzip")
+
+
+def _validate_recovery_member(member: tarfile.TarInfo, app_root: PurePosixPath) -> None:
+    rel = PurePosixPath(member.name)
+    if rel.is_absolute() or not rel.parts or rel.parts[0] != app_root.name or ".." in rel.parts:
+        raise ValueError(f"unsafe recovery archive member: {member.name}")
+    if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+        raise ValueError(f"unsupported recovery archive member type: {member.name}")
+    if member.issym() or member.islnk():
+        base = rel.parent if member.issym() else PurePosixPath()
+        target = PurePosixPath(posixpath.normpath(str(base / member.linkname)))
+        if target.is_absolute() or not _under(target, app_root):
+            raise ValueError(f"unsafe recovery archive link: {member.name}")
+
+
+def _extract_member_compat(archive: tarfile.TarFile, member: tarfile.TarInfo, dest: Path) -> None:
+    try:
+        archive.extract(member, dest, filter="data")
+    except TypeError:
+        archive.extract(member, dest)
+
+
 def extract_app_archive(root: Path, archive_path: Path, app_relative: str) -> None:
     """Safely extract the signed app, allowing links that stay inside the app."""
     app_rel = PurePosixPath(app_relative)
     app_root = PurePosixPath(app_rel.parts[-1])
     destination = root / Path(*app_rel.parts[:-1])
     destination.mkdir(parents=True, exist_ok=True)
+    decompressor = _decompress_binary() if tarfile.open is _DEFAULT_TARFILE_OPEN else None
+    if decompressor:
+        stage = Path(tempfile.mkdtemp(prefix=".recovery-app-stage-", dir=str(destination)))
+        try:
+            proc = subprocess.Popen(
+                [decompressor, "-dc", str(archive_path)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            assert proc.stdout is not None
+            count = 0
+            try:
+                with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+                    for member in archive:
+                        count += 1
+                        _validate_recovery_member(member, app_root)
+                        _extract_member_compat(archive, member, stage)
+            except BaseException:
+                _terminate_proc(proc)
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+                if proc.stderr:
+                    try:
+                        proc.stderr.close()
+                    except OSError:
+                        pass
+                raise
+            try:
+                while proc.stdout.read(65536):
+                    pass
+            except OSError:
+                pass
+            finally:
+                proc.stdout.close()
+            stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
+            if proc.stderr:
+                proc.stderr.close()
+            if proc.wait() != 0:
+                raise tarfile.ReadError(f"{decompressor} failed: {stderr}")
+            if count == 0:
+                raise ValueError("recovery app archive is empty")
+            staged_app = stage / app_root.name
+            if not (staged_app / "Contents").is_dir():
+                raise ValueError("recovered app archive did not produce an app bundle")
+            final_app = destination / app_root.name
+            if final_app.is_dir() and not final_app.is_symlink():
+                shutil.rmtree(final_app)
+            elif final_app.exists() or final_app.is_symlink():
+                final_app.unlink()
+            shutil.move(str(staged_app), str(final_app))
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+        return
+
     with tarfile.open(archive_path, "r:gz") as archive:
         members = archive.getmembers()
         if not members:
             raise ValueError("recovery app archive is empty")
         for member in members:
-            rel = PurePosixPath(member.name)
-            if rel.is_absolute() or not rel.parts or rel.parts[0] != app_root.name or ".." in rel.parts:
-                raise ValueError(f"unsafe recovery archive member: {member.name}")
-            if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
-                raise ValueError(f"unsupported recovery archive member type: {member.name}")
-            if member.issym() or member.islnk():
-                base = rel.parent if member.issym() else PurePosixPath()
-                target = PurePosixPath(posixpath.normpath(str(base / member.linkname)))
-                if target.is_absolute() or not _under(target, app_root):
-                    raise ValueError(f"unsafe recovery archive link: {member.name}")
+            _validate_recovery_member(member, app_root)
         if {PurePosixPath(member.name).parts[0] for member in members} != {app_root.name}:
             raise ValueError("recovery app archive contains multiple roots")
         try:
@@ -188,22 +291,51 @@ def resolve_state(manifest: Mapping[str, Any], manifest_path: Path) -> Path:
     return state_path
 
 
+def _sha256_file(path: Path) -> str:
+    with path.open("rb") as source:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(source, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(1024 * 1024)
+        view = memoryview(buf)
+        while True:
+            n = source.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
+
+
 def resolve_files(manifest: Mapping[str, Any], manifest_path: Path, *, extract_app: bool = False) -> dict[str, Path | str]:
     root = manifest_path.parent.resolve()
     kind = manifest.get("recovery_kind", "dmg")
     files = {key: safe_path(root, str(manifest[key]), key) for key in ("state_path", "dmg_path", "log_path", "app_archive_path")}
     if extract_app:
-        extract_app_archive(root, files["app_archive_path"], str(manifest["app_path"]))
-    app = safe_path(root, str(manifest["app_path"]), "app_path", directory=True)
-    if not (app / "Contents").is_dir():
-        raise ValueError("recovery app is not a bundle")
-    digest = hashlib.sha256()
-    with files["dmg_path"].open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if digest.hexdigest().lower() != str(manifest["dmg_sha256"]).lower():
-        raise ValueError("recovery DMG SHA-256 mismatch")
-    resolve_state(manifest, manifest_path)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_extract = pool.submit(extract_app_archive, root, files["app_archive_path"], str(manifest["app_path"]))
+            f_sha = pool.submit(_sha256_file, files["dmg_path"])
+            f_state = pool.submit(resolve_state, manifest, manifest_path)
+            f_extract.result()
+            dmg_sha = f_sha.result()
+            state_err = None
+            try:
+                f_state.result()
+            except Exception as err:  # noqa: BLE001
+                state_err = err
+        app = safe_path(root, str(manifest["app_path"]), "app_path", directory=True)
+        if not (app / "Contents").is_dir():
+            raise ValueError("recovery app is not a bundle")
+        if dmg_sha.lower() != str(manifest["dmg_sha256"]).lower():
+            raise ValueError("recovery DMG SHA-256 mismatch")
+        if state_err is not None:
+            raise state_err
+    else:
+        app = safe_path(root, str(manifest["app_path"]), "app_path", directory=True)
+        if not (app / "Contents").is_dir():
+            raise ValueError("recovery app is not a bundle")
+        if _sha256_file(files["dmg_path"]).lower() != str(manifest["dmg_sha256"]).lower():
+            raise ValueError("recovery DMG SHA-256 mismatch")
+        resolve_state(manifest, manifest_path)
     return {
         "RECOVERY_KIND": kind, "STATE_FILE": files["state_path"], "DMG_RELEASE": files["dmg_path"],
         "EVIDENCE_FILE": files["log_path"], "APP_PATH": app,
