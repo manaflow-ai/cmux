@@ -99,6 +99,49 @@ struct BrowserExternalAppConsentTests {
         #expect(routed == [callback] && closed == 1)
     }
 
+    /// A side copy signs in with `cmux://auth-callback` and registers another scheme. Only the tab of the sign-in finishes
+    /// it; a refused one goes to no app at all, and the tab stays.
+    @Test func aCallbackInASchemeThisBuildDoesNotRegisterStaysInThisApp() throws {
+        let suite = "BrowserExternalAppConsentTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var routed: [URL] = [], closed = 0, asked = 0, looked: [URL] = []
+        let apps = BrowserExternalApps(defaults: defaults, ownSchemes: ["cmux-side"], appFor: { looked.append($0); return nil })
+        let signIn = try #require(URL(string: "https://cmux.example/handler/native-sign-in?cmux_auth_state=s"))
+        let login = try #require(URL(string: "https://cmux.example/login"))
+        let callback = try #require(URL(string: "cmux://auth-callback?cmux_auth_state=s"))
+        let wrong = try #require(URL(string: "cmux://auth-callback?cmux_auth_state=x"))
+        apps.openOwnURL = { routed.append($0) }
+        apps.isOwnHandoff = { _ in true }
+        apps.closesHandoffTab = { $0?.path == "/login" } // as SignInPage: a guess from the address
+        apps.signInCallback = { url, pages in url.scheme == "cmux" ? pages.contains(signIn) && url == callback : nil }
+        apps.noteFlowPage(signIn)
+        func open(_ url: URL, inTabOf first: URL) {
+            apps.open(url, from: first, userGesture: true, firstPage: first, close: { closed += 1 }) { _, _, _ in asked += 1 }
+        }
+
+        for (url, first) in [(callback, URL(string: "https://news.example/")!), (callback, login), (wrong, signIn)] {
+            open(url, inTabOf: first)
+            #expect(routed.isEmpty && looked.isEmpty && closed == 0 && asked == 0, "\(url) from \(first)")
+        }
+        open(callback, inTabOf: signIn)
+        #expect(routed == [callback] && looked.isEmpty && closed == 1 && asked == 0)
+        open(callback, inTabOf: signIn)
+        #expect(routed == [callback] && looked.isEmpty && closed == 1, "the flow ended: a second callback finishes nothing")
+
+        // No other link in that scheme leaves the app either; a link in another scheme does, as before.
+        open(try #require(URL(string: "cmux://integration/complete")), inTabOf: signIn)
+        #expect(routed == [callback] && looked.isEmpty)
+        open(try #require(URL(string: "other-app://x")), inTabOf: signIn)
+        #expect(routed == [callback] && looked.count == 1)
+
+        // Without the app's own route the link is still kept.
+        apps.openOwnURL = nil
+        apps.noteFlowPage(signIn)
+        open(callback, inTabOf: signIn)
+        #expect(looked.count == 1 && asked == 0)
+    }
+
     /// Any other link in this app's scheme still asks, and on Allow goes to the app's own route, never Launch Services.
     @Test func otherOwnLinksAskThenRouteInProcess() throws {
         let (apps, cleanup) = try Self.apps()

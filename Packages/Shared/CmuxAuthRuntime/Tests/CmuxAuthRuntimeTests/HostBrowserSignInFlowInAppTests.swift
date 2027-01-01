@@ -47,6 +47,32 @@ private final class TabRecorder { var urls: [URL] = [] }
         harness.flow.cancelSignIn()
     }
 
+    /// What a tab may hand over: the waiting attempt's state only, and nothing once it was used or cancelled.
+    @Test func onlyTheWaitingAttemptsStateIsAwaited() async {
+        let harness = HostBrowserSignInFlowHarness(user: CMUXAuthUser(id: "u1", primaryEmail: "a@b.com", displayName: "A"))
+        let tabs = TabRecorder()
+        let open: @MainActor (URL) -> Bool = { tabs.urls.append($0); return true }
+        #expect(!harness.flow.awaitsCallback(harness.fallbackCallbackURL()), "no sign-in runs")
+
+        let attempt = harness.flow.beginSignIn(openingWith: open)
+        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
+        let callback = harness.callbackURL(state: state(of: tabs.urls.first))
+        #expect(harness.flow.awaitsCallback(callback))
+        #expect(!harness.flow.awaitsCallback(harness.callbackURL(state: "wrong")))
+        #expect(!harness.flow.awaitsCallback(harness.fallbackCallbackURL()), "a missing state")
+        #expect(await harness.flow.handleCallbackURL(callback))
+        #expect(await attempt.value)
+        #expect(!harness.flow.awaitsCallback(callback), "a used state")
+
+        _ = harness.flow.beginSignIn(selectAccount: true, openingWith: open)
+        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
+        #expect(tabs.urls.count == 2)
+        let second = harness.callbackURL(state: state(of: tabs.urls.last))
+        #expect(harness.flow.awaitsCallback(second))
+        harness.flow.cancelSignIn()
+        #expect(!harness.flow.awaitsCallback(second), "after Cancel")
+    }
+
     /// No window to open a tab in: the page opens in the default browser instead.
     @Test func aTabThatCannotOpenFallsBackToTheDefaultBrowser() async {
         let user = CMUXAuthUser(id: "u1", primaryEmail: "a@b.com", displayName: "A")
@@ -59,6 +85,38 @@ private final class TabRecorder { var urls: [URL] = [] }
         let callbackState = state(of: harness.openedURLs.first)
         #expect(await harness.flow.handleCallbackURL(harness.callbackURL(state: callbackState)))
         #expect(await attempt.value)
+    }
+
+    /// A build whose answer macOS would give to another app never opens the default browser (``openExternalURL`` says
+    /// no): with no window for the page the attempt fails, at the first Sign In and at a later one, and a new one works.
+    @Test func withNoWindowAndNoDefaultBrowserTheSignInFailsAndANewOneWorks() async {
+        let user = CMUXAuthUser(id: "u1", primaryEmail: "a@b.com", displayName: "A")
+        let harness = HostBrowserSignInFlowHarness(user: user, openSucceeds: false)
+        let tabs = TabRecorder()
+        var window = false
+        let open: @MainActor (URL) -> Bool = { if window { tabs.urls.append($0) }; return window }
+
+        #expect(await harness.flow.beginSignIn(openingWith: open).value == false)
+        #expect(harness.flow.lastFailure == .browserSignInFailed("browser_open_failed"))
+        #expect(!harness.flow.isSigningIn)
+
+        window = true
+        _ = harness.flow.beginSignIn(openingWith: open)
+        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
+        #expect(tabs.urls.count == 1 && harness.flow.lastFailure == nil)
+        // Sign In again after every window closed: the waiting page cannot show again.
+        window = false
+        _ = harness.flow.beginSignIn(openingWith: open)
+        for _ in 0..<200 where harness.flow.isSigningIn { await Task.yield() } // bounded: a parked attempt would wait minutes
+        #expect(!harness.flow.isSigningIn, "the sign-in waits for a page nobody sees")
+        #expect(harness.flow.lastFailure == .browserSignInFailed("browser_open_failed"))
+
+        window = true
+        let last = harness.flow.beginSignIn(openingWith: open)
+        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
+        #expect(tabs.urls.count == 2)
+        #expect(await harness.flow.handleCallbackURL(harness.callbackURL(state: state(of: tabs.urls.last))))
+        #expect(await last.value)
     }
 
     /// A second Sign In while the first page waits shows the page again, in the same attempt; reusing it

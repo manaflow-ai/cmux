@@ -44,6 +44,29 @@ import Testing
         #expect(row.error == nil)
     }
 
+    /// A side copy: the page's answer would go to another app from the default browser, so nothing offers it, and a
+    /// sign-in that found no window says so.
+    @Test func aBuildWhoseAnswerGoesToAnotherAppOffersNoBrowser() {
+        let source = FakeCmuxAccountSource()
+        source.signInOpensInBrowser = false
+        source.isSigningIn = true
+        source.signInWaitsInBrowser = true
+        let services = MockAccountsServices()
+        services.isSignedInToCmux = false
+        services.cmuxSignInState = CmuxAccountState(source)
+        let row = AccountsModel(services: services).pageState.cmux
+        #expect(ids(row) == ["cmux.cancelSignIn"])
+        #expect(row.note == nil)
+
+        source.isSigningIn = false
+        source.signInFailed = true
+        source.signInNeedsWindow = true
+        services.cmuxSignInState = CmuxAccountState(source)
+        let failed = AccountsModel(services: services).pageState.cmux
+        #expect(ids(failed) == ["cmux.signIn"])
+        #expect(failed.error == "Sign-in opens in a cmux window. Open one, then try again.")
+    }
+
     /// The reason and its diagnostic code stay in the log, not on screen.
     @Test func aFailedSignInSaysSoAndOffersSignInAgain() {
         let services = MockAccountsServices()
@@ -212,6 +235,8 @@ private final class FakeCmuxAccountSource: CmuxAccountSource {
     var isSigningIn = false
     var signInWaitsInBrowser = false
     var signInFailed = false
+    var signInOpensInBrowser = true
+    var signInNeedsWindow = false
     var calls: [String] = []
 
     func beginSignIn(selectAccount: Bool) -> Task<Bool, Never> {

@@ -197,6 +197,10 @@ public final class HostBrowserSignInFlow {
         let shown = opener?(url) ?? false
         let opened = shown || openExternalURL(url)
         log.log("auth.browser.handoff.reshow attempt=\(activeAttemptID) inApp=\(shown) opened=\(opened)")
+        // Nothing can show the page: the attempt ends with a failure, so this click is not silent and the next starts anew.
+        if !opened {
+            resumeActiveSessionContinuation(returning: .failed(reason: "browser_open_failed"), reason: "reshowFailed", expectedAttemptID: activeAttemptID)
+        }
         return activeAttemptTask
     }
 
@@ -243,6 +247,13 @@ public final class HostBrowserSignInFlow {
         if codeRedeemer != nil, handoffModes.mode(for: activeCallbackState) == nil { return nil }
         issueCallbackState(activeCallbackState)
         return attemptSignInURL(activeCallbackState)
+    }
+
+    /// Whether `url` carries the state of the sign-in that waits for its callback now. False once a callback was
+    /// taken, after a cancel, and for a missing state. It changes nothing; ``handleCallbackURL(_:delivery:)`` checks again.
+    public func awaitsCallback(_ url: URL) -> Bool {
+        guard activeAttemptID != nil, activeSessionContinuation != nil else { return false }
+        return HostBrowserIssuedCallbackStates.constantTimeEquals(authCallbackState(from: url), activeCallbackState)
     }
 
     /// Run a browser sign-in attempt with a deadline for `auth.begin_sign_in`.

@@ -19,6 +19,11 @@ public struct CmuxAccountState: Equatable, Sendable {
     /// auth's reasons are not in this app's catalogs, and their diagnostic
     /// details stay in the log.
     public var failed: Bool
+    /// Whether the sign-in page may open in the default browser: not in a build whose answer macOS would give to
+    /// another app (a side copy). The row then offers no Open in Browser.
+    public var opensInBrowser: Bool
+    /// The last sign-in failed because no cmux window could show its page.
+    public var needsWindow: Bool
     /// A dev build's Cloud backend, as the row's note shows it (`CloudRuntimeSelection.developerBackendLabel`):
     /// which backend this build talks to, and whether a launch or the tag's `backend.json` chose it. Nil in
     /// release and RC builds, which never show it.
@@ -29,7 +34,10 @@ public struct CmuxAccountState: Equatable, Sendable {
 
     public init(signedIn: Bool, name: String? = nil, label: String? = nil, avatar: String? = nil,
                 signingIn: Bool = false, waitingForBrowser: Bool = false, failed: Bool = false,
+                opensInBrowser: Bool = true, needsWindow: Bool = false,
                 backend: String? = nil, signInBackend: String? = nil) {
+        self.opensInBrowser = opensInBrowser
+        self.needsWindow = needsWindow
         self.backend = backend
         self.signInBackend = signInBackend
         self.signedIn = signedIn

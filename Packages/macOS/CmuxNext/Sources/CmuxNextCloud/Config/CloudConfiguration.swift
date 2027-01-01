@@ -117,6 +117,23 @@ public struct CloudConfiguration: Sendable, Equatable {
     /// configuration with one that does not.
     public var callbackURL: URL { URL(string: "\(callbackScheme)://auth-callback") ?? Self.inertURL }
 
+    /// Whether `url` is exactly this configuration's callback: its scheme, the host `auth-callback` and nothing else
+    /// before the query.
+    func isExactCallback(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == callbackScheme.lowercased() && url.host == "auth-callback" && ["", "/"].contains(url.path)
+            && url.port == nil && url.user == nil && url.password == nil
+    }
+
+    /// Whether macOS gives this configuration's callback to this app: its Info.plist registers the scheme. A side copy
+    /// signs in with the scheme of the build it was made from and registers another one, so its sign-in page never opens
+    /// in the default browser: the answer would go to another app.
+    func callbackComesBack(info: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
+        let types = info?["CFBundleURLTypes"] as? [[String: Any]] ?? []
+        return types.contains { type in
+            (type["CFBundleURLSchemes"] as? [String] ?? []).contains { $0.lowercased() == callbackScheme.lowercased() }
+        }
+    }
+
     /// Stands in where a literal URL failed to parse.
     static let inertURL = URL(fileURLWithPath: "/dev/null")
 

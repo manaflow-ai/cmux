@@ -267,7 +267,7 @@ extension WebKitTab: WKUIDelegate {
         } else {
             emit(.adoptTab(child, .foregroundTab))
         }
-        return child.webView
+        return WebKitPopupPage.view(of: child)
     }
 
     public func webViewDidClose(_ webView: WKWebView) {

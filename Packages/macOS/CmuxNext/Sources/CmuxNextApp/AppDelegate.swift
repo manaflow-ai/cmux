@@ -300,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A cmux tab's return to this app (GitHub's completion, the sign-in callback): same route, no prompt, its tab closes.
         let ownLinks = BrowserExternalApps.shared, auth = services.cloud.auth
         ownLinks.openOwnURL = { [weak self] in self?.routeOpenedURL($0) }
-        ownLinks.isOwnHandoff = { auth.isAppHandoff($0) }
+        ownLinks.isOwnHandoff = { auth.isAppHandoff($0) }; ownLinks.signInCallback = { auth.acceptsTabCallback($0, from: $1) }
         ownLinks.closesHandoffTab = SignInPage.startedFlow
         ownLinks.isFlowReturn = { SettingsConnections.isReturn($0) }  // Connections' return, from the tab its Connect opened
         auth.openSignInInApp = { [weak services] url in  // a flow page (cmux sign-in, Connections) in a front-window tab its return closes
