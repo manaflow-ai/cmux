@@ -363,6 +363,10 @@ fn run(command: Command, output: OutputMode) -> Result<i32, String> {
             if std::env::consts::OS != "macos" {
                 return Err(fail("cloud secrets live in this Mac's Keychain: run it on the Mac with the cmux app".into()));
             }
+            // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+            if acpmux::vault::store::keychain_locked() {
+                return Err(fail("the login keychain is locked; unlock it, then try again".into()));
+            }
             // The account is a checked name and scope, never a value: argv is fine here.
             let status = cmux_process::Command::new("/usr/bin/security")
                 .args(["delete-generic-password", "-s", &service(), "-a", &account])
