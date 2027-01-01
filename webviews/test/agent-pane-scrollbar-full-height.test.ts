@@ -24,7 +24,7 @@ import { installPaintedFrames } from "./support/paintedFrames";
 import { papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { JUMP_LATEST, JUMP_LATEST_SHOWN } from "../src/agent-session/acpmux/transcriptSelectors";
+import { JUMP_LATEST, JUMP_LATEST_SHOWN, TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 
 await requireBrowserLane("agent-pane-scrollbar-full-height.test.ts", async () => {
   /// Pins the composer dock to its push arm (composer/dockMotion.experiment.ts): these cases measure the
@@ -206,6 +206,19 @@ await requireBrowserLane("agent-pane-scrollbar-full-height.test.ts", async () =>
         bottom: Math.min(view.bottom, main.bottom),
       };
     });
+
+  test("every mounted row reports the complete set size after the transcript loads", async () => {
+    const page = await open();
+    try {
+      const { lastPosition, sizes } = await page.locator(TRANSCRIPT_ROW).evaluateAll((rows) => ({
+        lastPosition: Math.max(...rows.map((row) => Number(row.getAttribute("aria-posinset")))),
+        sizes: [...new Set(rows.map((row) => row.getAttribute("aria-setsize")))],
+      }));
+      expect(sizes).toEqual([String(lastPosition)]);
+    } finally {
+      await page.close();
+    }
+  });
 
   test("the transcript's scrollbar runs to the pane's bottom, and its end sits above the composer", async () => {
     const page = await open();
