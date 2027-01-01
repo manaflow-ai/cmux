@@ -153,6 +153,43 @@ struct CmdNPrebuiltWorkspaceViewTests {
         }
     }
 
+    /// The recording of 2027-01-01: Cmd-N inherits the focused terminal's folder, and the workspace made ahead had the
+    /// default one. The press then gave its page another folder, and the page went off screen for its trust question.
+    @Test func theWorkspaceMadeAheadStartsInTheFolderThePressInherits() async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            services.agentTabs.localHost = AgentSessionRef.host(installID: "cn-cmdn-prebuilt-folder")
+            try #require(services.agentTabs.canHostChat, "this build has no New Tab page")
+            let controller = try #require(services.windows.active, "no window")
+            let store = services.daemon.store, tabs = services.agentTabs, machine = services.daemon.machineID
+            let folder = FileManager.default.temporaryDirectory.appending(path: "cmdn-folder-\(UUID().uuidString.prefix(8))")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            var spawn = WorkspaceSpawn()
+            spawn.cwd = folder.path
+            let terminal = try await services.windows.createWorkspace(spawn, into: controller.state.id)
+            try await PasswordManagerRouteTests.until({
+                controller.workspaceContent?.workspace.id == terminal && controller.focusedPane?.selectedTab?.cwd?.hasSuffix(folder.lastPathComponent) == true
+            }, within: .seconds(10), report: { "setup: no focused terminal in the folder" })
+
+            controller.reservedContent.drop()
+            tabs.releaseReservedWorkspace(on: store, .unshown)
+            controller.reservedContent.fill()
+            try await PasswordManagerRouteTests.until({ controller.reservedContent.ready != nil && store.reservedWorkspace != nil },
+                                                      within: .seconds(10), report: { "the window built no next Cmd-N view" })
+            let scoped = AgentTabKey(machine: machine, key: try #require(store.reservedWorkspace?.tabKey))
+            let ahead = try #require(tabs.newTabPages[scoped]?.page)
+            #expect(ahead.cwd?.hasSuffix(folder.lastPathComponent) == true, "the workspace made ahead starts in \(ahead.cwd ?? "no folder")")
+
+            let work = services.registry.capturingWork {
+                _ = services.registry.perform("newTab", invocation: ActionInvocation(origin: .user))
+            }
+            let pressed = try #require(tabs.newTabPages[scoped]?.page, "Cmd-N did not use the workspace made ahead")
+            #expect(pressed.cwd == ahead.cwd, "the press gave the page another folder")
+            #expect(ahead.drawsSameScreen(as: pressed), "the press gave the page another screen")
+            for task in work { _ = await task.value }
+        }
+    }
+
     private static func descendants(of view: NSView?) -> [NSView] {
         guard let view else { return [] }
         return [view] + view.subviews.flatMap { descendants(of: $0) }
