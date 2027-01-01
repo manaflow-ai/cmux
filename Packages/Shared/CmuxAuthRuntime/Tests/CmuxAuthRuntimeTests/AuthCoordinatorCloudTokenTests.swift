@@ -37,6 +37,41 @@ import Testing
         await #expect(throws: AuthError.unauthorized) { try await coordinator.currentTokens() }
     }
 
+    @Test func definitiveCloudTokenRejectionUnpublishesTheSignedInSessionOnce() async throws {
+        let user = CMUXAuthUser(id: "fixture", primaryEmail: "fixture@example.invalid", displayName: nil)
+        let client = FakeAuthClient(user: user, signInRefreshToken: "refresh")
+        let coordinator = makeCoordinator(client: client)
+        try await coordinator.signInWithPassword(email: "fixture@example.invalid", password: "synthetic")
+        #expect(coordinator.isAuthenticated)
+        let before = coordinator.authSessionGeneration
+
+        await client.setRejectsRefreshOnAccess(true)
+        await #expect(throws: AuthError.unauthorized) { try await coordinator.currentTokens() }
+        #expect(!coordinator.isAuthenticated)
+        #expect(coordinator.currentUser == nil)
+        #expect(coordinator.lastSignOutReason == "cloud token read failed and no refresh token survives")
+        #expect(coordinator.authSessionGeneration == before &+ 1)
+
+        let ended = coordinator.authSessionGeneration
+        await #expect(throws: AuthError.unauthorized) { try await coordinator.currentTokens() }
+        #expect(coordinator.authSessionGeneration == ended)
+    }
+
+    @Test func cloudTokenFailureWithSurvivingRefreshKeepsPublishedSession() async throws {
+        let user = CMUXAuthUser(id: "fixture", primaryEmail: "fixture@example.invalid", displayName: nil)
+        let client = FakeAuthClient(user: user, signInRefreshToken: "refresh")
+        let coordinator = makeCoordinator(client: client)
+        try await coordinator.signInWithPassword(email: "fixture@example.invalid", password: "synthetic")
+        let before = coordinator.authSessionGeneration
+        await client.setTokens(access: nil, refresh: "refresh")
+
+        await #expect(throws: AuthError.networkError) { try await coordinator.currentTokens() }
+        #expect(coordinator.isAuthenticated)
+        #expect(coordinator.currentUser == user)
+        #expect(coordinator.authSessionGeneration == before)
+        #expect(coordinator.lastSignOutReason == nil)
+    }
+
     @Test(arguments: [false, true])
     func cloudBootstrapWaitEndsWithoutCancellingStartup(cancel: Bool) async throws {
         let entered = TestPhaseSignal()
