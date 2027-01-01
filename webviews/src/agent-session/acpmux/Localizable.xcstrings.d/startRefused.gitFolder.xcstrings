@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.gitFolder" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". Claude, started from another machine, works only in a Git checkout. Keep \"Claude\" and \"Git\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يحتاج Claude إلى مشروع Git ليعمل فيه هناك. اختر مجلدًا فيه مستودع Git."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude tamo treba Git projekt za rad. Odaberite mapu s Git repozitorijem."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude skal have et Git-projekt at arbejde i der. Vælg en mappe med et Git-repository."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude braucht dort ein Git-Projekt zum Arbeiten. Wähle einen Ordner mit einem Git-Repository."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude needs a Git project to work in there. Pick a folder with a Git repository."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude necesita un proyecto de Git para trabajar allí. Elige una carpeta con un repositorio de Git."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude a besoin d'un projet Git pour travailler là-bas. Choisissez un dossier contenant un dépôt Git."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude ha bisogno di un progetto Git per lavorare lì. Scegli una cartella con un repository Git."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude がそこで作業するには Git プロジェクトが必要です。Git リポジトリのあるフォルダを選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude ត្រូវការគម្រោង Git ដើម្បីធ្វើការនៅទីនោះ។ ជ្រើសថតដែលមានឃ្លាំង Git។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude가 그곳에서 작업하려면 Git 프로젝트가 필요합니다. Git 저장소가 있는 폴더를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude trenger et Git-prosjekt å jobbe i der. Velg en mappe med et Git-repo."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude potrzebuje tam projektu Git do pracy. Wybierz folder z repozytorium Git."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O Claude precisa de um projeto Git para trabalhar lá. Escolha uma pasta com um repositório Git."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude нужен там проект Git для работы. Выберите папку с репозиторием Git."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude ต้องใช้โปรเจกต์ Git เพื่อทำงานที่นั่น เลือกโฟลเดอร์ที่มีที่เก็บ Git"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude'un orada çalışmak için bir Git projesine ihtiyacı var. Git deposu olan bir klasör seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude потрібен там проєкт Git для роботи. Виберіть папку з репозиторієм Git."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude cần một dự án Git để làm việc ở đó. Hãy chọn thư mục có kho Git."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude 需要在那里的 Git 项目中工作。请选择包含 Git 仓库的文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claude 需要在那裡的 Git 專案中工作。請選擇包含 Git 儲存庫的資料夾。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

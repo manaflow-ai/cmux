@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.agentsOff" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". Someone turned agents off on that machine.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تم إيقاف الوكلاء على ذلك الجهاز. استخدم جهازًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenti su isključeni na tom uređaju. Koristite drugi uređaj."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenter er slået fra på den maskine. Brug en anden maskine."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenten sind auf diesem Rechner ausgeschaltet. Nimm einen anderen Rechner."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents are turned off on that machine. Use another machine."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Los agentes están desactivados en esa máquina. Usa otra máquina."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Les agents sont désactivés sur cette machine. Utilisez une autre machine."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gli agenti sono disattivati su quella macchina. Usa un'altra macchina."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "そのマシンではエージェントがオフになっています。別のマシンを使ってください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារត្រូវបានបិទនៅលើម៉ាស៊ីននោះ។ ប្រើម៉ាស៊ីនផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "해당 컴퓨터에서 에이전트가 꺼져 있습니다. 다른 컴퓨터를 사용하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenter er slått av på den maskinen. Bruk en annen maskin."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenci są wyłączeni na tej maszynie. Użyj innej maszyny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Os agentes estão desativados nessa máquina. Use outra máquina."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Агенты отключены на той машине. Используйте другую машину."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เอเจนต์ถูกปิดอยู่บนเครื่องนั้น ใช้เครื่องอื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ajanlar o makinede kapalı. Başka bir makine kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Агентів вимкнено на тій машині. Скористайтеся іншою машиною."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tác nhân đang bị tắt trên máy đó. Hãy dùng máy khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "该机器上的代理已关闭。请使用其他机器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "該機器上的代理程式已關閉。請使用其他機器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

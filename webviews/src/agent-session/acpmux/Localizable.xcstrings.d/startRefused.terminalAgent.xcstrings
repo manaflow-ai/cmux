@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.terminalAgent" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The agent has no chat interface, only a terminal one.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يعمل هذا الوكيل في الطرفية فقط. اختر وكيلًا آخر لهذه المحادثة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj agent radi samo u terminalu. Odaberite drugog agenta za ovaj chat."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agent kører kun i en terminal. Vælg en anden agent til chatten."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Agent läuft nur in einem Terminal. Wähle einen anderen Agenten für diesen Chat."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This agent only runs in a terminal. Pick another agent for this chat."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente solo funciona en una terminal. Elige otro agente para este chat."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cet agent ne fonctionne que dans un terminal. Choisissez un autre agent pour cette conversation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questo agente funziona solo in un terminale. Scegli un altro agente per questa chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このエージェントはターミナルでのみ動作します。このチャットには別のエージェントを選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារនេះដំណើរការតែក្នុងទែមីណាល់ប៉ុណ្ណោះ។ ជ្រើសភ្នាក់ងារផ្សេងសម្រាប់ការជជែកនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 에이전트는 터미널에서만 실행됩니다. 이 채팅에는 다른 에이전트를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agenten kjører bare i en terminal. Velg en annen agent for chatten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ten agent działa tylko w terminalu. Wybierz innego agenta do tego czatu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente só funciona em um terminal. Escolha outro agente para este chat."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Этот агент работает только в терминале. Выберите другого агента для этого чата."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เอเจนต์นี้ทำงานในเทอร์มินัลเท่านั้น เลือกเอเจนต์อื่นสำหรับแชทนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu ajan yalnızca terminalde çalışır. Bu sohbet için başka bir ajan seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Цей агент працює лише в терміналі. Виберіть іншого агента для цього чату."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tác nhân này chỉ chạy trong terminal. Hãy chọn tác nhân khác cho cuộc trò chuyện này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此代理只能在终端中运行。请为此对话选择其他代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此代理程式只能在終端機中執行。請為此對話選擇其他代理程式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
