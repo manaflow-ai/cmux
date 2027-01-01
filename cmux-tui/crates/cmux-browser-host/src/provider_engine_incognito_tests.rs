@@ -53,6 +53,7 @@ fn an_incognito_tab_opens_in_the_sessions_own_app_store() {
         let open = params_of(&app, "tabs.open");
         assert_eq!(open.len(), 1, "{kind}");
         assert_eq!(open[0]["incognito"], true, "{kind}: {}", open[0]);
+        assert!(open[0].get("callerGroup").is_none(), "{kind}: {}", open[0]);
         assert!(
             open[0]["session"].as_str().is_some_and(|id| !id.is_empty()),
             "{kind}: no session id in {}",

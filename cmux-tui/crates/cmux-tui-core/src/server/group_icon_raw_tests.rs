@@ -123,3 +123,25 @@ fn a_tab_group_icon_sets_and_clears_on_the_raw_wire() {
     assert!(kept["group"]["icon"].is_null(), "an update without icon keeps it cleared");
     mux.shutdown();
 }
+
+#[test]
+fn a_caller_chosen_tab_group_id_reaches_the_personal_store_and_the_strip() {
+    let mux = group_icon_mux("group-id-round-trip");
+    let tab = mux.new_workspace(None, None).unwrap().id;
+    let pane = mux.with_state(|state| state.pane_of(tab)).unwrap();
+    let id = "tgrp_34567890abcdef12164da59d95fe9188";
+    let created = run(
+        &mux,
+        json!({
+            "cmd": "create-tab-group", "surfaces": [tab], "group": id,
+            "name": "Review", "color": "orange"
+        }),
+    )
+    .unwrap();
+    assert_eq!(created["group"]["id"], id);
+    let stored = mux.workspace_registry.lock().unwrap().presentation_snapshot().unwrap();
+    assert_eq!(stored.tab_groups.groups[id].name, "Review");
+    let groups = mux.with_state(|state| crate::mux::pane_tab_groups(state, &stored, pane));
+    assert_eq!(pane_tab_group_json(&groups[0], Some(pane))["id"], id);
+    mux.shutdown();
+}
