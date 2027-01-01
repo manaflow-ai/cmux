@@ -5,8 +5,27 @@
  */
 export type MeshPlace = "awake" | "asleep" | "gone" | "untold";
 
-/** The list is read on staging only: production's journey makes no call it did not make before. */
-export const readsMachineList = (backend: string): boolean => backend === "staging";
+/** Where a journey reads the list: the test accounts' backends, never production. */
+export const readsMachineList = (backend: string): boolean => backend === "staging" || backend === "dev";
+
+/**
+ * Reads the hub's list. The hub is on the platform's origin: the Cloud API answers 404 to its path, which skipped the
+ * two steps on every run (2026-12-25). A platform without a hub says so itself, as staging's does.
+ */
+export function meshListReader(
+  backend: string,
+  platform: () => Promise<string>,
+  get: (origin: string, route: string) => Promise<{ status: number; body: any }>,
+): () => Promise<any> {
+  let origin: string | undefined;
+  return async () => {
+    origin ??= await platform();
+    const { status, body } = await get(origin, "/v1/mesh/sessions");
+    if (status === 200) return body;
+    if (body?.code === "mesh.not_found") throw new Error(`${backend} has no mesh hub, so there is no machine list to read`);
+    throw new Error(`GET /v1/mesh/sessions: HTTP ${status} ${JSON.stringify(body?.code ?? body?.error ?? body ?? null).slice(0, 160)}`);
+  };
+}
 
 type MeshRow = { daemonId?: unknown; host?: unknown };
 const rows = (value: unknown): MeshRow[] => (Array.isArray(value) ? value : []);
