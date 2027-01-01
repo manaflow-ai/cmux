@@ -118,6 +118,16 @@ pub(crate) async fn entered() {
     let _ = quiet.wait_for(|quiet| *quiet).await;
 }
 
+/// `call`'s answer, or none when a pause is announced first: the call ends there, and its
+/// connection closes. Only for a read, asked again after the pause.
+pub(crate) async fn unless_pausing<T>(call: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = entered() => None,
+        answer = call => Some(answer),
+    }
+}
+
 /// Waits until the machine resumed (at once when it is not quiet).
 pub(crate) async fn awake() {
     let mut quiet = state().quiet.subscribe();

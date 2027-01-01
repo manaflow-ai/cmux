@@ -587,26 +587,26 @@ async fn heartbeats(
             beat.nudge.notified().await;
             tokio::time::sleep_until(budget.ready_at(tokio::time::Instant::now())).await;
         };
-        let read_receipts = async {
+        let read_receipts = crate::pause_quiet::unless_pausing(async {
             if let Some(hub) = hub.upgrade() {
                 // timeout: receipts not flushed by then go with a later heartbeat.
                 let budget = wait.min(Duration::from_secs(5));
                 let _ = tokio::time::timeout(budget, hub.flush_team_read_receipts(client.as_ref()))
                     .await;
             }
-        };
+        });
         // This person's other machines and their sessions, after a heartbeat the hub took
-        // (`hub/mesh_book.rs`): at most one address book read per heartbeat.
-        // Its own task with its own budget, at most one at a time ([`BookRead`]): a read inside
-        // the pause got `wait.min(5 s)` and was dropped when the pause ended, which a move's own
-        // requested beat ends at once, so a hub answering the book in more than that never
-        // refreshed the list and every move missed its target (offload-roundtrip-echo,
-        // 2026-11-29 16:52Z: "the hub did not answer the machine list in time").
+        // (`hub/mesh_book.rs`): at most one address book read per heartbeat. Its own task with its
+        // own budget, at most one at a time ([`BookRead`]): a read inside the pause got
+        // `wait.min(5 s)` and was dropped when the pause ended, which a move's own requested beat
+        // ends at once, so a hub answering later never refreshed the list and every move missed
+        // its target (2026-11-29: "the hub did not answer the machine list in time").
         if taken {
             let (hub, client) = (hub.clone(), client.clone());
-            let own_daemon = daemon.borrow().clone();
+            let own = daemon.borrow().clone();
             book_read.start(async move {
-                read_book(&hub, client.as_ref(), own_daemon.as_deref(), BOOK_READ_BUDGET).await;
+                let read = read_book(&hub, client.as_ref(), own.as_deref(), BOOK_READ_BUDGET);
+                crate::pause_quiet::unless_pausing(read).await;
             });
         }
         // A request ends the pause at the floor without waiting on the receipts: they go with a

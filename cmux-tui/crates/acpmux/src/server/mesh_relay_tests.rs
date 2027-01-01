@@ -640,3 +640,118 @@ async fn ended_wakes_immediately_on_stop_idle_reaper_without_polling() {
         .expect("ended() woke immediately on stop_idle_reaper without waiting for a 1s poll")
         .unwrap();
 }
+
+/// Takes every heartbeat and never answers its address book.
+#[derive(Default)]
+struct SlowBook {
+    beats: std::sync::atomic::AtomicUsize,
+    /// Book reads asked so far, and those still open.
+    asked: std::sync::atomic::AtomicUsize,
+    open: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct Open(Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl MeshHub for SlowBook {
+    fn inbox(&self, _: Duration, _: usize) -> BoxFuture<'_, Result<Vec<InMessage>, HubError>> {
+        unreachable!()
+    }
+    fn ack<'a>(&'a self, _: &'a str, _: &'a Ack) -> BoxFuture<'a, Result<(), HubError>> {
+        unreachable!()
+    }
+    fn heartbeat<'a>(
+        &'a self,
+        _: &'a Heartbeat,
+    ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, HubError>> {
+        self.beats.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(crate::mesh::HeartbeatReply { ttl_seconds: 90, ..Default::default() })
+        })
+    }
+    fn send<'a>(
+        &'a self,
+        _: &'a crate::mesh::OutMessage,
+    ) -> BoxFuture<'a, Result<crate::mesh::Receipt, HubError>> {
+        unreachable!()
+    }
+    fn receipt<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<crate::mesh::Receipt, HubError>> {
+        unreachable!()
+    }
+    fn sessions(&self) -> BoxFuture<'_, Result<crate::mesh::AddressBook, HubError>> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        self.open.fetch_add(1, Ordering::SeqCst);
+        let open = Open(self.open.clone());
+        Box::pin(async move {
+            let _open = open;
+            std::future::pending().await
+        })
+    }
+}
+
+/// The machine is about to pause while the hub still owes it the address book: the read ends, so
+/// no answer wakes the machine, and the first heartbeat after the pause reads it again.
+#[test]
+fn a_pause_ends_the_address_book_read() {
+    crate::pause_quiet::tests::isolated(
+        module_path!(),
+        "a_pause_ends_the_address_book_read",
+        a_pause_ends_the_address_book_read_body,
+    );
+}
+
+async fn a_pause_ends_the_address_book_read_body() {
+    // Only a joined machine that knows its person reads the book.
+    let joined = json!({
+        "credential": "fixture", "machine_id": "m_a", "team_id": "t_a", "name": "a",
+        "hub_origin": "https://hub.example.test", "last_heartbeat": null, "revoked": false,
+        "wgPublicKey": "", "user_id": "user_a",
+    });
+    let home = crate::config::home();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("machine-credential.json"), joined.to_string()).unwrap();
+    assert_eq!(crate::cloud_join::machine_user_id().as_deref(), Some("user_a"));
+
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let slow = Arc::new(SlowBook::default());
+    let (stop_tx, stop) = watch::channel(false);
+    let every = Duration::from_secs(60);
+    let beats = tokio::spawn(heartbeats(
+        Arc::downgrade(&hub),
+        slow.clone(),
+        Arc::new(RelayOptions { heartbeat_every: every, ..Default::default() }),
+        watch::channel(None).0,
+        Arc::new(Beat::new()),
+        Default::default(),
+        stop,
+    ));
+    let until = async |what: &str, open: usize, asked: usize| {
+        let there = async {
+            while (slow.open.load(Ordering::SeqCst), slow.asked.load(Ordering::SeqCst))
+                != (open, asked)
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let came = tokio::time::timeout(Duration::from_secs(10), there).await;
+        came.unwrap_or_else(|_| panic!("{what}"));
+    };
+    until("the first heartbeat reads no book", 1, 1).await;
+
+    crate::pause_quiet::enter();
+    until("the read stays open into the pause", 0, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(slow.asked.load(Ordering::SeqCst), 1, "asked again before the pause");
+
+    crate::pause_quiet::end_for_test();
+    until("the book is not read after the pause", 1, 2).await;
+    stop_tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), beats).await.unwrap().unwrap();
+}
