@@ -53,14 +53,15 @@ final class FilesPaneService: InternalPageProvider {
 
     /// Opens the folder `path` names, else that of the tab `pane` shows: on that tab's machine when it is another one, in the
     /// tree the chat header's Files opens (``FileTreePageService``), else, or when `pathIsThisMacs`, in a Files tab of this Mac's.
-    func open(from pane: PaneController?, path: String? = nil, pathIsThisMacs: Bool = false, focus: Bool) throws {
+    /// A terminal's reported directory is already a filename. Only a typed path may have surrounding spaces trimmed.
+    func open(from pane: PaneController?, path: String? = nil, pathIsThisMacs: Bool = false, focus: Bool, reportedFolder: String? = nil) throws {
         guard let services, let pane, !(pathIsThisMacs && PaneFolderOpening(path: path).namesPath) else { return try open(folder: PaneFolderOpening(path: path).localFolder(under: pane.flatMap { services?.fileExplorers.folder(of: $0) }), focus: focus) }
         let tab = pane.selectedTab, tree = tab?.page == InternalPageID.files.rawValue ? tab?.pageRoute.flatMap(DiffTabRoute.init) : nil
         let machine = try PaneFolderOpening.machine(of: tab, tree: tree?.machineID, home: pane.daemon, machine: services.machines.daemon(machine:), session: services.machines.daemon(session:)) { try services.machines.remoteFileDaemon(for: $0, listedOn: pane.daemon, tabs: services.agentTabs) }
-        if tab?.kind == .remoteTerminal, machine.store.isConnected, !PaneFolderOpening(path: path).namesPath {
+        if reportedFolder == nil, tab?.kind == .remoteTerminal, machine.store.isConnected, !PaneFolderOpening(path: path).namesPath {
             return services.registry.trackOrRefuse(machine.openFolder(ofTerminal: tab?.remote.flatMap { services.remoteTerminals.resource(for: $0, on: machine) }) {
                 guard pane.selectedTab === tab else { throw ActionFailure(message: RefusalStrings.noWorkingDirectory) }
-                try self.open(from: pane, path: $0, focus: focus)
+                try self.open(from: pane, focus: focus, reportedFolder: $0)
             })
         }
         let link = services.agentGit.link(for: machine), diffs = services.viewers.diffPages, onMachine = diffs.readsOnPaneMachine(link, selected: tab)
@@ -68,10 +69,12 @@ final class FilesPaneService: InternalPageProvider {
         let onThisMac = machine.isLocal || services.machines.server(machine.machineID)?.reach.isThisMac == true
         // A chat this Mac runs in another machine's pane opens home: the pane's folders are the machine's.
         if onThisMac || !onMachine && diffs.gitLink(for: pane.selectedTab)?.isLocal == true {
-            return try open(folder: PaneFolderOpening(path: path, paneFolder: onThisMac ? folder : nil).localFolder(under: services.fileExplorers.folder(of: pane)), focus: focus)
+            let terminal = reportedFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? services.fileExplorers.folder(of: pane)
+            return try open(folder: PaneFolderOpening(path: path, paneFolder: onThisMac ? folder : nil).localFolder(under: terminal), focus: focus)
         }
         guard onMachine else { throw ActionFailure(message: WorkspaceVerbStrings.machineNotConnected) }
-        let there = try PaneFolderOpening(path: path, paneFolder: pane.selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: machine) } ?? folder)
+        let directory = reportedFolder ?? pane.selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: machine) } ?? folder
+        let there = try PaneFolderOpening(path: path, paneFolder: directory)
             .machineFolder(on: machine, name: services.machines.machineName(machine.machineID), relativePath: MiscHandlerStrings.pathNotAbsolute)
         services.viewers.fileTrees.openInPane(folder: there, in: pane.workspace?.pageTabPane(from: pane) ?? pane, link: link, machine: machine, focus: focus)
     }
