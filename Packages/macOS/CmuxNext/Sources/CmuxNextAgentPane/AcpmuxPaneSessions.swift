@@ -16,6 +16,60 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
     public static let starting: Set<String> = ["session/new", "chat.fix_from_link", "acp.session.fork", "_acpmux/handoff_start", "_acpmux/btw",
                                                "_acpmux/side_chat"]
 
+    /// O(1) bounded FIFO map with O(1) removal and zero array shifts.
+    private struct BoundedFIFO<Value: Sendable>: Sendable {
+        private struct Node: Sendable {
+            var value: Value
+            var prev: String?
+            var next: String?
+        }
+
+        private var nodes: [String: Node] = [:]
+        private var head: String?
+        private var tail: String?
+
+        subscript(key: String) -> Value? { nodes[key]?.value }
+
+        var values: [Value] { nodes.values.map(\.value) }
+
+        @discardableResult
+        mutating func set(_ value: Value, for key: String, maxEntries: Int) -> String? {
+            if var existing = nodes[key] {
+                existing.value = value
+                nodes[key] = existing
+                return nil
+            }
+            var evicted: String?
+            if nodes.count >= maxEntries, let oldest = head {
+                evicted = oldest
+                remove(oldest)
+            }
+            let oldTail = tail
+            nodes[key] = Node(value: value, prev: oldTail, next: nil)
+            if let oldTail {
+                nodes[oldTail]?.next = key
+            } else {
+                head = key
+            }
+            tail = key
+            return evicted
+        }
+
+        mutating func remove(_ key: String) {
+            guard let removed = nodes.removeValue(forKey: key) else { return }
+            if let prev = removed.prev {
+                nodes[prev]?.next = removed.next
+            } else {
+                head = removed.next
+            }
+            if let next = removed.next {
+                nodes[next]?.prev = removed.prev
+            } else {
+                tail = removed.prev
+            }
+        }
+    }
+
     private struct State {
         var sessions: Set<String> = []
         /// Raw JSON-RPC ids of the starting requests still waiting for their reply.
@@ -28,21 +82,28 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
         /// let the pane take that handoff.
         var awaitingHandoff: [String: Bool] = [:]
         /// sessionId -> the folder the daemon reported for it (bounded; ``observeFolder(_:replyTo:)``).
-        var folders: [String: String] = [:]
+        var folders = BoundedFIFO<String>()
         /// sessionId -> its folder's canonical form, read off the main thread with the folder
         /// (``canonicalFolder(of:)``); an entry stands for the folder in ``folders`` named with it.
         var canonicalFolders: [String: (folder: String, canonical: String)] = [:]
         /// sessionId -> the agent acpmux reports it runs (bounded; ``observeFolder(_:replyTo:)``).
-        var harnesses: [String: String] = [:]
+        var harnesses = BoundedFIFO<String>()
         /// sessionId -> its `session-recap` option value (`default`, `on` or `off`; bounded; ``observeRecap(_:)``).
-        var recaps: [String: String] = [:]
+        var recaps = BoundedFIFO<String>()
         /// Told each harness the daemon reports for a session (``onHarness(_:)``).
         var harnessObserver: (@Sendable (_ session: String, _ harness: String) -> Void)?
     }
 
     private let state = Mutex(State())
+    private let maxCachedSessions: Int
 
-    public init() {}
+    public init() {
+        self.maxCachedSessions = 1024
+    }
+
+    init(maxCachedSessions: Int) {
+        self.maxCachedSessions = max(1, maxCachedSessions)
+    }
 
     public func add(_ session: String) { state.withLock { _ = $0.sessions.insert(session) } }
 
@@ -80,17 +141,15 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
     func setFolder(_ cwd: String, of session: String) {
         let canonical = AcpmuxPathPolicy.canonical(cwd)
         state.withLock { state in
-            if state.folders.count >= 1024, state.folders[session] == nil {
-                state.folders.removeAll()
-                state.canonicalFolders.removeAll()
+            if let evicted = state.folders.set(cwd, for: session, maxEntries: maxCachedSessions) {
+                state.canonicalFolders.removeValue(forKey: evicted)
             }
-            state.folders[session] = cwd
             state.canonicalFolders[session] = canonical.map { (cwd, $0) }
         }
     }
 
     /// Every folder (cwd) the daemon reported for sessions belonging to this pane.
-    public func allFolders() -> [String] { state.withLock { Array($0.folders.values) } }
+    public func allFolders() -> [String] { state.withLock { $0.folders.values } }
 
     /// The agent acpmux reports `session` runs (its summary's `harness`, else its `family`), from
     /// ``observeFolder(_:replyTo:)``: what the tab records so its brand mark shows (cx-w4bbw).
@@ -135,8 +194,11 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
     /// Records `value` as `session`'s `session-recap` option (a frame's, or a pick shown before acpmux confirms it).
     public func setRecap(_ value: String?, of session: String) {
         state.withLock { state in
-            if state.recaps.count >= 1024, state.recaps[session] == nil { state.recaps.removeAll() }
-            state.recaps[session] = value
+            if let value {
+                state.recaps.set(value, for: session, maxEntries: maxCachedSessions)
+            } else {
+                state.recaps.remove(session)
+            }
         }
     }
 
@@ -150,8 +212,7 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
         guard let id = session?["sessionId"] as? String else { return }
         if let harness = [session?["harness"], session?["family"]].lazy.compactMap({ ($0 as? String).flatMap(Self.recordable) }).first {
             let observer = state.withLock { state in
-                if state.harnesses.count >= 1024, state.harnesses[id] == nil { state.harnesses.removeAll() }
-                state.harnesses[id] = harness
+                state.harnesses.set(harness, for: id, maxEntries: maxCachedSessions)
                 return state.harnessObserver
             }
             observer?(id, harness)

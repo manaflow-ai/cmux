@@ -175,16 +175,7 @@ extension ActionRegistry {
     /// doubled or at either end: a page menu ends on Developer Tools, below the rows the host adds
     /// after the catalog's (Share…), as Safari ends its page menu on Inspect Element (Lucas 2026-12-08).
     public static func foldersLast(_ items: [NSMenuItem]) -> [NSMenuItem] {
-        let isFolder = { (item: NSMenuItem) in item.identifier?.rawValue.hasPrefix(ContextMenuLayout.folderKeyPrefix) == true }
-        let folders = items.filter(isFolder)
-        guard !folders.isEmpty else { return items }
-        var rows: [NSMenuItem] = []
-        for item in items where !isFolder(item) {
-            if item.isSeparatorItem, rows.last?.isSeparatorItem ?? true { continue }
-            rows.append(item)
-        }
-        if rows.last?.isSeparatorItem == true { rows.removeLast() }
-        return rows.isEmpty ? folders : rows + [.separator()] + folders
+        ContextMenuArrangement.foldersLast(items)
     }
 
     /// `experiments.menuStyleV2`'s content rules for a right-click menu (the NSMenu stays native;
@@ -194,35 +185,7 @@ extension ActionRegistry {
     /// their own group with a red title. Submenu rows stay where they are; their menus get the same
     /// rules. One pass over the rows.
     func styleV2(_ items: [NSMenuItem]) -> [NSMenuItem] {
-        var groups: [[NSMenuItem]] = [[]]
-        var destructive: [NSMenuItem] = []
-        for item in items {
-            if item.isSeparatorItem { groups.append([]); continue }
-            // A choices submenu that fills itself as it opens (a delegate) keeps its rows as they are.
-            if let submenu = item.submenu, submenu.delegate == nil {
-                let rows = styleV2(submenu.items)
-                submenu.removeAllItems()
-                rows.forEach(submenu.addItem)
-            }
-            if let payload = item.representedObject as? ActionMenuPayload, descriptor(for: payload.id)?.isDestructive == true {
-                item.attributedTitle = NSAttributedString(string: item.title, attributes: [
-                    .foregroundColor: NSColor.systemRed, .font: NSFont.menuFont(ofSize: 0),
-                ])
-                destructive.append(item)
-            } else {
-                groups[groups.count - 1].append(item)
-            }
-        }
-        groups.append(destructive)
-        var result: [NSMenuItem] = []
-        for group in groups where !group.isEmpty {
-            if group.contains(where: { $0.image != nil }), group.contains(where: { $0.image == nil }) {
-                group.forEach { $0.image = nil }
-            }
-            if !result.isEmpty { result.append(.separator()) }
-            result += group
-        }
-        return result
+        ContextMenuArrangement.styleV2(items, isDestructive: { descriptor(for: $0)?.isDestructive == true })
     }
 
     /// Gives every run in `item` and its submenus the machine that owns their target.
@@ -249,6 +212,79 @@ extension ActionRegistry {
         else { return nil }
         image.isTemplate = true
         return image
+    }
+}
+
+@MainActor
+private enum ContextMenuArrangement {
+    static func foldersLast(_ items: [NSMenuItem]) -> [NSMenuItem] {
+        var rows: [NSMenuItem] = []
+        var folders: [NSMenuItem] = []
+        rows.reserveCapacity(items.count)
+        for item in items {
+            if item.identifier?.rawValue.hasPrefix(ContextMenuLayout.folderKeyPrefix) == true {
+                folders.append(item)
+            } else {
+                if item.isSeparatorItem, rows.last?.isSeparatorItem ?? true { continue }
+                rows.append(item)
+            }
+        }
+        guard !folders.isEmpty else { return items }
+        if rows.last?.isSeparatorItem == true { rows.removeLast() }
+        if rows.isEmpty { return folders }
+        rows.append(.separator())
+        rows.append(contentsOf: folders)
+        return rows
+    }
+
+    static func styleV2(_ items: [NSMenuItem], isDestructive: (ActionID) -> Bool) -> [NSMenuItem] {
+        var result: [NSMenuItem] = []
+        result.reserveCapacity(items.count)
+        var current: [NSMenuItem] = []
+        var hasIcon = false
+        var hasNoIcon = false
+        var destructive: [NSMenuItem] = []
+        var destructiveHasIcon = false
+        var destructiveHasNoIcon = false
+        let menuFont = NSFont.menuFont(ofSize: 0)
+
+        func flush(_ group: inout [NSMenuItem], mixed: Bool) {
+            guard !group.isEmpty else { return }
+            if mixed {
+                for item in group { item.image = nil }
+            }
+            if !result.isEmpty { result.append(.separator()) }
+            result.append(contentsOf: group)
+            group.removeAll(keepingCapacity: true)
+        }
+
+        for item in items {
+            if item.isSeparatorItem {
+                flush(&current, mixed: hasIcon && hasNoIcon)
+                hasIcon = false
+                hasNoIcon = false
+                continue
+            }
+            // A choices submenu that fills itself as it opens (a delegate) keeps its rows as they are.
+            if let submenu = item.submenu, submenu.delegate == nil {
+                let rows = styleV2(submenu.items, isDestructive: isDestructive)
+                submenu.removeAllItems()
+                rows.forEach(submenu.addItem)
+            }
+            if let payload = item.representedObject as? ActionMenuPayload, isDestructive(payload.id) {
+                item.attributedTitle = NSAttributedString(string: item.title, attributes: [
+                    .foregroundColor: NSColor.systemRed, .font: menuFont,
+                ])
+                if item.image != nil { destructiveHasIcon = true } else { destructiveHasNoIcon = true }
+                destructive.append(item)
+            } else {
+                if item.image != nil { hasIcon = true } else { hasNoIcon = true }
+                current.append(item)
+            }
+        }
+        flush(&current, mixed: hasIcon && hasNoIcon)
+        flush(&destructive, mixed: destructiveHasIcon && destructiveHasNoIcon)
+        return result
     }
 }
 

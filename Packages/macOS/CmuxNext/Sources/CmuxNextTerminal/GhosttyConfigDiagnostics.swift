@@ -79,8 +79,18 @@ public nonisolated struct GhosttyConfigDiagnosticsSnapshot: Sendable, Hashable {
     public init(diagnostics: [GhosttyConfigDiagnostic], files: [String] = [], colorOverrides: [GhosttyColorOverride] = []) {
         self.files = files
         self.colorOverrides = colorOverrides
-        keys = diagnostics.filter { $0.kind != .invalid }.enumerated().map { Ranked(rank: 0, line: $0.offset, diagnostic: $0.element) }
-        invalid = diagnostics.filter { $0.kind == .invalid }
+        var rankedKeys: [Ranked] = []
+        var invalidItems: [GhosttyConfigDiagnostic] = []
+        rankedKeys.reserveCapacity(diagnostics.count)
+        for item in diagnostics {
+            if item.kind == .invalid {
+                invalidItems.append(item)
+            } else {
+                rankedKeys.append(Ranked(rank: 0, line: rankedKeys.count, diagnostic: item))
+            }
+        }
+        keys = rankedKeys
+        invalid = invalidItems
     }
 
     /// Every finding: the keys and the keybind lines whose action cmux does
@@ -98,6 +108,15 @@ public nonisolated struct GhosttyConfigDiagnosticsSnapshot: Sendable, Hashable {
         }
         found.sort { ($0.rank, $0.line, $0.diagnostic.name) < ($1.rank, $1.line, $1.diagnostic.name) }
         return found.map(\.diagnostic) + invalid
+    }
+
+    /// Memoizes symlink resolution per snapshot so repeated keys from the same config file resolve once.
+    nonisolated static func resolvedPath(_ path: String, cache: inout [String: String],
+                                         resolve: (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }) -> String {
+        if let cached = cache[path] { return cached }
+        let canonical = resolve(path)
+        cache[path] = canonical
+        return canonical
     }
 }
 
@@ -140,17 +159,18 @@ extension GhosttyRuntime {
     /// messages and the loaded files.
     static func snapshot(of config: ghostty_config_t) -> GhosttyConfigDiagnosticsSnapshot {
         let files = loadedFiles(of: config)
-        var order: [String: Int] = [:]
-        for (index, file) in files.enumerated() where order[resolved(file)] == nil {
-            order[resolved(file)] = index
+        var resolvedCache: [String: String] = [:], order: [String: Int] = [:]
+        for (index, file) in files.enumerated() {
+            let canonical = GhosttyConfigDiagnosticsSnapshot.resolvedPath(file, cache: &resolvedCache)
+            if order[canonical] == nil { order[canonical] = index }
         }
         var keys: [GhosttyConfigDiagnosticsSnapshot.Ranked] = []
         for (key, support) in GhosttyKeySupport.unsupported {
             var source = ghostty_config_source_s()
-            let found = key.withCString { ghostty_config_key_source(config, $0, UInt(key.utf8.count), &source) }
-            guard found, let pointer = source.path else { continue }
+            guard key.withCString({ ghostty_config_key_source(config, $0, UInt(key.utf8.count), &source) }),
+                  let pointer = source.path else { continue }
             let path = String(cString: pointer)
-            guard let rank = order[resolved(path)] else { continue }
+            guard let rank = order[GhosttyConfigDiagnosticsSnapshot.resolvedPath(path, cache: &resolvedCache)] else { continue }
             let line = Int(source.line)
             keys.append(.init(rank: rank, line: line, diagnostic: GhosttyConfigDiagnostic(kind: .key, name: key, file: path, line: line,
                                                                                          support: support)))
@@ -159,7 +179,7 @@ extension GhosttyRuntime {
             GhosttyConfigDiagnostic(kind: .invalid, name: String(cString: ghostty_config_get_diagnostic(config, index).message))
         }
         return GhosttyConfigDiagnosticsSnapshot(files: files, keys: keys, invalid: invalid,
-                                                colorOverrides: colorOverrides(of: config, order: order))
+                                                colorOverrides: colorOverrides(of: config, order: order, resolvedCache: &resolvedCache))
     }
 
     /// The color keys a theme sets; a user file that sets one wins over every theme.
@@ -168,34 +188,25 @@ extension GhosttyRuntime {
 
     /// The theme colors whose assignment in effect comes from one of the user's files (`order`),
     /// not from a theme file, cmux's defaults or cmux.json's theme lines (those are no loaded file).
-    private nonisolated static func colorOverrides(of config: ghostty_config_t, order: [String: Int]) -> [GhosttyColorOverride] {
+    private nonisolated static func colorOverrides(of config: ghostty_config_t, order: [String: Int],
+                                                   resolvedCache: inout [String: String]) -> [GhosttyColorOverride] {
         var ranked: [(rank: Int, override: GhosttyColorOverride)] = []
         for key in themeColorKeys {
             var source = ghostty_config_source_s()
-            let found = key.withCString { ghostty_config_key_source(config, $0, UInt(key.utf8.count), &source) }
-            guard found, let pointer = source.path else { continue }
+            guard key.withCString({ ghostty_config_key_source(config, $0, UInt(key.utf8.count), &source) }),
+                  let pointer = source.path else { continue }
             let path = String(cString: pointer)
-            let file = resolved(path)
-            // A file in a themes folder (as named, or after its links) is the theme itself.
-            let inThemes = [path, file].contains { URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent == "themes" }
+            let file = GhosttyConfigDiagnosticsSnapshot.resolvedPath(path, cache: &resolvedCache)
+            let inThemes = URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent == "themes"
+                || (file != path && URL(fileURLWithPath: file).deletingLastPathComponent().lastPathComponent == "themes")
             guard let rank = order[file], !inThemes else { continue }
             ranked.append((rank, GhosttyColorOverride(key: key, file: path, line: Int(source.line))))
         }
         return ranked.sorted { ($0.rank, $0.override.line) < ($1.rank, $1.override.line) }.map(\.override)
     }
 
-    /// The `keybind` lines of one file whose action is in
-    /// `GhosttyActionSupport.unsupported`, by 1-based line. Lines as
-    /// Ghostty's config reader takes them (trimmed, `#` comments, one pair
-    /// of quotes around the value); the action after the trigger as its
-    /// binding parser finds it (flags, then the first `=` that is not
-    /// followed by `+` or `=`).
+    /// The `keybind` lines of one file whose action is in `GhosttyActionSupport.unsupported`, by 1-based line.
     nonisolated static func unsupportedKeybindActions(in text: String) -> [(Int, (name: String, support: GhosttyUnsupported))] {
         GhosttyConfigLineScanner.unsupportedKeybindActions(in: text)
-    }
-
-    /// One spelling per file (`/var` and `/private/var` are the same file).
-    private nonisolated static func resolved(_ path: String) -> String {
-        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 }

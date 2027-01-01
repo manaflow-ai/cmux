@@ -41,7 +41,10 @@ actor BrowserTabLeases {
     /// The tab of `tabs` that is `agent`'s own: the one it opened, else one it holds a live lease on.
     /// A new tab of the agent's opens right after it.
     func ownTab(of agent: String, among tabs: [String]) -> String? {
-        if let tab = opened[agent]?.last(where: tabs.contains) { return tab }
+        if let agentOpened = opened[agent], !agentOpened.isEmpty {
+            let tabSet = Set(tabs)
+            if let tab = agentOpened.last(where: tabSet.contains) { return tab }
+        }
         return heldTab(of: agent, among: tabs)
     }
 
@@ -64,9 +67,13 @@ actor BrowserTabLeases {
         if let lease = leases[tab], lease.agent == agent, lease.expires > expires { expires = lease.expires }
         leases[tab] = Lease(agent: agent, expires: expires)
         if isOwn {
-            var own = opened[agent, default: []].filter { $0 != tab }
-            own.append(tab)
-            opened[agent] = Array(own.suffix(Self.openedLimit))
+            var own = opened[agent, default: []]
+            if own.last != tab {
+                if let index = own.firstIndex(of: tab) { own.remove(at: index) }
+                own.append(tab)
+                if own.count > Self.openedLimit { own.removeFirst(own.count - Self.openedLimit) }
+                opened[agent] = own
+            }
         }
         return nil
     }
@@ -89,12 +96,25 @@ actor BrowserTabLeases {
     /// tabs it held and the tabs it opened itself (its own, which `release` closes; a tab of the
     /// person's it held is only handed back).
     func release(_ agent: String, within scope: Set<String>? = nil) -> (held: [String], opened: [String]) {
-        let inScope = { (tab: String) in scope?.contains(tab) ?? true }
-        let held = leases.filter { $0.value.agent == agent && inScope($0.key) }.map(\.key).sorted()
-        for tab in held { leases[tab] = nil }
-        let own = (opened[agent] ?? []).filter(inScope)
-        let kept = (opened[agent] ?? []).filter { !inScope($0) }
-        opened[agent] = kept.isEmpty ? nil : kept
+        var held: [String] = []
+        for (tab, lease) in leases where lease.agent == agent && (scope?.contains(tab) ?? true) {
+            held.append(tab)
+        }
+        held.sort()
+        for tab in held { leases.removeValue(forKey: tab) }
+        var own: [String] = []
+        if let agentOpened = opened[agent] {
+            var kept: [String] = []
+            kept.reserveCapacity(agentOpened.count)
+            for tab in agentOpened {
+                if scope?.contains(tab) ?? true {
+                    own.append(tab)
+                } else {
+                    kept.append(tab)
+                }
+            }
+            opened[agent] = kept.isEmpty ? nil : kept
+        }
         return (held, own)
     }
 }
