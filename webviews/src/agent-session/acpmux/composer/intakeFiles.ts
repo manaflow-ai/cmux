@@ -62,6 +62,12 @@ export type IntakeEvents = {
 /// go as if it did not know, never held.
 export const LOCAL_PATHS_DEADLINE_MS = 1500;
 
+const SWALLOW = () => undefined;
+const RETURN_TRUE = () => true;
+const RETURN_FALSE = () => false;
+const NOOP = () => {};
+const EMPTY_EVENTS: IntakeEvents = {};
+
 /// `promise`, or undefined once `ms` pass without it settling.
 export function settleWithin<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   return new Promise((resolve) => {
@@ -82,7 +88,7 @@ export function settleWithin<T>(promise: Promise<T>, ms: number): Promise<T | un
 export async function intakeFiles(
   files: File[],
   options: IntakeOptions,
-  events: IntakeEvents = {},
+  events: IntakeEvents = EMPTY_EVENTS,
 ): Promise<{ attachments: ComposerAttachment[]; error?: IntakeError }> {
   const items = options.localPaths ? await settleWithin(options.localPaths(files), LOCAL_PATHS_DEADLINE_MS) : undefined;
   const known = items && items.length !== files.length ? alignPaths(files, items) : items;
@@ -98,16 +104,19 @@ export async function intakeFiles(
     events.ready?.(index, chip);
   };
   // Publish native links before reading anything, even when siblings have only clipboard bytes.
-  const imagePaths = new Set<string>();
+  let imagePaths: Set<string> | undefined;
   const missing: number[] = [];
-  files.forEach((file, index) => {
+  let linkedCount = 0;
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]!;
     const path = known?.[index];
     if (path) {
       if (options.deduplicateImages && !path.folder && isImageFile(file)) {
-        if (imagePaths.has(path.path)) {
+        if (imagePaths?.has(path.path)) {
           events.duplicate?.(index);
-          return;
+          continue;
         }
+        if (!imagePaths) imagePaths = new Set();
         imagePaths.add(path.path);
       }
       const chip: ComposerAttachment = {
@@ -118,31 +127,44 @@ export async function intakeFiles(
       if (!path.folder && linkedImagePath({ path: path.path, mimeType: file.type }))
         chip[localImagePreview] = previewForFile(file);
       link(index, chip);
+      linkedCount += 1;
     } else missing.push(index);
-  });
+  }
   // Clipboard tools may hand the browser two copies of a screenshot. Distinct native paths
   // identify distinct files even when the contents match.
-  if (missing.length === 0) return { attachments: links.filter(Boolean) };
+  if (missing.length === 0) {
+    if (linkedCount === files.length) return { attachments: links };
+    const dense: ComposerAttachment[] = [];
+    for (let i = 0; i < links.length; i += 1) if (links[i]) dense.push(links[i]!);
+    return { attachments: dense };
+  }
   if (options.localPaths) events.needsBytes?.(missing);
-  const pathless = missing.map((index) => files[index]!);
+  let pathless: File[];
+  if (missing.length === files.length) {
+    pathless = files;
+  } else {
+    pathless = [];
+    for (let i = 0; i < missing.length; i += 1) pathless.push(files[missing[i]!]!);
+  }
   const unique = options.deduplicateImages ? filesOnce(pathless) : pathless;
   const kept = Array.isArray(unique) ? unique : await unique;
   let next = 0;
-  const skip = files.map((file, index) => {
-    if (known?.[index]) return true;
-    if (kept[next] === file) {
-      next++;
-      return false;
+  const skip: boolean[] = [];
+  for (let index = 0; index < files.length; index += 1) {
+    if (known?.[index]) {
+      skip.push(true);
+    } else if (kept[next] === files[index]) {
+      next += 1;
+      skip.push(false);
+    } else {
+      events.duplicate?.(index);
+      skip.push(true);
     }
-    events.duplicate?.(index);
-    return true;
-  });
+  }
   const prepared = files.map(async (file, index) => {
     if (skip[index]) return { image: undefined, result: undefined, videoShape: undefined };
     const videoShape = isVideoName(file.name) ? ((await videoShapeOf(file)) ?? 1) : undefined;
-    const result = isImageFile(file)
-      ? await readAttachment(file, options.allowImages).catch(() => undefined)
-      : undefined;
+    const result = isImageFile(file) ? await readAttachment(file, options.allowImages).catch(SWALLOW) : undefined;
     const image = result && !("reason" in result) ? result : undefined;
     if (image) {
       images[index] = image;
@@ -161,13 +183,7 @@ export async function intakeFiles(
       if (options.upload) {
         // WebKit exposes folders as unreadable zero-byte Files. Do not let one prevent real files
         // in the batch from uploading. Files with bytes are left unread here for the streaming host.
-        if (
-          file.size === 0 &&
-          !(await file.arrayBuffer().then(
-            () => true,
-            () => false,
-          ))
-        ) {
+        if (file.size === 0 && !(await file.arrayBuffer().then(RETURN_TRUE, RETURN_FALSE))) {
           once(index, ({ image }) => {
             if (!image) fail(index, { name: file.name, reason: "unsupported" });
           });
@@ -202,9 +218,10 @@ export async function intakeFiles(
     }
     const cancelled: UploadCancelled = Object.assign((at: number) => options.cancelled?.(waiting[at]!.index) ?? false, {
       subscribe: (at: number, changed: () => void) =>
-        options.cancelled?.subscribe?.(waiting[at]!.index, changed) ?? (() => {}),
+        options.cancelled?.subscribe?.(waiting[at]!.index, changed) ?? NOOP,
     });
-    const uploads = waiting.map(({ file }) => file);
+    const uploads: File[] = [];
+    for (let i = 0; i < waiting.length; i += 1) uploads.push(waiting[i]!.file);
     const sent = await options
       .upload?.(uploads, cancelled, (at, done) => {
         const entry = waiting[at];
@@ -264,7 +281,8 @@ export async function droppedPaths(
   gestureAt?: number,
 ): Promise<KnownPaths | undefined> {
   try {
-    const names = files.map((file) => file.name);
+    const names: string[] = [];
+    for (let i = 0; i < files.length; i += 1) names.push(files[i]!.name);
     const reply = await call(
       "chat.attach.dropped",
       gestureAt === undefined ? { kind, names } : { kind, names, gestureAt },
@@ -315,6 +333,12 @@ function hasZipSuffix(name: string): boolean {
 
 type PathQueue = { indices: number[]; head: number };
 
+function nextQueueIndex(entry: number | PathQueue | undefined): number {
+  if (entry === undefined) return -1;
+  if (typeof entry === "number") return entry;
+  return entry.head < entry.indices.length ? entry.indices[entry.head]! : -1;
+}
+
 export function alignPaths(files: readonly File[], items: readonly (LinkItem | undefined)[]): KnownPaths {
   if (items.length === files.length) return items;
   const byName = new Map<string, number | PathQueue>();
@@ -323,42 +347,19 @@ export function alignPaths(files: readonly File[], items: readonly (LinkItem | u
     if (!item) continue;
     const key = lastPathName(item.path);
     const existing = byName.get(key);
-    if (existing === undefined) {
-      byName.set(key, i);
-    } else if (typeof existing === "number") {
-      byName.set(key, { indices: [existing, i], head: 0 });
-    } else {
-      existing.indices.push(i);
-    }
+    if (existing === undefined) byName.set(key, i);
+    else if (typeof existing === "number") byName.set(key, { indices: [existing, i], head: 0 });
+    else existing.indices.push(i);
   }
   const aligned: (LinkItem | undefined)[] = [];
   let kept = 0;
   for (let i = 0; i < files.length; i += 1) {
     const asked = normalizeNfcFast(files[i]!.name);
     const exactEntry = byName.get(asked);
-    const exactIdx =
-      exactEntry === undefined
-        ? -1
-        : typeof exactEntry === "number"
-          ? exactEntry
-          : exactEntry.head < exactEntry.indices.length
-            ? exactEntry.indices[exactEntry.head]!
-            : -1;
-    let zipKey = "";
-    let zipEntry: number | PathQueue | undefined;
-    let zipIdx = -1;
-    if (hasZipSuffix(asked)) {
-      zipKey = asked.slice(0, asked.length - 4);
-      zipEntry = byName.get(zipKey);
-      if (zipEntry !== undefined) {
-        zipIdx =
-          typeof zipEntry === "number"
-            ? zipEntry
-            : zipEntry.head < zipEntry.indices.length
-              ? zipEntry.indices[zipEntry.head]!
-              : -1;
-      }
-    }
+    const exactIdx = nextQueueIndex(exactEntry);
+    const zipKey = hasZipSuffix(asked) ? asked.slice(0, asked.length - 4) : "";
+    const zipEntry = zipKey ? byName.get(zipKey) : undefined;
+    const zipIdx = nextQueueIndex(zipEntry);
     let chosen: LinkItem | undefined;
     if (exactIdx >= 0 && (zipIdx < 0 || exactIdx < zipIdx)) {
       chosen = items[exactIdx];

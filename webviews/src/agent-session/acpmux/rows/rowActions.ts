@@ -4,6 +4,10 @@ import { markSentNow } from "../conversation/pendingSteerModel";
 import { callNative } from "../callNative";
 import { rememberRecapDismissed } from "../conversation/recapDismissed";
 
+const SWALLOW = () => undefined;
+const RETURN_FALSE = () => false;
+const SEND_NOW_EDIT: QueueEdit = { op: "send_now" };
+
 /// Resumes the chat's paused messages with another agent (conversation/AgentPairNote.tsx).
 export const resumeAgentPair = (peer: string) => callNative("chat.agentPair.resume", { peer });
 
@@ -35,16 +39,15 @@ export const answerPresetApproval = (rowId: string, approve: boolean) =>
   void window.cmuxAcpmuxActions?.["chat.presetApproval.answer"]?.({ rowId, approve });
 
 /// Opens a chat started from an offer (`chat.offer.open`): beside this one, else here.
-export const openOfferChat = (sessionId: string) =>
-  void callNative("chat.offer.open", { sessionId }).catch(() => undefined);
+export const openOfferChat = (sessionId: string) => void callNative("chat.offer.open", { sessionId }).catch(SWALLOW);
 
 /// Opens the chat that sent this one a message, from its received line's chip: any chat the daemon
 /// lists, this Mac's or a peer's, beside this one or in the tab that shows it (`sender`).
 export const openSenderChat = (sessionId: string) =>
-  void callNative("chat.offer.open", { sessionId, sender: true }).catch(() => undefined);
+  void callNative("chat.offer.open", { sessionId, sender: true }).catch(SWALLOW);
 
 /// Send now on a steer the agent has not read (`_acpmux/queue_edit` send_now with its promptId).
-export const sendSteerNow = (promptId: string) => void editQueued(promptId, { op: "send_now" }).catch(() => false);
+export const sendSteerNow = (promptId: string) => void editQueued(promptId, SEND_NOW_EDIT).catch(RETURN_FALSE);
 
 /// Reply on another agent's message card (`chat.message.reply`): its sender gets it in the thread.
 export const replyToMessage = (message: IncomingMessage, text: string) =>

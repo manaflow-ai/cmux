@@ -14,6 +14,7 @@
 import { type FieldGrowthDetail, growthTranslate, shiftTranslate } from "../composer/fieldGrowthEvent";
 
 const DEFAULT_PROGRESS: readonly number[] = [0, 1];
+const ONCE_EVENT: AddEventListenerOptions = { once: true };
 
 function riseFrames(detail: FieldGrowthDetail, start: number, end: number): Keyframe[] {
   const progress = detail.progress ?? DEFAULT_PROGRESS;
@@ -41,11 +42,11 @@ export type JumpDockRide = {
 export function createJumpDockRide(getView: () => HTMLElement | null): JumpDockRide {
   const active = new Map<HTMLElement, JumpMove>();
 
-  const buttons = (): HTMLElement[] => {
+  const queryButtons = (): NodeListOf<HTMLElement> | null => {
     const stage = getView()?.parentElement;
-    if (!stage) return [];
+    if (!stage) return null;
     const found = stage.querySelectorAll<HTMLElement>(":scope > .acpmux-jump-latest");
-    return found.length > 0 ? Array.from(found) : [];
+    return found.length > 0 ? found : null;
   };
 
   const play = (button: HTMLElement, detail: FieldGrowthDetail, frames: Keyframe[], fill: FillMode) => {
@@ -61,23 +62,31 @@ export function createJumpDockRide(getView: () => HTMLElement | null): JumpDockR
     const clear = () => {
       if (active.get(button)?.move === move) active.delete(button);
     };
-    if (fill === "none") move.addEventListener("finish", clear, { once: true });
-    move.addEventListener("cancel", clear, { once: true });
+    if (fill === "none") move.addEventListener("finish", clear, ONCE_EVENT);
+    move.addEventListener("cancel", clear, ONCE_EVENT);
     return move;
   };
 
   const cancel = () => {
-    if (active.size === 0) return;
+    const size = active.size;
+    if (size === 0) return;
+    if (size === 1) {
+      const only = active.values().next().value!;
+      active.clear();
+      only.move.cancel();
+      return;
+    }
     const entries = Array.from(active.values());
     active.clear();
-    for (const entry of entries) entry.move.cancel();
+    for (let i = 0; i < entries.length; i += 1) entries[i]!.move.cancel();
   };
 
   const rideDeferred = (detail: FieldGrowthDetail, whole: number) => {
-    const list = buttons();
-    if (list.length === 0) return;
+    const list = queryButtons();
+    if (!list) return;
     if (Math.abs(whole) < 0.5 && active.size === 0) return;
-    for (const button of list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const button = list[i]!;
       if (typeof button.animate !== "function") continue;
       const prev = active.get(button);
       let drawn = 0;
@@ -93,8 +102,12 @@ export function createJumpDockRide(getView: () => HTMLElement | null): JumpDockR
 
   const capture = () => {
     const before = new Map<HTMLElement, number>();
-    for (const button of buttons()) {
-      before.set(button, button.getBoundingClientRect().top);
+    const list = queryButtons();
+    if (list) {
+      for (let i = 0; i < list.length; i += 1) {
+        const button = list[i]!;
+        before.set(button, button.getBoundingClientRect().top);
+      }
     }
     cancel();
     return before;
@@ -109,35 +122,53 @@ export function createJumpDockRide(getView: () => HTMLElement | null): JumpDockR
     }
   };
 
+  const settleEntry = (
+    button: HTMLElement,
+    entry: JumpMove,
+    beforeTop: number | undefined,
+    detail: FieldGrowthDetail | undefined,
+    stillGrowing: boolean,
+  ) => {
+    if (active.get(button) !== entry) return;
+    if (!button.isConnected) {
+      entry.move.cancel();
+      active.delete(button);
+      return;
+    }
+    if (stillGrowing && detail && entry.move.playState === "running" && typeof button.animate === "function") {
+      const shift = beforeTop !== undefined ? beforeTop - button.getBoundingClientRect().top : 0;
+      entry.move.cancel();
+      active.delete(button);
+      play(button, detail, shiftTranslate(entry.keys, shift), "none");
+      return;
+    }
+    entry.move.cancel();
+    active.delete(button);
+  };
+
   const settleDeferred = (measure: () => void, detail: FieldGrowthDetail | undefined, stillGrowing: boolean) => {
-    if (active.size === 0) {
+    const size = active.size;
+    if (size === 0) {
       measure();
+      return;
+    }
+    if (size === 1) {
+      const [button, entry] = active.entries().next().value!;
+      const beforeTop = button.isConnected ? button.getBoundingClientRect().top : undefined;
+      measure();
+      settleEntry(button, entry, beforeTop, detail, stillGrowing);
       return;
     }
     const entries = Array.from(active.entries());
     const beforeTops = new Map<HTMLElement, number>();
-    for (const [button] of entries) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const button = entries[i]![0];
       if (button.isConnected) beforeTops.set(button, button.getBoundingClientRect().top);
     }
     measure();
-    for (const [button, entry] of entries) {
-      const current = active.get(button);
-      if (current !== entry) continue;
-      if (!button.isConnected) {
-        entry.move.cancel();
-        active.delete(button);
-        continue;
-      }
-      if (stillGrowing && detail && entry.move.playState === "running" && typeof button.animate === "function") {
-        const beforeTop = beforeTops.get(button);
-        const shift = beforeTop !== undefined ? beforeTop - button.getBoundingClientRect().top : 0;
-        entry.move.cancel();
-        active.delete(button);
-        play(button, detail, shiftTranslate(entry.keys, shift), "none");
-        continue;
-      }
-      entry.move.cancel();
-      active.delete(button);
+    for (let i = 0; i < entries.length; i += 1) {
+      const [button, entry] = entries[i]!;
+      settleEntry(button, entry, beforeTops.get(button), detail, stillGrowing);
     }
   };
 

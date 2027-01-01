@@ -24,20 +24,51 @@ export interface ArrangedRow<Row> {
  * with its divider. A group draws its icons only when every row in it has one.
  */
 export function arrangeMenuRows<Row extends ArrangeableRow>(rows: readonly Row[]): ArrangedRow<Row>[] {
+  const len = rows.length;
+  if (len === 0) return [];
   const groups: Row[][] = [];
-  const destructive: Row[] = [];
-  for (const row of rows) {
-    if (row.separatorBefore || groups.length === 0) groups.push([]);
-    if (row.destructive) destructive.push(row);
-    else groups[groups.length - 1]!.push(row);
+  const groupIcons: boolean[] = [];
+  let destructive: Row[] | undefined;
+  let destructiveIcons = true;
+  let splitNext = true;
+  for (let i = 0; i < len; i += 1) {
+    const row = rows[i]!;
+    if (row.separatorBefore) splitNext = true;
+    if (row.destructive) {
+      if (!destructive) destructive = [];
+      destructive.push(row);
+      if (!row.icon) destructiveIcons = false;
+      continue;
+    }
+    if (splitNext || groups.length === 0) {
+      groups.push([row]);
+      groupIcons.push(Boolean(row.icon));
+      splitNext = false;
+    } else {
+      const last = groups.length - 1;
+      groups[last]!.push(row);
+      if (!row.icon) groupIcons[last] = false;
+    }
   }
-  const ordered = groups.filter((group) => group.length > 0);
-  if (destructive.length > 0) ordered.push(destructive);
   const arranged: ArrangedRow<Row>[] = [];
-  ordered.forEach((group, index) => {
-    const iconSlot = group.every((row) => Boolean(row.icon));
-    group.forEach((item, at) => arranged.push({ item, separatorBefore: index > 0 && at === 0, iconSlot }));
-  });
+  let groupIndex = 0;
+  for (let g = 0; g < groups.length; g += 1) {
+    const group = groups[g]!;
+    const iconSlot = groupIcons[g]!;
+    for (let at = 0; at < group.length; at += 1) {
+      arranged.push({ item: group[at]!, separatorBefore: groupIndex > 0 && at === 0, iconSlot });
+    }
+    groupIndex += 1;
+  }
+  if (destructive) {
+    for (let at = 0; at < destructive.length; at += 1) {
+      arranged.push({
+        item: destructive[at]!,
+        separatorBefore: groupIndex > 0 && at === 0,
+        iconSlot: destructiveIcons,
+      });
+    }
+  }
   return arranged;
 }
 

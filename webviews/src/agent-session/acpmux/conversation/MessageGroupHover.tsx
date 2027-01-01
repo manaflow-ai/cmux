@@ -71,8 +71,9 @@ function Digest({ list }: { list: GroupHoverList }) {
   const newest = list.messages[0];
   if (!newest) return null;
   const senders = hoverSenders(list);
-  const shown = senders.slice(0, GROUP_HOVER_SENDERS);
-  const counted = Math.max(1, list.counts?.[0] ?? 1) + shown.reduce((sum, sender) => sum + sender.count, 0);
+  const shown = senders.length > GROUP_HOVER_SENDERS ? senders.slice(0, GROUP_HOVER_SENDERS) : senders;
+  let counted = Math.max(1, list.counts?.[0] ?? 1);
+  for (let i = 0; i < shown.length; i += 1) counted += shown[i]!.count;
   const rest = Math.max(0, list.total - counted, senders.length > shown.length ? 1 : 0);
   const body = wholeText(newest.text);
   return (
@@ -102,8 +103,9 @@ function Threads({ list }: { list: GroupHoverList }) {
   const t = useT();
   const threads = hoverThreads(list);
   // The newest sender and four others, as the digest names; "+N more" counts the rest's messages.
-  const shown = threads.slice(0, GROUP_HOVER_SENDERS + 1);
-  const counted = shown.reduce((sum, thread) => sum + thread.count, 0);
+  const shown = threads.length > GROUP_HOVER_SENDERS + 1 ? threads.slice(0, GROUP_HOVER_SENDERS + 1) : threads;
+  let counted = 0;
+  for (let i = 0; i < shown.length; i += 1) counted += shown[i]!.count;
   const rest = Math.max(0, list.total - counted, threads.length > shown.length ? 1 : 0);
   return (
     <div className="cv-group-hover" data-look="threads">
@@ -146,13 +148,25 @@ export function MessageGroupHover({ list }: { list: GroupHoverList }) {
   const look = useContext(GroupHoverLookContext);
   if (look === "threads") return <Threads list={list} />;
   if (look === "digest") return <Digest list={list} />;
-  const shown =
-    look === "names"
-      ? messages.filter((message, index) => messages.findIndex((m) => m.name === message.name) === index)
-      : messages;
-  const listed = shown.slice(0, GROUP_HOVER_MAX);
+  let listed: readonly IncomingMessage[];
+  let totalCount: number;
+  if (look === "names") {
+    const seen = new Set<string>();
+    const picked: IncomingMessage[] = [];
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i]!;
+      if (seen.has(message.name)) continue;
+      seen.add(message.name);
+      if (picked.length < GROUP_HOVER_MAX) picked.push(message);
+    }
+    listed = picked;
+    totalCount = seen.size;
+  } else {
+    listed = messages.length > GROUP_HOVER_MAX ? messages.slice(0, GROUP_HOVER_MAX) : messages;
+    totalCount = Math.max(list.total, messages.length);
+  }
   // The names look lists each sender once; the others count every message the group holds.
-  const rest = (look === "names" ? shown.length : Math.max(list.total, shown.length)) - listed.length;
+  const rest = totalCount - listed.length;
   return (
     <div className="cv-group-hover" data-look={look}>
       {listed.map((message, index) => {

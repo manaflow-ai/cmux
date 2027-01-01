@@ -48,10 +48,14 @@ export function sessionCatalog(session: PickerSession): SymbolCatalog | null {
   return { names: session.symbols, keywords: session.symbolKeywords, categories: session.symbolCategories };
 }
 
+const RETURN_NULL = () => null;
+const SWALLOW = () => undefined;
+const EMPTY_PARAMS: Record<string, unknown> = {};
+
 export function hostPrefs(client: PageClient): PickerPrefsStore {
   return {
-    load: async () => decodePrefs(await client.call(IconPickerOps.prefsLoad, {}).catch(() => null)),
-    save: (prefs: PickerPrefs) => void client.call(IconPickerOps.prefsSave, { prefs }).catch(() => undefined),
+    load: async () => decodePrefs(await client.call(IconPickerOps.prefsLoad, EMPTY_PARAMS).catch(RETURN_NULL)),
+    save: (prefs: PickerPrefs) => void client.call(IconPickerOps.prefsSave, { prefs }).catch(SWALLOW),
   };
 }
 
