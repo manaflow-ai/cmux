@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/53213316385",
+  "recorded_at": "2027-01-01T23:18:37Z",
+  "reason": "cmux-tui 00ae20382a32 changes the image's cmux-tui (pinned 28d79444cfc8)",
+  "dry_run": false,
+  "cmux_tui": "00ae20382a32e8f3b5fed9e1290e3b79d5538dcf",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2027-01-01T23:18:37Z",
+    "smoke_failure": "Failed checks:\n- edge-rule-resolve: resolve-public: FAILED rc=124 ;\nresolve-api: FAILED rc=124 ; (passes on the live image: a regression)\n- edge-rule-bind-probe: FAIL bind-file-consumed | cmux-host: announce | cmux-host: arm-announce | cmux-host: cloud: bind: retry Cloud request unavailable | cmux-host: announce | cmux-host: arm-announce (passes on the live image: a regression)\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/53213316385#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
