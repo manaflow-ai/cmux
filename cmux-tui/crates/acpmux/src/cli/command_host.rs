@@ -192,6 +192,18 @@ pub enum PeerCmd {
         #[arg(long)]
         local_only: bool,
     },
+    /// Offer this joined Linux machine to its team as a team host: once a team admin accepts it,
+    /// every member's own machines reach it, and it reaches none. It proves this machine's key to
+    /// the platform and prints the key the admin names. Accepting is permanent for that key: your
+    /// other machines and this one no longer reach each other until it has a new key (`machine
+    /// leave`, then `machine join`). Sign in on a team host only with an account made for it.
+    /// Refused in an agent session: a person offers a machine. That stops mistakes, not a hostile
+    /// process of the same user.
+    OfferTeamHost {
+        /// End the offer, and the team's way in if an admin accepted it.
+        #[arg(long)]
+        withdraw: bool,
+    },
     /// Record that the signed-in person signs out of the cmux app, before the app asks the daemon
     /// to leave (no daemon needed): the daemon's next leave or start leaves the join signing in
     /// made for `--user-id`, and nothing of another account's. The cmux app runs it.

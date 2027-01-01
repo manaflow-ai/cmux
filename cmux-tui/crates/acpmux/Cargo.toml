@@ -305,6 +305,8 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.20", features = ["v7"] }
 x25519-dalek.workspace = true
+# The proof of this machine's key in a team host offer (cli/team_host_offer.rs).
+snow.workspace = true
 libc = "0.2"
 notify.workspace = true
 # Session tokens and secrets (the OS generator on every platform).

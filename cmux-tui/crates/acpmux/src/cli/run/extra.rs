@@ -5,6 +5,7 @@ use crate::placement::reach;
 use anyhow::Context;
 
 use super::super::command_host::peer_add_params;
+use super::super::team_host_offer as offer;
 
 /// Whether `session resume` moves the chat `info` (`MUX_INFO`) before resuming it: this machine is
 /// one a person works at (`placement::interactive`) and the chat is stopped here (no agent runs:
@@ -1447,9 +1448,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Host(PeerCmd::Leave { local_only }) => {
-            crate::cloud_join::leave(local_only, json_out).await
-        }
+        Command::Host(cmd) if offer::runs(&cmd) => offer::run(cmd, json_out).await,
         // The enroll runs here; a running daemon starts its relay at its next start.
         Command::Host(PeerCmd::EnrollSelf { access_token_stdin: _, hub, build_tag, user_id }) => {
             let access = crate::join_input::read_stdin_line(false)?
@@ -1908,6 +1907,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 PeerCmd::Join { .. }
                 | PeerCmd::Leave { .. }
                 | PeerCmd::LeaveIntent { .. }
+                | PeerCmd::OfferTeamHost { .. }
                 | PeerCmd::EnrollSelf { .. }
                 | PeerCmd::Consent { .. }
                 | PeerCmd::Grantors { .. }

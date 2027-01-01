@@ -146,6 +146,7 @@ pub use crate::ssh_join;
 pub mod stdio;
 pub mod task;
 pub mod task_wait;
+pub(crate) mod team_host_offer;
 pub(crate) mod tools_mcp;
 pub mod trigger;
 pub mod trigger_chat;

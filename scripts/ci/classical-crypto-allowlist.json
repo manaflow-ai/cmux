@@ -406,6 +406,11 @@
    "deadline": "2027-12-31",
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
+  "cmux-tui/crates/acpmux/src/cli/team_host_offer.rs": {
+   "count": 2,
+   "deadline": "2027-12-31",
+   "reason": "proof of the node's own X25519 WireGuard key (Noise K, no secret inside): moves with that key to ML-KEM-1024 hybrid"
+  },
   "cmux-tui/crates/acpmux/src/hub/approvers.rs": {
    "count": 1,
    "deadline": "2027-12-31",

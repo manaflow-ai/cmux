@@ -162,7 +162,7 @@ fn save(record: &MachineCredential) -> Result<()> {
     save_at(&state_dir(), record)
 }
 
-fn save_at(home: &std::path::Path, record: &MachineCredential) -> Result<()> {
+pub(crate) fn save_at(home: &std::path::Path, record: &MachineCredential) -> Result<()> {
     crate::config::private_state_dir(home)?;
     recovery::write_durable(&home.join(CREDENTIAL_FILE), &serde_json::to_vec_pretty(record)?, true)
 }

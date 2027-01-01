@@ -43,7 +43,7 @@
 //! every change here:
 //! 1. Both protocols stay BLAKE2s ([`NOISE_PROTOCOL`] and [`WIREGUARD_NOISE_PROTOCOL`] name the
 //!    same hash, and the two names keep their transcripts apart). If either suite changes, the
-//!    keys split. `tests/hub_carrier.rs` pins it.
+//!    keys split. `tests/hub_carrier.rs` pins it. `cli/team_host_offer.rs` (Noise K) is a third.
 //! 2. The key is used only as a Noise static key: no signing, no raw DH and no KDF input
 //!    anywhere else.
 //! 3. A copied home stays off: `daemon.rs` starts no carrier while the clone check is unsettled
