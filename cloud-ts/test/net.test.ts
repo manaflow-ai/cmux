@@ -135,6 +135,36 @@ test("preview answers a GET from a port on the machine, sandboxed", async () => 
   expect((await fetch(`${app.url}/v1/machines/${machineId}/preview/1`)).status).toBe(502);
 });
 
+test("preview distinguishes a surviving server from a restart on the same port", async () => {
+  async function visitTwice(port: number) {
+    const ready = Promise.withResolvers<{ port: number; boot: string }>();
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "preview-server.ts"), String(port)], {
+      ipc: (message) => ready.resolve(message),
+      timeout: 10_000,
+    });
+    child.exited.then((code) => ready.reject(new Error(`preview server exited before listening (${code})`)));
+    try {
+      const started = await ready.promise;
+      if (port) expect(started.port).toBe(port);
+      const url = `${app.url}/v1/machines/${machineId}/preview/${started.port}`;
+      for (const visit of ["1", "2"]) {
+        // Consume the whole response and close the viewer connection before the next GET.
+        const r = await fetch(url, { keepalive: false, signal: AbortSignal.timeout(3_000) });
+        expect([r.status, await r.text(), r.headers.get("x-boot"), r.headers.get("x-visits")])
+          .toEqual([200, "same page", started.boot, visit]);
+      }
+      return started;
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  }
+
+  const first = await visitTwice(0);
+  const replacement = await visitTwice(first.port);
+  expect(replacement.boot).not.toBe(first.boot);
+}, 30_000);
+
 test("the generated key pair is a valid OpenSSH key", async () => {
   const k = await generateSshKey("test");
   const f = join(dataDir, "gen-key");
