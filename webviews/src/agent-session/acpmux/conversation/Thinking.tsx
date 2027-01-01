@@ -250,8 +250,45 @@ function useLineDwell(props: ThinkingProps): ThinkingProps {
   const since = shown.at;
   useEffect(() => {
     if (!hold) return undefined;
-    const id = setTimeout(wake, Math.max(0, LINE_DWELL_MS - (clock() - since)));
-    return () => clearTimeout(id);
+    let id: ReturnType<typeof setTimeout> | undefined;
+    let ended = false;
+    let stopVis = () => {};
+    const clearTimer = () => {
+      if (id !== undefined) {
+        clearTimeout(id);
+        id = undefined;
+      }
+    };
+    const fire = () => {
+      if (ended) return;
+      ended = true;
+      clearTimer();
+      stopVis();
+      wake();
+    };
+    const arm = () => {
+      if (ended || id !== undefined || isPageHidden()) return;
+      const left = Math.max(0, LINE_DWELL_MS - (clock() - since));
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      id = setTimeout(() => {
+        id = undefined;
+        fire();
+      }, left);
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (ended) return;
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      ended = true;
+      clearTimer();
+      stopVis();
+    };
   }, [hold, since, woken, clock]);
   return hold ? { ...props, ...shown.says } : props;
 }

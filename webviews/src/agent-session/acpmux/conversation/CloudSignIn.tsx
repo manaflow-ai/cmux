@@ -22,6 +22,7 @@
 // The code and the key live only in this component's state while it is up: never in a row, a
 // log or anything kept.
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { AccountSignInTransport } from "../../../pages/shared/signIn/useAccountSignIn";
 import type { DeviceSignInCard as DeviceSignInCardType } from "./CloudSignInDeviceCard";
 
@@ -148,7 +149,7 @@ export function CloudSignIn({
   // A step that lands after the person moved on (Cancel, another try) is dropped.
   const generation = useRef(0);
   const copyRequest = useRef(0);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const copyTimer = useRef<(() => void) | undefined>(undefined);
   // The generation whose pasted code signed in: the approve's wait, ending after it, changes nothing.
   const pastedIn = useRef(-1);
   // The chat's actions are rebuilt as it changes; the card cancels through the newest, and only when
@@ -162,10 +163,8 @@ export function CloudSignIn({
     () => () => {
       generation.current++;
       copyRequest.current++;
-      if (copyTimer.current !== undefined) {
-        clearTimeout(copyTimer.current);
-        copyTimer.current = undefined;
-      }
+      copyTimer.current?.();
+      copyTimer.current = undefined;
       if (open.current) latest.current.cancel(open.current);
       open.current = undefined;
     },
@@ -173,19 +172,15 @@ export function CloudSignIn({
   );
   const clearCopy = () => {
     copyRequest.current++;
-    if (copyTimer.current !== undefined) {
-      clearTimeout(copyTimer.current);
-      copyTimer.current = undefined;
-    }
+    copyTimer.current?.();
+    copyTimer.current = undefined;
     setCopied(false);
     setButtonCopied(false);
   };
   const copyUserCode = (userCode: string, expectedGen: number, autoResetButton: boolean) => {
     const id = ++copyRequest.current;
-    if (copyTimer.current !== undefined) {
-      clearTimeout(copyTimer.current);
-      copyTimer.current = undefined;
-    }
+    copyTimer.current?.();
+    copyTimer.current = undefined;
     if (autoResetButton) setButtonCopied(false);
     let reply: Promise<boolean>;
     try {
@@ -203,10 +198,48 @@ export function CloudSignIn({
           return;
         }
         setButtonCopied(true);
-        copyTimer.current = setTimeout(() => {
-          copyTimer.current = undefined;
+        const dueAt = Date.now() + COPIED_MS;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let ended = false;
+        let stopVis = () => {};
+        const clearTimer = () => {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+        };
+        const finish = () => {
+          if (ended) return;
+          ended = true;
+          clearTimer();
+          stopVis();
+          if (copyTimer.current === cleanup) copyTimer.current = undefined;
           if (generation.current === expectedGen && copyRequest.current === id) setButtonCopied(false);
-        }, COPIED_MS);
+        };
+        const arm = () => {
+          if (ended || timer !== undefined || isPageHidden()) return;
+          const left = dueAt - Date.now();
+          if (left <= 0) {
+            finish();
+            return;
+          }
+          timer = setTimeout(() => {
+            timer = undefined;
+            finish();
+          }, left);
+        };
+        const cleanup = () => {
+          ended = true;
+          clearTimer();
+          stopVis();
+        };
+        copyTimer.current = cleanup;
+        stopVis = onPageVisibilityChange((hidden) => {
+          if (ended) return;
+          if (hidden) clearTimer();
+          else arm();
+        });
+        arm();
       },
       () => {
         if (generation.current !== expectedGen || copyRequest.current !== id) return;

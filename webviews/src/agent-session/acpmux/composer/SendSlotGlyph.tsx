@@ -20,7 +20,7 @@ import { Icon } from "../icons/Icon";
 import { Spinner } from "../conversation/icons";
 import { ArrowUpIcon, ReturnIcon, StopIcon } from "../ComposerPickers";
 import { RETURN_GLYPH_PATH } from "../composerPickerModel";
-import { isPageHidden } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { reducedMotion } from "../threadMinimap/scrollMotion";
 import { sendStopMorph, type SendStopMorphArm } from "./sendStopMorph.experiment";
 import { stopPresence } from "./stopPresence.experiment";
@@ -40,6 +40,56 @@ import {
 import { SLOT_TRANSITIONS, type SlotMorphSet, type SlotState } from "./sendSlotTransitions";
 
 const motionAllowed = (): boolean => !isPageHidden() && !reducedMotion();
+
+function useVisibleDeadline(token: unknown, ms: number, onExpire: () => void) {
+  const onExpireRef = useRef(onExpire);
+  useLayoutEffect(() => {
+    onExpireRef.current = onExpire;
+  }, [onExpire]);
+  useEffect(() => {
+    if (token === undefined || token === null || token === false) return undefined;
+    const dueAt = Date.now() + ms;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let ended = false;
+    let stopVis = () => {};
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      clearTimer();
+      stopVis();
+      onExpireRef.current();
+    };
+    const arm = () => {
+      if (ended || timer !== undefined || isPageHidden()) return;
+      const left = dueAt - Date.now();
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        finish();
+      }, left);
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (ended) return;
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      ended = true;
+      clearTimer();
+      stopVis();
+    };
+  }, [token, ms]);
+}
 
 export function GlyphIcon({ glyph }: { glyph: SlotGlyph }) {
   // Resume's ▶ is the mic's kind of glyph, a line icon, never a solid one (cmux#51039): the Resume action's own
@@ -124,11 +174,7 @@ function SlotGlyphDrawn({
   );
   // The stop condition: the morph's copy goes at its deadline even when no animation ran (a page
   // hidden mid-morph). The in-layer's animationend usually ends it first.
-  useEffect(() => {
-    if (!morph) return;
-    const timer = setTimeout(() => setMorph(undefined), MORPH_MS * 3);
-    return () => clearTimeout(timer);
-  }, [morph]);
+  useVisibleDeadline(morph, MORPH_MS * 3, () => setMorph(undefined));
   if (!morph) return <GlyphIcon glyph={glyph} />;
   return (
     <MorphFrame
@@ -344,11 +390,7 @@ export function StopPulse({ pulses }: { pulses: number }) {
     setSeen(pulses);
     setPlaying(pulses > seen && motionAllowed() ? pulses : undefined);
   }
-  useEffect(() => {
-    if (playing === undefined) return undefined;
-    const timer = setTimeout(() => setPlaying(undefined), PULSE_MS * 2);
-    return () => clearTimeout(timer);
-  }, [playing]);
+  useVisibleDeadline(playing, PULSE_MS * 2, () => setPlaying(undefined));
   const arm = experimentArm(stopPresence);
   const shown = playing !== undefined && arm !== "fade";
   // The button carries the playing pulse's look too, before the frame paints, so the bump that swells
@@ -416,11 +458,7 @@ export function SendSlot({
         : undefined,
     );
   }
-  useEffect(() => {
-    if (leaving === undefined) return undefined;
-    const timer = setTimeout(() => setLeaving(undefined), LEAVE_MS * 3);
-    return () => clearTimeout(timer);
-  }, [leaving]);
+  useVisibleDeadline(leaving, LEAVE_MS * 3, () => setLeaving(undefined));
   return (
     <span className="acpmux-send-slot" data-send-slot={empty ? "empty" : "filled"}>
       {children}
