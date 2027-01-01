@@ -32,6 +32,11 @@ const held = new Map<string, HeldFork>();
 const listeners = new Set<() => void>();
 
 function changed(): void {
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 }
 

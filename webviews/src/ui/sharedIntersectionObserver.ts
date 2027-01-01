@@ -39,6 +39,7 @@ type RootBuckets = {
 };
 
 const bucketsByCtor = new WeakMap<typeof IntersectionObserver, RootBuckets>();
+const NOOP = () => {};
 
 function resolveIntersectionObserverCtor(element?: Element | null): typeof IntersectionObserver | undefined {
   const view = element?.ownerDocument?.defaultView;
@@ -219,7 +220,7 @@ export function observeElementIntersection(
   options?: IntersectionObserverInit,
 ): () => void {
   const ctor = resolveIntersectionObserverCtor(element);
-  if (!ctor) return () => {};
+  if (!ctor) return NOOP;
   const root = options?.root ?? null;
   const key = optionsKeyFor(options);
   const hub = getHub(ctor, root, key, options);
@@ -229,12 +230,12 @@ export function observeElementIntersection(
   if (!slot) {
     slot = { listeners: new Set() };
     hub.byTarget.set(element, slot);
-    hub.slotSnapshot = undefined;
+    if (hub.slotSnapshot !== undefined) hub.slotSnapshot = undefined;
   }
 
   const rec: ListenerRecord = {
     fn: listener,
-    stop: () => {},
+    stop: NOOP,
     active: true,
     delivered: false,
   };
@@ -244,10 +245,10 @@ export function observeElementIntersection(
     rec.active = false;
     const current = hub.byTarget.get(element);
     if (!current || !current.listeners.delete(rec)) return;
-    current.snapshot = undefined;
+    if (current.snapshot !== undefined) current.snapshot = undefined;
     if (current.listeners.size > 0) return;
     hub.byTarget.delete(element);
-    hub.slotSnapshot = undefined;
+    if (hub.slotSnapshot !== undefined) hub.slotSnapshot = undefined;
     if (hub.byTarget.size === 0) {
       removeHubIfEmpty(ctor, root, key, hub);
     } else {
@@ -257,7 +258,7 @@ export function observeElementIntersection(
   rec.stop = stop;
 
   slot.listeners.add(rec);
-  slot.snapshot = undefined;
+  if (slot.snapshot !== undefined) slot.snapshot = undefined;
 
   if (needsObserve) {
     try {

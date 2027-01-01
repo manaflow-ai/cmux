@@ -19,6 +19,7 @@ const drawn = new Map<string, number>();
 const failed = new Map<string, number>();
 const listeners = new Set<() => void>();
 let iconEpoch = 0;
+const RETURN_NULL = () => null;
 
 /// How long after an ask that came back with no icon the next badge of that app may ask again.
 export const ICON_RETRY_MS = 30_000;
@@ -53,7 +54,7 @@ function askIcon(bundleId: string): void {
       const src = (answer as { src?: unknown } | null | undefined)?.src;
       return typeof src === "string" && src.startsWith("data:image/png;base64,") ? src : null;
     })
-    .catch(() => null)
+    .catch(RETURN_NULL)
     .then((src) => {
       if (epoch !== iconEpoch) return;
       asking.delete(bundleId);
@@ -65,6 +66,11 @@ function askIcon(bundleId: string): void {
       icons.delete(bundleId);
       icons.set(bundleId, src);
       trimIcons();
+      if (listeners.size === 0) return;
+      if (listeners.size === 1) {
+        listeners.values().next().value!();
+        return;
+      }
       for (const listener of listeners) listener();
     });
 }

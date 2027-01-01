@@ -14,6 +14,7 @@ export const LINK_HIGHLIGHT_MS = 2_600;
 export const LINK_HOLD_MS = LINK_TARGET_WAIT_MS;
 /** What the person does that ends the hold: the scroll is theirs from then on. */
 const HOLD_RELEASES = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+const NOOP = () => {};
 /** Smooth fade-out window (slightly longer than --cmux-motion-large 240ms) before attributes clear. */
 const SPOTLIGHT_FADE_MS = 280; // motion-allow: a timer that clears attributes after the CSS fade, not a duration anything plays
 
@@ -47,8 +48,8 @@ export function useLinkLanding(
     let landed: HTMLElement | null = null;
     let spotlightHost: HTMLElement | null = null;
     let dismissed = false;
-    let stopHold = () => {};
-    let stopDeferredInitial = () => {};
+    let stopHold = NOOP;
+    let stopDeferredInitial = NOOP;
 
     const removeDismissListeners = () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
@@ -124,13 +125,17 @@ export function useLinkLanding(
       }, doc);
       const release = () => stopHold();
       const until = setTimeout(release, LINK_HOLD_MS);
-      for (const type of HOLD_RELEASES) document.addEventListener(type, release, { capture: true, passive: true });
+      for (let i = 0; i < HOLD_RELEASES.length; i += 1) {
+        document.addEventListener(HOLD_RELEASES[i]!, release, { capture: true, passive: true });
+      }
       stopHold = () => {
         stopResize();
         stopVisibility();
         clearTimeout(until);
-        for (const type of HOLD_RELEASES) document.removeEventListener(type, release, true);
-        stopHold = () => {};
+        for (let i = 0; i < HOLD_RELEASES.length; i += 1) {
+          document.removeEventListener(HOLD_RELEASES[i]!, release, true);
+        }
+        stopHold = NOOP;
       };
     };
 
@@ -151,12 +156,12 @@ export function useLinkLanding(
         const elementDoc = element.ownerDocument;
         if (isPageHidden(elementDoc)) {
           let done = false;
-          let stop = () => {};
+          let stop = NOOP;
           const revealNow = () => {
             if (done || isPageHidden(elementDoc)) return;
             done = true;
             stop();
-            stopDeferredInitial = () => {};
+            stopDeferredInitial = NOOP;
             if (element.isConnected) element.scrollIntoView?.({ block: initialBlock });
           };
           stop = onPageVisibilityChange((hidden) => {
@@ -165,7 +170,7 @@ export function useLinkLanding(
           stopDeferredInitial = () => {
             done = true;
             stop();
-            stopDeferredInitial = () => {};
+            stopDeferredInitial = NOOP;
           };
           if (!isPageHidden(elementDoc)) revealNow();
         } else {

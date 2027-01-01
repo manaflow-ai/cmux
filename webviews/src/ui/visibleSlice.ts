@@ -23,13 +23,16 @@ export interface VisibleSlice {
 
 /** A `VISIBLE_SLICE_OP` event, checked: one for another surface (or none), with a missing or non-finite
  * field, or a negative height, is dropped. */
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 export function parseVisibleSlice(data: unknown, surface: string): VisibleSlice | null {
   if (!data || typeof data !== "object") return null;
   const event = data as Record<string, unknown>;
   if (typeof event.surface !== "string" || event.surface !== surface) return null;
   const { revision, top, height } = event;
-  const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-  if (!finite(revision) || !finite(top) || !finite(height) || height < 0) return null;
+  if (!isFiniteNumber(revision) || !isFiniteNumber(top) || !isFiniteNumber(height) || height < 0) return null;
   return { revision, top, height };
 }
 
@@ -83,6 +86,11 @@ export class VisibleSliceInput {
     if (last === next) return;
     if (last && next && last.revision === next.revision && last.top === next.top && last.height === next.height) return;
     this.slice = next;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }
@@ -104,20 +112,20 @@ export function offsetRange(
   endOf: (index: number) => number,
   { low, high }: { low: number; high: number },
 ): { start: number; end: number } {
-  const first = (test: (index: number) => boolean) => {
-    let lo = 0;
-    let hi = count;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (test(mid)) hi = mid;
-      else lo = mid + 1;
-    }
-    return lo;
-  };
-  const start = first((index) => endOf(index) > low);
-  const end = Math.max(
-    start,
-    first((index) => startOf(index) >= high),
-  );
-  return { start, end };
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (endOf(mid) > low) hi = mid;
+    else lo = mid + 1;
+  }
+  const start = lo;
+  lo = start;
+  hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (startOf(mid) >= high) hi = mid;
+    else lo = mid + 1;
+  }
+  return { start, end: lo };
 }

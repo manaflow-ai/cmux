@@ -113,7 +113,11 @@ export function createDiffLanguageRegistry(dependencies: RegistryDependencies = 
     });
     for (let i = 0; i < warnings.length; i += 1) dependencies.warn(warnings[i]!);
     version += 1;
-    for (const listener of listeners) listener();
+    if (listeners.size === 1) {
+      listeners.values().next().value!();
+    } else if (listeners.size > 1) {
+      for (const listener of listeners) listener();
+    }
     return reloadRequired ? { languages, warnings, reloadRequired } : { languages, warnings };
   }
 

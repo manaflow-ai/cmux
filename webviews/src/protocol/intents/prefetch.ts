@@ -14,12 +14,15 @@ interface Entry<V> {
   controller?: AbortController;
 }
 
+const EMPTY_OPTIONS: PrefetchCacheOptions = {};
+const SWALLOW = () => undefined;
+
 export class PrefetchCache<V> {
   private readonly entries = new Map<string, Entry<V>>();
   private readonly limit: number;
   private lastKey: string | undefined;
 
-  constructor(options: PrefetchCacheOptions = {}) {
+  constructor(options: PrefetchCacheOptions = EMPTY_OPTIONS) {
     this.limit = Math.max(1, options.limit ?? 32);
   }
 
@@ -28,7 +31,8 @@ export class PrefetchCache<V> {
     const known = this.entries.get(key);
     if (known) {
       this.touch(key, known);
-      return (known.promise ??= Promise.resolve(known.value as V));
+      if (known.promise === undefined) known.promise = Promise.resolve(known.value as V);
+      return known.promise;
     }
     const controller = new AbortController();
     const entry: Entry<V> = { ready: false, controller };
@@ -50,7 +54,7 @@ export class PrefetchCache<V> {
       },
     );
     entry.promise = promise;
-    promise.catch(() => undefined);
+    promise.catch(SWALLOW);
     this.entries.set(key, entry);
     this.lastKey = key;
     this.evict();

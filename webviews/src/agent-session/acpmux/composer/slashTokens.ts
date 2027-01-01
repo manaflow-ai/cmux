@@ -268,21 +268,24 @@ export function slashTokensPlugin(names: () => SlashNames): Plugin {
         // Where the edit changed the document, and where the prompt's first word was and is now:
         // a word becomes the first, or stops being it, also through an edit far before it.
         const ranges: [number, number][] = [];
-        tr.mapping.maps.forEach((map, index) => {
-          const later = tr.mapping.slice(index + 1);
-          map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
-            ranges.push([later.map(newFrom, -1), later.map(newTo, 1)]);
+        const maps = tr.mapping.maps;
+        for (let index = 0; index < maps.length; index += 1) {
+          const later = index + 1 < maps.length ? tr.mapping.slice(index + 1) : undefined;
+          maps[index]!.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
+            ranges.push(later ? [later.map(newFrom, -1), later.map(newTo, 1)] : [newFrom, newTo]);
           });
-        });
+        }
         const was = value.lead === undefined ? undefined : tr.mapping.map(value.lead);
         if (was !== lead) {
           if (was !== undefined) ranges.push([was, was]);
           if (lead !== undefined) ranges.push([lead, lead]);
         }
-        for (const [from, to] of ranges)
+        for (let i = 0; i < ranges.length; i += 1) {
+          const [from, to] = ranges[i]!;
           eachTextblock(doc, from, to, (block, pos) => {
             set = redecorate(set, doc, block, pos, from, to, value.names, lead);
           });
+        }
         return { names: value.names, set, lead };
       },
     },
