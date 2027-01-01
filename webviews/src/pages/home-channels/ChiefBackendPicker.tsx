@@ -311,11 +311,15 @@ export function ChiefBackendPicker({
           {showUniiNote && (
             <span className="ce-note">
               {/* The command stays as typed in every language: the catalog holds its place, %@. */}
-              {t("chief.backend.uniiNote")
-                .split("%@")
-                .flatMap((part, index) =>
-                  index === 0 ? [part] : [<code key={index}>cmux harness login unii</code>, part],
-                )}
+              {(() => {
+                const parts = t("chief.backend.uniiNote").split("%@");
+                const nodes: React.ReactNode[] = [];
+                for (let index = 0; index < parts.length; index += 1) {
+                  if (index > 0) nodes.push(<code key={index}>cmux harness login unii</code>);
+                  nodes.push(parts[index]!);
+                }
+                return nodes;
+              })()}
             </span>
           )}
           <CheckLine strings={strings} check={check} onRecheck={onRecheck} />

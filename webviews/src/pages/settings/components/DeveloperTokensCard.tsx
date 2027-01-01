@@ -55,13 +55,19 @@ function expirationLabel(days: number | null): string {
 }
 
 function ScopeChips({ scopes }: { scopes: readonly TokenScope[] }) {
+  const chips: React.ReactNode[] = [];
+  for (let i = 0; i < TOKEN_SCOPES.length; i += 1) {
+    const scope = TOKEN_SCOPES[i]!;
+    if (!scopes.includes(scope)) continue;
+    chips.push(
+      <span key={scope} className="tokens-chip" data-token-scope={scope}>
+        {t(`settingsWindow.tokens.scope.${scope}`)}
+      </span>,
+    );
+  }
   return (
     <span className="tokens-chips" aria-label={t("settingsWindow.tokens.form.scopes")}>
-      {TOKEN_SCOPES.filter((scope) => scopes.includes(scope)).map((scope) => (
-        <span key={scope} className="tokens-chip" data-token-scope={scope}>
-          {t(`settingsWindow.tokens.scope.${scope}`)}
-        </span>
-      ))}
+      {chips}
     </span>
   );
 }
