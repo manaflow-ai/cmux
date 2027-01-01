@@ -85,6 +85,16 @@ impl Mux {
         Ok(())
     }
 
+    /// A rename names the workspace: a blank name would leave a sidebar row with no title the
+    /// person can see or click. Create may still make an unnamed workspace (the app shows its
+    /// derived title); a rename that means "go back to the automatic name" is a release.
+    pub(crate) fn validate_workspace_rename(name: &str) -> anyhow::Result<()> {
+        if name.trim().is_empty() {
+            anyhow::bail!("workspace name cannot be blank");
+        }
+        Self::validate_workspace_name(name)
+    }
+
     pub(super) fn workspace_lifecycle(&self, workspace: WorkspaceId) -> Arc<Mutex<()>> {
         let mut lifecycles = self.workspace_lifecycles.lock().unwrap();
         lifecycles.retain(|_, lifecycle| lifecycle.strong_count() > 0);
@@ -264,5 +274,21 @@ impl Mux {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod rename_name_tests {
+    use super::Mux;
+
+    #[test]
+    fn a_blank_rename_is_refused_and_a_named_one_kept() {
+        for blank in ["", " ", "  \t\n"] {
+            let error = Mux::validate_workspace_rename(blank).unwrap_err();
+            assert_eq!(error.to_string(), "workspace name cannot be blank", "{blank:?}");
+        }
+        Mux::validate_workspace_rename(" beta ").unwrap();
+        let long = "x".repeat(super::WORKSPACE_NAME_MAX_BYTES + 1);
+        assert!(Mux::validate_workspace_rename(&long).is_err(), "the length bound still holds");
     }
 }
