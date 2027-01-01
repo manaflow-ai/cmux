@@ -113,8 +113,8 @@
     "tokens": {
       "sidebarRowHeight": 28,
       "browserRowHeight": 30,
-      "browserRowGap": 5,
-      "tabStripHeight": 40,
+      "browserRowGap": 3.5,
+      "tabStripHeight": 37,
       "tabTitleSize": 14,
       "sidebarTitleSize": 14,
       "chatEditorMin": 35,
@@ -168,8 +168,8 @@
     "tokens": {
       "sidebarRowHeight": 30,
       "browserRowHeight": 32,
-      "browserRowGap": 5.5,
-      "tabStripHeight": 43,
+      "browserRowGap": 4,
+      "tabStripHeight": 40,
       "tabTitleSize": 15.400000000000002,
       "sidebarTitleSize": 15.400000000000002,
       "chatEditorMin": 38.5,
@@ -221,8 +221,8 @@
     "tokens": {
       "sidebarRowHeight": 33.5,
       "browserRowHeight": 36,
-      "browserRowGap": 6.5,
-      "tabStripHeight": 49,
+      "browserRowGap": 4.5,
+      "tabStripHeight": 45,
       "tabTitleSize": 16.8,
       "sidebarTitleSize": 16.8,
       "chatEditorMin": 42,
