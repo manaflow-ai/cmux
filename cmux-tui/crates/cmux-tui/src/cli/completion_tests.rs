@@ -58,3 +58,26 @@ fn completion_understands_help_topics_and_interleaved_output_flags() {
     assert!(complete(&["workspace", "--", "li"]).is_empty());
     assert!(complete(&["--session", "work"]).is_empty());
 }
+
+
+#[test]
+fn each_completion_reads_a_help_topic_at_most_once() {
+    use std::cell::RefCell;
+
+    for (words, expected_calls) in [
+        (&["vm", "exec", "--t"][..], vec![vec![], vec!["vm"], vec!["vm", "exec"]]),
+        (&["vm", "pause", "--"][..], vec![vec![], vec!["vm"], vec!["vm", "pause"]]),
+        (&["vm", "unknown", "--"][..], vec![vec![], vec!["vm"]]),
+        (&["vm", "p"][..], vec![vec![], vec!["vm"]]),
+        (&["unknown", "--"][..], vec![vec![]]),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let read = |args: &[&str]| {
+            calls.borrow_mut().push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+            help(args)
+        };
+        let input: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(candidates(&input, &read), complete(words), "{words:?}");
+        assert_eq!(*calls.borrow(), expected_calls, "{words:?}");
+    }
+}
