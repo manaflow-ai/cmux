@@ -30,5 +30,10 @@
 		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 		<string>$(DEVELOPMENT_TEAM).$(CMUX_MOBILE_APP_BUNDLE_ID).push</string>
 	</array>
+	<!-- Declared Age Range: AgeGate asks iOS for the person's age range where an age law applies
+	     (docs/AGE-RANGE.md). Signed in only when the profile carries the capability:
+	     testflight-build.sh leaves it out otherwise, and refuses a build App Review may take. -->
+	<key>com.apple.developer.declared-age-range</key>
+	<true/>
 </dict>
 </plist>

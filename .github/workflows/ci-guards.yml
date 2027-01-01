@@ -1910,6 +1910,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_embedded_extensions.py
 
+      - name: Validate the iPhone app's age range is never logged or sent
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_age_range_private.py
+
       - name: Validate the iOS kit's recheck excuses only tests that pass alone
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_kit_recheck_alone.py
