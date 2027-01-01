@@ -17,6 +17,8 @@ extension ControlError {
             return ControlError(code: "unavailable", message: ControlStrings.format("control.error.actionNotAvailableInContext", "%@ is not available in the current context", action), data: ["action": .string(action)])
         case .disabled:
             return ControlError(code: "disabled", message: ControlStrings.format("control.error.actionDisabled", "%@ is disabled right now", action), data: ["action": .string(action)])
+        case .locked(let reason):
+            return actionLocked(action, reason: reason)
         case .refused(let reason):
             return ControlError(code: "unavailable", message: ControlStrings.format("control.error.actionUnavailableReason", "%1$@ unavailable: %2$@", action, reason), data: ["action": .string(action), "reason": .string(reason)])
         case .notFound(let reason):
@@ -92,6 +94,16 @@ extension ControlError {
         if members["state"] == nil, code != "busy", code != "timeout" { members["state"] = "rejected" }
         error.data = .object(members)
         return error
+    }
+
+    /// An action lock's refusal: code `disabled` (what callers already match), with the lock's reason
+    /// in `data.reason` and a message that names it, so a script sees the onboarding walk is open, not
+    /// a broken app.
+    static func actionLocked(_ action: String, reason: String) -> ControlError {
+        let message = reason == ActionLock.onboardingOpen
+            ? ControlStrings.format("control.error.actionBlockedOnboarding", "%@ is blocked while onboarding is open", action)
+            : ControlStrings.format("control.error.actionDisabled", "%@ is disabled right now", action)
+        return ControlError(code: "disabled", message: message, data: ["action": .string(action), "reason": .string(reason)])
     }
 
     /// Typed refusal for a destructive action run without `confirm: true`.
