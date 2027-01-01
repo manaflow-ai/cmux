@@ -7,6 +7,24 @@ import UIKit
 @testable import CmuxMobileLive
 @testable import CmuxMobileTerminal
 
+/// What a surface wrote (`onInput`), in order: the test waits on Ghostty's
+/// replies by it, not on a fixed sleep.
+@MainActor
+final class WrittenLog {
+    var data: [Data] = []
+
+    func contains(_ text: String) -> Bool {
+        let needle = Data(text.utf8)
+        return data.contains { $0.range(of: needle) != nil }
+    }
+
+    /// A device attributes (`ESC [ ? … c`) or cursor position (`ESC [ r ; c R`) reply came back.
+    func matches(_ pattern: String) -> Bool {
+        let text = String(decoding: data.reduce(into: Data()) { $0.append($1) }, as: UTF8.self)
+        return text.range(of: pattern, options: .regularExpression) != nil
+    }
+}
+
 /// The session's clock, moved by the test past the hold limit.
 final class UnsentKeysClock {
     var now: TimeInterval = 1000
@@ -152,16 +170,31 @@ final class UnsentKeysClock {
         try await rig.dropLink()
         let sentBefore = rig.sent
 
+        // Everything the surface writes from here on, in order. Ghostty's
+        // replies and focus reports come back on the main queue, seconds
+        // late while the kit-test job loads the main actor: one that lands
+        // after the reattach is the page's current state, not the outage's
+        // (run 46346205801: a 3-byte focus-in `ESC [ I` went out after a
+        // 200 ms sleep). The outage ends only once they all came back.
+        let written = WrittenLog()
+        let deliver = surface.onInput
+        surface.onInput = { data in
+            written.data.append(data)
+            deliver?(data)
+        }
+
         // The page leaves (another tab, the grid, the app in the background):
         // the surface leaves the window (a visibility report), the fling's
         // last frames still go out, and the app asks for reports Ghostty answers.
         rig.window.rootViewController = UIViewController()
         Self.fling(surface)
         surface.feed(Data("\u{1B}[c\u{1B}[6n\u{1B}[?1004h".utf8))
-        try await Task.sleep(for: .milliseconds(200)) // test: Ghostty's replies come back on the main queue
+        try await Self.waitUntil { written.contains("\u{1B}[O") && written.matches(#"\x1B\[\?[0-9;]*c"#) && written.matches(#"\x1B\[[0-9]+;[0-9]+R"#) }
 
-        // The page comes back (a new size report) and the link with it.
+        // The page comes back (a new size report and a focus-in) and the link with it.
         rig.window.rootViewController = rig.screen
+        try await Self.waitUntil { written.contains("\u{1B}[I") }
+        #expect(written.contains("\u{1B}[I"), "the page's focus-in never came back: \(written.data.map { String(decoding: $0, as: UTF8.self).debugDescription })")
         try await Task.sleep(for: .milliseconds(200)) // test: the page lays out again
         try await rig.reattachAfterTheHold()
 
