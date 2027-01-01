@@ -231,6 +231,7 @@ extension AgentNotificationRegressionTests {
         await settle(harness, fixture, [
             draft(fixture, .turnCompleted, source: "claude", at: 70_001, category: "turn-complete", nativeEvent: "Stop"),
         ])
+        #expect(fixture.store.notifications.map(\.agentCategory) == ["idle-reminder"])
         #expect(unreadCount(fixture) == 1)
     }
 
