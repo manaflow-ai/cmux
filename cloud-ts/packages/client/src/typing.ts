@@ -139,6 +139,8 @@ export class Typing {
   }
 
   private pump() {
+    // A reconnect or a late ACK can release input before an overdue timer runs.
+    if (this.kept.length && this.now() - this.kept[0]!.typed > TYPED_MS) return this.giveUp();
     for (const k of this.kept) {
       if (k.at + k.data.length <= this.sent) continue;
       if (k.at - this.confirmed >= WINDOW) return;

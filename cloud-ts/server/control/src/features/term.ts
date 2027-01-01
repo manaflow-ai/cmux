@@ -38,7 +38,8 @@ async function onClient(client: LiveClient, msg: Ext, ctx: FeatureCtx) {
     case "attach": {
       const a = rest as unknown as TermAttach;
       if (typeof a.chan !== "number" || typeof a.termId !== "string") throw new Error("attach needs termId and chan");
-      return replyClient(client, msg, await hub.openForClient<TermAttached>(client, machineId, a.chan, "attach", a));
+      const attached = await hub.openForClient<TermAttached>(client, machineId, a.chan, "attach", a);
+      return replyClient(client, msg, { ...attached, wakeOnInput: true });
     }
     case "wake":
       // Somebody typed and heard nothing: `machineFor` woke a machine known to be paused, this one that was paused unasked.

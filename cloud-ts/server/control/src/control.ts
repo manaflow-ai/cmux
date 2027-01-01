@@ -19,7 +19,7 @@ import type {
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
 import { TYPED_MS, newId, speaksProtocol } from "@cloud-ts/protocol";
-import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
+import { DATA, binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner, ProviderState, ResumeHooks } from "./drivers/types.ts";
@@ -429,13 +429,24 @@ export class Control {
         l.send(m);
         return true;
       },
-      sendBinToMachine: (id, ns, payload) => {
+      sendBinToMachine: (id, ns, payload, commit) => {
         const l = self.links.get(id);
         if (!l?.sendBin) return false;
-        l.sendBin(binFrame(ns, payload));
-        // Stream bytes (a terminal's keys, a transfer) to a machine that has said nothing lately: it is asked, and
-        // woken when its provider paused it. What went on the paused link is the stream's own to send again.
-        if (self.linkQuiet(id, l)) self.rt.waitUntil(self.probed(id, l).catch(() => {}));
+        if (ns === "term") {
+          // A sleeping socket may accept keys and type them on an unrelated later open. Have the
+          // viewer's relay wait for the wake instead. A render ACK must never probe or wake it.
+          const state = self.machines.get(id)?.state;
+          if (payload[0] === DATA && (state === "paused" || state === "resuming" || state === "pausing" || self.linkQuiet(id, l))) return false;
+        }
+        const frame = binFrame(ns, payload);
+        try {
+          l.sendBin(frame);
+        } finally {
+          // Even a throw can follow a successful write. Allow numbered retries on a live
+          // link, but don't wake the machine again for an uncertain attempt.
+          commit?.();
+        }
+        if (ns !== "term" && self.linkQuiet(id, l)) self.rt.waitUntil(self.probed(id, l).catch(() => {}));
         return true;
       },
       requestMachine: <T>(id: string, ns: string, type: string, body?: unknown, timeoutMs = 120_000) => {
@@ -706,8 +717,16 @@ export class Control {
   async pauseMachine(id: string) {
     const m = this.machines.get(id);
     if (!m || m.state === "paused") return;
+    const under = this.pausing.get(id);
+    if (under) return under;
+    const pending = this.pause(m).finally(() => this.pausing.delete(id));
+    this.pausing.set(id, pending);
+    return pending;
+  }
+
+  private async pause(m: Machine) {
+    const id = m.id;
     this.setMachine(m, { state: "pausing" });
-    this.pausing.add(id);
     try {
       await this.o.driver.pause(m.providerId, this.ownerOf(m));
     } catch (e) {
@@ -716,8 +735,6 @@ export class Control {
       const link = this.links.get(id);
       if (link) this.termsAwake(id, link);
       throw e;
-    } finally {
-      this.pausing.delete(id);
     }
     this.setMachine(m, { state: "paused" });
   }
@@ -797,7 +814,7 @@ export class Control {
   }
 
   /** The pauses and the wakes this life of the plane has under way. */
-  private pausing = new Set<string>();
+  private pausing = new Map<string, Promise<void>>();
   private resumes = new Map<string, Promise<void>>();
 
   /** `work` as the machine's wake under way: whoever asks for the machine meanwhile waits for it (`resumeMachine`). */
@@ -2822,9 +2839,12 @@ export class Control {
     else this.whenLinked.delete(machineId);
   }
   /** Somebody types into a stream terminal and the machine has not confirmed it: one asleep, or with no link, wakes. */
-  wakeForTyping(machineId: string): Promise<unknown> {
+  wakeForTyping(machineId: string, wanted = () => true): Promise<unknown> {
     this.termTouch(machineId);
-    const woken = this.termLink(machineId);
+    // A retained socket is still visible while pause is in flight. Wait for the actual state
+    // before deciding to use that link or resume. A failed pause leaves the machine running.
+    const pause = this.pausing.get(machineId);
+    const woken = pause ? pause.catch(() => {}).then(() => wanted() ? this.termLink(machineId) : undefined) : this.termLink(machineId);
     this.rt.waitUntil(woken.catch(() => {}));
     return woken;
   }

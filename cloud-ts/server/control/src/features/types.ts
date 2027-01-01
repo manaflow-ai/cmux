@@ -50,8 +50,9 @@ export interface FeatureCtx {
   readonly env: Record<string, string | undefined>;
   /** Send to a machine's agent; false when its link is down. */
   sendToMachine(machineId: string, m: ToMachine): boolean;
-  /** Binary frame to a machine's extension `ns` (no JSON, no base64); false when its link is down. */
-  sendBinToMachine(machineId: string, ns: string, payload: Uint8Array): boolean;
+  /** False if the link cannot take this frame. At a usable link, commit runs at the handoff
+   * to the socket. This says a send was attempted, not that the machine acknowledged it. */
+  sendBinToMachine(machineId: string, ns: string, payload: Uint8Array, commit?: () => void): boolean;
   /** Ext request to a machine, answered by an Ext with the same id and type `${type}.result`. */
   requestMachine<T = unknown>(machineId: string, ns: string, type: string, body?: unknown, timeoutMs?: number): Promise<T>;
   /** To every live client subscribed to everything ("*"); with a team id, only to clients that may see that team. */
