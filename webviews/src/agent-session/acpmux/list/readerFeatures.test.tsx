@@ -5,6 +5,8 @@
 // on a focused row, Jump up, "New since you looked", and the pointed turn.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { readFileSync } from "node:fs";
+import postcss from "postcss";
 import type { ChatFind } from "../conversation/chatFind";
 import type { AcpmuxRow } from "../model";
 import type { VirtualTranscriptProps } from "../VirtualTranscript";
@@ -580,6 +582,36 @@ for (const list of LISTS) {
       return [...rows.slice(0, at), line, ...rows.slice(at)];
     };
     const banner = () => doc.querySelector<HTMLElement>(".acpmux-since-jump");
+
+    test("the WebKit backdrop rules reach the mounted banner and jump buttons", async () => {
+      globalThis.cmuxExperiments = { "jump-up": "on", "jump-pair-look": "frosted" };
+      await mount(list, { rows: withLine(), sinceKey: KEY, onJumpToSince: noop, jumpButton: true });
+      // jsdom doesn't evaluate @supports. Use the actual WebKit selectors and declarations.
+      const style = doc.createElement("style");
+      for (const sheet of ["unread", "conversation"]) {
+        const css = readFileSync(new URL(`../conversation/${sheet}.css`, import.meta.url), "utf8");
+        postcss.parse(css).walkAtRules("supports", (block) => {
+          if (block.params !== "(-webkit-backdrop-filter: none)") return;
+          block.walkRules(/\.acpmux-(since-jump|jump-latest)/, (rule) => {
+            style.textContent += rule.toString();
+          });
+        });
+      }
+      const stage = doc.getElementById("root")!;
+      stage.classList.add("acpmux-stage");
+      doc.head.append(style);
+      const backdrop = (pill: HTMLElement) => dom.window.getComputedStyle(pill).getPropertyValue("--glass-backdrop");
+      try {
+        expect(backdrop(banner()!)).toBe("var(--ds-glass-lens-blur)");
+        expect(backdrop(doc.querySelector<HTMLElement>(JUMP_LATEST)!)).toBe("none");
+        expect(backdrop(doc.querySelector<HTMLElement>(".acpmux-jump-up")!)).toBe("var(--ds-glass-lens-blur)");
+        await act(async () => banner()!.querySelector<HTMLButtonElement>(".acpmux-since-jump__body")!.click());
+        expect(backdrop(banner()!)).toBe("none");
+      } finally {
+        style.remove();
+        stage.classList.remove("acpmux-stage");
+      }
+    });
 
     test("the banner shows under the clear line while the line is out of view, counts the news, and jumps to the line", async () => {
       const rows = withLine();

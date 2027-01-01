@@ -8598,6 +8598,12 @@ a.cv-sha:focus-visible {
     > .ui-glass.acpmux-jump-latest:is(.acpmux-jump-latest, [data-look]) {
     --glass-backdrop: var(--ds-glass-lens-blur);
   }
+  /* Hidden jump controls stay mounted with opacity: 0 for fade-out; drop their backdrop-filter
+     when not shown so WebKit tears down their CABackdropLayer instead of blurring scrolled rows
+     behind invisible buttons. */
+  :root .acpmux-stage > .ui-glass.acpmux-jump-latest:is(.acpmux-jump-latest, [data-look]):not([data-shown]) {
+    --glass-backdrop: none;
+  }
 }
 /* Hover and press lay a wash of the text over the glass, in every mode, on the composer controls'
    ink ladder (hq docs/design/design-system-decisions A1: hover 8, pressed 16, pressed is fill only;
@@ -8690,6 +8696,10 @@ a.cv-sha:focus-visible {
   syntax: "*";
   inherits: false;
 }
+@property --acpmux-webkit-view-mask {
+  syntax: "*";
+  inherits: false;
+}
 /* The rows beside the bottom stack (besideStack.ts): written on the scroller as the stack moves, and
    read by its mask alone, so a write restyles the scroller and none of its rows. */
 @property --acpmux-beside-images {
@@ -8773,6 +8783,34 @@ a.cv-sha:focus-visible {
   -webkit-mask-image:
     var(--acpmux-view-mask),
     linear-gradient(#000, #000),
+    var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+  mask-image:
+    var(--acpmux-view-mask),
+    linear-gradient(#000, #000),
+    var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+  -webkit-mask-size:
+    100% 100%,
+    var(--acpmux-scrollbar-lane, 16px) 100%,
+    var(--acpmux-beside-sizes, 0px 0px);
+  mask-size:
+    100% 100%,
+    var(--acpmux-scrollbar-lane, 16px) 100%,
+    var(--acpmux-beside-sizes, 0px 0px);
+  -webkit-mask-position:
+    0 0,
+    100% 0,
+    var(--acpmux-beside-positions, 0 0);
+  mask-position:
+    0 0,
+    100% 0,
+    var(--acpmux-beside-positions, 0 0);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+.acpmux-scroll[data-has-find]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
+  -webkit-mask-image:
+    var(--acpmux-view-mask),
+    linear-gradient(#000, #000),
     var(--acpmux-find-hole, linear-gradient(transparent, transparent)),
     var(--acpmux-beside-images, linear-gradient(transparent, transparent));
   mask-image:
@@ -8800,8 +8838,6 @@ a.cv-sha:focus-visible {
     100% 0,
     var(--acpmux-find-hole-position, 0 0),
     var(--acpmux-beside-positions, 0 0);
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
 }
 /* The prompt rail's lane (threadMinimap.css): the gutter beside the rows on the rail's side, where
    rows never reach (they sit --cv-inset in), keeps full ink too. The rail sits in the scroller, so
@@ -8810,6 +8846,50 @@ a.cv-sha:focus-visible {
    nothing over it changes how it draws (Leo, 2026-11-01: "the left side scroll rail needs to not
    really get affected by most other layout things"). */
 .acpmux-scroll[data-minimap-side]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
+  -webkit-mask-image:
+    var(--acpmux-view-mask),
+    linear-gradient(#000, #000),
+    linear-gradient(#000, #000),
+    var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+  mask-image:
+    var(--acpmux-view-mask),
+    linear-gradient(#000, #000),
+    linear-gradient(#000, #000),
+    var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+  -webkit-mask-size:
+    100% 100%,
+    var(--acpmux-scrollbar-lane, 16px) 100%,
+    var(--cv-inset) 100%,
+    var(--acpmux-beside-sizes, 0px 0px);
+  mask-size:
+    100% 100%,
+    var(--acpmux-scrollbar-lane, 16px) 100%,
+    var(--cv-inset) 100%,
+    var(--acpmux-beside-sizes, 0px 0px);
+  -webkit-mask-position:
+    0 0,
+    100% 0,
+    0 0,
+    var(--acpmux-beside-positions, 0 0);
+  mask-position:
+    0 0,
+    100% 0,
+    0 0,
+    var(--acpmux-beside-positions, 0 0);
+}
+.acpmux-scroll[data-minimap-side="right"]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
+  -webkit-mask-position:
+    0 0,
+    100% 0,
+    100% 0,
+    var(--acpmux-beside-positions, 0 0);
+  mask-position:
+    0 0,
+    100% 0,
+    100% 0,
+    var(--acpmux-beside-positions, 0 0);
+}
+.acpmux-scroll[data-minimap-side][data-has-find]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
   -webkit-mask-image:
     var(--acpmux-view-mask),
     linear-gradient(#000, #000),
@@ -8847,7 +8927,7 @@ a.cv-sha:focus-visible {
     var(--acpmux-find-hole-position, 0 0),
     var(--acpmux-beside-positions, 0 0);
 }
-.acpmux-scroll[data-minimap-side="right"]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
+.acpmux-scroll[data-minimap-side="right"][data-has-find]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
   -webkit-mask-position:
     0 0,
     100% 0,
@@ -8925,14 +9005,74 @@ a.cv-sha:focus-visible {
       display: none;
     }
   }
+  /* In see-through/wallpaper mode, decouple the view mask from --acpmux-fade-bottom-reach
+     (--acpmux-fade-bottom stays 0px shipped) so scrolling up from the bottom does not invalidate
+     and re-rasterize the full-viewport mask on every wheel tick as bottom reach ramps 0 -> 1.
+     When [data-fade-top] is absent, collapse the 9 smoothstep calc() stops to a 2-stop cut. */
+  :root[data-cmux-see-through]
+    .acpmux-scroll:not([data-dock-holes]):is([data-fade-bottom], [data-docked]):not([data-fade-top]) {
+    --acpmux-webkit-view-mask: linear-gradient(
+      to bottom,
+      #000 var(--acpmux-view-foot),
+      transparent var(--acpmux-view-foot)
+    );
+  }
+  :root[data-cmux-see-through] .acpmux-scroll[data-fade-top]:not([data-dock-holes]) {
+    --acpmux-webkit-view-mask: linear-gradient(
+      to bottom,
+      transparent 0px,
+      rgb(0 0 0 / 0.043) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.125),
+      rgb(0 0 0 / 0.156) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.25),
+      rgb(0 0 0 / 0.316) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.375),
+      rgb(0 0 0 / 0.5) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.5),
+      rgb(0 0 0 / 0.684) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.625),
+      rgb(0 0 0 / 0.844) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.75),
+      rgb(0 0 0 / 0.957) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.875),
+      #000 calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach)),
+      #000 var(--acpmux-view-foot),
+      transparent var(--acpmux-view-foot)
+    );
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll:not([data-has-find], [data-dock-holes], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image:
+      var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)),
+      linear-gradient(#000, #000),
+      var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+    mask-image:
+      var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)),
+      linear-gradient(#000, #000),
+      var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll[data-minimap-side]:not([data-has-find], [data-dock-holes], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image:
+      var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)),
+      linear-gradient(#000, #000),
+      linear-gradient(#000, #000),
+      var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+    mask-image:
+      var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)),
+      linear-gradient(#000, #000),
+      linear-gradient(#000, #000),
+      var(--acpmux-beside-images, linear-gradient(transparent, transparent));
+  }
   :root[data-cmux-see-through]
     .acpmux-scroll[data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
       [data-fade-top],
       [data-fade-bottom],
       [data-docked]
     ) {
-    -webkit-mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000);
-    mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000);
+    -webkit-mask-image: var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)), linear-gradient(#000, #000);
+    mask-image: var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)), linear-gradient(#000, #000);
     -webkit-mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%;
     mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%;
     -webkit-mask-position: 0 0, 100% 0;
@@ -8944,21 +9084,33 @@ a.cv-sha:focus-visible {
       [data-fade-bottom],
       [data-docked]
     ) {
-    -webkit-mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000), linear-gradient(#000, #000);
-    mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000), linear-gradient(#000, #000);
+    -webkit-mask-image:
+      var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)),
+      linear-gradient(#000, #000),
+      linear-gradient(#000, #000);
+    mask-image:
+      var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)),
+      linear-gradient(#000, #000),
+      linear-gradient(#000, #000);
     -webkit-mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%, var(--cv-inset) 100%;
     mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%, var(--cv-inset) 100%;
     -webkit-mask-position: 0 0, 100% 0, 0 0;
     mask-position: 0 0, 100% 0, 0 0;
   }
+  /* When the minimap sits on the right, its --cv-inset lane already encloses the right scrollbar
+     lane: merge both into a single right-edge mask layer (2 layers total instead of 3). */
   :root[data-cmux-see-through]
     .acpmux-scroll[data-minimap-side="right"][data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
       [data-fade-top],
       [data-fade-bottom],
       [data-docked]
     ) {
-    -webkit-mask-position: 0 0, 100% 0, 100% 0;
-    mask-position: 0 0, 100% 0, 100% 0;
+    -webkit-mask-image: var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)), linear-gradient(#000, #000);
+    mask-image: var(--acpmux-webkit-view-mask, var(--acpmux-view-mask)), linear-gradient(#000, #000);
+    -webkit-mask-size: 100% 100%, max(var(--cv-inset), var(--acpmux-scrollbar-lane, 16px)) 100%;
+    mask-size: 100% 100%, max(var(--cv-inset), var(--acpmux-scrollbar-lane, 16px)) 100%;
+    -webkit-mask-position: 0 0, 100% 0;
+    mask-position: 0 0, 100% 0;
   }
 }
 
