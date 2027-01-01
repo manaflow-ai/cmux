@@ -184,8 +184,18 @@ class NfpmConfig(Base):
 
 
 class StaticInstaller(unittest.TestCase):
-    def test_system_stages_archive_trust_before_exact_package_install(self):
+    def test_system_installs_the_verified_package(self):
         script = open(INSTALLER).read()
+        self.assertLess(script.index('clr_download "$target" "$package" "$package_file"'),
+                        script.index("$as_root $package_install"))
+
+    def test_system_stages_archive_trust_before_exact_package_install(self):
+        """Once the script names the archive again: its key pinned (install-static-pin.py --write and --served ask
+        the live addresses too), and its trust staged before the package goes in."""
+        script = open(INSTALLER).read()
+        if "https://files.cmux.com/linux/" not in script:
+            self.skipTest("install-static.sh names no package archive: it is not published")
+        self.assertRegex(script, r'(?m)^archive_key_fingerprint="[0-9A-F]{40}"$')
         self.assertIn("https://files.cmux.com/linux/cmux-archive-keyring.gpg", script)
         self.assertIn("gpg --batch --no-options --with-colons --import-options show-only --import", script)
         self.assertIn("gpgcheck=1", script)

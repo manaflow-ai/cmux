@@ -32,14 +32,10 @@ cargo build -p cmux-tui
 ## Linux packages
 
 Published Linux builds for x86_64 and arm64 are available as signed `.deb` and
-`.rpm` packages. The static installer can configure the package-manager source,
-stage the archive keyring, and install the exact package named by the signed
-release file with `--system`; without it, the installer keeps the binary in the
-user's `~/.cmux/bin` directory.
-
-```bash
-curl -fsSL https://cmux.com/tui/install-static.sh | sh -s -- --system
-```
+`.rpm` packages. With `--system`, the installer installs the exact package named
+by the signed release file through `apt-get` or `dnf`; without it, the installer
+keeps the binary in the user's `~/.cmux/bin` directory. Run the pinned install
+command in the repository's `README.md` with `sh "$d/install.sh" --system`.
 
 ## Run
 
