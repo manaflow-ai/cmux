@@ -1,5 +1,87 @@
 import Foundation
 
+#if os(iOS)
+import CmuxMobileLinkFFI
+
+/// The phone-side terminal replay hold. Its state machine lives in the shared
+/// Rust projection crate; this wrapper keeps the existing Swift session API.
+public struct TerminalReclaimHold: Sendable {
+    public static let reclaimWait: Duration = .milliseconds(1500)
+    public static let maxBytes = 8 << 20
+
+    public struct Grid: Equatable, Sendable {
+        public var columns: Int
+        public var rows: Int
+
+        public init(columns: Int, rows: Int) {
+            self.columns = columns
+            self.rows = rows
+        }
+    }
+
+    private let engine: TerminalReclaimEngine
+
+    public init() {
+        engine = TerminalReclaimEngine()
+    }
+
+    public var held: [TerminalSessionEvent]? {
+        engine.held()?.compactMap(Self.sessionEvent)
+    }
+
+    public var isHolding: Bool { engine.isHolding() }
+
+    public var shownAlternate: Bool { engine.shownAlternate() }
+
+    public mutating func take(
+        _ event: TerminalSessionEvent,
+        claims: Bool,
+        phoneGrid: Grid?,
+        alternate: Bool
+    ) -> [TerminalSessionEvent] {
+        guard let ffiEvent = Self.ffiEvent(event) else { return [event] }
+        return engine.take(
+            event: ffiEvent,
+            claims: claims,
+            phoneGrid: phoneGrid.map(Self.ffiGrid),
+            alternate: alternate
+        ).compactMap(Self.sessionEvent)
+    }
+
+    public mutating func release(from grid: Grid? = nil) -> [TerminalSessionEvent] {
+        engine.release(grid: grid.map(Self.ffiGrid)).compactMap(Self.sessionEvent)
+    }
+
+    public mutating func restart(alternate: Bool) {
+        engine.restart(alternate: alternate)
+    }
+
+    public static let reset = Data("\u{1B}c".utf8)
+
+    private static func ffiGrid(_ grid: Grid) -> TerminalReclaimGrid {
+        TerminalReclaimGrid(columns: Int32(grid.columns), rows: Int32(grid.rows))
+    }
+
+    private static func ffiEvent(_ event: TerminalSessionEvent) -> TerminalReclaimEvent? {
+        switch event {
+        case .output(let data): .output(data: data)
+        case .alternateScreen(let on): .alternateScreen(on: on)
+        case .hostGrid(let columns, let rows): .hostGrid(grid: ffiGrid(Grid(columns: columns, rows: rows)))
+        default: nil
+        }
+    }
+
+    private static func sessionEvent(_ event: TerminalReclaimEvent) -> TerminalSessionEvent? {
+        switch event {
+        case .output(let data): .output(data)
+        case .alternateScreen(let on): .alternateScreen(on)
+        case .hostGrid(let grid): .hostGrid(columns: Int(grid.columns), rows: Int(grid.rows))
+        }
+    }
+}
+
+#else
+
 /// What a hidden terminal page does with the Mac's own grid (Leo, 2026-11-12:
 /// "i swipe up into another app and it resize back... then i go to it again
 /// and it resize again... surely this calculation of sort is doable on the
@@ -135,3 +217,5 @@ public struct TerminalReclaimHold: Sendable {
         return events
     }
 }
+
+#endif

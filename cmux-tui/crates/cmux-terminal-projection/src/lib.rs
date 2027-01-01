@@ -37,6 +37,7 @@ pub mod fit_policy;
 pub mod held;
 mod line_runs;
 pub mod project;
+pub mod reclaim;
 pub mod relayout;
 pub mod resize_rows;
 pub mod style;

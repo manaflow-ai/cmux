@@ -32,6 +32,8 @@ cmux-rd-engine = { path = "../../cmux-tui/crates/cmux-rd-engine" }
 cmux-rd-ffi = { path = "../../cmux-tui/crates/cmux-rd-ffi" }
 # Predictive local echo, the engine the Mac app asks over cmux-app-ffi.
 cmux-terminal-prediction = { path = "../../cmux-tui/crates/cmux-terminal-prediction" }
+# Hidden terminal replay retention for the phone's grid reclaim.
+cmux-terminal-projection = { path = "../../cmux-tui/crates/cmux-terminal-projection" }
 # Toggle Terminal and Chat: the Mac's pair route (`tabs::terminal_chat_toggle`), which the phone asks too.
 cmux-window-rules = { path = "../../cmux-tui/crates/cmux-window-rules" }
 # The Mac's close-focus rule (`close_focus::tab`), for the tab the phone lands on after one closes under it.
