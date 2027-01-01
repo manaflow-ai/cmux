@@ -7,6 +7,8 @@
 // Env:
 //   FAKE_ACP_INIT_MS   delay `initialize`
 //   FAKE_ACP_HOLD_INIT hold `initialize` while this file exists
+//   FAKE_ACP_HOLD_NEW  hold session/new while this file exists
+//   FAKE_ACP_HELD_PID  record the held process for release tests
 //   FAKE_ACP_STATE     folder where sessions persist across processes (for session/load)
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload, wrongid (conflicting load/resume ID),
 //                      emptyreply, signedout, interruptload,
@@ -282,6 +284,11 @@ async function handle(m: any): Promise<unknown> {
         _meta: flags.has("steer") ? { steering: { supported: true } } : {},
       };
     case "session/new": {
+      const gate = process.env.FAKE_ACP_HOLD_NEW;
+      if (gate && existsSync(gate)) {
+        if (process.env.FAKE_ACP_HELD_PID) writeFileSync(process.env.FAKE_ACP_HELD_PID, String(process.pid));
+        while (existsSync(gate)) await Bun.sleep(5);
+      }
       await tool();
       out({ jsonrpc: "2.0", method: "auth/status_update", params: { state: "authenticated", accounts: [{ label: "Fake", email: "nobody@example.com" }] } });
       // A session's own env, as claude-agent-acp takes it: logged by name, so a test sees that it arrived.

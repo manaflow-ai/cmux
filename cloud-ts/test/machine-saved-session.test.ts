@@ -19,6 +19,7 @@ async function machine(agent: "gemini" | "antigravity") {
   const index = join(home, "chats", ".sessions.json");
   const log = join(home, "log");
   const hold = join(home, "hold");
+  const holdNew = join(home, "hold-new");
   const sessionId = "s_saved";
   const resume = { agent, cwd, acpSessionId: "saved" };
   mkdirSync(cwd);
@@ -49,7 +50,8 @@ async function machine(agent: "gemini" | "antigravity") {
       PATH: process.env.PATH, HOME: home, CLOUD_TS_HOME: home, CLOUD_TS_LOCAL: "1", CLOUD_TS_WARM: "",
       CLOUD_TS_MACHINE_ID: "m_fixture", CLOUD_TS_MACHINE_TOKEN: "fixture", CLOUD_TS_CONTROL: `ws://127.0.0.1:${server.port}/v1/machine`,
       CLOUD_TS_GEMINI_ACP: fake, CLOUD_TS_ANTIGRAVITY_ACP: fake, FAKE_ACP_LOG: log, FAKE_ACP_STATE: home,
-      FAKE_ACP_HELD_PID: join(home, "held.pid"), FAKE_ACP_PROFILE: "owner", FAKE_ACP_HOLD_INIT: hold, FAKE_ACP_FLAGS: "ignoreterm",
+      FAKE_ACP_HELD_PID: join(home, "held.pid"), FAKE_ACP_HOLD_NEW: holdNew,
+      FAKE_ACP_PROFILE: "owner", FAKE_ACP_HOLD_INIT: hold, FAKE_ACP_FLAGS: "ignoreterm",
     },
     stdout: "ignore", stderr: "ignore",
   });
@@ -66,12 +68,15 @@ async function machine(agent: "gemini" | "antigravity") {
     throw e;
   }
   return {
-    sessionId, resume, messages, hold, cwd, close, send: send!,
+    sessionId, resume, messages, hold, holdNew, cwd, close, send: send!,
     texts: () => messages.flatMap((e) => e.op === "session.event" && e.ev.t === "text" ? [e.ev.text] : []),
     ended: (id: string) => messages.some((e) => e.op === "session.event" && e.ev.t === "turn_end" && e.ev.id === id),
     transcript: (id: string) => JSON.parse(readFileSync(join(home, id + ".json"), "utf8")).prompts,
     heldAdapterExited() {
-      const pid = Number(readFileSync(join(home, "held.pid"), "utf8"));
+      const file = join(home, "held.pid");
+      if (!existsSync(file)) return false;
+      const pid = Number(readFileSync(file, "utf8"));
+      if (!Number.isInteger(pid) || pid < 1) return false;
       try {
         process.kill(pid, 0); // existence check only
         return false;
@@ -203,6 +208,23 @@ for (const agent of ["gemini", "antigravity"] as const) {
       expect(m.texts()).toEqual(["fresh", "fresh"]);
       expect(m.messages.filter((e) => e.op === "session.event" && e.ev.t === "error")).toHaveLength(2);
       expect(m.saved()).toEqual(replacement);
+    } finally {
+      await m.close();
+    }
+  }, 25_000);
+
+  test(`${agent}: release stops a replacement waiting for session/new`, async () => {
+    const m = await machine(agent);
+    try {
+      await m.release(true);
+      writeFileSync(m.holdNew, "");
+      m.send({ op: "session.start", sessionId: m.sessionId, agent, prompt: "blocked", promptId: "new" });
+      await until(() => m.methods().includes("session/new"));
+      await m.release(true);
+      await until(m.heldAdapterExited);
+      expect(m.saved()).toBeNull();
+      expect(m.methods()).not.toContain("session/prompt");
+      expect(m.messages.some((e) => e.op === "session.ready")).toBe(false);
     } finally {
       await m.close();
     }
