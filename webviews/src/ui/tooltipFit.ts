@@ -21,29 +21,55 @@ function cancelDeferredFit(tip: HTMLElement): void {
  * floats to the end of the box, so where it lands says nothing about the text: it counts as its
  * margin box beside the lines it sits next to, never as the span from the text to the box's far
  * edge (https://github.com/manaflow-ai/cmux/issues/49650: "Opus 5.5 ⌃⌘M" drew at the whole max width, wider than the model chip). */
+type KeycapBox = { width: number; top: number; bottom: number };
+
+function overlapsKeycap(top: number, bottom: number, keycap: KeycapBox): boolean {
+  return top < keycap.bottom && Math.max(bottom, top + 1) > keycap.top;
+}
+
+function px(value: string): number {
+  return parseFloat(value) || 0;
+}
+
 function linesWidth(tip: HTMLElement): number {
   const doc = tip.ownerDocument;
   const range = doc.createRange?.();
   if (!range || typeof range.getClientRects !== "function") return 0;
   const hint = tip.querySelector<HTMLElement>(".ui-tooltip-hint");
   const walker = doc.createTreeWalker(tip, 4 /* NodeFilter.SHOW_TEXT */);
+  if (!hint) {
+    let widest = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim()) continue;
+      range.selectNodeContents(node);
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i += 1) {
+        const rect = rects[i]!;
+        if (!(rect.width > 0)) continue;
+        const width = rect.right - rect.left;
+        if (width > widest) widest = width;
+      }
+    }
+    range.detach?.();
+    return widest;
+  }
   const lines: { left: number; right: number; top: number; bottom: number }[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.textContent?.trim() || hint?.contains(node)) continue;
+    if (!node.textContent?.trim() || hint.contains(node)) continue;
     range.selectNodeContents(node);
-    for (const rect of range.getClientRects()) {
+    const rects = range.getClientRects();
+    for (let i = 0; i < rects.length; i += 1) {
+      const rect = rects[i]!;
       if (!(rect.width > 0)) continue;
       lines.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom ?? rect.top });
     }
   }
   range.detach?.();
-  let keycap: { width: number; top: number; bottom: number } | undefined;
-  if (hint) {
-    const box = hint.getBoundingClientRect();
-    const style = doc.defaultView?.getComputedStyle(hint);
-    const margins = style ? (parseFloat(style.marginLeft) || 0) + (parseFloat(style.marginRight) || 0) : 0;
-    if (box.width > 0) keycap = { width: Math.max(0, box.width + margins), top: box.top, bottom: box.bottom };
-  }
+  let keycap: KeycapBox | undefined;
+  const box = hint.getBoundingClientRect();
+  const style = doc.defaultView?.getComputedStyle(hint);
+  const margins = style ? px(style.marginLeft) + px(style.marginRight) : 0;
+  if (box.width > 0) keycap = { width: Math.max(0, box.width + margins), top: box.top, bottom: box.bottom };
   if (!lines.length) return keycap?.width ?? 0;
   // Each line from its own start (right-aligned in a right-to-left page, the keycap then on its left);
   // lines beside the keycap (its first line, and any other it reaches down to) make room for it.
@@ -53,12 +79,11 @@ function linesWidth(tip: HTMLElement): number {
     const top = lines[i]!.top;
     if (top < first) first = top;
   }
-  const overlaps = (line: { top: number; bottom: number }) =>
-    !!keycap && line.top < keycap.bottom && Math.max(line.bottom, line.top + 1) > keycap.top;
   let anyBeside = false;
   if (keycap) {
     for (let i = 0; i < lines.length; i += 1) {
-      if (overlaps(lines[i]!)) {
+      const line = lines[i]!;
+      if (overlapsKeycap(line.top, line.bottom, keycap)) {
         anyBeside = true;
         break;
       }
@@ -67,7 +92,8 @@ function linesWidth(tip: HTMLElement): number {
   let widest = 0;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    const extra = keycap && (anyBeside ? overlaps(line) : line.top === first) ? keycap.width : 0;
+    const extra =
+      keycap && (anyBeside ? overlapsKeycap(line.top, line.bottom, keycap) : line.top === first) ? keycap.width : 0;
     const width = line.right - line.left + extra;
     if (width > widest) widest = width;
   }
@@ -101,7 +127,6 @@ export function fitTooltipWidth(tip: HTMLElement, max?: number): void {
   const style = win.getComputedStyle(tip);
   const limit = max ?? parseFloat(style.maxWidth);
   if (!(limit > 0) || !Number.isFinite(limit)) return;
-  const px = (value: string) => parseFloat(value) || 0;
   const chrome =
     style.boxSizing === "border-box"
       ? px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth)

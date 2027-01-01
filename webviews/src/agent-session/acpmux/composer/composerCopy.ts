@@ -36,6 +36,13 @@ export function copyItem(attachment: ComposerAttachment): CopyItem | undefined {
 /// selected text in their places, and with a `whole` selection (Select All) the ones shown only in
 /// the strip too, first, as the strip shows them above the text. None when it holds no attachment:
 /// the field's own copy of text stays as it is.
+function appendAttachment(copy: ComposerCopy, attachment: ComposerAttachment | undefined): void {
+  const item = attachment && copyItem(attachment);
+  if (!attachment || !item) return;
+  copy.parts.push({ item: copy.items.length, id: attachment.id });
+  copy.items.push(item);
+}
+
 export function composerCopy(
   parts: readonly SelectionPart[],
   whole: boolean,
@@ -43,19 +50,28 @@ export function composerCopy(
 ): ComposerCopy | undefined {
   if (staged.length === 0) return undefined;
   const byId = new Map<string, ComposerAttachment>();
-  for (const attachment of staged) byId.set(attachment.id, attachment);
-  const inText = new Set<string>();
-  for (const part of parts) if ("id" in part) inText.add(part.id);
+  for (let i = 0; i < staged.length; i += 1) {
+    const attachment = staged[i]!;
+    byId.set(attachment.id, attachment);
+  }
   const copy: ComposerCopy = { text: "", items: [], parts: [] };
-  const add = (attachment: ComposerAttachment | undefined) => {
-    const item = attachment && copyItem(attachment);
-    if (!attachment || !item) return;
-    copy.parts.push({ item: copy.items.length, id: attachment.id });
-    copy.items.push(item);
-  };
-  if (whole) for (const attachment of staged) if (!inText.has(attachment.id)) add(attachment);
-  for (const part of parts) {
-    if ("id" in part) add(byId.get(part.id));
+  if (whole) {
+    let inText: Set<string> | undefined;
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      if ("id" in part) {
+        if (!inText) inText = new Set();
+        inText.add(part.id);
+      }
+    }
+    for (let i = 0; i < staged.length; i += 1) {
+      const attachment = staged[i]!;
+      if (!inText || !inText.has(attachment.id)) appendAttachment(copy, attachment);
+    }
+  }
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if ("id" in part) appendAttachment(copy, byId.get(part.id));
     else {
       copy.text += part.text;
       copy.parts.push({ text: part.text });
@@ -71,7 +87,10 @@ const HTML_ESCAPE_RE = /[&<>"]/g;
 const IMAGE_MIME_RE = /^image\/[a-z0-9.+-]+$/i;
 const SVG_RE = /svg/i;
 const CRLF_RE = /\r\n?/g;
-const escapeHtml = (text: string) => text.replace(HTML_ESCAPE_RE, (char) => HTML_ESCAPES[char]!);
+const COMPOSER_COPY_ATTR_RE = /data-cmux-composer-copy/i;
+const ONCE_OPTION: AddEventListenerOptions = { once: true };
+const replaceHtmlEscape = (char: string) => HTML_ESCAPES[char]!;
+const escapeHtml = (text: string) => text.replace(HTML_ESCAPE_RE, replaceHtmlEscape);
 
 /// The copy as HTML the copy event itself puts on the pasteboard, at once: the text and each image
 /// whose bytes the page holds, in order, as `data:` pictures. The host's write (`writeComposerCopy`:
@@ -164,12 +183,17 @@ function remembered(storage: Storage | undefined): Remembered | undefined {
     const value = JSON.parse(raw) as Partial<Remembered>;
     if (typeof value.revision !== "string" || typeof value.text !== "string" || !Array.isArray(value.parts))
       return undefined;
-    const parts = value.parts.filter(
-      (part): part is Remembered["parts"][number] =>
-        Boolean(part) &&
+    const parts: Remembered["parts"] = [];
+    for (let i = 0; i < value.parts.length; i += 1) {
+      const part = value.parts[i];
+      if (
+        part &&
         (typeof (part as { text?: unknown }).text === "string" ||
-          (typeof (part as { item?: unknown }).item === "number" && typeof (part as { id?: unknown }).id === "string")),
-    );
+          (typeof (part as { item?: unknown }).item === "number" && typeof (part as { id?: unknown }).id === "string"))
+      ) {
+        parts.push(part);
+      }
+    }
     let files: (string | null)[] | undefined;
     if (Array.isArray(value.files)) {
       files = [];
@@ -203,14 +227,14 @@ function clipboardCopy(rawHTML: string, copyID: string): Remembered | undefined 
     const metadata = html.content.querySelector("[data-cmux-composer-order]");
     const order: unknown = JSON.parse(metadata?.getAttribute("data-cmux-composer-order") ?? "null");
     const files: unknown = JSON.parse(metadata?.getAttribute("data-cmux-composer-files") ?? "null");
-    if (
-      !Array.isArray(order) ||
-      !Array.isArray(files) ||
-      !files.every((name) => name === null || typeof name === "string")
-    )
-      return undefined;
+    if (!Array.isArray(order) || !Array.isArray(files)) return undefined;
+    for (let i = 0; i < files.length; i += 1) {
+      const name = files[i];
+      if (name !== null && typeof name !== "string") return undefined;
+    }
     const parts: ComposerCopy["parts"] = [];
-    for (const part of order) {
+    for (let i = 0; i < order.length; i += 1) {
+      const part = order[i];
       if (!part || typeof part !== "object") return undefined;
       if (Array.isArray(part.range)) {
         const [start, end] = part.range as unknown[];
@@ -257,13 +281,16 @@ export function pastePlan(
   storage: Storage | undefined = globalStorage(),
 ): PastePart[] | undefined {
   if (!data) return undefined;
-  let copy = remembered(storage);
-  // The host's marker precedes the text. Bound the inert parse even for a very large HTML paste.
-  const html = document.createElement("template");
+  // The host's marker precedes the text. Fast-path ordinary pastes before reading storage or parsing HTML.
   const rawHTML = data.getData("text/html");
-  html.innerHTML = rawHTML.slice(0, 4096);
+  if (!rawHTML) return undefined;
+  const headHTML = rawHTML.length > 4096 ? rawHTML.slice(0, 4096) : rawHTML;
+  if (!COMPOSER_COPY_ATTR_RE.test(headHTML)) return undefined;
+  const html = document.createElement("template");
+  html.innerHTML = headHTML;
   const copyID = html.content.querySelector("[data-cmux-composer-copy]")?.getAttribute("data-cmux-composer-copy");
   if (!copyID) return undefined;
+  let copy = remembered(storage);
   if (copy?.copyID !== copyID) copy = clipboardCopy(rawHTML, copyID);
   if (!copy) return undefined;
   const files = data.files;
@@ -329,7 +356,7 @@ export function writeComposerCopy(
   const aborted = () => {
     if (current()) status?.(undefined);
   };
-  controller.signal.addEventListener("abort", aborted, { once: true });
+  controller.signal.addEventListener("abort", aborted, ONCE_OPTION);
   const storage = globalStorage();
   const revision = rememberCopy(copy, undefined, storage);
   const cancel = () => controller.abort();
@@ -351,7 +378,8 @@ export function writeComposerCopy(
         }
       }
       if (remembered(storage)?.revision !== revision) return;
-      const files: (string | null)[] = copy.items.map(() => null);
+      const files: (string | null)[] = [];
+      for (let i = 0; i < copy.items.length; i += 1) files.push(null);
       for (const each of reply?.files ?? [])
         if (typeof each.item === "number" && typeof each.name === "string" && each.item < files.length)
           files[each.item] = each.name;

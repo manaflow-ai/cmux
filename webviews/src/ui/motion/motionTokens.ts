@@ -26,6 +26,27 @@ const MOTION_ROOT_ATTRIBUTES = [
   "data-send-entrance",
   "data-theme",
 ];
+const NOOP = () => {};
+const ROOT_ATTR_OBSERVER_OPTIONS: MutationObserverInit = {
+  attributes: true,
+  attributeFilter: MOTION_ROOT_ATTRIBUTES,
+};
+const HEAD_SHEET_OBSERVER_OPTIONS: MutationObserverInit = {
+  childList: true,
+  subtree: true,
+  characterData: true,
+  attributes: true,
+};
+const IDLE_REWARM_OPTIONS: IdleRequestOptions = { timeout: 500 };
+
+function isSheetNode(node: Node | null): boolean {
+  const el = node && node.nodeType === 1 ? (node as Element) : node?.parentElement;
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === "STYLE") return true;
+  if (tag === "LINK") return (el.getAttribute("rel") ?? "").toLowerCase().includes("stylesheet");
+  return false;
+}
 
 type TokenKey = {
   minimal: string;
@@ -60,35 +81,31 @@ function epochOf(doc: Document): { epoch: number } | undefined {
     state.epoch += 1;
     scheduleRewarm(view);
   };
-  const isSheetNode = (node: Node | null): boolean => {
-    const el = node && node.nodeType === 1 ? (node as Element) : node?.parentElement;
-    if (!el) return false;
-    const tag = el.tagName;
-    if (tag === "STYLE") return true;
-    if (tag === "LINK") return (el.getAttribute("rel") ?? "").toLowerCase().includes("stylesheet");
-    return false;
-  };
+  const root = doc.documentElement;
   const onMutation = (records?: MutationRecord[]) => {
     if (!records || records.length === 0) {
       bump();
       return;
     }
-    for (const r of records) {
-      if (r.target === doc.documentElement || isSheetNode(r.target)) {
+    for (let i = 0; i < records.length; i += 1) {
+      const r = records[i]!;
+      if (r.target === root || isSheetNode(r.target)) {
         bump();
         return;
       }
-      if (r.addedNodes) {
-        for (const n of r.addedNodes) {
-          if (isSheetNode(n)) {
+      const added = r.addedNodes;
+      if (added && added.length > 0) {
+        for (let j = 0; j < added.length; j += 1) {
+          if (isSheetNode(added[j]!)) {
             bump();
             return;
           }
         }
       }
-      if (r.removedNodes) {
-        for (const n of r.removedNodes) {
-          if (isSheetNode(n)) {
+      const removed = r.removedNodes;
+      if (removed && removed.length > 0) {
+        for (let j = 0; j < removed.length; j += 1) {
+          if (isSheetNode(removed[j]!)) {
             bump();
             return;
           }
@@ -97,8 +114,8 @@ function epochOf(doc: Document): { epoch: number } | undefined {
     }
   };
   const observer = new Observer(onMutation);
-  observer.observe(doc.documentElement, { attributes: true, attributeFilter: MOTION_ROOT_ATTRIBUTES });
-  if (doc.head) observer.observe(doc.head, { childList: true, subtree: true, characterData: true, attributes: true });
+  observer.observe(root, ROOT_ATTR_OBSERVER_OPTIONS);
+  if (doc.head) observer.observe(doc.head, HEAD_SHEET_OBSERVER_OPTIONS);
   getMediaQuery(REDUCED_MOTION_QUERY, view)?.addEventListener?.("change", bump);
   epochs.set(doc, state);
   return state;
@@ -195,15 +212,14 @@ export function motionToken(
   name: string,
   doc: Document | null | undefined = node.ownerDocument,
 ): string {
-  const read = () => doc?.defaultView?.getComputedStyle(node).getPropertyValue(name).trim() ?? "";
   // A stand-in node that cannot be watched or keyed (no document, no `closest`) reads every time.
   const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
-  if (!state) return read();
+  if (!state) return doc?.defaultView?.getComputedStyle(node).getPropertyValue(name).trim() ?? "";
   readKeyInto(node, doc!, scratchKey);
   let names = kept.get(node);
   const known = names?.get(name);
   if (known && known.epoch === state.epoch && sameKey(known, scratchKey)) return known.value;
-  const value = read();
+  const value = doc?.defaultView?.getComputedStyle(node).getPropertyValue(name).trim() ?? "";
   if (!names) kept.set(node, (names = new Map()));
   names.set(name, {
     epoch: state.epoch,
@@ -225,6 +241,7 @@ export function motionTokens(
   tokenNames: readonly string[],
   doc: Document | null | undefined = node.ownerDocument,
 ): string[] {
+  if (tokenNames.length === 0) return [];
   const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
   if (!state) {
     const style = doc?.defaultView?.getComputedStyle(node);
@@ -324,7 +341,7 @@ function scheduleRewarm(view: Window): void {
     warmNow();
   };
   if (typeof view.requestIdleCallback === "function") {
-    const id = view.requestIdleCallback(done, { timeout: 500 });
+    const id = view.requestIdleCallback(done, IDLE_REWARM_OPTIONS);
     rewarm = () => view.cancelIdleCallback(id);
   } else {
     const id = view.setTimeout(done, 50);
@@ -337,7 +354,7 @@ function scheduleRewarm(view: Window): void {
 export function warmMotionTokens(node: Element, names: readonly string[]): () => void {
   const doc = node.ownerDocument;
   const view = doc?.defaultView;
-  if (!view) return () => {};
+  if (!view) return NOOP;
   warm.set(node, names);
   epochOf(doc);
   scheduleRewarm(view);

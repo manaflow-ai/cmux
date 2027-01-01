@@ -9,6 +9,25 @@ export const CLAMP_MORE_HEIGHT = 24;
 
 export type Span = { top: number; bottom: number };
 
+const ATOMIC_SELECTOR =
+  "img, svg, video, canvas, code, kbd, button, input, tr, .cv-chip, .cv-codeblock, diffs-container";
+
+function compareSpanBottomDesc(a: Span, b: Span): number {
+  return b.bottom - a.bottom;
+}
+
+function appendSpanRects(rects: DOMRectList, top: number, invScale: number, limit: number, spans: Span[]): void {
+  for (let i = 0; i < rects.length; i += 1) {
+    const rect = rects[i]!;
+    if (rect.height > 0) {
+      const scaledTop = (rect.top - top) * invScale;
+      if (scaledTop < limit) {
+        spans.push({ top: scaledTop, bottom: (rect.bottom - top) * invScale });
+      }
+    }
+  }
+}
+
 export function cutBetween(spans: readonly Span[], limit: number): number {
   const len = spans.length;
   if (len === 0) return limit;
@@ -48,7 +67,7 @@ export function cutBetween(spans: readonly Span[], limit: number): number {
     const span = spans[i]!;
     if (span.top < cut && span.bottom > 0) relevant.push(span);
   }
-  relevant.sort((a, b) => b.bottom - a.bottom);
+  relevant.sort(compareSpanBottomDesc);
   for (let i = 0; i < relevant.length; i += 1) {
     const span = relevant[i]!;
     if (span.bottom <= cut) break;
@@ -70,28 +89,17 @@ export function wholeLineCut(box: HTMLElement, limit: number): number {
   const invScale = 1 / scale;
   const top = bounds.top - box.scrollTop * scale;
   const spans: Span[] = [];
-  const add = (rects: DOMRectList) => {
-    for (let i = 0; i < rects.length; i += 1) {
-      const rect = rects[i]!;
-      if (rect.height > 0) {
-        const scaledTop = (rect.top - top) * invScale;
-        if (scaledTop < limit) {
-          spans.push({ top: scaledTop, bottom: (rect.bottom - top) * invScale });
-        }
-      }
-    }
-  };
   const range = box.ownerDocument.createRange();
   const walker = box.ownerDocument.createTreeWalker(box, 4 /* SHOW_TEXT */);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!node.nodeValue?.trim()) continue;
     range.selectNodeContents(node);
-    add(range.getClientRects());
+    appendSpanRects(range.getClientRects(), top, invScale, limit, spans);
   }
   // Code-card host bounds include both the header and the body inside any shadow root.
-  for (const element of box.querySelectorAll(
-    "img, svg, video, canvas, code, kbd, button, input, tr, .cv-chip, .cv-codeblock, diffs-container",
-  ))
-    add(element.getClientRects());
+  const atomic = box.querySelectorAll(ATOMIC_SELECTOR);
+  for (let i = 0; i < atomic.length; i += 1) {
+    appendSpanRects(atomic[i]!.getClientRects(), top, invScale, limit, spans);
+  }
   return cutBetween(spans, limit);
 }

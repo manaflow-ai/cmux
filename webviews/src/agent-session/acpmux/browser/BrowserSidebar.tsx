@@ -33,6 +33,10 @@ type PreparedWorkspaceView = {
   }[];
 };
 
+function compareSessions(a: AcpmuxSessionEntry, b: AcpmuxSessionEntry): number {
+  return Number(!!b.pinned) - Number(!!a.pinned) || (activityTime(b) ?? 0) - (activityTime(a) ?? 0);
+}
+
 export const BrowserSidebar = memo(function BrowserSidebar({
   sessions,
   workspaces,
@@ -202,7 +206,16 @@ const SidebarRows = memo(function SidebarRows({
       const row = sessions[i]!;
       if (listed(row) && !linked.has(row.sessionId)) rows.push(row);
     }
-    rows.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (activityTime(b) ?? 0) - (activityTime(a) ?? 0));
+    if (rows.length > 1) {
+      let ordered = true;
+      for (let i = 1; i < rows.length; i += 1) {
+        if (compareSessions(rows[i - 1]!, rows[i]!) > 0) {
+          ordered = false;
+          break;
+        }
+      }
+      if (!ordered) rows.sort(compareSessions);
+    }
     const prepared: PreparedSession[] = [];
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i]!;
@@ -248,13 +261,14 @@ const SidebarRows = memo(function SidebarRows({
         { value: heading },
         !!workspace.title && workspace.title !== workspace.name && { value: workspace.name },
       ];
-      const chats = entry.chats.map((prepared) => ({
-        prepared,
-        facts: [{ value: prepared.title }, !prepared.chat.local && { value: prepared.chat.host }] as (
-          | HoverFact
-          | false
-        )[],
-      }));
+      const chats: PreparedWorkspaceView["chats"][number][] = [];
+      for (let j = 0; j < entry.chats.length; j += 1) {
+        const prepared = entry.chats[j]!;
+        chats.push({
+          prepared,
+          facts: [{ value: prepared.title }, !prepared.chat.local && { value: prepared.chat.host }],
+        });
+      }
       views.set(entry, { entry, facts, chats });
     }
     return { base, views };
@@ -264,6 +278,7 @@ const SidebarRows = memo(function SidebarRows({
     [preparedWorkspaces, needle],
   );
   const noSessionsLabel = t("sidebar.noSessions");
+  const visibleMatches = matches.length > shown ? matches.slice(0, shown) : matches;
   return (
     <>
       {workspaces && !workspaces.available && <output>{t("picker.unavailable")}</output>}
@@ -278,7 +293,7 @@ const SidebarRows = memo(function SidebarRows({
       ))}
       <h2>{t("sidebar.sessions")}</h2>
       {!matches.length && !visibleWorkspaces.length && <p>{t(filter ? "sidebar.noMatches" : "sidebar.noSessions")}</p>}
-      {matches.slice(0, shown).map((entry) => (
+      {visibleMatches.map((entry) => (
         <SessionRow
           key={entry.row.sessionId}
           entry={entry}

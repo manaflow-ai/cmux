@@ -29,6 +29,7 @@ export type DropPhase = "hidden" | "armed" | "over" | "refused" | "landing";
 export type DropOverlayState = { phase: "hidden" } | { phase: Exclude<DropPhase, "hidden">; summary: DragSummary };
 
 export const HIDDEN_DROP: DropOverlayState = { phase: "hidden" };
+const VISIBILITY_CHECK_OPTIONS = { visibilityProperty: true } as const;
 
 type ItemLike = { kind: string; type: string };
 type TransferLike = { types: readonly string[] | DOMStringList; items?: ArrayLike<ItemLike> | null };
@@ -104,7 +105,7 @@ export function shownForDrop(box: Element | null | undefined): boolean {
   if (box.closest("[inert]")) return false;
   const check = (box as Element & { checkVisibility?(options?: { visibilityProperty?: boolean }): boolean })
     .checkVisibility;
-  if (typeof check === "function") return check.call(box, { visibilityProperty: true });
+  if (typeof check === "function") return check.call(box, VISIBILITY_CHECK_OPTIONS);
   const view = box.ownerDocument.defaultView;
   if (!view) return true;
   for (let node: Element | null = box; node; node = node.parentElement) {
@@ -193,14 +194,18 @@ export function landDropOverlay(current: DropOverlayState, files: readonly File[
 }
 
 function summarizeFiles(files: readonly File[]): DragSummary {
-  const types = files.map((file) => file.type.toLowerCase());
-  const kind: DragKind =
-    types.length && types.every((type) => type.startsWith("image/"))
-      ? "photos"
-      : types.length && types.every((type) => type === "application/pdf")
-        ? "pdfs"
-        : "files";
-  return { count: files.length, kind, refused: false };
+  const len = files.length;
+  if (len === 0) return { count: 0, kind: "files", refused: false };
+  let allPhotos = true;
+  let allPdfs = true;
+  for (let i = 0; i < len; i += 1) {
+    const type = files[i]!.type.toLowerCase();
+    if (allPhotos && !type.startsWith("image/")) allPhotos = false;
+    if (allPdfs && type !== "application/pdf") allPdfs = false;
+    if (!allPhotos && !allPdfs) break;
+  }
+  const kind: DragKind = allPhotos ? "photos" : allPdfs ? "pdfs" : "files";
+  return { count: len, kind, refused: false };
 }
 
 /// How long a landing may wait for its fade's animationend before it ends anyway: the fade's

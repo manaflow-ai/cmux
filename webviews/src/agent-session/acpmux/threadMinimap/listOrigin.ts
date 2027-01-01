@@ -19,6 +19,8 @@ import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterva
 
 const origins = new WeakMap<Element, number>();
 const stickyHosts = new WeakMap<Element, Element | null>();
+const CAPTURE_PASSIVE_OPTIONS: AddEventListenerOptions = { capture: true, passive: true };
+const PASSIVE_OPTIONS: AddEventListenerOptions = { passive: true };
 
 type DocWatcher = {
   doc: Document;
@@ -64,11 +66,13 @@ function getWatcher(doc: Document): DocWatcher {
   const view = doc.defaultView;
   const nodes = new Set<HTMLElement>();
   const onScroll = (event: Event) => {
+    if (nodes.size === 0) return;
     if (isPageHidden(doc)) {
       watcher!.dirtyWhileHidden = true;
       return;
     }
     const target = event.target;
+    const targetNode = target instanceof Node ? target : null;
     for (const node of nodes) {
       if (!node.isConnected) {
         pruneNode(watcher!, node);
@@ -78,13 +82,13 @@ function getWatcher(doc: Document): DocWatcher {
         drop(node);
         continue;
       }
-      if (target instanceof Node) {
+      if (targetNode) {
         // `.acpmux-minimap` is `position: sticky; top: 0` inside `.acpmux-scroll`: scrolling the
         // transcript does not move the sticky rail's client Y (matching PreviewCard.tsx). Dropping
         // the cache on transcript scrolls invalidated `listOrigin` on every 120Hz scroll frame.
         const host = stickyHosts.get(node);
-        if (host && target === host) continue;
-        if (target.contains(node)) drop(node);
+        if (host && targetNode === host) continue;
+        if (targetNode.contains(node)) drop(node);
       }
     }
   };
@@ -122,14 +126,20 @@ function getWatcher(doc: Document): DocWatcher {
 
 function watch(node: HTMLElement): void {
   const watcher = getWatcher(node.ownerDocument);
+  if (watcher.nodes.has(node)) {
+    const cachedHost = stickyHosts.get(node);
+    if (cachedHost === undefined || (cachedHost !== null && !cachedHost.isConnected)) {
+      stickyHosts.set(node, resolveStickyHost(node));
+    }
+    return;
+  }
   stickyHosts.set(node, resolveStickyHost(node));
-  if (watcher.nodes.has(node)) return;
   watcher.nodes.add(node);
   watcher.resizes?.observe(node);
   if (!watcher.attached) {
     watcher.attached = true;
-    watcher.doc.addEventListener("scroll", watcher.onScroll, { capture: true, passive: true });
-    watcher.view?.addEventListener("resize", watcher.onResize, { passive: true });
+    watcher.doc.addEventListener("scroll", watcher.onScroll, CAPTURE_PASSIVE_OPTIONS);
+    watcher.view?.addEventListener("resize", watcher.onResize, PASSIVE_OPTIONS);
     if (typeof watcher.doc.addEventListener === "function") {
       watcher.stopVisibility = onPageVisibilityChange((hidden) => {
         if (hidden || !watcher.dirtyWhileHidden) return;
