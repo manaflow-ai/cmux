@@ -96,6 +96,10 @@ def main(argv=None) -> int:
         rs = tooltier.run(a.arm, a.out, settle=a.settle)
         for r in rs:
             print(f"{'PASS' if r['ok'] else 'FAIL'} {r['case']:24} {r['detail'][:140]}")
+        coverage = tooltier.coverage_error(rs)
+        if coverage:
+            print(f"ERROR: {coverage}", file=sys.stderr)
+            return 1
         print(f"{sum(r['ok'] for r in rs)}/{len(rs)} passed; report: {report.render(a.out)}")
         return 0 if all(r["ok"] for r in rs) else 1
     if a.cmd == "multi-agent":
