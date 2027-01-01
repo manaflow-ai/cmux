@@ -748,15 +748,7 @@ public final class FeedStore {
             guard keepsDone || !evictedDoneSet.contains(stored.id) else { return nil }
             var item = stored
             if let update = awayUpdates[stored.id] {
-                item = update
-                item.isRead = stored.isRead || update.isRead
-                item.isDone = stored.isDone
-                item.resolution = stored.resolution ?? update.resolution
-                item.replies = stored.replies
-                item.pending = stored.pending ?? update.pending
-                item.error = stored.error ?? update.error
-                item.createdAt = stored.createdAt
-                item.keepPlace(of: stored)
+                item = Self.mergeStoredState(stored, with: update, isRead: stored.isRead || update.isRead)
             }
             if evictedDoneSet.contains(item.id) { item.isDone = true }
             if item.isDone, !keepsDone { return nil }
@@ -1133,16 +1125,7 @@ public final class FeedStore {
             var item = stored
             if let update = leaves ? awayUpdates[stored.id] : awayUpdates.removeValue(forKey: stored.id) {
                 if !leaves { awayUpdateOrder.removeAll { $0 == stored.id } }
-                // The source's newer copy, with what the person did to it kept (as `mergeHistory`).
-                item = update
-                item.isRead = stored.isRead || update.isRead
-                item.isDone = stored.isDone
-                item.resolution = stored.resolution ?? update.resolution
-                item.replies = stored.replies
-                item.pending = stored.pending ?? update.pending
-                item.error = stored.error ?? update.error
-                item.createdAt = stored.createdAt
-                item.keepPlace(of: stored)
+                item = Self.mergeStoredState(stored, with: update, isRead: stored.isRead || update.isRead)
             }
             let throughMark = !arrived.contains(item.id) && allReadThrough.map({ item.createdAt <= $0 }) == true
             if readSet.contains(item.id) || throughMark { item.isRead = true }
@@ -1737,23 +1720,29 @@ public final class FeedStore {
         var positions = itemIndex
         for item in history {
             if let index = positions[item.id] {
-                var merged = item
-                merged.isRead = next[index].isRead
-                merged.isDone = next[index].isDone
-                merged.resolution = next[index].resolution ?? item.resolution
-                merged.replies = next[index].replies
-                // A reply on its way, or why the last one failed, outlives a read of the ledger.
-                merged.pending = next[index].pending ?? item.pending
-                merged.error = next[index].error ?? item.error
-                merged.createdAt = next[index].createdAt
-                merged.keepPlace(of: next[index])
-                next[index] = merged
+                let stored = next[index]
+                next[index] = Self.mergeStoredState(stored, with: item, isRead: stored.isRead)
             } else {
                 positions[item.id] = next.count
                 next.append(item)
             }
         }
         setItems(next.sorted { $0.createdAt > $1.createdAt })
+    }
+
+    /// Keep the stored actions and position when a newer source record refreshes a known row.
+    /// Callers decide whether the source's read flag also applies.
+    private static func mergeStoredState(_ stored: FeedItem, with update: FeedItem, isRead: Bool) -> FeedItem {
+        var item = update
+        item.isRead = isRead
+        item.isDone = stored.isDone
+        item.resolution = stored.resolution ?? update.resolution
+        item.replies = stored.replies
+        item.pending = stored.pending ?? update.pending
+        item.error = stored.error ?? update.error
+        item.createdAt = stored.createdAt
+        item.keepPlace(of: stored)
+        return item
     }
 
     public func item(id: String) -> FeedItem? { itemIndex[id].map { items[$0] } }
