@@ -32,7 +32,7 @@ import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
 import { BrowserProxy, type BrowserRoute, streamDial, egressAsk } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
-import { type ExtSession, Extras } from "./extras.ts";
+import { CLOUD, type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
@@ -285,6 +285,8 @@ export class Bridge {
   private readonly harnessFile: string;
   private readonly harnessKey: string;
   private readonly probed = new Set<string>();
+  /** Only the immediate prewarm of a newly opened draft can answer with those same pickers. */
+  private opening?: { session: Session; team?: string; at: number; pickers: Awaited<ReturnType<Bridge["sessionState"]>> };
   /** Whether cmux shows form questions (ACP `elicitation/create`). */
   private elicitation = false;
   /** Moves, GitHub, host calls and the start's Cloud options (extras.ts). */
@@ -396,6 +398,7 @@ export class Bridge {
   }
 
   private async route(method: string, p: Json): Promise<unknown> {
+    if (method !== "session/set_config_option" || (p.configId ?? p.optionId) !== CLOUD.prewarm) this.opening = undefined;
     switch (method) {
       case "initialize":
         this.elicitation = Boolean(((p.clientCapabilities ?? {}) as Json).elicitation);
@@ -541,7 +544,9 @@ export class Bridge {
       // Its history is drawn once cmux knows the chat (after this answer).
       setTimeout(() => void this.replay(s, 0).catch((e) => this.log(`replay: ${(e as Error).message}`)), 0);
     }
-    const answer = { sessionId: id, ...(await this.sessionState(s)), _meta: this.meta(s) };
+    const pickers = await this.sessionState(s);
+    if (!moved) this.opening = { session: s, team: this.account.team, at: performance.now(), pickers };
+    const answer = { sessionId: id, ...pickers, _meta: this.meta(s) };
     // The composer's repository picker reads this (extras.ts `announcePicker`), once cmux has the answer.
     if (!moved) setTimeout(() => this.extras.announcePicker(s as ExtSession, cwd, () => this.announce(s)), 50);
     // The composer's machine list reads this the same way (extras.ts `announceMachines`). Wait alongside it for any
@@ -1010,10 +1015,19 @@ export class Bridge {
   /** A `cloud_...` option (extras.ts): a move, a policy, the GitHub card, a pick of the start. */
   private async setExtra(p: Json, id: string, value: string) {
     const s = this.session(p);
+    // Check the age on receipt. The backend can then take its full time to acknowledge the ask.
+    const opening = id === CLOUD.prewarm && this.opening?.session === s && performance.now() - this.opening.at < 3000
+      ? this.opening : undefined;
     try {
       await this.extras.setOption(s as ExtSession, id, value);
     } catch (e) {
       throw e instanceof RpcError ? e : new RpcError(-32602, cloudMessage(e, this.o.baseUrl));
+    }
+    // A prewarm doesn't change the pickers. Re-reading an unprobed harness here would send
+    // another draft-open signal just as the page closes this temporary session.
+    if (opening && this.opening === opening && !s.threadId && opening.team === this.account.team) {
+      this.opening = undefined;
+      return { ...opening.pickers, _meta: this.meta(s) };
     }
     return { ...(await this.sessionState(s)), _meta: this.meta(s) };
   }

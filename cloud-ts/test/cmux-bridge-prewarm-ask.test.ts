@@ -10,20 +10,25 @@ import { removeDir, tempDir } from "./tmp.ts";
 
 const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 
-test.each(["empty", "probing", "changed"])("cloud_prewarm waits for the ask without opening the draft twice (%s)", async (scenario) => {
+test.each(["empty", "probing", "changed", "during"])("cloud_prewarm waits for the ask without opening the draft twice (%s)", async (scenario) => {
   const dir = tempDir("bridge-prewarm-ask-test");
   const posts: Json[] = [];
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   let reads = 0;
   let probes = 0;
   const backend = Bun.serve({
     port: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname;
+      if (path === "/v1/harnesses/echo/probe") probes++;
       // A backend that takes its time, as a hosted one does.
       await Bun.sleep(150);
       if (path === "/v1/capabilities") return Response.json({ features: { prewarm: true }, sizes: [] });
       if (path === "/v1/prewarm" && req.method === "POST") {
         posts.push((await req.json()) as Json);
+        entered.resolve();
+        if (scenario === "during") await release.promise;
         return Response.json({ state: "made", machineId: "m_spare" });
       }
       if (path === "/v1/harnesses") {
@@ -31,7 +36,6 @@ test.each(["empty", "probing", "changed"])("cloud_prewarm waits for the ask with
         // An available agent that has not yet reported its options is deliberately not cached.
         return Response.json({ harnesses: scenario === "empty" ? [] : [{ id: "echo", name: "Echo", available: true }] });
       }
-      if (path === "/v1/harnesses/echo/probe") probes++;
       if (path === "/v1/machines") return Response.json({ machines: [] });
       if (path === "/v1/threads") return Response.json({ threads: [] });
       return Response.json({});
@@ -71,12 +75,18 @@ test.each(["empty", "probing", "changed"])("cloud_prewarm waits for the ask with
     await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
     const s = await peer.request<Json & { sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
     if (scenario === "changed") await peer.request("session/set_mode", { sessionId: s.sessionId, modeId: "plan" });
-    const answer = await peer.request<Json>("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: "md:claude" });
+    const warming = peer.request<Json>("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: "md:claude" });
+    if (scenario === "during") {
+      await entered.promise;
+      await peer.request("session/set_mode", { sessionId: s.sessionId, modeId: "plan" });
+      release.resolve();
+    }
+    const answer = await warming;
     // The page ends the session here.
     proc.kill();
     expect(posts).toEqual([{ size: "md", agent: "claude" }]);
     expect(probes).toBe(scenario === "empty" ? 0 : 1);
-    if (scenario === "changed") {
+    if (scenario === "changed" || scenario === "during") {
       expect(answer.modes).toMatchObject({ currentModeId: "plan" });
       expect(reads).toBeGreaterThan(1);
     } else {
@@ -86,6 +96,7 @@ test.each(["empty", "probing", "changed"])("cloud_prewarm waits for the ask with
       expect(reads).toBe(1);
     }
   } finally {
+    release.resolve();
     proc.kill();
     backend.stop(true);
     removeDir(dir);
