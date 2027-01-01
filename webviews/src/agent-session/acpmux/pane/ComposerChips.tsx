@@ -137,11 +137,11 @@ function PickerChips({
   // `chat.new` for the same agent and folder is the switch already running; a second pick never restarts it.
   // `faceHarness`: the agent the chips name when the snapshot names none (ComposerPickers' chip harness),
   // which a New Tab mode pick starts.
-  const start = (faceHarness?: string) => {
+  const start = (faceHarness?: string, model?: string) => {
     const picked = summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
     const harness = picked ?? summaryHarness ?? faceHarness;
     if (!startsChat || !harness || snapshot.summary?.sessionId) return;
-    void callNative("chat.new", { harness, ...inFolder }).catch(() => undefined);
+    void callNative("chat.new", { harness, ...(model ? { model } : {}), ...inFolder }).catch(() => undefined);
   };
   // A New Tab permission chip is a live menu from its first frame, not an inert placeholder (Leo,
   // 2026-11-07: "I can't click to adjust the bypass
@@ -202,6 +202,13 @@ function PickerChips({
         const cloudHarness = onCloud ? shown.summary?.harness : undefined;
         if (cloudHarness) {
           holdCloudAgentPick({ harness: cloudHarness, model: modelId });
+          return;
+        }
+        // A New Tab model pick belongs in the deferred start. Sending chat.new and chat.model as
+        // separate actions lets the second action race the switch intent, which can unload the page
+        // and start the harness on its default model instead of the chosen family.
+        if (startsChat && snapshot.summary?.harness && !snapshot.summary?.sessionId) {
+          start(undefined, modelId);
           return;
         }
         // This Mac's pick; Cloud's own pick is kept separately and shown again when Cloud is picked.
