@@ -1,10 +1,9 @@
 import {
   FS_NS,
-  STREAM_WINDOW,
   type FsReadStarted,
   type FsWritten,
 } from "@cloud-ts/protocol/ext/index";
-import { hubFor, json, machineFor } from "../streams.ts";
+import { hubFor, json, localStreamBody, machineFor } from "../streams.ts";
 import type { Feature, FeatureCtx, RequestCtx, RouteRequest, Routes } from "./types.ts";
 
 // Files on a machine, over HTTP. The machine does the work and the path checks
@@ -39,39 +38,7 @@ async function download(ctx: FeatureCtx, id: string, req: RouteRequest, rc: Requ
     length = range[2] ? Number(range[2]) - offset + 1 : undefined;
   }
   const s = hubOf(ctx).openLocal(id);
-  // The body pulls: bytes are acked to the machine only as the HTTP client takes them.
-  let pending = 0;
-  let ctl!: ReadableStreamDefaultController<Uint8Array>;
-  const ack = () => {
-    if (pending && (ctl.desiredSize ?? 0) > 0) {
-      s.end.consume(pending);
-      pending = 0;
-    }
-  };
-  const body = new ReadableStream<Uint8Array>(
-    {
-      start(c) {
-        ctl = c;
-        s.end.onData(
-          (d) => {
-            c.enqueue(new Uint8Array(d));
-            pending += d.length;
-            ack();
-          },
-          () => {
-            c.close();
-            s.close();
-          },
-        );
-        void s.closed.then((b) => {
-          if (typeof b.error === "string") c.error(new Error(b.error));
-        });
-      },
-      pull: ack,
-      cancel: () => s.close(),
-    },
-    new ByteLengthQueuingStrategy({ highWaterMark: STREAM_WINDOW / 2 }),
-  );
+  const body = localStreamBody(s);
   let info: FsReadStarted;
   try {
     info = await ctx.requestMachine<FsReadStarted>(id, FS_NS, "read", { path: q.get("path") ?? "", chan: s.chan, offset, length }, 30_000);

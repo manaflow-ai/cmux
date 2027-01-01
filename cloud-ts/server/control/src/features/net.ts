@@ -1,14 +1,13 @@
 import type { Ext } from "@cloud-ts/protocol";
 import {
   NET_NS,
-  STREAM_WINDOW,
   type NetConnect,
   type NetConnected,
   type NetHttpStarted,
   type SshAccess,
   type SshAuthorized,
 } from "@cloud-ts/protocol/ext/index";
-import { hubFor, json, machineFor, replyClient } from "../streams.ts";
+import { hubFor, json, localStreamBody, machineFor, replyClient } from "../streams.ts";
 import type { Feature, FeatureCtx, LiveClient, Routes } from "./types.ts";
 
 // SSH and TCP access to a machine. A machine has no inbound port: a tunnel is a stream channel
@@ -74,38 +73,7 @@ const HOP = new Set(["connection", "keep-alive", "transfer-encoding", "upgrade",
 
 async function preview(ctx: FeatureCtx, id: string, port: number, req: Request, url: URL): Promise<Response> {
   const s = hubOf(ctx).openLocal(id);
-  let pending = 0;
-  let ctl!: ReadableStreamDefaultController<Uint8Array>;
-  const ack = () => {
-    if (pending && (ctl.desiredSize ?? 0) > 0) {
-      s.end.consume(pending);
-      pending = 0;
-    }
-  };
-  const body = new ReadableStream<Uint8Array>(
-    {
-      start(c) {
-        ctl = c;
-        s.end.onData(
-          (d) => {
-            c.enqueue(new Uint8Array(d));
-            pending += d.length;
-            ack();
-          },
-          () => {
-            c.close();
-            s.close();
-          },
-        );
-        void s.closed.then((b) => {
-          if (typeof b.error === "string") c.error(new Error(b.error));
-        });
-      },
-      pull: ack,
-      cancel: () => s.close(),
-    },
-    new ByteLengthQueuingStrategy({ highWaterMark: STREAM_WINDOW / 2 }),
-  );
+  const body = localStreamBody(s);
   const headers: Record<string, string> = {};
   for (const k of ["accept", "accept-language", "range", "if-none-match", "if-modified-since", "user-agent"]) {
     const v = req.headers.get(k);
