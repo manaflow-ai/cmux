@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFi
 import { join, resolve } from "node:path";
 import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
-import { AcpHost } from "../apps/machine/src/agents/acp.ts";
+import { AcpHost, AcpProcess } from "../apps/machine/src/agents/acp.ts";
 import { UpdateMapper, questionFields, toAcpPrompt } from "../apps/machine/src/agents/map.ts";
 import { applyWant, pick, stateFrom, toOptions } from "../apps/machine/src/agents/options.ts";
 import { ACP_KINDS, type AcpKind, HARNESSES, harnessCommand } from "../apps/machine/src/agents/registry.ts";
@@ -603,6 +603,49 @@ test("releasing a chat stops a replacement that is still waiting for initialize"
     unlinkSync(gate);
   }
 });
+
+test("release cancels the turn and reaps only the restarting adapter even if it ignores SIGTERM", async () => {
+  const gate = join(newDir(), "hold");
+  const h = makeHost("ignoreterm", { FAKE_ACP_HOLD_INIT: gate });
+  const sibling = await open(h);
+  const s = await open(h);
+  await turn(s, "!crash");
+  const log = () => readFileSync(join(h.dir, "log"), "utf8");
+  const before = log().length;
+  // Observe the real child through the load reporter, without waiting for initialize to return.
+  const started = Promise.withResolvers<AcpProcess>();
+  const spawn = h.spawnInitialized.bind(h);
+  h.spawnInitialized = (cwd, env, _, signal) => spawn(cwd, env, {
+    step(_, program) { if (program instanceof AcpProcess) started.resolve(program); },
+    end() {},
+  }, signal);
+  writeFileSync(gate, "");
+  let settled: ChatEvent[] | undefined;
+  void turn(s, "stale").then((events) => { settled = events; });
+  const adapter = await started.promise;
+  h.spawnInitialized = spawn;
+  try {
+    await until(() => log().slice(before).endsWith("initialize\n"));
+    s.session.close();
+    await until(() => log().slice(before).includes("SIGTERM\n"));
+    const stale = await until(() => settled, 6500);
+    expect(of(stale, "error")).toEqual([{ t: "error", message: "session closed" }]);
+    expect(of(stale, "turn_end")).toMatchObject([{ stop: "error" }]);
+    expect(of(stale, "turn_start")).toEqual([]);
+    expect(of(stale, "resumed")).toEqual([]);
+    expect(adapter.exited).toBe(false); // cancellation did not wait for the grace period
+    await adapter.proc.exited;
+    expect(adapter.proc.signalCode).toBe("SIGKILL");
+    expect(log().slice(before).split("initialize\n").slice(1)).toEqual(["SIGTERM\n"]);
+    const live = await turn(sibling, "still here");
+    expect(of(live, "resumed")).toEqual([]);
+    expect(said(live)).toBe("still here");
+  } finally {
+    if (!adapter.exited) adapter.proc.kill("SIGKILL");
+    await adapter.proc.exited;
+    unlinkSync(gate);
+  }
+}, 10_000);
 
 test("session/resume is used when the adapter has it; without load or resume the thread says its context is gone", async () => {
   const r = await open(makeHost("resume"));

@@ -10,6 +10,7 @@
 //   FAKE_ACP_STATE     folder where sessions persist across processes (for session/load)
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload,
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
+//                      ignoreterm (acknowledge SIGTERM but keep waiting when initialization is held)
 //   FAKE_ACP_LOG       append every received method to this file
 //   FAKE_ACP_TOOL      a command that session/new (not session/load) starts and leaves running, as a tool server;
 //                      the answer waits until it has made the file $TOOL_UP
@@ -244,6 +245,13 @@ if (process.env.FAKE_ACP_LOG)
     `spawn ${JSON.stringify({ argv: process.argv.slice(2), env: ["OPENAI_BASE_URL", "OPENAI_API_KEY", "CLOUD_TS_MODEL_ROUTE_THREAD"].filter((k) => process.env[k]), thread: process.env.CLOUD_TS_MODEL_ROUTE_THREAD ?? null, base: process.env.OPENAI_BASE_URL ?? null })}\n`,
   );
 
+const hold = process.env.FAKE_ACP_HOLD_INIT;
+if (flags.has("ignoreterm") && hold && existsSync(hold)) {
+  process.on("SIGTERM", () => {
+    if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, "SIGTERM\n");
+  });
+}
+
 async function handle(m: any): Promise<unknown> {
   const p = m.params ?? {};
   if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `${m.method}\n`);
@@ -254,7 +262,7 @@ async function handle(m: any): Promise<unknown> {
   };
   switch (m.method) {
     case "initialize":
-      while (process.env.FAKE_ACP_HOLD_INIT && existsSync(process.env.FAKE_ACP_HOLD_INIT)) await Bun.sleep(5);
+      while (hold && existsSync(hold)) await Bun.sleep(5);
       if (initMs) await Bun.sleep(initMs);
       return {
         protocolVersion: 1,

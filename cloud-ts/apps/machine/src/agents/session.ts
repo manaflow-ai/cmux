@@ -235,7 +235,7 @@ export class AcpSession implements AgentSession {
     const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch, this.lifetime.signal));
     // A move can release this session after initialize answered but before we own the process.
     if (this.lifetime.signal.aborted) {
-      acp.kill();
+      acp.abortInitialization();
       throw new Error("session closed");
     }
     watch?.step("program_answered", acp);
