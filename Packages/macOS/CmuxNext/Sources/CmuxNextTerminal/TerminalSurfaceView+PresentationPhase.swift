@@ -153,7 +153,13 @@ enum TerminalSurfaceReveal {
     static func prepare(_ view: TerminalSurfaceView, targetRect: CGRect, scale: CGFloat) {
         view.presentation.willPrepare(targetRect: targetRect, scale: scale)
         guard targetRect.width >= 1, targetRect.height >= 1 else { return }
-        if view.frame != targetRect { view.frame = targetRect }
+        if view.frame != targetRect {
+            // A surface still shown (its pane revealed again before it parked) reports this size at once; it is the
+            // prediction, so it waits for the reveal's layout (feedback reveal-resize-bounce).
+            view.gridReports.preparesReveal = true
+            view.frame = targetRect
+            view.gridReports.preparesReveal = false
+        }
         view.frameOwnership.wanted = targetRect
         view.frameOwnership.ahead = nil
         view.frameOwnership.pendingAhead = nil
