@@ -108,18 +108,6 @@ public nonisolated enum HomeEngineStrings {
         }
     }
     static var defaultValue: String { String(localized: "home.engine.default", defaultValue: "Default", table: "Home", bundle: .localizedModule) }
-    /// The card's Reactions block (a416): whether a tapback can wake the Chief, and its classifier.
-    static var reactionsSection: String { String(localized: "home.engine.reactions", defaultValue: "Reactions", table: "Home", bundle: .localizedModule) }
-    static var reactionsCanWake: String { String(localized: "home.engine.reactions.canWake", defaultValue: "Wake Chief", table: "Home", bundle: .localizedModule) }
-    static var reactionsOn: String { String(localized: "home.engine.reactions.on", defaultValue: "On", table: "Home", bundle: .localizedModule) }
-    static var reactionsOff: String { String(localized: "home.engine.reactions.off", defaultValue: "Off", table: "Home", bundle: .localizedModule) }
-    static var reactionClassifier: String { String(localized: "home.engine.reactions.classifier", defaultValue: "Classifier", table: "Home", bundle: .localizedModule) }
-    static var reactionHarness: String { String(localized: "home.engine.reactions.harness", defaultValue: "Classifier Harness", table: "Home", bundle: .localizedModule) }
-    static var reactionModel: String { String(localized: "home.engine.reactions.model", defaultValue: "Classifier Model", table: "Home", bundle: .localizedModule) }
-    static var reactionPrompt: String { String(localized: "home.engine.reactions.prompt", defaultValue: "Instructions", table: "Home", bundle: .localizedModule) }
-    /// The harness field's placeholder while neither this Chief nor cmux.json names one.
-    static var reactionHarnessClaudeRoute: String { String(localized: "home.engine.reactions.harnessClaudeRoute", defaultValue: "Claude route", table: "Home", bundle: .localizedModule) }
-    static var reactionPromptBuiltIn: String { String(localized: "home.engine.reactions.promptBuiltIn", defaultValue: "Built-in instructions", table: "Home", bundle: .localizedModule) }
     /// A picker's "Default" item naming what it runs: "Default (claude)", "Default (Opus 5.5)".
     static var defaultNamedFormat: String {
         String(localized: "home.engine.defaultNamed", defaultValue: "Default (%@)", table: "Home", bundle: .localizedModule)
