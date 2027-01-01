@@ -99,6 +99,33 @@ class CheckAgentInstructions(unittest.TestCase):
         self.assertEqual(r.stderr.count("points at no file"), 1, r.stderr)
         self.assertIn("docs/gone.md points at no file", r.stderr)
 
+    def test_instruction_index_links_fail_for_missing_targets(self):
+        for index in ("docs/agent-index.md", "skills/README.md"):
+            with self.subTest(index=index):
+                self.fails_with(
+                    {index: "# Index\n\nRead [the guide](missing.md).\n"},
+                    f"{index}: link to missing.md points at no file",
+                )
+
+    def test_instruction_index_links_pass_for_present_targets(self):
+        files = {
+            "docs/agent-index.md": "# Index\n[skills](../skills/README.md#working)\n",
+            "skills/README.md": "# Working\n[skill](demo/SKILL.md)\n",
+            "skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo.\n---\n",
+            "docs/unrelated.md": "[outside the scope](missing.md)\n",
+        }
+        tmp = self.repo(files)
+        for args in ((), ("--instructions-only",)):
+            with self.subTest(args=args):
+                r = self.run_check(tmp, *args)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_instruction_index_links_are_checked_in_instructions_only_mode(self):
+        tmp = self.repo({"skills/README.md": "[missing](absent/SKILL.md)\n"})
+        r = self.run_check(tmp, "--instructions-only")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("skills/README.md: link to absent/SKILL.md points at no file", r.stderr)
+
     def test_long_skill_description_fails_and_block_scalars_count_their_text(self):
         self.fails_with({"CLAUDE.md": "# Repo\n", "skills/a/SKILL.md": "---\nname: a\ndescription: " + "w " * 600 + "\n---\n# A\n"},
                         "over the 1024 limit")

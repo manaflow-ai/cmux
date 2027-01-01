@@ -13,7 +13,7 @@ that isn't listed, add a line."):
   a dated header reads as current long after it is not);
 - an auto-loaded file over its byte budget, or a skill description over 1024 characters (the Agent
   Skills limit);
-- a relative link in an auto-loaded file that points at no file.
+- a relative link in an auto-loaded file or either instruction index that points at no file.
 
 It reads only the files whose change routes it (SCOPE below), so a pull request is judged on files a
 pull request of that kind can change. A file over budget today is listed in BASELINE with its size: it
@@ -39,6 +39,8 @@ BASELINE = "scripts/ci/agent-instructions-budget.json"
 SCRIPT_NAME = "scripts/ci/agent_instructions.py"
 
 AUTO_LOADED_NAMES = {"CLAUDE.md", "AGENTS.md", "GEMINI.md"}
+# Navigation pages linked from the root instructions, checked for links only.
+LINK_INDEXES = {"docs/agent-index.md", "skills/README.md"}
 # Pages the preamble rule reads besides the instruction files: briefs and plans agents are sent to.
 BRIEF_PREFIXES = ("plans/",)
 EXCLUDED_PREFIXES = ("legacy-skills/", "archive/")
@@ -122,11 +124,17 @@ def check(root: Path, baseline: dict[str, int], briefs: bool = True) -> tuple[li
     files = [p for p in tracked_files(root) if not excluded(p)]
     for path in files:
         auto, skill, brief = is_auto_loaded(path), is_skill(path), briefs and is_brief(path)
-        if not (auto or skill or brief):
+        index = path in LINK_INDEXES
+        if not (auto or skill or brief or index):
             continue
         text = read(root, path)
         if text is None:
             continue
+        if auto or index:
+            for target in dead_links(root, path, text):
+                problems.append(f"{path}: link to {target} points at no file")
+        if index:
+            continue  # Indexes are navigation pages, not auto-loaded instructions.
         for n, line in enumerate(text.split("\n"), 1):
             if PERSON_PREAMBLE.search(line):
                 problems.append(f"{path}:{n}: per-person preamble; state the rule for everyone, without an owner or date")
@@ -149,8 +157,6 @@ def check(root: Path, baseline: dict[str, int], briefs: bool = True) -> tuple[li
                 problems.append(f"{path}: {size} bytes, over the {budget}-byte budget for an auto-loaded instruction file")
             elif size > allowed:
                 problems.append(f"{path}: {size} bytes, grew past its recorded {allowed} bytes (budget {budget}); it may only shrink")
-        for target in dead_links(root, path, text):
-            problems.append(f"{path}: link to {target} points at no file")
     return problems, sizes
 
 
