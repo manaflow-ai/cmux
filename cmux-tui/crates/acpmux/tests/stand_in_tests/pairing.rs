@@ -73,12 +73,7 @@ impl C {
     /// (`hub/person.rs`), as in `peer_integration.rs`.
     async fn new(h: Arc<Hub>) -> Self {
         let _ = h.person.install_spawn_key(PERSON_KEY);
-        let (in_tx, in_rx) = mpsc::channel(64);
-        let (out_tx, out_rx) = mpsc::channel(4096);
-        tokio::spawn(serve_connection(h, in_rx, out_tx));
-        let mut c = C { tx: in_tx, rx: out_rx, next: 0 };
-        let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "t"}});
-        let init = c.call(method::INITIALIZE, hello).await.unwrap();
+        let (mut c, init) = Self::shell(h).await;
         let challenge = &init["_meta"]["acpmux"]["personChallenge"];
         let proof = acpmux::hub::person::person_proof(
             PERSON_KEY,
@@ -89,6 +84,17 @@ impl C {
         .unwrap();
         c.call("_acpmux/person_prove", json!({"proof": proof})).await.unwrap();
         c
+    }
+
+    /// A client that proves no person, as a command in a terminal: it, and its `initialize`.
+    async fn shell(h: Arc<Hub>) -> (Self, Value) {
+        let (in_tx, in_rx) = mpsc::channel(64);
+        let (out_tx, out_rx) = mpsc::channel(4096);
+        tokio::spawn(serve_connection(h, in_rx, out_tx));
+        let mut c = C { tx: in_tx, rx: out_rx, next: 0 };
+        let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "t"}});
+        let init = c.call(method::INITIALIZE, hello).await.unwrap();
+        (c, init)
     }
 
     async fn call(&mut self, m: &str, p: Value) -> Result<Value, String> {
@@ -507,4 +513,38 @@ async fn pairing_the_minter_mints_lists_and_revokes_over_its_socket() {
     assert_eq!(r["revoked"]["kind"], "ticket");
     let list = cb.call(method::MUX_PAIR_LIST, json!({})).await.unwrap();
     assert_eq!(list["tickets"][0]["state"], "revoked");
+}
+
+/// Another of the person's machines that may open a workspace here reaches this socket from its
+/// terminal. A ticket or a credential it made would let it in after that access is off, so on a
+/// machine a person sits at only the person makes one. The machine lists and revokes as before.
+#[tokio::test]
+async fn pairing_only_the_person_makes_a_credential_where_an_app_runs() {
+    let asks = [
+        (method::MUX_PAIR_TICKET_NEW, json!({"role": "client", "url": "wss://b.example/acp"})),
+        (method::MUX_PAIR_TICKET_NEW, json!({"role": "daemon", "url": "wss://b.example/acp"})),
+        (method::MUX_PAIR_ISSUE, json!({"name": "far", "role": "client"})),
+        (method::MUX_PAIR_ISSUE, json!({"name": "far", "role": "read-only"})),
+    ];
+    let b = hub();
+    let mut person = C::new(b.clone()).await;
+    let (mut shell, _) = C::shell(b.clone()).await;
+    for (m, params) in &asks {
+        let refused = shell.call(m, params.clone()).await.expect_err("a terminal made one");
+        assert!(refused.contains("cmux app"), "{m}: {refused}");
+    }
+    let list = person.call(method::MUX_PAIR_LIST, json!({})).await.unwrap();
+    assert_eq!((&list["tickets"], &list["devices"]), (&json!([]), &json!([])), "{list}");
+    let made = person.call(asks[2].0, asks[2].1.clone()).await.unwrap();
+    assert!(shell.call(method::MUX_PAIR_LIST, json!({})).await.is_ok());
+    shell.call(method::MUX_PAIR_REVOKE, json!({"id": made["deviceId"]})).await.unwrap();
+}
+
+/// A server with no cmux app has nobody to prove: its terminal pairs it, as before.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn pairing_a_machine_with_no_app_makes_a_credential_from_its_terminal() {
+    let (mut shell, _) = C::shell(hub()).await;
+    let params = json!({"role": "client", "url": "wss://b.example/acp"});
+    assert!(shell.call(method::MUX_PAIR_TICKET_NEW, params).await.is_ok());
 }
