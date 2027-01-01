@@ -423,7 +423,7 @@ impl<'a> FloatingRule<'a> {
         if let Some(origin) = most_recent(self.panes, tiled) {
             let (members, target) = self.way(origin, direction);
             if let Some(at) = members.iter().position(|member| *member == pane) {
-                let next = members.get(at + 1).copied();
+                let next = members.get(at.saturating_add(1)).copied();
                 return next.or(target).or_else(|| self.nearest(pane, direction));
             }
             let (back, _) = self.way(origin, direction.opposite());

@@ -261,7 +261,7 @@ pub fn trade(input: &TradeInput) -> Option<TradeCandidates> {
         (input.left_width + move_points, input.right_width - move_points);
     let (left_ideal, right_ideal) = (ideal(input.left_fraction), ideal(input.right_fraction));
     let shift = (left_shown - left_ideal + right_ideal - right_shown) / 2.0;
-    let kept = |width: f64| f64::from(share_of(width, unit, gap) as f32);
+    let kept = |width: f64| f64::from(crate::num::f64_to_f32_round(share_of(width, unit, gap)));
     Some(TradeCandidates {
         move_points,
         first: (kept(left_ideal + shift), kept(right_ideal - shift)),
@@ -298,7 +298,9 @@ pub fn row_heights(input: &RowInput<'_>, out: &mut [i64]) -> bool {
     if index >= count || input.minimum_heights.len() != count || out.len() != count {
         return false;
     }
-    let Some(upper) = (if index + 1 < count { Some(index) } else { index.checked_sub(1) }) else {
+    let Some(upper) =
+        (if index.saturating_add(1) < count { Some(index) } else { index.checked_sub(1) })
+    else {
         return false;
     };
     let height = |row: usize| rows.get(row).copied().unwrap_or(0);
@@ -318,16 +320,17 @@ pub fn row_heights(input: &RowInput<'_>, out: &mut [i64]) -> bool {
             )
         };
         let exact = (minimum + gap) / (column_height + gap) * 1000.0 * stack_scale;
-        let mut stored = (exact.floor() as i64).max(ROW_RANGE.0).min(ROW_RANGE.1);
+        let mut stored =
+            crate::num::f64_to_i64_clamped(exact.floor()).max(ROW_RANGE.0).min(ROW_RANGE.1);
         while stored > ROW_RANGE.0 && shown(stored) > minimum {
-            stored -= 1;
+            stored = stored.saturating_sub(1);
         }
-        while stored < ROW_RANGE.1 && shown(stored + 1) <= minimum {
-            stored += 1;
+        while stored < ROW_RANGE.1 && shown(stored.saturating_add(1)) <= minimum {
+            stored = stored.saturating_add(1);
         }
         stored
     };
-    let step = (input.delta * 1000.0 * stack_scale).round() as i64;
+    let step = crate::num::f64_to_i64_clamped((input.delta * 1000.0 * stack_scale).round());
     if step == 0 {
         return false;
     }
@@ -345,11 +348,13 @@ pub fn row_heights(input: &RowInput<'_>, out: &mut [i64]) -> bool {
     };
     out.copy_from_slice(rows);
     if fills {
-        let pair = height(upper).saturating_add(height(upper + 1));
+        let pair = height(upper).saturating_add(height(upper.saturating_add(1)));
         let low = floor(upper).max(pair.saturating_sub(ROW_RANGE.1));
-        let high = pair.saturating_sub(floor(upper + 1)).min(ROW_RANGE.1);
+        let high = pair.saturating_sub(floor(upper.saturating_add(1))).min(ROW_RANGE.1);
         let Some(next) = stepped(low, high) else { return false };
-        let Some([first, second]) = out.get_mut(upper..upper + 2) else { return false };
+        let Some([first, second]) = out.get_mut(upper..upper.saturating_add(2)) else {
+            return false;
+        };
         *first = next;
         *second = pair.saturating_sub(next);
     } else {

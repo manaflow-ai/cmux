@@ -118,18 +118,21 @@ pub(super) fn reset(tx: &mut Tx) -> Result<(), Refusal> {
         let current: Option<Vec<String>> = indexes
             .iter()
             .map(|&index| {
-                tx.doc
-                    .section(&layout[index].0.id)
+                layout
+                    .get(index)
+                    .and_then(|(sec, _)| tx.doc.section(&sec.id))
                     .filter(|existing| existing.region == *region)
                     .map(|existing| existing.order.clone())
             })
             .collect();
         let keys = match current {
-            Some(keys) if keys.windows(2).all(|pair| pair[0] < pair[1]) => keys,
+            Some(keys) if keys.windows(2).all(|pair| matches!(pair, [a, b] if a < b)) => keys,
             _ => order_key::spread(indexes.len()),
         };
         for (&index, key) in indexes.iter().zip(keys) {
-            layout[index].0.order = key;
+            if let Some((sec, _)) = layout.get_mut(index) {
+                sec.order = key;
+            }
         }
     }
     let kept: HashSet<SectionId> = layout.iter().map(|(section, _)| section.id.clone()).collect();

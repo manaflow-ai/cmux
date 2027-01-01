@@ -142,7 +142,7 @@ pub(super) fn nesting(links: &[Link<'_>], parents: &[Option<usize>]) -> Nesting 
         // Rows stay open while the next one lists under them; a group or an item closes all.
         let keep = match (link, parent) {
             (Some(_), Some(parent)) => {
-                open.iter().rposition(|row| row == parent).map_or(0, |p| p + 1)
+                open.iter().rposition(|row| row == parent).map_or(0, |p| p.saturating_add(1))
             }
             _ => 0,
         };
@@ -336,9 +336,9 @@ pub(super) fn reorder_slot(
     let (mut at, mut staying) = (0, 0);
     while staying < wanted && at < rows.len() {
         if !rows.get(at).copied().flatten().is_some_and(|ws| moving.contains(ws.id.as_str())) {
-            staying += 1;
+            staying = staying.saturating_add(1);
         }
-        at += 1;
+        at = at.saturating_add(1);
     }
     Position { index: wire(at), ..slot.clone() }
 }
@@ -509,7 +509,7 @@ pub(super) fn attach(ids: &[String], creator: &str, sections: &mut [Section]) ->
             return false;
         }
         at = up.get(row).copied();
-        steps += 1;
+        steps = steps.saturating_add(1);
     }
     let Some(section) = sections.get(home.section) else { return false };
     if already_children(&named, creator, &home, section) {
@@ -559,7 +559,7 @@ fn already_children(
     };
     let parents = parents(&links);
     let nesting = nesting(&links, &parents);
-    let mut found = 0;
+    let mut found: usize = 0;
     for (row, ws) in links.iter().enumerate() {
         let Some(ws) = ws else { continue };
         if !named.contains(ws.id.as_str()) {
@@ -571,7 +571,7 @@ fn already_children(
         if !(inside && under.is_some_and(|under| under.id == creator && creates(under, ws))) {
             return false;
         }
-        found += 1;
+        found = found.saturating_add(1);
     }
     found == named.len()
 }
@@ -589,5 +589,5 @@ fn after_subtree(creator: &str, machine: &str, sections: &[Section]) -> Option<P
         .position(|link| link.is_some_and(|ws| ws.id == creator && ws.machine == machine))?;
     let children = children(&parents(&links));
     let last = subtree(row, &children).into_iter().max().unwrap_or(row);
-    Some(Position { section: section.id.clone(), group, index: wire(last + 1) })
+    Some(Position { section: section.id.clone(), group, index: wire(last.saturating_add(1)) })
 }

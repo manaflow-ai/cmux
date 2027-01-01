@@ -163,7 +163,7 @@ fn ancestors<'a>(pane: &str, node: &'a Node, path: &mut Vec<&'a Node>) -> bool {
 
 /// `EvenSplitRatios.weight`: cells along `axis`, the split pane counting as two.
 fn weight(node: &Node, pane: &str, axis: Axis) -> f64 {
-    (node.cell_count(axis) + usize::from(node.contains(pane))) as f64
+    (node.cell_count(axis).saturating_add(usize::from(node.contains(pane)))) as f64
 }
 
 fn collect(node: &Node, pane: &str, axis: Axis, result: &mut Vec<RatioChange>) {
@@ -293,7 +293,7 @@ pub fn equalize(screen: &EqualizeScreen) -> EqualizeOutcome {
             .flatten()
             .filter(|column| column.dock.as_ref().is_some_and(|dock| dock.mode == "docked"))
             .count();
-        has_columns = strip + sides > 1;
+        has_columns = strip.saturating_add(sides) > 1;
         values.extend(
             equalizer
                 .resizes()
@@ -335,7 +335,7 @@ impl ColumnEqualizer<'_> {
 
     /// `equalWidth(stripColumns:)`: the width each of `count` strip columns and the docked sides get.
     fn equal_width(&self, sides: usize, count: usize) -> f64 {
-        let total = (sides + count) as f64;
+        let total = (sides.saturating_add(count)) as f64;
         (self.viewport_width - (total + 1.0) * self.gap) / total
     }
 
@@ -455,7 +455,7 @@ pub fn new_column_plan(
             {
                 shared.push(anchor);
             }
-            new_column_plan_width(1.0 / (shared.len() + 1) as f64)
+            new_column_plan_width(1.0 / (shared.len().saturating_add(1)) as f64)
         }
     }
 }
@@ -581,7 +581,8 @@ pub fn auto_split(
         if !(frame.shown_width() > 0.0 && frame.shown_height() > 0.0) {
             continue;
         }
-        let rank = recent.iter().position(|id| id == pane).unwrap_or(recent.len() + order);
+        let rank =
+            recent.iter().position(|id| id == pane).unwrap_or(recent.len().saturating_add(order));
         let area = frame.shown_width() * frame.shown_height();
         if let Some((_, current, current_rank)) = best {
             let current_area = current.shown_width() * current.shown_height();

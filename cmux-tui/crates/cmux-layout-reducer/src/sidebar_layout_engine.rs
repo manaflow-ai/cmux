@@ -8,7 +8,9 @@
 //! The Done fold and the session tree helpers below mirror `sidebar_list_rules` (cmux#57677) privately until that
 //! module is on this base; dedupe them once it is.
 
+use crate::sidebar_layout_engine_prep::{listing_each_workspace_once, without_archived};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 // MARK: - Wire
@@ -100,7 +102,7 @@ pub enum Node {
 }
 
 impl Node {
-    fn workspaces(&self) -> &[Workspace] {
+    pub(crate) fn workspaces(&self) -> &[Workspace] {
         match self {
             Node::Workspace(ws) => std::slice::from_ref(ws),
             Node::Group(g) => &g.workspaces,
@@ -851,15 +853,21 @@ fn runs(drawn: &[Entry]) -> Vec<Vec<Entry>> {
 
 /// `foldingDone`: the drawn order with the Done, settled, automatic and archived runs folded at the end and the
 /// row limit's Show more.
-fn folding_done<'a>(
-    drawn: &[Entry],
+fn folding_done<'a, 'b>(
+    drawn: &'b [Entry],
     workspace: &dyn Fn(isize) -> Option<&'a Workspace>,
     id: &FoldId,
     limits: &dyn Fn(isize) -> bool,
     o: &Options,
-) -> Vec<Entry> {
-    if o.filter_matches.is_some() {
-        return drawn.to_vec();
+) -> Cow<'b, [Entry]> {
+    if o.filter_matches.is_some()
+        || (!o.folds_archived
+            && !o.folds_done
+            && o.settled.is_empty()
+            && o.automatic.is_empty()
+            && o.row_limit == 0)
+    {
+        return Cow::Borrowed(drawn);
     }
     let (mut shown, mut done, mut settled, mut automatic, mut archived) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -892,7 +900,7 @@ fn folding_done<'a>(
             listed.extend(folded);
         }
     }
-    listed
+    Cow::Owned(listed)
 }
 
 fn limiting<'a>(
@@ -944,7 +952,10 @@ fn gap_entry(
     count: usize,
 ) -> Option<isize> {
     let gap = gap?;
-    if gap.section != *section || gap.group.as_deref() != group || gap.index > count as isize {
+    if gap.section != *section
+        || gap.group.as_deref() != group
+        || gap.index > isize::try_from(count).unwrap_or(isize::MAX)
+    {
         return None;
     }
     if !drawn.iter().any(|e| e.0 < 0 || e.1 > 0) {
@@ -1164,71 +1175,8 @@ fn folder_buckets(nodes: &[&Node]) -> (Vec<String>, HashMap<String, Vec<usize>>)
 
 // MARK: - One row per workspace, archived rows (`+OneRowPerWorkspace`, `+ArchiveSection`)
 
-/// `listingEachWorkspaceOnce`: each workspace id listed once, by the first section that lists it.
-fn listing_each_workspace_once(sections: &[Section]) -> Vec<Section> {
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut repeated: HashSet<&str> = HashSet::new();
-    for section in sections {
-        for ws in section.nodes.iter().flat_map(Node::workspaces) {
-            if !seen.insert(&ws.id) {
-                repeated.insert(&ws.id);
-            }
-        }
-    }
-    if repeated.is_empty() {
-        return sections.to_vec();
-    }
-    let mut owner: HashMap<&str, SectionId> = HashMap::new();
-    for section in sections {
-        for ws in section.nodes.iter().flat_map(Node::workspaces) {
-            if repeated.contains(ws.id.as_str()) && !owner.contains_key(ws.id.as_str()) {
-                owner.insert(&ws.id, section.id());
-            }
-        }
-    }
-    sections
-        .iter()
-        .map(|section| {
-            let id = section.id();
-            let mut kept: HashSet<String> = HashSet::new();
-            let mut keeps = |ws: &Workspace| match owner.get(ws.id.as_str()) {
-                None => true,
-                Some(stays) => *stays == id && kept.insert(ws.id.clone()),
-            };
-            let nodes = section
-                .nodes
-                .iter()
-                .filter_map(|node| match node {
-                    Node::Workspace(ws) => keeps(ws).then(|| node.clone()),
-                    Node::Group(group) => {
-                        let mut g = group.clone();
-                        let (mut workspaces, mut items) = (Vec::new(), Vec::new());
-                        for member in group.members() {
-                            match member {
-                                Member::Workspace(ws) => {
-                                    if keeps(ws) {
-                                        workspaces.push(ws.clone());
-                                    }
-                                }
-                                Member::Item(item) => items.push(GroupItem {
-                                    item: item.clone(),
-                                    after: workspaces.last().map(|w: &Workspace| w.id.clone()),
-                                }),
-                            }
-                        }
-                        (g.workspaces, g.items) = (workspaces, items);
-                        Some(Node::Group(g))
-                    }
-                    Node::Item(_) => Some(node.clone()),
-                })
-                .collect();
-            Section { nodes, ..section.clone_without_nodes() }
-        })
-        .collect()
-}
-
 impl Section {
-    fn clone_without_nodes(&self) -> Section {
+    pub(crate) fn clone_without_nodes(&self) -> Section {
         Section {
             kind: self.kind.clone(),
             is_collapsed: self.is_collapsed,
@@ -1241,81 +1189,6 @@ impl Section {
 
 /// `SidebarDocStore.pinnedSection`.
 pub(crate) const DOC_PINNED_SECTION: &str = "sec_pinned";
-
-/// `withoutArchived`: the sections without their archived rows and groups; `active` keeps its place.
-fn without_archived(sections: Vec<Section>, active: Option<&str>) -> Vec<Section> {
-    sections
-        .into_iter()
-        .map(|section| {
-            if section.id() == SectionId::Pinned || section.doc_id() == Some(DOC_PINNED_SECTION) {
-                return section;
-            }
-            let (mut holds_active, mut holds_live, mut holds_rows) =
-                (HashSet::<String>::new(), HashSet::<String>::new(), HashSet::<String>::new());
-            for node in section.nodes.iter().rev() {
-                let Node::Group(g) = node else { continue };
-                let id = &g.id;
-                if let Some(active) = active
-                    && g.workspaces.iter().any(|w| w.id == active)
-                {
-                    holds_active.insert(id.clone());
-                }
-                if !g.workspaces.is_empty() || !g.items.is_empty() {
-                    holds_rows.insert(id.clone());
-                }
-                if g.workspaces.iter().any(|w| !w.archived)
-                    || g.items.iter().any(|i| !i.item.archived)
-                {
-                    holds_live.insert(id.clone());
-                }
-                if g.is_archived {
-                    holds_live.remove(id);
-                }
-                let Some(parent) = &g.parent else { continue };
-                if holds_active.contains(id) {
-                    holds_active.insert(parent.clone());
-                }
-                if holds_rows.contains(id) {
-                    holds_rows.insert(parent.clone());
-                }
-                if holds_live.contains(id) {
-                    holds_live.insert(parent.clone());
-                }
-            }
-            let mut kept: HashSet<String> = HashSet::new();
-            let mut live = section.clone_without_nodes();
-            for node in section.nodes {
-                match node {
-                    Node::Workspace(ws) => {
-                        if !ws.archived || Some(ws.id.as_str()) == active {
-                            live.nodes.push(Node::Workspace(ws));
-                        }
-                    }
-                    Node::Item(item) => {
-                        if !item.archived {
-                            live.nodes.push(Node::Item(item));
-                        }
-                    }
-                    Node::Group(mut g) => {
-                        let parent_kept = g.parent.as_ref().is_none_or(|p| kept.contains(p));
-                        let stays = holds_active.contains(&g.id)
-                            || (parent_kept
-                                && !g.is_archived
-                                && (holds_live.contains(&g.id) || !holds_rows.contains(&g.id)));
-                        if !stays {
-                            continue;
-                        }
-                        kept.insert(g.id.clone());
-                        g.workspaces.retain(|w| !w.archived || Some(w.id.as_str()) == active);
-                        g.items.retain(|i| !i.item.archived);
-                        live.nodes.push(Node::Group(g));
-                    }
-                }
-            }
-            live
-        })
-        .collect()
-}
 
 // MARK: - Projects and Recents (`+Recents`)
 
@@ -1560,17 +1433,21 @@ impl<'o> Builder<'o> {
         filtering: bool,
     ) {
         let o = self.o;
-        let shown: HashSet<&str> = children.iter().map(|w| w.id.as_str()).collect();
-        let members: Vec<Member<'_>> = group
-            .members()
-            .into_iter()
-            .filter(|m| match m {
-                Member::Workspace(ws) => shown.contains(ws.id.as_str()),
-                Member::Item(item) => {
-                    !filtering && o.excluded_item.as_deref() != Some(item.id.as_str())
-                }
-            })
-            .collect();
+        let members: Vec<Member<'_>> = if group.items.is_empty() {
+            children.iter().copied().map(Member::Workspace).collect()
+        } else {
+            let shown: HashSet<&str> = children.iter().map(|w| w.id.as_str()).collect();
+            group
+                .members()
+                .into_iter()
+                .filter(|m| match m {
+                    Member::Workspace(ws) => shown.contains(ws.id.as_str()),
+                    Member::Item(item) => {
+                        !filtering && o.excluded_item.as_deref() != Some(item.id.as_str())
+                    }
+                })
+                .collect()
+        };
         let group_collapsed = group.is_collapsed && !filtering;
         let gid = Some(group.id.as_str());
         if let Some(sole) = sole_member(group, &members, has_subgroups, o)
@@ -1642,19 +1519,27 @@ impl<'o> Builder<'o> {
             Some(Member::Workspace(ws)) => Some(*ws),
             _ => None,
         };
-        let ids: Vec<Option<&str>> = members
-            .iter()
-            .map(|m| match m {
-                Member::Workspace(ws) => Some(ws.id.as_str()),
-                Member::Item(_) => None,
-            })
-            .collect();
-        let member_tree = tree_rows(&ids, &member_ws, o.session_tree.as_ref(), filtering);
+        let member_tree;
         let mut member_tree_row: HashMap<usize, &TreeRow> = HashMap::new();
-        for row in member_tree.iter().filter(|r| r.fold.is_some()) {
-            member_tree_row.entry(row.index).or_insert(row);
-        }
-        let entries: Vec<Entry> = member_tree.iter().map(|r| (r.index as isize, r.depth)).collect();
+        let entries: Vec<Entry> = if o.session_tree.is_some() {
+            let ids: Vec<Option<&str>> = members
+                .iter()
+                .map(|m| match m {
+                    Member::Workspace(ws) => Some(ws.id.as_str()),
+                    Member::Item(_) => None,
+                })
+                .collect();
+            member_tree = tree_rows(&ids, &member_ws, o.session_tree.as_ref(), filtering);
+            for row in member_tree.iter().filter(|r| r.fold.is_some()) {
+                member_tree_row.entry(row.index).or_insert(row);
+            }
+            member_tree
+                .iter()
+                .map(|r| (isize::try_from(r.index).unwrap_or(isize::MAX), r.depth))
+                .collect()
+        } else {
+            (0..members.len()).map(|i| (isize::try_from(i).unwrap_or(isize::MAX), 0)).collect()
+        };
         let by_entry = |i: isize| usize::try_from(i).ok().and_then(member_ws);
         let drawn = folding_done(&entries, &by_entry, &fold, &|_| true, o);
         let folded_gap = gap_entry(&drawn, o.gap.as_ref(), section, gid, members.len());
@@ -1709,7 +1594,7 @@ impl<'o> Builder<'o> {
         {
             self.open_gap(section, gid, gap.index);
         }
-        self.open_gap(section, gid, members.len() as isize);
+        self.open_gap(section, gid, isize::try_from(members.len()).unwrap_or(isize::MAX));
     }
 
     /// One node of a section at its model index (`make`'s `emit`).
@@ -1723,7 +1608,7 @@ impl<'o> Builder<'o> {
         ctx: &EmitContext,
     ) {
         if opens_gap {
-            self.open_gap(section, None, index as isize);
+            self.open_gap(section, None, isize::try_from(index).unwrap_or(isize::MAX));
         }
         match entry.0 {
             Node::Workspace(ws) => {
@@ -1752,13 +1637,24 @@ impl<'o> Builder<'o> {
             }
             Node::Group(group) => {
                 let has_subgroups = ctx.subgroup_parents.contains(group.id.as_str());
-                self.append_group(group, &entry.1, index, section, has_subgroups, ctx.filtering);
+                let children = match &entry.1 {
+                    NodeChildren::Empty => &[][..],
+                    NodeChildren::One(ws) => std::slice::from_ref(ws),
+                    NodeChildren::Many(v) => v.as_slice(),
+                };
+                self.append_group(group, children, index, section, has_subgroups, ctx.filtering);
             }
         }
     }
 }
 
-type NodeEntry<'a> = (&'a Node, Vec<&'a Workspace>);
+enum NodeChildren<'a> {
+    Empty,
+    One(&'a Workspace),
+    Many(Vec<&'a Workspace>),
+}
+
+type NodeEntry<'a> = (&'a Node, NodeChildren<'a>);
 
 struct EmitContext<'a> {
     subgroup_parents: HashSet<&'a str>,
@@ -1824,10 +1720,10 @@ fn live_depth(
         &HashSet::new(),
     )
     .into_iter()
-    .map(|(i, d)| (i as isize, d))
+    .map(|(i, d)| (isize::try_from(i).unwrap_or(isize::MAX), d))
     .collect();
     let drawn = folding_done(&order, &|_| Some(ws), fold, &|_| true, o);
-    match drawn.as_slice() {
+    match drawn.as_ref() {
         [(0, depth)] => Some(*depth),
         _ => None,
     }
@@ -1922,7 +1818,27 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
     };
     let recents = draws_recents(o).then(|| splitting_recents(&live, o));
     let sections: &[Section] = recents.as_ref().map_or(&live, |r| &r.sections);
-    let mut b = Builder { o, m, gap_height, rows: Vec::new(), y: m.top_padding, gap_y: None };
+    let est_rows: usize = sections
+        .iter()
+        .map(|s| {
+            s.nodes
+                .iter()
+                .map(|n| match n {
+                    Node::Group(g) => g.workspaces.len().saturating_add(1),
+                    _ => 1,
+                })
+                .sum::<usize>()
+                .saturating_add(1)
+        })
+        .sum();
+    let mut b = Builder {
+        o,
+        m,
+        gap_height,
+        rows: Vec::with_capacity(est_rows),
+        y: m.top_padding,
+        gap_y: None,
+    };
     let filtering = o.filter_matches.is_some();
     let machine_count = sections.iter().filter(|s| s.machine().is_some()).count();
     let lists_any_machine_row =
@@ -1977,22 +1893,22 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
             }
             continue;
         }
-        let mut nodes: Vec<NodeEntry<'_>> = Vec::new();
+        let mut nodes: Vec<NodeEntry<'_>> = Vec::with_capacity(section.nodes.len());
         let mut hidden_groups: HashSet<&str> = HashSet::new();
-        let subgroup_parents: HashSet<&str> = section
-            .nodes
-            .iter()
-            .filter_map(|n| match n {
-                Node::Group(g) => g.parent.as_deref(),
-                _ => None,
-            })
-            .collect();
+        let mut subgroup_parents: HashSet<&str> = HashSet::new();
+        for n in &section.nodes {
+            if let Node::Group(g) = n
+                && let Some(p) = g.parent.as_deref()
+            {
+                subgroup_parents.insert(p);
+            }
+        }
         let path = if filtering { path_to_match(section, o) } else { HashSet::new() };
         for node in &section.nodes {
             match node {
                 Node::Workspace(ws) => {
                     if o.visible(ws) {
-                        nodes.push((node, vec![ws]));
+                        nodes.push((node, NodeChildren::One(ws)));
                     }
                 }
                 Node::Group(g) => {
@@ -2011,11 +1927,11 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
                     if g.is_collapsed && !filtering {
                         hidden_groups.insert(&g.id);
                     }
-                    nodes.push((node, children));
+                    nodes.push((node, NodeChildren::Many(children)));
                 }
                 Node::Item(item) => {
                     if !filtering && o.excluded_item.as_deref() != Some(item.id.as_str()) {
-                        nodes.push((node, Vec::new()));
+                        nodes.push((node, NodeChildren::Empty));
                     }
                 }
             }
@@ -2138,24 +2054,31 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
             o.grouping.groups_by_folder() && machine.is_some() && machine_count == 1 && !filtering;
         if !by_folder {
             let fold = FoldId::list(&sid, None);
-            let ids: Vec<Option<&str>> = nodes
-                .iter()
-                .map(|n| match n.0 {
-                    Node::Workspace(ws) => Some(ws.id.as_str()),
-                    _ => None,
-                })
-                .collect();
-            let tree = tree_rows(&ids, &node_ws, o.session_tree.as_ref(), filtering);
+            let tree;
             let mut tree_row: HashMap<usize, &TreeRow> = HashMap::new();
-            for row in &tree {
-                tree_row.entry(row.index).or_insert(row);
-            }
-            let entries: Vec<Entry> = tree.iter().map(|r| (r.index as isize, r.depth)).collect();
+            let entries: Vec<Entry> = if o.session_tree.is_some() {
+                let ids: Vec<Option<&str>> = nodes
+                    .iter()
+                    .map(|n| match n.0 {
+                        Node::Workspace(ws) => Some(ws.id.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                tree = tree_rows(&ids, &node_ws, o.session_tree.as_ref(), filtering);
+                for row in &tree {
+                    tree_row.entry(row.index).or_insert(row);
+                }
+                tree.iter()
+                    .map(|r| (isize::try_from(r.index).unwrap_or(isize::MAX), r.depth))
+                    .collect()
+            } else {
+                (0..nodes.len()).map(|i| (isize::try_from(i).unwrap_or(isize::MAX), 0)).collect()
+            };
             let by_entry = |i: isize| usize::try_from(i).ok().and_then(node_ws);
             let limits = |i: isize| usize::try_from(i).ok().and_then(node_ws).is_some();
             let drawn = folding_done(&entries, &by_entry, &fold, &limits, o);
             let folded_gap = gap_entry(&drawn, o.gap.as_ref(), &sid, None, nodes.len());
-            for &(index, depth) in &drawn {
+            for &(index, depth) in drawn.as_ref() {
                 if Some(index) == folded_gap
                     && let Some(gap) = &o.gap
                 {
@@ -2177,7 +2100,7 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
             {
                 b.open_gap(&sid, None, gap.index);
             }
-            b.open_gap(&sid, None, nodes.len() as isize);
+            b.open_gap(&sid, None, isize::try_from(nodes.len()).unwrap_or(isize::MAX));
             continue;
         }
         for (index, entry) in nodes.iter().enumerate() {
@@ -2214,10 +2137,11 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
                 folder: Some(folder),
                 ..FoldId::list(&sid, None)
             };
-            let entries: Vec<Entry> = indices.iter().map(|&i| (i as isize, 0)).collect();
+            let entries: Vec<Entry> =
+                indices.iter().map(|&i| (isize::try_from(i).unwrap_or(isize::MAX), 0)).collect();
             let by_entry = |i: isize| usize::try_from(i).ok().and_then(node_ws);
             let drawn = folding_done(&entries, &by_entry, &fold, &|_| true, &settling);
-            for (index, depth) in drawn {
+            for &(index, depth) in drawn.as_ref() {
                 match usize::try_from(index) {
                     Ok(i) => {
                         if let Some(entry) = nodes.get(i) {
@@ -2228,7 +2152,7 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
                 }
             }
         }
-        b.open_gap(&sid, None, nodes.len() as isize);
+        b.open_gap(&sid, None, isize::try_from(nodes.len()).unwrap_or(isize::MAX));
     }
     place_recents(&mut b, &mut first_section);
     chats.place_earlier(&mut b.y);

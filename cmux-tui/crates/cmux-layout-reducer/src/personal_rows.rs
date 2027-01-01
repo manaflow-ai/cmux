@@ -194,7 +194,8 @@ pub fn apply(rows: &[Value], changes: &Value) -> Option<Vec<Value>> {
 
     let held = places(rows)?;
     // Every row said gone is held, and none is named twice.
-    let mut leaving: HashSet<(&str, &str)> = HashSet::with_capacity(removed.len() + placed.len());
+    let mut leaving: HashSet<(&str, &str)> =
+        HashSet::with_capacity(removed.len().saturating_add(placed.len()));
     for (session, workspace) in &removed {
         let named = (session.as_str(), workspace.as_str());
         if !held.contains_key(&named) || !leaving.insert(named) {
@@ -222,7 +223,7 @@ pub fn apply(rows: &[Value], changes: &Value) -> Option<Vec<Value>> {
             None => 0,
             Some((session, workspace)) => {
                 let named = (session.as_str(), workspace.as_str());
-                next.iter().position(|row| key(row) == Some(named))? + 1
+                next.iter().position(|row| key(row) == Some(named))?.saturating_add(1)
             }
         };
         next.insert(at, row);

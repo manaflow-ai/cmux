@@ -65,19 +65,19 @@ pub fn plan(request: &Request) -> Plan {
             continue;
         }
         let started = command.since_ms.min(now);
-        let age = now - started;
+        let age = now.saturating_sub(started);
         let due = if age < COMMAND_AFTER_MS {
-            COMMAND_AFTER_MS - age
+            COMMAND_AFTER_MS.saturating_sub(age)
         } else {
             // Output from before the command started is the prompt's, not the command's.
             let printed = command.output_ms.map_or(started, |at| at.clamp(started, now));
-            let silent = now - printed;
+            let silent = now.saturating_sub(printed);
             if silent >= QUIET_MS {
                 out.quiet.push(index);
                 continue;
             }
-            out.running += 1;
-            QUIET_MS - silent
+            out.running = out.running.saturating_add(1);
+            QUIET_MS.saturating_sub(silent)
         };
         out.recheck_ms = Some(out.recheck_ms.map_or(due, |next| next.min(due)));
     }

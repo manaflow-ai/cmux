@@ -158,7 +158,10 @@ pub fn respond(request: &Request) -> Reply {
                     if wanted.contains(id.as_str()) {
                         reply.moving.push(Moving { section: s, node: n, member: None });
                         if let Some(count) = loose.get_mut(s) {
-                            *count += 1;
+                            {
+                                let __v = count;
+                                *__v = __v.saturating_add(1);
+                            };
                         }
                     }
                 }
@@ -219,9 +222,9 @@ pub fn respond(request: &Request) -> Reply {
     let mut broken: HashSet<u32> = HashSet::new();
     let mut i = 0;
     while let Some(&id) = rows.get(i) {
-        let mut j = i + 1;
+        let mut j = i.saturating_add(1);
         while rows.get(j) == Some(&id) {
-            j += 1;
+            j = j.saturating_add(1);
         }
         if let std::collections::hash_map::Entry::Vacant(e) = index.entry(id) {
             e.insert(runs.len());

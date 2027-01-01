@@ -398,7 +398,7 @@ pub fn removing(pane: u64, node: &Node) -> Option<Node> {
 /// Where the new pane goes in the screen's panes: right after `target` (at the end when the
 /// target is not listed).
 fn after_target(panes: &[u64], target: u64) -> usize {
-    let at = panes.iter().position(|p| *p == target).map_or(panes.len(), |i| i + 1);
+    let at = panes.iter().position(|p| *p == target).map_or(panes.len(), |i| i.saturating_add(1));
     at.min(panes.len())
 }
 
@@ -494,7 +494,7 @@ fn new_column(screen: &Screen, target: u64, leaf: u64, spec: &ColumnSpec) -> Opt
     let index = columns.iter().position(|c| c.layout.contains(target))?;
     let anchor = columns.get(index)?.layout.pane_ids();
     columns.insert(
-        if spec.left { index } else { index + 1 },
+        if spec.left { index } else { index.saturating_add(1) },
         Column::plain(spec.handle, spec.width, Node::leaf(leaf)),
     );
     let layout = if spec.left {
@@ -506,7 +506,7 @@ fn new_column(screen: &Screen, target: u64, leaf: u64, spec: &ColumnSpec) -> Opt
     let at = if spec.left {
         panes.iter().position(|p| anchor.contains(p)).unwrap_or(0)
     } else {
-        panes.iter().rposition(|p| anchor.contains(p)).map_or(panes.len(), |i| i + 1)
+        panes.iter().rposition(|p| anchor.contains(p)).map_or(panes.len(), |i| i.saturating_add(1))
     };
     Some(Placed { layout, columns, pane_at: at.min(panes.len()) })
 }
@@ -538,7 +538,10 @@ fn new_row(
         column.rows.clone()
     };
     let at = rows.iter().position(|r| r.layout.contains(target))?;
-    rows.insert(at + 1, Row { id: spec.handle, height: spec.height, layout: Node::leaf(leaf) });
+    rows.insert(
+        at.saturating_add(1),
+        Row { id: spec.handle, height: spec.height, layout: Node::leaf(leaf) },
+    );
     let mut chain: Option<Node> = None;
     for next in &rows {
         chain = Some(match chain {
@@ -622,7 +625,7 @@ pub fn place_workspace(
     index: i64,
 ) -> Option<PlaceAt> {
     let current = groups.get(from)?.as_deref();
-    let last = groups.len() - 1;
+    let last = groups.len().saturating_sub(1);
     let (index, group) = match kind {
         PlaceKind::Move => (clamp(index, last), current),
         PlaceKind::Group => (from, group),
@@ -659,7 +662,7 @@ pub fn section_placement(
     let mut new = old;
     if let Some(&last) = members.last() {
         let at = usize::try_from(index.max(0)).unwrap_or(usize::MAX);
-        new = members.get(at).map_or(position(last) + 1, |m| position(*m));
+        new = members.get(at).map_or(position(last).saturating_add(1), |m| position(*m));
     }
     new.min(groups.len().saturating_sub(1))
 }
@@ -749,7 +752,7 @@ fn nesting_within(bytes: &[u8], limit: usize) -> bool {
         match byte {
             b'"' => in_string = true,
             b'{' | b'[' => {
-                depth += 1;
+                depth = depth.saturating_add(1);
                 if depth > limit {
                     return false;
                 }

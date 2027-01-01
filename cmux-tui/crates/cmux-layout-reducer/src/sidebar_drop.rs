@@ -214,7 +214,9 @@ fn hit(y: f64, rows: &[Row]) -> Option<(&Row, f64)> {
 /// (Swift `previousExpandedSection`).
 fn previous_expanded_section<'a>(row: &Row, rows: &'a [Row]) -> Option<&'a Row> {
     let index = rows.iter().position(|candidate| candidate == row)?;
-    let previous = rows[..index]
+    let previous = rows
+        .get(..index)
+        .unwrap_or_default()
         .iter()
         .rev()
         .find(|candidate| matches!(candidate.key, RowKey::Section { .. }))?;
@@ -237,19 +239,19 @@ fn workspace_target(
                     return Some(Target::Position {
                         section: row.section.clone(),
                         group: None,
-                        index: row.parent_index? + 1,
+                        index: row.parent_index?.saturating_add(1),
                     });
                 }
                 Some(Target::Position {
                     section: row.section.clone(),
                     group: Some(group.clone()),
-                    index: row.sibling_index + i32::from(fraction >= 0.5),
+                    index: row.sibling_index.saturating_add(i32::from(fraction >= 0.5)),
                 })
             } else {
                 Some(Target::Position {
                     section: row.section.clone(),
                     group: None,
-                    index: row.sibling_index + i32::from(fraction >= 0.5),
+                    index: row.sibling_index.saturating_add(i32::from(fraction >= 0.5)),
                 })
             }
         }
@@ -265,7 +267,7 @@ fn workspace_target(
                     Some(Target::Position {
                         section: row.section.clone(),
                         group: None,
-                        index: row.sibling_index + 1,
+                        index: row.sibling_index.saturating_add(1),
                     })
                 } else {
                     Some(Target::IntoGroup { group: id.clone() })
@@ -316,7 +318,7 @@ fn group_target(
     section_top_fraction: f64,
 ) -> Option<Target> {
     let (section_index, _) = locate_group(group, sections)?;
-    let home = sections[section_index].id.clone();
+    let home = sections.get(section_index)?.id.clone();
     let index = match &row.key {
         RowKey::Workspace { .. } if row.group.is_some() => {
             let block_group = row.group.as_ref()?;
@@ -335,7 +337,7 @@ fn group_target(
                 .reduce(f64::max)
                 .unwrap_or(row.max_y());
             let group_index = row.parent_index.unwrap_or(row.sibling_index);
-            if y < (top + bottom) / 2.0 { group_index } else { group_index + 1 }
+            if y < (top + bottom) / 2.0 { group_index } else { group_index.saturating_add(1) }
         }
         RowKey::Group { .. } => {
             if row.section != home {
@@ -354,13 +356,13 @@ fn group_target(
                 .reduce(f64::max)
                 .unwrap_or(row.max_y());
             let group_index = row.parent_index.unwrap_or(row.sibling_index);
-            if y < (top + bottom) / 2.0 { group_index } else { group_index + 1 }
+            if y < (top + bottom) / 2.0 { group_index } else { group_index.saturating_add(1) }
         }
         RowKey::Workspace { .. } => {
             if row.section != home {
                 return None;
             }
-            row.sibling_index + i32::from(fraction >= 0.5)
+            row.sibling_index.saturating_add(i32::from(fraction >= 0.5))
         }
         RowKey::Section { .. } => {
             if row.section == home {
@@ -407,8 +409,12 @@ fn leading_ungrouped(target: Target, moving: &[String], sections: &[Section]) ->
     let Some(first_group) = nodes.iter().position(|node| matches!(node, Node::Group { .. })) else {
         return target;
     };
-    if *index > first_group as i32 {
-        Target::Position { section: section.clone(), group: None, index: first_group as i32 }
+    if *index > i32::try_from(first_group).unwrap_or(i32::MAX) {
+        Target::Position {
+            section: section.clone(),
+            group: None,
+            index: i32::try_from(first_group).unwrap_or(i32::MAX),
+        }
     } else {
         target
     }
@@ -429,7 +435,8 @@ fn is_valid(target: &Target, ids: &[String], sections: &[Section]) -> bool {
         }
         Target::IntoGroup { group } => {
             let Some((section_index, _)) = locate_group(group, sections) else { return false };
-            &sections[section_index]
+            let Some(section) = sections.get(section_index) else { return false };
+            section
         }
         Target::OntoWorkspace { workspace: target } => {
             // A loose workspace of a machine section, not one of the dragged.
@@ -583,7 +590,7 @@ pub fn resolve_tab_drop(request: &TabRequest) -> Option<TabDrop> {
         }
         Target::IntoGroup { group } => {
             let (section_index, _) = locate_group(&group, &request.sections)?;
-            let machine = request.sections[section_index].machine.as_deref();
+            let machine = request.sections.get(section_index)?.machine.as_deref();
             machine_ok(machine).then_some(TabDrop::IntoGroup { group })
         }
         _ => None,

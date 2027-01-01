@@ -122,7 +122,7 @@ impl SectionView {
             self.non_empty_blocks = self.non_empty_blocks.saturating_sub(1);
         }
         if !block.rows.is_empty() {
-            self.non_empty_blocks += 1;
+            self.non_empty_blocks = self.non_empty_blocks.saturating_add(1);
         }
         self.blocks.insert((order, key), block);
     }
@@ -142,7 +142,7 @@ impl SectionView {
             if !head.archived {
                 break;
             }
-            at = len - 1 - offset;
+            at = (len.saturating_sub(1)).saturating_sub(offset);
         }
         at
     }
@@ -256,16 +256,11 @@ impl ViewCache {
         let Touched { mut items, mut refs, .. } = touched;
         let mut every_unplaced = false;
         let mut popped_unplaced: Vec<(String, usize)> = Vec::new();
-        if request.live.as_slice() != self.live.list() {
-            let old_len = self.live.list().len();
-            let new_len = request.live.len();
-            let prefix = self
-                .live
-                .list()
-                .iter()
-                .zip(request.live.iter())
-                .take_while(|(a, b)| a == b)
-                .count();
+        let old_len = self.live.list().len();
+        let new_len = request.live.len();
+        let prefix =
+            self.live.list().iter().zip(request.live.iter()).take_while(|(a, b)| a == b).count();
+        if prefix != old_len || prefix != new_len {
             let mut handled_tail = false;
             if prefix == old_len && new_len > old_len {
                 // Pure tail append: O(added) if every appended key is distinct from prior entries.
@@ -279,14 +274,15 @@ impl ViewCache {
                 });
                 if all_fresh {
                     for live in request.live.drain(old_len..) {
-                        let session = live.session_id.clone();
-                        let workspace = live.workspace_id.clone();
-                        self.live.push_unique(live);
                         if let Some(item) =
-                            doc.workspace_item(&WorkspaceRef::new(&session, &workspace))
+                            doc.workspace_item_by_str(&live.session_id, &live.workspace_id)
                         {
+                            self.live.push_unique(live);
                             items.insert(item.id.clone());
                         } else {
+                            let session = live.session_id.clone();
+                            let workspace = live.workspace_id.clone();
+                            self.live.push_unique(live);
                             refs.insert((session, workspace));
                         }
                     }
@@ -297,16 +293,15 @@ impl ViewCache {
                 let all_unique = self.live.list().get(new_len..).is_some_and(|tail| {
                     tail.iter().enumerate().all(|(off, live)| {
                         self.live.position(&live.session_id, &live.workspace_id)
-                            == Some(new_len + off)
+                            == Some(new_len.saturating_add(off))
                     })
                 });
                 if all_unique {
                     while self.live.list().len() > new_len {
                         if let Some((idx, live)) = self.live.pop_unique() {
-                            if let Some(item) = doc.workspace_item(&WorkspaceRef::new(
-                                &live.session_id,
-                                &live.workspace_id,
-                            )) {
+                            if let Some(item) =
+                                doc.workspace_item_by_str(&live.session_id, &live.workspace_id)
+                            {
                                 items.insert(item.id.clone());
                             } else {
                                 popped_unplaced.push((live.session_id, idx));
@@ -323,7 +318,7 @@ impl ViewCache {
                 let old: HashSet<(&str, &str)> = self.live.list().iter().map(live_key).collect();
                 let new: HashSet<(&str, &str)> = request.live.iter().map(live_key).collect();
                 for &(session, workspace) in old.symmetric_difference(&new) {
-                    if let Some(item) = doc.workspace_item(&WorkspaceRef::new(session, workspace)) {
+                    if let Some(item) = doc.workspace_item_by_str(session, workspace) {
                         items.insert(item.id.clone());
                     }
                     refs.insert((session.to_owned(), workspace.to_owned()));
@@ -489,7 +484,7 @@ impl ViewCache {
         }
         for (session, workspace) in refs {
             let Some(at) = self.live.position(session, workspace) else { continue };
-            let unplaced = doc.workspace_item(&WorkspaceRef::new(session, workspace)).is_none();
+            let unplaced = doc.workspace_item_by_str(session, workspace).is_none();
             let Some(section) = self
                 .section_by_machine
                 .get(session.as_str())
@@ -553,7 +548,7 @@ impl ViewCache {
                     self.index.insert(member.clone(), (section.id.clone(), block.key.clone()));
                 }
                 if !block.rows.is_empty() {
-                    non_empty_blocks += 1;
+                    non_empty_blocks = non_empty_blocks.saturating_add(1);
                 }
                 block_orders.insert(item.id.clone(), item.order.clone());
                 blocks.insert((item.order.clone(), item.id.clone()), block);

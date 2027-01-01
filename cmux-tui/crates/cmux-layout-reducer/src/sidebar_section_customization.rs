@@ -241,7 +241,7 @@ fn plan(
     let input_len = input.len();
     let mut section_for_workspace: HashMap<&str, &str> = HashMap::new();
     let mut section_ids: HashSet<&str> = HashSet::with_capacity(input_len);
-    let mut section_keys: HashSet<&str> = HashSet::with_capacity(input_len * 2);
+    let mut section_keys: HashSet<&str> = HashSet::with_capacity(input_len.saturating_mul(2));
     // `None` marks an ambiguous display name. Exact group ids are kept in a
     // separate set, so an id still wins when it happens to equal another
     // group's display name.
@@ -385,9 +385,9 @@ fn plan(
     while start < input_len {
         let Some(first) = input.get(start) else { break };
         let region = first.region.as_str();
-        let mut end = start + 1;
+        let mut end = start.saturating_add(1);
         while end < input_len && input.get(end).is_some_and(|section| section.region == region) {
-            end += 1;
+            end = end.saturating_add(1);
         }
         let slice = input.get(start..end).unwrap_or_default();
         if order_rank.is_empty() {

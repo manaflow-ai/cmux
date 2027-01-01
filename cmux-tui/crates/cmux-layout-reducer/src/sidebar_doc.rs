@@ -38,6 +38,7 @@ pub mod doc;
 mod drop_plan;
 #[cfg(test)]
 mod drop_table_tests;
+mod keys;
 mod machine_rows;
 pub mod migrate;
 pub mod mirror;

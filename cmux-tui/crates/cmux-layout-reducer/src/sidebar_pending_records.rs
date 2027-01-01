@@ -136,7 +136,7 @@ fn int(value: &Value) -> Option<i64> {
     }
     let float = value.as_f64()?;
     (float.fract() == 0.0 && float >= i64::MIN as f64 && float < i64::MAX as f64)
-        .then_some(float as i64)
+        .then_some(crate::num::f64_to_i64_clamped(float))
 }
 
 /// The record write of one op, or `None`. A fold (`collapsed` alone) writes nothing: the window

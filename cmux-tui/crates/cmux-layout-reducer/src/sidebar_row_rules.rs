@@ -79,7 +79,7 @@ impl Row {
         header.id = Some(group);
         header.sibling_index = self.parent_index.unwrap_or(self.sibling_index);
         header.parent_index = None;
-        header.depth = self.depth - 1;
+        header.depth = self.depth.saturating_sub(1);
         header.stands_for_group = false;
         Some(header)
     }
@@ -118,14 +118,14 @@ pub fn blocks(rows: &[Row]) -> Vec<Block> {
         if joins && let Some(last) = blocks.last_mut() {
             last.range = [last.range[0], last.range[1].max(row.max_y())];
             if row.kind == RowKind::Group {
-                last.next_index = last.next_index.max(row.sibling_index + 1);
+                last.next_index = last.next_index.max(row.sibling_index.saturating_add(1));
             }
             continue;
         }
         blocks.push(Block {
             range: [row.y, row.max_y()],
             head: index,
-            next_index: row.sibling_index + 1,
+            next_index: row.sibling_index.saturating_add(1),
         });
         open_group = if row.kind == RowKind::Group { row.id.clone() } else { None };
     }
@@ -136,11 +136,11 @@ pub fn blocks(rows: &[Row]) -> Vec<Block> {
 fn raw_slot(y: f64, blocks: &[Block]) -> usize {
     let (mut low, mut high) = (0usize, blocks.len());
     while low < high {
-        let mid = (low + high) / 2;
+        let mid = (low.saturating_add(high)) / 2;
         let Some(block) = blocks.get(mid) else { break };
         let range = block.range;
         if (range[0] + range[1]) / 2.0 < y {
-            low = mid + 1;
+            low = mid.saturating_add(1);
         } else {
             high = mid;
         }
@@ -173,7 +173,7 @@ impl Plan {
         allowed: Option<Vec<bool>>,
     ) -> Plan {
         let origin = raw_slot(group_top, &blocks);
-        let slots = blocks.len() + 1;
+        let slots = blocks.len().saturating_add(1);
         let mut accepts = allowed.unwrap_or_else(|| vec![true; slots]);
         if accepts.len() != slots {
             accepts = vec![false; slots];
@@ -197,11 +197,13 @@ impl Plan {
             return raw;
         }
         for distance in 1..=self.blocks.len().max(1) {
-            if raw >= distance && self.allows(raw - distance) {
-                return raw - distance;
+            if raw >= distance && self.allows(raw.saturating_sub(distance)) {
+                return raw.saturating_sub(distance);
             }
-            if raw + distance <= self.blocks.len() && self.allows(raw + distance) {
-                return raw + distance;
+            if raw.saturating_add(distance) <= self.blocks.len()
+                && self.allows(raw.saturating_add(distance))
+            {
+                return raw.saturating_add(distance);
             }
         }
         self.origin
@@ -225,7 +227,7 @@ impl Plan {
 /// `max_rows` rows under its header, else cut at the bottom of the `max_rows`-th one.
 pub fn card_height(rows: &[[f64; 2]], top: f64, full: f64, max_rows: usize) -> f64 {
     let shown: Vec<&[f64; 2]> = rows.iter().filter(|r| r[1] > r[0]).collect();
-    if shown.len() <= max_rows + 1 {
+    if shown.len() <= max_rows.saturating_add(1) {
         return full;
     }
     shown.get(max_rows).map_or(full, |row| full.min(row[1] - top))
@@ -409,7 +411,7 @@ impl Metrics {
     /// A row's height (`SidebarLayoutMetrics.height(for:)`): its lines, never shorter than the
     /// row step, then its status block and subagents.
     pub fn height(&self, content: &RowShape) -> f64 {
-        let lines = i64::from(content.has_detail) + i64::from(content.has_meta);
+        let lines = i64::from(content.has_detail).saturating_add(i64::from(content.has_meta));
         self.row_step()
             .max(self.row_height + lines as f64 * (self.row_height_with_subtitle - self.row_height))
             + self.status_height(content)

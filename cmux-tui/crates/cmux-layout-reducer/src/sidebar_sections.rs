@@ -281,7 +281,7 @@ pub fn loose_insertion(old: &[Section], new: &[Section]) -> Option<Place> {
             continue;
         }
         if found.is_some()
-            || after.nodes.len() != before.nodes.len() + 1
+            || after.nodes.len() != before.nodes.len().saturating_add(1)
             || !before.same_shell(after)
         {
             return None;
@@ -401,18 +401,18 @@ pub fn loose_edits(old: &[Section], new: &[Section]) -> Option<Vec<Edit>> {
             if let (Some(b), Some(a)) = (before.get(i), after.get(j))
                 && b == a
             {
-                i += 1;
-                j += 1;
+                i = i.saturating_add(1);
+                j = j.saturating_add(1);
             } else if let Some(id) = before.get(i).and_then(Node::loose_workspace_id)
                 && !after_ids.contains(id)
             {
                 removed.push(i);
-                i += 1;
+                i = i.saturating_add(1);
             } else if let Some(id) = after.get(j).and_then(Node::loose_workspace_id)
                 && !before_ids.contains(id)
             {
                 inserted.push(j);
-                j += 1;
+                j = j.saturating_add(1);
             } else {
                 return None;
             }

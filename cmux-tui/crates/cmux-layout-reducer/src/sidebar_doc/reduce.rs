@@ -178,7 +178,7 @@ impl<'d> Batch<'d> {
         let mut section_ids: Vec<&SectionId> = sections.keys().collect();
         section_ids.sort();
         for id in section_ids {
-            let old = &sections[id];
+            let Some(old) = sections.get(id) else { continue };
             let now = self.doc.section(id);
             if old.as_ref() == now {
                 continue;
@@ -195,7 +195,7 @@ impl<'d> Batch<'d> {
         let mut item_ids: Vec<&ItemId> = items.keys().collect();
         item_ids.sort();
         for id in item_ids {
-            let old = &items[id];
+            let Some(old) = items.get(id) else { continue };
             let now = self.doc.item(id);
             if old.as_ref() == now {
                 continue;
@@ -211,7 +211,7 @@ impl<'d> Batch<'d> {
             applied.previous_items.insert(id.clone(), old.clone());
         }
         if !applied.changes.is_empty() {
-            self.doc.revision = self.start_revision + 1;
+            self.doc.revision = self.start_revision.saturating_add(1);
         }
         applied
     }
@@ -661,7 +661,7 @@ pub(super) fn validate_placement(
         let item = doc.item(id).ok_or(Refusal::UnknownItem)?;
         if to.parent.is_some()
             && item.body.is_group()
-            && parent_level + doc.group_height(item) > MAX_GROUP_DEPTH
+            && parent_level.saturating_add(doc.group_height(item)) > MAX_GROUP_DEPTH
         {
             return Err(Refusal::Nesting);
         }
@@ -796,11 +796,12 @@ fn place_run(
             Some(high) => siblings.iter().position(|entry| entry == high).unwrap_or(siblings.len()),
             None => siblings.len(),
         };
-        let run: Vec<ItemId> = siblings[..at]
+        let (before, after) = siblings.split_at(at.min(siblings.len()));
+        let run: Vec<ItemId> = before
             .iter()
             .map(|(_, id)| id.clone())
             .chain(moved.iter().cloned())
-            .chain(siblings[at..].iter().map(|(_, id)| id.clone()))
+            .chain(after.iter().map(|(_, id)| id.clone()))
             .collect();
         assignments = run.iter().cloned().zip(order_key::spread(run.len())).collect();
     }
@@ -952,7 +953,7 @@ fn pin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
                             ..Target::default()
                         };
                         in_groups.push((to, Vec::new()));
-                        in_groups.len() - 1
+                        in_groups.len().saturating_sub(1)
                     });
                 if let Some((_, members)) = in_groups.get_mut(at)
                     && !members.contains(id)
@@ -1208,24 +1209,21 @@ pub(super) fn place_section(
         .map(|s| (s.id.clone(), s.order.clone()))
         .collect();
     siblings.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let find = |a: &str| siblings.iter().position(|(id, _)| id == a).ok_or(Refusal::InvalidTarget);
     let position = match (&place.before, &place.after, place.index) {
-        (Some(anchor), _, _) => {
-            siblings.iter().position(|(id, _)| id == anchor).ok_or(Refusal::InvalidTarget)?
-        }
-        (None, Some(anchor), _) => {
-            siblings.iter().position(|(id, _)| id == anchor).ok_or(Refusal::InvalidTarget)? + 1
-        }
-        (None, None, Some(index)) => index.clamp(0, siblings.len() as i64) as usize,
+        (Some(a), _, _) => find(a)?,
+        (None, Some(a), _) => find(a)?.saturating_add(1),
+        (None, None, Some(i)) => crate::num::clamp_i64_to_usize(i, siblings.len()),
         (None, None, None) => siblings.len(),
     };
-    let low = position.checked_sub(1).map(|i| siblings[i].1.as_str());
+    let low = position.checked_sub(1).and_then(|i| siblings.get(i)).map(|(_, o)| o.as_str());
     let high = siblings.get(position).map(|(_, order)| order.as_str());
     let key = order_key::between(low, high);
     if key.len() <= MAX_ORDER_KEY_CHARS && !order_key::needs_spread(low, high) {
         section.order = key;
         return Ok(());
     }
-    let keys = order_key::spread(siblings.len() + 1);
+    let keys = order_key::spread(siblings.len().saturating_add(1));
     let mut run: Vec<SectionId> = siblings.iter().map(|(id, _)| id.clone()).collect();
     run.insert(position, section.id.clone());
     for (id, key) in run.into_iter().zip(keys) {

@@ -140,7 +140,7 @@ pub fn units(entries: &[Slot]) -> Vec<Unit> {
         match units.last_mut() {
             Some(last) if joins => {
                 last.width += entry.width;
-                last.tab_count += tabs;
+                last.tab_count = last.tab_count.saturating_add(tabs);
             }
             _ => {
                 units.push(Unit { width: entry.width, tab_count: tabs });

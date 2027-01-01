@@ -11,13 +11,13 @@ pub fn step(current: Option<usize>, delta: i64, count: usize) -> Option<usize> {
     if count == 0 || delta == 0 {
         return None;
     }
-    let last = i64::try_from(count - 1).ok()?;
+    let last = i64::try_from(count.saturating_sub(1)).ok()?;
     let target = match current.filter(|c| *c < count) {
-        None if delta > 0 => (delta - 1).min(last),
-        None => (last + 1 + delta).max(0),
+        None if delta > 0 => (delta.saturating_sub(1)).min(last),
+        None => ((last.saturating_add(1)).saturating_add(delta)).max(0),
         Some(index) => {
             let index = i64::try_from(index).ok()?;
-            let target = (index + delta).clamp(0, last);
+            let target = (index.saturating_add(delta)).clamp(0, last);
             if target == index {
                 return None;
             }
@@ -145,7 +145,8 @@ pub fn drop_position(from: i64, x: f64, centers: &[f64]) -> i64 {
     };
     let left = before.iter().filter(|c| x <= **c).count();
     let right = after.iter().filter(|c| x >= **c).count();
-    from - i64::try_from(left).unwrap_or(0) + i64::try_from(right).unwrap_or(0)
+    (from.saturating_sub(i64::try_from(left).unwrap_or(0)))
+        .saturating_add(i64::try_from(right).unwrap_or(0))
 }
 
 /// The `move-profile` insertion index that puts `from` at `to` (`moveInsertion`).
@@ -154,13 +155,13 @@ pub fn move_insertion(from: i64, to: i64, count: i64, allows_stay: bool) -> Opti
     if !range.contains(&from) || !range.contains(&to) || (!allows_stay && to == from) {
         return None;
     }
-    Some(if to > from { to + 1 } else { to })
+    Some(if to > from { to.saturating_add(1) } else { to })
 }
 
 /// Where a dot from `from` lands after insertion at `index`; nil when it stays (`finalIndex`).
 pub fn final_index(from: i64, index: i64, count: i64) -> Option<i64> {
-    let target = if index > from { index - 1 } else { index };
-    let clamped = target.max(0).min((count - 1).max(0));
+    let target = if index > from { index.saturating_sub(1) } else { index };
+    let clamped = target.max(0).min((count.saturating_sub(1)).max(0));
     (clamped != from).then_some(clamped)
 }
 

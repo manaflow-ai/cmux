@@ -447,7 +447,7 @@ pub fn needs_you(
             AgentState::Blocked => Reason::Waiting,
             AgentState::Failed => Reason::Failed,
             AgentState::FinishedUnread => {
-                tray.unread += 1;
+                tray.unread = tray.unread.saturating_add(1);
                 tray.first_unread.get_or_insert(index);
                 continue;
             }
@@ -556,7 +556,7 @@ impl Folds {
     /// Shows a fold now; returns its serial, which settles only this fold (a later click's is never
     /// settled by this one).
     pub fn fold(&mut self, group: &str, collapsed: bool, until_shown: bool) -> u64 {
-        self.serial += 1;
+        self.serial = self.serial.saturating_add(1);
         self.folds.insert(group.to_owned(), Fold { collapsed, serial: self.serial, until_shown });
         self.serial
     }
