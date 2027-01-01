@@ -84,6 +84,7 @@ import { DEVICE_GLYPH_VIEWBOX } from "../../ui/deviceGlyphPaths";
 import { useDeviceKind } from "../../ui/deviceKinds";
 import { projectSuffixes } from "./projectSuffix";
 import { belowCheckout, folderRepo, isMainCheckout, worktreeName, type ProjectRepo } from "./projectRepos";
+import { machineStartFolder } from "./peerStartFolder";
 import { isAgentHome, projectLabel, SessionsBy, startedByPerson } from "./sessionList";
 import { translate as t, useT } from "./i18n";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
@@ -868,7 +869,13 @@ export function ComposerContext({
       // Folders are the machine's: another machine starts with none.
       if (extraFolders?.draft && extraFolders.draft.machine !== id) extraFolders.onChange(undefined);
       setSelectedComputer(id);
-      const folder = availableFolders(summary, sessions, id)[0]?.id;
+      // Another machine refuses a folder that is no checkout there: only a known checkout is prefilled,
+      // else no folder (peerStartFolder.ts). The folder menu still lists every known folder.
+      const folder = machineStartFolder(
+        availableFolders(summary, sessions, id).map((known) => known.id),
+        sessions.filter((session) => session.peer === id),
+        id !== "local" && !isCloudComputer(id),
+      );
       if (folder) onProject?.(folder, id === "local" ? undefined : id);
       else onComputer?.(id);
     }

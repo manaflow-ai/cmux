@@ -257,9 +257,22 @@ async fn begin_with(
     })
 }
 
-/// Gives the chat back on the source: the move did not happen.
-pub(super) async fn abort_move(src: &mut MoveEnd<'_>, id: &str, begun: &Begun) {
-    let abort = json!({"sessionId": id, "transferId": begun.transfer_id, "epoch": begun.epoch});
+/// What `_acpmux/transfer_abort` is sent: the move's ids and `why` it did not happen, in this
+/// mover's words. The source keeps them in the chat's `transfer_aborted` record, its log and the
+/// turn the move stopped (`hub/transfer_out.rs` `transfer_abort_said`), so the reason is not only
+/// on this command's stderr, which the app's Move button never shows.
+pub(super) fn abort_params(id: &str, transfer_id: &str, epoch: u64, why: &anyhow::Error) -> Value {
+    json!({"sessionId": id, "transferId": transfer_id, "epoch": epoch, "reason": format!("{why:#}")})
+}
+
+/// Gives the chat back on the source: the move did not happen, because of `why`.
+pub(super) async fn abort_move(
+    src: &mut MoveEnd<'_>,
+    id: &str,
+    begun: &Begun,
+    why: &anyhow::Error,
+) {
+    let abort = abort_params(id, &begun.transfer_id, begun.epoch, why);
     if let Err(e) = src.request("_acpmux/transfer_abort", abort).await {
         eprintln!("acpmux: the move failed and the chat stays frozen here: {e}");
     }
@@ -718,7 +731,7 @@ async fn history_follows(
 /// Gives the chat back on the source through `src` (reconnected if its connection dropped):
 /// the move failed with `e`.
 async fn abort_end(src: &mut MoveEnd<'_>, id: &str, begun: &Begun, e: anyhow::Error) -> Failed {
-    let abort = json!({"sessionId": id, "transferId": begun.transfer_id, "epoch": begun.epoch});
+    let abort = abort_params(id, &begun.transfer_id, begun.epoch, &e);
     match src.call("_acpmux/transfer_abort", abort, Wait::Page, true).await {
         Ok(_) => Resolved(e),
         Err(why) => {
@@ -818,3 +831,7 @@ pub(super) async fn connect_target(
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
+
+#[cfg(test)]
+#[path = "transfer_abort_tests.rs"]
+mod abort_tests;

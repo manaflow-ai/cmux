@@ -47,7 +47,9 @@ pub(super) async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<Str
         .and_then(Value::as_str)
         .map(scratch_name)
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| format!("session-{}", uuid::Uuid::now_v7().simple()));
+        // No name: one only acpmux makes, so the trust gate takes the folder as acpmux's own
+        // (`trust::get`). A name the caller gave still asks.
+        .unwrap_or_else(crate::hub::worktree_care::scratch::session_chat_name);
     let (dir, temp) = match peer_folder(name, cloud_peer, crate::cloud_host::is_cloud_vm()) {
         PeerFolder::Chats(name) => (cloud_chat_folder(&name).await?, false),
         PeerFolder::Temp(name) => (peer_scratch_root()?.join(name), true),

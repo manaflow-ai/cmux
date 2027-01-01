@@ -141,7 +141,8 @@ async function mount(environments: boolean, extra: Record<string, unknown> = {})
     environments,
     summary: { sessionId: "", harness: "claude", host: "This Mac", hostKind: "local" },
     sessions: [
-      { sessionId: "a", cwd: "/home/dev/model", host: "gpu-box", peer: "gpu-box", updatedAt: 0 },
+      // A checkout on gpu-box (`branch`): a machine pick prefills only such a folder (peerStartFolder.ts).
+      { sessionId: "a", cwd: "/home/dev/model", host: "gpu-box", peer: "gpu-box", branch: "main", updatedAt: 0 },
       {
         sessionId: "b",
         cwd: "/home/you/cache",

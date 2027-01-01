@@ -639,6 +639,8 @@ test("No folder, then a remote machine with a folder: location and send name tha
               host: "build-box",
               hostKind: "local",
               cwd: remoteFolder,
+              // A checkout there: the only kind of folder a machine pick prefills (peerStartFolder.ts).
+              branch: "main",
             },
           ],
           { peers: ["build-box"], peerKinds: { "build-box": "ssh" } },
@@ -679,6 +681,45 @@ test("No folder, then a remote machine with a folder: location and send name tha
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   expect(asks.length).toBe(1);
   expect(asks[0]?.[2]).toBe(remoteFolder);
+  expect(asks[0]?.[6]).toEqual({ peer: "build-box" });
+});
+
+// The machine refuses a chat started from this Mac in a folder that is no checkout there (acpmux
+// `remote.cwd_not_checkout`): its pick takes no such folder, and the chat starts in the machine's own.
+test("a remote machine whose only known folder is no checkout there is picked with no folder", async () => {
+  const remoteFolder = "/remote/all-projects";
+  const asks: unknown[][] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat(
+          [{ sessionId: "remote-chat", peer: "build-box", host: "build-box", hostKind: "local", cwd: remoteFolder }],
+          { peers: ["build-box"], peerKinds: { "build-box": "ssh" } },
+        )}
+        cwd="/Users/you/src/cmux"
+        startCwd="/Users/you/src/cmux"
+        projects={[{ cwd: "/Users/you/src/cmux", label: "cmux" }]}
+        machineName="This Mac"
+        environments
+        onAsk={(...args) => asks.push(args)}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+      />,
+    );
+  });
+
+  await openMachines(container.querySelector<HTMLButtonElement>('[data-kind="computer"] button')!);
+  await act(async () => document.querySelector<HTMLElement>('.acpmux-env-row[data-kind="ssh"]')!.click());
+
+  expect(container.querySelector(".nt-location")?.textContent).not.toContain("all-projects");
+  await typePrompt("fix it");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(asks.length).toBe(1);
+  expect(asks[0]?.[2]).not.toBe(remoteFolder);
   expect(asks[0]?.[6]).toEqual({ peer: "build-box" });
 });
 

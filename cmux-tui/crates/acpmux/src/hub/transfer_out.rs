@@ -24,7 +24,8 @@
 //! 3. target `_acpmux/transfer_receive {manifest}`, `transfer_write`, `transfer_finish`.
 //! 4. source `_acpmux/transfer_commit {sessionId, transferId, to?}`: the queue is withdrawn (it
 //!    runs on the target), the draft cleared, and the chat closed here; or
-//!    `_acpmux/transfer_abort {sessionId, transferId}`: the chat is given back as it was.
+//!    `_acpmux/transfer_abort {sessionId, transferId, reason?}`: the chat is given back as it was;
+//!    `reason` is the mover's own words for why, kept in `transfer_aborted` (`why`) and the log.
 //!
 //! The move is in the log (`transfer_out`, `transfer_aborted`, `transferred`), so a daemon that
 //! restarts mid-move keeps the chat frozen (`queue.rs` `restore_queue`) until it commits or
@@ -401,6 +402,19 @@ pub(crate) fn moved_error(to: &crate::store::CompactJson) -> RpcError {
         .with_data(json!({"movedTo": to.to_value()}))
 }
 
+/// The most of a mover's reason an abort keeps: a line or two, never a dump.
+const ABORT_WHY_MAX: usize = 600;
+
+/// Why the mover gave the chat back, from `_acpmux/transfer_abort`'s `reason`: its words, trimmed
+/// and cut to [`ABORT_WHY_MAX`] characters. `None` for an abort that says nothing (an older mover).
+pub(super) fn abort_why(said: &str) -> Option<String> {
+    let said = said.trim();
+    if said.is_empty() {
+        return None;
+    }
+    Some(said.chars().take(ABORT_WHY_MAX).collect())
+}
+
 impl Hub {
     /// `_acpmux/transfer_*`, for the local socket and peers only: a bundle holds the whole chat.
     pub async fn transfer_request(
@@ -537,10 +551,15 @@ impl Hub {
             }
             "abort" => {
                 let session = self.resolve(text("sessionId"))?;
-                self.transfer_abort_with_epoch(
+                // Why the mover gave the chat back (`cli/run/transfer.rs` `abort_params`): kept in
+                // the record, this daemon's log and the turn the move stopped. Before, an aborted
+                // move left `transfer_aborted` with no reason and nothing in the log.
+                let why = abort_why(text("reason"));
+                self.transfer_abort_said(
                     &session,
                     text("transferId"),
-                    None,
+                    why.as_ref().map(|_| "mover_failed"),
+                    why.as_deref(),
                     parse_epoch(params.get("epoch"))?,
                 )
             }
@@ -743,7 +762,7 @@ impl Hub {
             let _ = crate::home_fs::remove_dir_all(&dir);
             self.end_move(session);
             if let Some(id) = carried {
-                self.queue_carried(session, id);
+                self.queue_carried(session, id, None);
             }
             e
         };
@@ -1198,6 +1217,20 @@ impl Hub {
         reason: Option<&str>,
         epoch: Option<u64>,
     ) -> Result<Value, RpcError> {
+        self.transfer_abort_said(session, transfer_id, reason, None, epoch)
+    }
+
+    /// [`Self::transfer_abort_with_epoch`] with `why`: the words of whoever ended the move (the
+    /// mover's error), beside the `reason` code. An aborted move is never silent: the record, the
+    /// log and the turn it stopped (`queue_carried`) all say them.
+    pub(super) fn transfer_abort_said(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        transfer_id: &str,
+        reason: Option<&str>,
+        why: Option<&str>,
+        epoch: Option<u64>,
+    ) -> Result<Value, RpcError> {
         let dir = transfers_dir().join(transfer_id);
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
@@ -1216,6 +1249,16 @@ impl Hub {
         if let Some(reason) = reason {
             record.set("reason", json!(reason));
         }
+        if let Some(why) = why {
+            record.set("why", json!(why));
+        }
+        tracing::warn!(
+            session = %session.id,
+            transfer_id = %transfer_id,
+            reason = reason.unwrap_or("none"),
+            "move aborted, the chat stays here: {}",
+            why.unwrap_or("no reason given")
+        );
         // Logged while the chat is still frozen: a new move begins only after it, so this
         // record never follows (and undoes) a newer `transfer_out` (`transfer_authority.rs`).
         // One that never reached the log leaves it frozen, as its `transfer_out` says.
@@ -1226,7 +1269,7 @@ impl Hub {
         let carried = std::fs::read_to_string(dir.join("continues")).ok();
         self.end_move(session);
         if let Some(id) = carried.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
-            self.queue_carried(session, id);
+            self.queue_carried(session, id, why);
         }
         let _ = crate::home_fs::remove_dir_all(dir);
         Ok(json!({"sessionId": session.id, "transferId": transfer_id, "aborted": true}))
@@ -1236,9 +1279,14 @@ impl Hub {
     /// (`transfer_begin`) joins the queue here, at its head, and runs, as it would have where
     /// the chat was going. Only that prompt is taken from the log, once: the rest of the live
     /// queue (an inbox digest's messages included) stays as it is.
-    pub(super) fn queue_carried(self: &Arc<Self>, session: &Arc<Session>, prompt_id: &str) {
+    pub(super) fn queue_carried(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        prompt_id: &str,
+        why: Option<&str>,
+    ) {
         self.restore_queue_only(session, Some(prompt_id));
-        self.reword_unmoved(session, prompt_id);
+        self.reword_unmoved(session, prompt_id, why);
         let _ = self.move_queued(session, prompt_id, 0, None);
         if !self.hold_in_protected_folder(session) {
             self.start_restored(session);
@@ -1249,7 +1297,7 @@ impl Hub {
     /// the chat stayed (`Cut::unmoved`), or the agent reports its turn finished there. Logged as
     /// an edit that keeps its provenance (`queue.rs` restores `queue_updated`), so a restart
     /// restores the same words.
-    fn reword_unmoved(&self, session: &Arc<Session>, prompt_id: &str) {
+    fn reword_unmoved(&self, session: &Arc<Session>, prompt_id: &str, why: Option<&str>) {
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(q) = queue.iter_mut().find(|q| q.prompt_id == prompt_id) else {
             return;
@@ -1258,7 +1306,7 @@ impl Hub {
         else {
             return;
         };
-        let Some(text) = super::auto_resume::Cut::unmoved(text) else {
+        let Some(text) = super::auto_resume::Cut::unmoved(text, why) else {
             return;
         };
         let mut run = (*q.run).clone();
@@ -1301,3 +1349,16 @@ mod fencing_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_out_after_turn_wait_tests.rs"]
 mod after_turn_wait_tests;
+
+#[cfg(test)]
+mod abort_why_tests {
+    use super::abort_why;
+
+    #[test]
+    fn an_abort_keeps_a_line_or_two_of_the_movers_words() {
+        assert_eq!(abort_why("   "), None);
+        assert_eq!(abort_why(" over the cap ").as_deref(), Some("over the cap"));
+        let long = "é".repeat(5_000);
+        assert_eq!(abort_why(&long).unwrap().chars().count(), 600);
+    }
+}

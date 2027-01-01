@@ -343,6 +343,10 @@ export type PaneComposerDeps = {
   checkOutGitHubOnSend(draft: { text: string; attachments: ComposerAttachment[] }): false | "held" | "waiting";
   openEmptyProject: (() => void) | undefined;
   pickSourceProject(cwd: string, peer?: string): Promise<void>;
+  /// Starts the new chat on another machine; its refusal is shown and holds Send (App.tsx `startOnMachine`).
+  startOnMachine(peer: string, cwd?: string): void;
+  /// A place was picked for the new chat: a refused machine's hold ends.
+  placePicked(): void;
   cloudPicked: boolean;
   cloudWakeChat: string | undefined;
   cloudRecovery: ReturnType<typeof useCloudChatRecovery>;
@@ -598,6 +602,8 @@ export function drawPaneComposer({
   checkOutGitHubOnSend,
   openEmptyProject,
   pickSourceProject,
+  startOnMachine,
+  placePicked,
   cloudPicked,
   cloudWakeChat,
   cloudRecovery,
@@ -1887,7 +1893,10 @@ export function drawPaneComposer({
               cloudDraftMachineID.current = null;
               dropDeferredGitHub();
               rememberNewChatPlace(computer === "local" ? { kind: "local" } : { kind: "machine", peer: computer });
-              void callNative("chat.new", computer === "local" ? {} : { peer: computer }).catch(() => undefined);
+              if (computer === "local") {
+                placePicked();
+                void callNative("chat.new", {}).catch(() => undefined);
+              } else startOnMachine(computer);
             }}
             // A Cloud or SSH chat's worktree is made on its machine, beside its repository there
             // (cmuxterm-hq#7856: whatever works on a local chat works on a Cloud chat).

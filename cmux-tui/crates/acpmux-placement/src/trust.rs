@@ -381,8 +381,13 @@ fn get_at(paths: &Paths, cwd: &str, home: Option<&Path>) -> Result<Value, Failur
     let agent_home = paths.agent_home.as_deref().is_some_and(|root| made_by_cmux(root, &cwd));
     // A folder acpmux made for a proven peer's chat with no folder (the host's agent-home).
     // On a Cloud machine a paired device's is `~/chats/device-<32 hex>`, which only acpmux names.
+    // So is `~/chats/session-<32 hex>`, the folder of a peer's chat that names neither a folder
+    // nor itself. Before, that one was no folder of acpmux's: the start it was made for was
+    // refused as unknown (`trust.pending`), and each retry made another folder to ask about, so
+    // no answer could ever let the chat start.
     let device_chat = Path::new(&cwd).file_name().and_then(|n| n.to_str()).is_some_and(|name| {
-        crate::device_chat::is_device_chat_name(name)
+        (crate::device_chat::is_device_chat_name(name)
+            || crate::device_chat::is_session_chat_name(name))
             && home.is_some_and(|home| made_by_cmux(&home.join("chats"), &cwd))
     });
     let scratch =
@@ -668,6 +673,39 @@ mod scope_tests {
             std::fs::write(cwd.join(AGENT_HOME_MARKER), "").unwrap();
             assert_eq!(read(&paths, &cwd, &home)["level"], level, "{}", cwd.display());
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The folder acpmux makes for a peer's chat that names neither a folder nor itself asks no
+    /// question: the start it was made for was refused as unknown, and each retry made another
+    /// folder. A name a caller could give, and the same name without acpmux's marker, still ask.
+    #[test]
+    fn a_peers_unnamed_chat_folder_is_acpmuxs_own() {
+        use crate::device_chat::session_chat_name;
+        let (root, paths) = scratch("session-chat");
+        let home = root.join("home");
+        for (name, level) in [
+            (session_chat_name(), "trusted"),
+            ("session-1".into(), "unknown"),
+            ("my-chat".into(), "unknown"),
+        ] {
+            let cwd = home.join("chats").join(name);
+            std::fs::create_dir_all(&cwd).unwrap();
+            std::fs::write(cwd.join(AGENT_HOME_MARKER), "").unwrap();
+            let reply = read(&paths, &cwd, &home);
+            assert_eq!(reply["level"], level, "{}: {reply}", cwd.display());
+            if level == "trusted" {
+                assert_eq!(reply["auto"], PEER_SCRATCH, "{reply}");
+            }
+        }
+        let unmarked = home.join("chats").join(session_chat_name());
+        std::fs::create_dir_all(&unmarked).unwrap();
+        assert_eq!(read(&paths, &unmarked, &home)["level"], "unknown");
+        // Below it is no folder acpmux made: only the chat's own folder is taken.
+        let made = home.join("chats").join(session_chat_name());
+        std::fs::create_dir_all(made.join("inner")).unwrap();
+        std::fs::write(made.join(AGENT_HOME_MARKER), "").unwrap();
+        assert_eq!(read(&paths, &made.join("inner"), &home)["level"], "unknown");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -38,8 +38,14 @@ impl Cut {
     /// A [`Cut::Move`] continuation's text for a move that did not happen (`transfer_out.rs`
     /// `queue_carried`): the same turn, told it is still on this machine. `None` for any other
     /// text.
-    pub(in crate::hub) fn unmoved(text: &str) -> Option<String> {
-        text.strip_prefix(Cut::Move.opening()).map(|rest| format!("{STAYED}{rest}"))
+    ///
+    /// `why` is what ended the move, in the mover's words (`transfer_out.rs` `abort_why`): the
+    /// agent and the person read it in the chat instead of a move that silently did not happen.
+    pub(in crate::hub) fn unmoved(text: &str, why: Option<&str>) -> Option<String> {
+        let why = why
+            .map(|why| format!(" The move ended because: {}.", why.trim_end_matches('.')))
+            .unwrap_or_default();
+        text.strip_prefix(Cut::Move.opening()).map(|rest| format!("{STAYED}{why}{rest}"))
     }
 
     pub(super) fn opening(self) -> &'static str {
@@ -72,4 +78,25 @@ pub(super) fn tell_in_flight(text: &mut String, at: usize, name: &str, args: &st
          partly run or not run at all."
     );
     text.insert_str(at.min(text.len()), &told);
+}
+
+#[cfg(test)]
+mod stayed_tests {
+    use super::Cut;
+
+    #[test]
+    fn a_move_that_did_not_happen_tells_the_turn_why() {
+        let carried = format!("{} Go on.", Cut::Move.opening());
+        let said = Cut::unmoved(&carried, Some("/work/big is over what a move carries")).unwrap();
+        assert!(said.starts_with("This chat did not move"), "{said}");
+        assert!(
+            said.contains("The move ended because: /work/big is over what a move carries."),
+            "{said}"
+        );
+        assert!(said.ends_with(" Go on."), "{said}");
+        // No reason given: the words are the ones a stayed turn always had.
+        let plain = Cut::unmoved(&carried, None).unwrap();
+        assert!(!plain.contains("The move ended because"), "{plain}");
+        assert_eq!(Cut::unmoved("another turn", Some("x")), None);
+    }
 }

@@ -372,7 +372,7 @@ pub(super) async fn move_steps(
     let record = match prepared {
         Ok(record) => record,
         Err(e) => {
-            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            super::transfer::abort_move(&mut src_end, &id, &begun, &e).await;
             if let Some(data) = &mut lane_data
                 && let Err(e) = data.cleanup(&target.ssh).await
             {
@@ -407,7 +407,7 @@ pub(super) async fn move_steps(
             tracing::warn!(error = %e, "lane-data stage cleanup failed");
         }
         if let Err(e) = installed {
-            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            super::transfer::abort_move(&mut src_end, &id, &begun, &e).await;
             o.stages.thawed();
             return Err(e);
         }
@@ -441,7 +441,7 @@ pub(super) async fn move_steps(
     let retire_source = match readback {
         Ok(retire) => retire,
         Err(e) => {
-            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            super::transfer::abort_move(&mut src_end, &id, &begun, &e).await;
             o.stages.thawed();
             return Err(e);
         }
