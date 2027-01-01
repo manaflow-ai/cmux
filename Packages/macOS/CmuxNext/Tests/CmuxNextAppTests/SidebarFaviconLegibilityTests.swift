@@ -151,7 +151,7 @@ import Testing
         #expect(f.width == f.height, "the favicon frame stays square")
         let image = try #require(drawn.image)
         let ink = try #require(SidebarGlyphInk.shared.box(of: image, glyph: "legibility-mono-\(dark)"))
-        let drawnExtent = SidebarOpticalGlyph.fittedExtent(ink.size) * f.width / image.size.width
+        let drawnExtent = SidebarStyle.rowFaviconOptics.extent(of: ink.size) * f.width / image.size.width // a picture: its larger side
         #expect(abs(drawnExtent - SidebarStyle.rowFaviconOpticalSide) <= 0.5,
                 "the favicon ink is \(drawnExtent) pt, expected \(SidebarStyle.rowFaviconOpticalSide) pt")
     }
