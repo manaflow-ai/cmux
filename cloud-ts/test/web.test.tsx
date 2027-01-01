@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CreateThreadRequest, FromControl, HarnessInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import type { CreateThreadRequest, FromControl, HarnessInfo, MachineInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { resolveRoute } from "../apps/web/src/app.tsx";
 import { matchCommands, readAttachment } from "../apps/web/src/composer.tsx";
+import { NewThreadForm } from "../apps/web/src/pages/new-thread.tsx";
 import { usageText } from "../apps/web/src/pages/thread.tsx";
 import { EFFORTS, effortChoices, harnessChoices, harnessName, HARNESSES, modeChoices, modelChoices, modelsOf, MODES, parseRepo, valid } from "../apps/web/src/catalog.ts";
 import { diffStat, lineDiff, looksLikeDiff, parseUnifiedDiff } from "../apps/web/src/diff.ts";
 import { Markdown, parseBlocks, safeHref } from "../apps/web/src/markdown.tsx";
 import { match } from "../apps/web/src/router.tsx";
 import { searchThreads } from "../apps/web/src/search.ts";
-import { forgetSavedThreads, Store } from "../apps/web/src/store.ts";
+import { forgetSavedThreads, Store, type Transport } from "../apps/web/src/store.ts";
 import { apply, emptyTranscript, plainTerminal, splitAttachments, startSteps, withAttachments } from "../apps/web/src/transcript.ts";
 
 // The web app's data layer and renderers, without a browser.
@@ -51,6 +52,105 @@ function harness(kv = new Kv()) {
   };
   return { store, sent, kv, created, submission, resolveCreate: (t: ThreadInfo) => resolveCreate(t), receive: (m: FromControl) => store.receive(m) };
 }
+
+const source: MachineInfo = { id: "m_source", name: "Source", state: "ready", size: "sm", pooled: false, driver: "local", createdAt: 1, lastActiveAt: 1 };
+
+function newThreadForm(rows: MachineInfo[], loaded = true, search = "?machine=m_source", initialLoadFailed = false) {
+  const machines = Object.fromEntries(rows.map((m) => [m.id, m]));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const drafts = new Kv();
+  drafts.setItem("cloud-ts.draft.new", "Keep this first prompt");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: drafts });
+  try {
+    const lists = { machines, loaded, initialLoadFailed };
+    return renderToStaticMarkup(<NewThreadForm lists={lists} search={search} />);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+}
+
+test("new thread: a missing or ineligible target cannot masquerade as New machine", () => {
+  const other = { ...source, id: "m_other" };
+  for (const row of [null, { ...source, state: "deleted" }, { ...source, state: "error" }, { ...source, pooled: true }] as const) {
+    const html = newThreadForm(row ? [other, row] : [other]);
+    expect(html).toContain("Keep this first prompt");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toMatch(/<option(?=[^>]*value="m_source")(?=[^>]*selected)(?=[^>]*disabled)[^>]*>/);
+    expect(html).toMatch(/role="status"[^>]*>[^<]*another machine/);
+  }
+});
+
+test("new thread: wait for the server to confirm a target even if it was cached", () => {
+  for (const rows of [[], [source]]) {
+    const html = newThreadForm(rows, false);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toContain("Checking machine");
+  }
+});
+
+test("new thread: failed inventory offers an in-place retry without enabling a cached target", () => {
+  for (const rows of [[], [source]]) {
+    const html = newThreadForm(rows, false, "?machine=m_source", true);
+    expect(html).toContain("Could not load the machine list");
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*>Retry machine list<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toContain("Keep this first prompt");
+    expect(html).not.toContain("Checking machine");
+    expect(html).toContain(rows.length ? "Source (unconfirmed)" : "Unconfirmed machine");
+    expect(html).not.toContain("refresh the page");
+  }
+  expect(newThreadForm([source], false)).not.toContain("Retry machine list");
+});
+
+test("new thread: only a failed initial read needs retry and a late failure cannot undo success", async () => {
+  const kv = new Kv();
+  kv.setItem("cloud-ts.lists", JSON.stringify({ machines: [source], threads: [] }));
+  const reads: ((r: Awaited<ReturnType<Transport["lists"]>>) => void)[] = [];
+  const s = new Store({
+    send: () => {},
+    createThread: async () => { throw new Error("unexpected submit"); },
+    lists: () => new Promise((resolve) => reads.push(resolve)),
+  }, kv);
+  const late = s.refreshLists();
+  for (let i = 0; i < 2; i++) {
+    const pending = s.refreshLists();
+    expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: false });
+    reads.pop()!(null);
+    await pending;
+    expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: true });
+    expect(s.lists.machines[source.id]).toEqual(source);
+  }
+  const retry = s.refreshLists();
+  reads.pop()!({ threads: [], machines: [source] });
+  await retry;
+  reads.pop()!(null);
+  await late;
+  expect(s.lists).toMatchObject({ loaded: true, initialLoadFailed: false, unauthorized: false });
+});
+
+test("new thread: interrupted inventory can retry, unauthorized still requires sign-in", async () => {
+  let reads = 0;
+  const s = new Store({
+    send: () => {},
+    createThread: async () => thread(),
+    lists: async () => {
+      if (++reads === 1) throw new Error("response interrupted");
+      return { unauthorized: true };
+    },
+  });
+  await s.refreshLists();
+  expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: true, unauthorized: false });
+  await s.refreshLists();
+  expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: false, unauthorized: true });
+});
+
+test("new thread: a confirmed ready or paused machine and an explicit fresh start remain usable", () => {
+  for (const html of [newThreadForm([source]), newThreadForm([{ ...source, state: "paused" }]), newThreadForm([], false, "")]) {
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Start<\/button>/);
+    expect(html).not.toContain("another machine");
+  }
+});
 
 test("transcript: deltas merge, tools update in place, a turn end closes what was open", () => {
   seq = 0;

@@ -8,16 +8,17 @@ import { invalidate, useResource } from "../api/http.ts";
 import { type Choice, effortChoices, harnessChoices, loadDefaults, modeChoices, modelChoices, parseRepo, SIZE_CHOICES, valid } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
-import { store, useLists } from "../store.ts";
+import { type Lists, store, useLists } from "../store.ts";
 
 // The landing page: one box and the choices for the run. Sending makes the thread locally and
 // opens the chat view in the same frame; the server's answer and the machine catch up there.
 
-function Pick<T extends string>(p: { label: string; value: T; choices: Choice<T>[]; onChange: (v: T) => void; disabled?: boolean; title?: string }) {
+function Pick<T extends string>(p: { label: string; value: T; choices: Choice<T>[]; onChange: (v: T) => void; disabled?: boolean; title?: string; missingLabel?: string }) {
   return (
     <label className="pick" title={p.title ?? p.choices.find((c) => c.value === p.value)?.hint}>
       <span>{p.label}</span>
       <select value={p.value} disabled={p.disabled} onChange={(e) => p.onChange(e.target.value as T)}>
+        {p.missingLabel && <option value={p.value} disabled>{p.missingLabel}</option>}
         {p.choices.map((c) => (
           <option key={c.value} value={c.value}>
             {c.label}
@@ -31,9 +32,12 @@ function Pick<T extends string>(p: { label: string; value: T; choices: Choice<T>
 const CUSTOM = "__custom__";
 
 export function NewThreadPage() {
-  const q = useMemo(() => new URLSearchParams(location.search), []);
+  return <NewThreadForm lists={useLists()} search={location.search} />;
+}
+
+export function NewThreadForm({ lists, search }: { lists: Pick<Lists, "machines" | "loaded" | "initialLoadFailed">; search: string }) {
+  const q = useMemo(() => new URLSearchParams(search), [search]);
   const d = useMemo(loadDefaults, []);
-  const lists = useLists();
   const [agent, setAgent] = useState<AgentKind>(d.agent);
   const [model, setModel] = useState(d.model);
   const [customModel, setCustomModel] = useState(false);
@@ -62,9 +66,17 @@ export function NewThreadPage() {
   const chosen = reported.data?.harnesses.find((h) => h.id === agent);
   const options = chosen?.options;
 
+  const machines = Object.values(lists.machines).filter((m) => !m.pooled && m.state !== "deleted" && m.state !== "error");
+  // The first render can contain only cached machines. Keep an explicit target until
+  // the server confirms it or the user chooses a replacement, including New machine.
+  const missing = !!machineId && !machines.some((m) => m.id === machineId);
+  const unconfirmed = !!machineId && !lists.loaded;
+  const blocked = unconfirmed || missing;
+  const missingLabel = lists.initialLoadFailed ? "Unconfirmed machine" : unconfirmed ? "Checking machine…" : "Unavailable machine";
+
   // A harness reports its models, efforts and modes once a machine has started it. One that is
   // installed but was never started is started once now (a probe), and the lists fill in.
-  const needsProbe = !!chosen?.available && !chosen.options && !chosen.error;
+  const needsProbe = !blocked && !!chosen?.available && !chosen.options && !chosen.error;
   useEffect(() => {
     if (!needsProbe) return;
     let live = true;
@@ -88,7 +100,6 @@ export function NewThreadPage() {
   const effortNow = valid(efforts, effort);
   const modeNow = valid(modes, mode);
 
-  const machines = Object.values(lists.machines).filter((m) => !m.pooled && m.state !== "deleted" && m.state !== "error");
   const parsedRepo = repo.trim() ? parseRepo(repo) : null;
   const repoBad = !!repo.trim() && !parsedRepo;
 
@@ -109,7 +120,7 @@ export function NewThreadPage() {
     <div className="page new-thread">
       <div className="new-thread-inner">
         <h1>What should the agent do?</h1>
-        <Composer placeholder="Describe a task, paste an error, or ask a question" autoFocus draftKey="new" sendLabel="Start" disabled={repoBad} images={chosen?.caps?.images} onSend={send}>
+        <Composer placeholder="Describe a task, paste an error, or ask a question" autoFocus draftKey="new" sendLabel="Start" disabled={repoBad || blocked} images={chosen?.caps?.images} onSend={send}>
           <Pick
             label="Agent"
             value={agent}
@@ -148,7 +159,11 @@ export function NewThreadPage() {
           <Pick
             label="Machine"
             value={machineId}
-            choices={[{ value: "", label: "New machine" }, ...machines.map((m) => ({ value: m.id, label: `${m.name} (${m.state})` }))]}
+            missingLabel={missing ? missingLabel : undefined}
+            choices={[
+              { value: "", label: "New machine" },
+              ...machines.map((m) => ({ value: m.id, label: `${m.name} (${lists.loaded ? m.state : "unconfirmed"})` })),
+            ]}
             onChange={setMachineId}
           />
           <Pick label="Size" value={size} choices={SIZE_CHOICES} onChange={setSize} disabled={!!machineId} title={machineId ? "The chosen machine keeps its size" : undefined} />
@@ -178,10 +193,22 @@ export function NewThreadPage() {
           )}
         </div>
         {repoBad && <p className="small bad-text">Write the repository as owner/name, or paste its GitHub URL.</p>}
-        <p className="muted small">
-          {machineId ? "Starts on the chosen machine." : "Starts on a warm spare when one is ready, so the first answer does not wait for a machine to boot."} Enter sends, Shift+Enter makes a new
-          line.
-        </p>
+        {lists.initialLoadFailed && (
+          <p role="status" className="small bad-text">
+            Could not load the machine list.{" "}
+            <button type="button" className="btn sm" onClick={() => void store().refreshLists()}>Retry machine list</button>
+          </p>
+        )}
+        {unconfirmed ? (
+          !lists.initialLoadFailed && <p role="status" className="muted small">Checking machine…</p>
+        ) : missing ? (
+          <p role="status" className="small bad-text">This machine is unavailable. Choose another machine or select New machine.</p>
+        ) : (
+          <p className="muted small">
+            {machineId ? "Starts on the chosen machine." : "Starts on a warm spare when one is ready, so the first answer does not wait for a machine to boot."} Enter sends, Shift+Enter makes a new
+            line.
+          </p>
+        )}
       </div>
     </div>
   );

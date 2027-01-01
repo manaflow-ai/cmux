@@ -22,6 +22,7 @@ export type Lists = {
   machines: Record<string, MachineInfo>;
   /** Lists came from the server (not only from this browser's copy). */
   loaded: boolean;
+  initialLoadFailed: boolean;
   unauthorized: boolean;
   /** local id -> server id, for threads made in this session. */
   aliases: Record<string, string>;
@@ -85,7 +86,7 @@ const isLocal = (id: string) => id.startsWith("local_");
 const now = () => (typeof performance === "undefined" ? Date.now() : performance.now());
 
 export class Store {
-  lists: Lists = { threads: {}, machines: {}, loaded: false, unauthorized: false, aliases: {} };
+  lists: Lists = { threads: {}, machines: {}, loaded: false, initialLoadFailed: false, unauthorized: false, aliases: {} };
   private listListeners = new Set<() => void>();
   private transcripts = new Map<string, Transcript>();
   private views = new Map<string, ThreadView>();
@@ -126,14 +127,19 @@ export class Store {
     // during each read, including deletions of machines we haven't listed yet.
     const changed = { threads: new Set<string>(), machines: new Set<string>() };
     this.pendingLists = changed;
+    if (this.lists.initialLoadFailed) this.setLists({ initialLoadFailed: false });
     let r;
     try {
-      r = await this.transport.lists();
+      // A response interrupted while reading the body can reject instead of returning null.
+      r = await this.transport.lists().catch(() => null);
       if (this.pendingLists !== changed) return;
     } finally {
       if (this.pendingLists === changed) this.pendingLists = undefined;
     }
-    if (!r) return;
+    if (!r) {
+      if (!this.lists.loaded) this.setLists({ initialLoadFailed: true });
+      return;
+    }
     if ("unauthorized" in r) return this.setLists({ unauthorized: true });
 
     const threads = Object.fromEntries(r.threads.map((t) => [t.id, t]));
