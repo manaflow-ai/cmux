@@ -119,7 +119,19 @@ public final class BrowserTabModel: BrowserTabState {
         /// The Mac refused the page's connection in its own words (`detail`): nothing
         /// listens on that `localhost` port on the Mac (its dev server isn't running).
         public var macRefused = false
+        /// A Mac file's page (`file:///…/report.html`) the phone couldn't read, and why: the card
+        /// words each reason itself (`NativeBrowserProblemCopy`).
+        public var macFile: MacFileFailure?
     }
+
+    /// The Mac file whose page is loading now, before it shows (its card says so while it waits).
+    public private(set) var readingMacFile: URL?
+    /// Failed reads of the Mac file on the card, in a row: the card's own retry backs off by it.
+    public private(set) var macFileFailures = 0
+    /// The last Mirror from Mac tap found no link to the Mac: the card says so under its buttons.
+    public var mirrorFailed = false
+    /// The page address the card's own retry is loading: the card stays up until it shows or fails.
+    @ObservationIgnored private var quietRetry: URL?
 
     /// Whether a Mac `localhost:<port>` page may load here.
     enum LoopbackForward: Equatable {
@@ -170,12 +182,18 @@ public final class BrowserTabModel: BrowserTabState {
     /// shows why instead.
     public func load(_ target: URL) {
         cancelPreparing()
+        // A load of the person's own (or the tab's): a fresh read, a fresh back-off, no old mirror line.
+        quietRetry = nil
+        readingMacFile = nil
+        macFileFailures = 0
+        mirrorFailed = false
         // A Mac file's page address (history, a restored page): its `file:` address.
         let target = MacFileScheme.fileURL(for: target) ?? target
         let reach = PhoneReach(target)
         if guardian != nil, readsMacFiles, BrowserPagePlacement.isMacPageFile(target),
            let page = MacFileScheme.pageURL(for: target) {
             problem = nil
+            readingMacFile = target
             url = target
             urlChanged?(target)
             ownLoad = page
@@ -206,13 +224,57 @@ public final class BrowserTabModel: BrowserTabState {
         problem = Problem(url: target, isMacOnly: true, isPrivateNetwork: false, message: "", detail: detail)
     }
 
-    /// A Mac file's page that could not be read: the card says why, in the Mac's words.
+    /// A Mac file's page that could not be read: the card says why (`MacFileFailure`), from the
+    /// Mac's refusal code as the handler kept it, else as the navigation's error carries it.
     func macFileFailed(_ target: URL, _ error: any Error) {
-        let name = target.lastPathComponent
-        let reason = UserFacingError.message(error, fallback: "")
-        refuse(target, detail: reason.isEmpty
-            ? String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac. The mirrored page can show it.")
-            : String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac: \(reason) The mirrored page can show it."))
+        let page = MacFileScheme.pageURL(for: target)
+        let failure = page.flatMap { macFiles?.refusal(forPage: $0) }.map { MacFileFailure(refusal: $0) } ?? MacFileFailure(error)
+        refuseMacFile(target, failure)
+    }
+
+    /// A Mac file the phone couldn't read: the card says why in its own words.
+    func refuseMacFile(_ target: URL, _ failure: MacFileFailure) {
+        quietRetry = nil
+        readingMacFile = nil
+        url = target
+        if cantLoadHere?() == true { return }
+        macFileFailures += 1
+        problem = Problem(url: target, isMacOnly: true, isPrivateNetwork: false, message: "", macFile: failure)
+    }
+
+    /// Reads the Mac file of the card on screen again, keeping the card up while it waits (no
+    /// blank page between tries): it goes when the page shows, and a failure only updates it.
+    func retryMacFile() {
+        guard let problem, problem.macFile != nil, readsMacFiles, quietRetry == nil,
+              let page = MacFileScheme.pageURL(for: problem.url) else { return }
+        quietRetry = page
+        ownLoad = page
+        webView.load(URLRequest(url: page))
+    }
+
+    /// A navigation started: the card goes (the page shows again), unless it is the card's own retry.
+    func navigationStarted() {
+        guard quietRetry == nil else { return }
+        problem = nil
+    }
+
+    /// A page committed: it shows now; a Mac file's read is over.
+    func navigationCommitted() {
+        readingMacFile = nil
+        if quietRetry != nil {
+            quietRetry = nil
+            problem = nil
+        }
+        macFileFailures = 0
+        mirrorFailed = false
+        pageShown?()
+    }
+
+    /// A navigation was cancelled (stopped, or replaced): a read nothing loads any more is over.
+    func navigationCancelled() {
+        guard !webView.isLoading else { return }
+        readingMacFile = nil
+        quietRetry = nil
     }
 
     func unreachable(_ target: URL, _ error: any Error) {
@@ -287,6 +349,8 @@ public final class BrowserTabModel: BrowserTabState {
     /// Stops loading and media behind the mirror (the page stays for the next visit).
     func pause() {
         cancelPreparing()
+        quietRetry = nil
+        readingMacFile = nil
         webView.stopLoading()
         webView.pauseAllMediaPlayback()
     }
@@ -331,6 +395,11 @@ public final class BrowserTabModel: BrowserTabState {
     public func goBack() {
         // Back from a card: the page under it (the address the person asked for never loaded).
         if problem != nil {
+            // The card's own retry stops too: the page under it shows, not the file it was reading.
+            if quietRetry != nil {
+                quietRetry = nil
+                webView.stopLoading()
+            }
             problem = nil
             url = webView.url
             // The tab opens here again at this page, not the address that failed.
@@ -554,18 +623,21 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         // A navigation this guard let through (Back from a refused address too): the page shows again.
-        model?.clearProblem()
+        model?.navigationStarted()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        model?.pageShown?()
+        model?.navigationCommitted()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         let error = error as NSError
         // A navigation replaced by the next one, or one this guard cancelled.
         guard error.domain != NSURLErrorDomain || error.code != NSURLErrorCancelled,
-              !(error.domain == "WebKitErrorDomain" && error.code == 102) else { return }
+              !(error.domain == "WebKitErrorDomain" && error.code == 102) else {
+            model?.navigationCancelled()
+            return
+        }
         let failed = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url
         if let failed, let file = MacFileScheme.fileURL(for: failed) {
             model?.macFileFailed(file, error)

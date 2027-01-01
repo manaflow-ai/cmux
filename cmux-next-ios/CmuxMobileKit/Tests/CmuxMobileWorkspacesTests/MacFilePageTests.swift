@@ -310,7 +310,52 @@ import WebKit
         await open(model, URL(filePath: root.appending(path: "gone.html").path))
         await until { model.problem != nil }
         #expect(model.problem?.isMacOnly == true)
-        #expect(model.problem?.detail?.contains("couldn't read gone.html") == true, "\(model.problem?.detail ?? "")")
+        #expect(model.problem?.macFile == .missing, "a file that isn't there is missing: \(String(describing: model.problem))")
+    }
+
+    /// The Mac's refusal code reaches the card through the real handler (not the error's text):
+    /// a file cmux may not read is unreadable, never "gone" (Aziz's proof.html, 2026-12-19).
+    @Test(arguments: [("unreadable", MacFileFailure.unreadable), ("forbidden", .notShared),
+                      ("unknown_service", .macOutdated),
+                      ("privacy", .privacy("macOS protects Desktop; allow cmux to access Desktop on this Mac to see it"))])
+    func theMacsRefusalCodeIsTheCardsReason(code: String, failure: MacFileFailure) async throws {
+        let refusal = MacFileRefusal(code: code, message: "macOS protects Desktop; allow cmux to access Desktop on this Mac to see it")
+        let model = page(ClosureMacFileReader { _ in throw refusal })
+        await open(model, URL(filePath: "/Users/aziz/Desktop/proof.html"))
+        await until { model.problem != nil }
+        #expect(model.problem?.macFile == failure, "\(code): \(String(describing: model.problem))")
+        #expect(model.readingMacFile == nil, "the read is over")
+        #expect(model.macFileFailures == 1)
+    }
+
+    /// The card's own retry keeps the card up while it reads (no blank page between tries),
+    /// counts the failures it backs off by and keeps the person's failed-mirror line; a read that
+    /// works shows the page and clears all three.
+    @Test func theCardsRetryKeepsTheCardUntilThePageShows() async throws {
+        let gate = FailGate()
+        let model = page(ClosureMacFileReader { _ in
+            try await Task.sleep(for: .milliseconds(50))
+            if gate.fails { throw MacFileRefusal(code: "unreadable", message: "cmux on this Mac can't read this file") }
+            return Data("<title>Proof</title><p>proof</p>".utf8)
+        })
+        let file = URL(filePath: "/Users/aziz/Desktop/proof.html")
+        model.load(file)
+        #expect(model.readingMacFile == file, "reading at once, before the Mac answers")
+        await until { model.problem != nil }
+        #expect(model.problem?.macFile == .unreadable && model.macFileFailures == 1)
+        model.mirrorFailed = true
+        model.retryMacFile()
+        await until(seconds: 1) { model.problem == nil }
+        #expect(model.problem?.macFile == .unreadable, "the card stays up while it reads again")
+        #expect(model.readingMacFile == nil, "a quiet retry shows no loading card")
+        await until { model.macFileFailures == 2 }
+        #expect(model.macFileFailures == 2)
+        #expect(model.mirrorFailed, "the card's own retry keeps what the person's Mirror tap said")
+        gate.fails = false
+        model.retryMacFile()
+        await until { model.title == "Proof" }
+        #expect(model.problem == nil && model.macFileFailures == 0 && !model.mirrorFailed)
+        #expect(model.url == file)
     }
 
     @Test func aLinkToAFolderOpensItsIndex() async throws {
@@ -340,6 +385,16 @@ final class LateReader: MacFileReading, @unchecked Sendable {
     func open(path: String, macID: String?, offset: Int64, length: Int64?, modified: Int64?) async throws -> any MacFileBody {
         try await Task.sleep(until: up, clock: .continuous)
         return try await base.open(path: path, macID: macID, offset: offset, length: length, modified: modified)
+    }
+}
+
+/// Whether a test's reader still refuses.
+final class FailGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failing = true
+    var fails: Bool {
+        get { lock.withLock { failing } }
+        set { lock.withLock { failing = newValue } }
     }
 }
 

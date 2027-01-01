@@ -1581,6 +1581,10 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   Full Disk Access, as on the Mac (`privacy`; a phone never raises a macOS prompt).
   Any size: data frames until `eof`, up to the size the file had when it was opened. A host
   before 2026-10-28 refuses a file over 64 MiB with `too_large`.
+- `file` and `file-preview` refusals: `not_found` (no file there), `unreadable` (the file is
+  there but cmux may not read it: permissions, EACCES/EPERM; before 2026-12-19 a host sent
+  `not_found` for this), `privacy`, `forbidden`, `bad_request`. The phone words each one
+  itself (a browser tab's card for a Mac file says which), never calling an unreadable file gone.
 - `file-preview`: `{"path"}` uses the same authorization as `file`. An older Mac
   (before T45) confines it to the workspace roots, or with `folders-switch-v1`
   and a `folders` grant to the `folders` scope (no credential or settings tree,
