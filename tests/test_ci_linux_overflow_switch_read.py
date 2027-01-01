@@ -35,11 +35,14 @@ fails; a count that drops, or a workflow that is deleted, needs no edit here. Th
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
 from collections import Counter
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -50,6 +53,7 @@ LABEL = re.compile(r"(?<![\w-])cmux-linux(?![\w-])")
 OVERFLOW_SWITCH = no_variable.OVERFLOW_SWITCH
 EXEMPT_COMMENT = re.compile(r"#.*\b(?:frozen-label|ephemeral-required|github-hosted-required|owned-pool-unfit|owned-only)\b")
 RUNS_ON = re.compile(r"^(\s*)runs-on:")
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 # file -> runs-on values that name cmux-linux without the overflow switch tail. Only shrinks.
 REMAINING: dict[str, int] = {
@@ -94,7 +98,7 @@ REMAINING: dict[str, int] = {
     "cmux-mobile-ffi-release.yml": 2,
     "cmux-next-agent-conn-chaos.yml": 1,
     "cmux-next-base-autofix.yml": 5,
-    "cmux-next-base-linux.yml": 2,
+    "cmux-next-base-linux.yml": 1,
     "cmux-next-base-tier-kick.yml": 1,
     "cmux-next-batch.yml": 2,
     "cmux-next-chromium-staleness.yml": 1,
@@ -138,12 +142,9 @@ REMAINING: dict[str, int] = {
     "cmux-rd-release.yml": 2,
     "cmux-tui-artifacts.yml": 31,
     "cmux-tui-build-package.yml": 2,
-    "cmux-tui-clippy-seed.yml": 1,
-    "cmux-tui-headless-debug.yml": 1,
     "cmux-tui-release-cut.yml": 1,
     "cmux-tui-release-delivery.yml": 1,
     "cmux-tui-release.yml": 2,
-    "cmux-tui-spec.yml": 1,
     "cmux-tui-team-signed.yml": 3,
     "cmux-tui-testbox-warmup.yml": 1,
     "cmux-tui-tree-request.yml": 2,
@@ -316,6 +317,69 @@ class LinuxRunsOnReadsTheOverflowSwitch(unittest.TestCase):
             runs_on = re.search(r"^    runs-on: (.*)$", body.group(1), re.M)
             self.assertIsNotNone(runs_on, name)
             self.assertRegex(runs_on.group(1), OVERFLOW_SWITCH, name)
+
+# A large job: its measured size (.github/job-size-classes.json) is l or more and it fills LARGE_DISK_GIB or more. One
+# that only our own machines take asks for its size (`cmux-linux-8vcpu`), never the shared `cmux-linux` alone: a machine
+# that already runs enough of them registers without the size and takes small jobs only, so its disk does not fill.
+LARGE_CLASSES = {"l", "xl", "2xl"}
+LARGE_DISK_GIB = 12
+SHARED_TAIL = re.compile(r"(?:^|\|\|\s*)'?cmux-linux'?\s*(?:\}\})?\s*$")
+# Large jobs still on the shared label (`WORKFLOW|JOB NAME`). Only shrinks.
+LARGE_ON_SHARED = {
+    "cmux-next-quality-report.yml|report",
+    "cmux-tui-artifacts.yml|cmux_next_ daemon tests",
+    "session-move-tests.yml|session move tests (transfer_cli)",
+}
+
+
+def job_names(job_id: str, body: dict) -> set[str]:
+    """The names a job's size is measured under: its name, a matrix leg's name without its shard, else its id."""
+    legs = ((body.get("strategy") or {}).get("matrix") or {})
+    legs = legs.get("include") if isinstance(legs, dict) else None
+    names = {job_id, str(body.get("name", job_id))}
+    names |= {str(leg["name"]) for leg in legs if isinstance(leg, dict) and "name" in leg} if isinstance(legs, list) else set()
+    return {re.sub(r" \(\d+/\d+\)$", "", name) for name in names}
+
+
+def large_on_shared(workflows: dict[str, dict], sizes: dict[str, dict]) -> set[str]:
+    """Large jobs whose runs-on ends on the shared label with no overflow switch before it."""
+    found = set()
+    for file, doc in workflows.items():
+        for job_id, body in (doc.get("jobs") or {}).items():
+            runs_on = body.get("runs-on")
+            if not isinstance(runs_on, str) or not SHARED_TAIL.search(runs_on) or "vars.CI_OVERFLOW_LINUX" in runs_on:
+                continue
+            for name in job_names(job_id, body):
+                row = sizes.get(f".github/workflows/{file}|{name}") or {}
+                if row.get("class") in LARGE_CLASSES and (row.get("disk_gib") or 0) >= LARGE_DISK_GIB:
+                    found.add(f"{file}|{name}")
+    return found
+
+
+class LargeJobsAskForTheirSize(unittest.TestCase):
+    def test_no_large_job_asks_for_the_shared_label_alone(self) -> None:
+        sizes = json.loads((ROOT / ".github" / "job-size-classes.json").read_text(encoding="utf-8"))["jobs"]
+        workflows = {path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=LOADER) or {}
+                     for path in sorted(WORKFLOWS.glob("*.y*ml"))}
+        self.assertEqual(large_on_shared(workflows, sizes) - LARGE_ON_SHARED, set(),
+                         "these large jobs ask for `cmux-linux` alone: ask for `cmux-linux-8vcpu`")
+
+    def test_a_large_job_on_the_shared_label_is_found(self) -> None:
+        sizes = {".github/workflows/a.yml|big": {"class": "l", "disk_gib": 30.0},
+                 ".github/workflows/a.yml|small": {"class": "s", "disk_gib": 30.0}}
+        legs = {"strategy": {"matrix": {"include": [{"name": "big (1/4)"}]}}, "name": "${{ matrix.name }}"}
+
+        def found(job_name: str, runs_on: str, **more: object) -> set[str]:
+            return large_on_shared({"a.yml": {"jobs": {"j": {"name": job_name, "runs-on": runs_on, **more}}}}, sizes)
+
+        shared, sized = f"${{{{ {OWNER} || 'cmux-linux' }}}}", f"${{{{ {OWNER} || 'cmux-linux-8vcpu' }}}}"
+        self.assertEqual(found("big", shared), {"a.yml|big"})
+        self.assertEqual(found("big", "cmux-linux"), {"a.yml|big"})
+        self.assertEqual(found("", shared, **legs), {"a.yml|big"})
+        self.assertEqual(found("big", sized), set())
+        self.assertEqual(found("small", shared), set())
+        self.assertEqual(found("big", f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}"), set())
+
 
 
 if __name__ == "__main__":
