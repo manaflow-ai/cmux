@@ -312,3 +312,80 @@ fn malformed_replies_have_consistent_status_and_retryability() {
         }
     }
 }
+
+
+/// The last JSON receipt keeps the initial failure and the original replay key,
+/// including when the subsequent connection cannot be opened.
+#[test]
+fn unknown_mutation_receipt_preserves_failure_cause() {
+    for (reply, reconnect, expected, retryable) in [
+        ("invalid JSON\n", false, "protocol.invalid", false),
+        ("{\"protocol\":\"cmux.protocol/2\",\"type\":\"response\"}\n", false, "protocol.invalid", false),
+        ("{\"partial\":", false, "transport.closed", true),
+        ("", false, "transport.closed", true),
+        ("", true, "socket.unreachable", false),
+    ] {
+        for format in ["--json", "--jsonl"] {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("cmux-receipt-{}-{stamp}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let socket = dir.join("mux.sock");
+            let server_socket = socket.clone();
+            let listener = transport::listen(&socket).unwrap();
+            let worker = std::thread::spawn(move || {
+                let mut stream = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(stream.try_clone_box().unwrap());
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    return false;
+                }
+                let hello: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(hello["cmd"], "set-client-info");
+                writeln!(stream, "{}", json!({"id":hello["id"],"ok":true,"data":{}})).unwrap();
+                stream.flush().unwrap();
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["operation"], "room.create", "{request}");
+                assert_eq!(request["idempotency_key"], "receipt-fixture");
+                if reconnect {
+                    std::fs::remove_file(server_socket).unwrap();
+                }
+                stream.write_all(reply.as_bytes()).unwrap();
+                stream.flush().unwrap();
+                true
+            });
+            let mut command = Command::new(env!("CARGO_BIN_EXE_cmux-tui"));
+            command.args([format, "--socket"]).arg(&socket)
+                .args(["--idempotency-key", "receipt-fixture", "room", "create", "--name", "Test"])
+                .env_remove("CMUX_TUI_SOCKET")
+                .env_remove("CMUX_MUX_SOCKET")
+                .env_remove("ACPMUX_SESSION_ID")
+                .env_remove("CMUX_AGENT_SESSION");
+            if reconnect {
+                command.env_remove("CMUX_CLI_NO_RETRY").env("CMUX_TEST_RETRY_BACKOFF_MS", "1");
+            } else {
+                command.env("CMUX_CLI_NO_RETRY", "1");
+            }
+            let output = command.output().unwrap();
+            drop(transport::connect(&socket));
+            let saw_request = worker.join().unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(saw_request, "{format}: {stderr}");
+            assert_eq!(output.status.code(), Some(3), "{format}: {stderr}");
+            assert!(output.stdout.is_empty(), "{format}: false success");
+            let records: Vec<Value> = stderr.lines()
+                .map(|line| serde_json::from_str(line).unwrap()).collect();
+            assert_eq!(records.len(), 2, "{format}: {stderr}");
+            let primary = records.first().unwrap();
+            let receipt = records.last().unwrap();
+            assert_eq!(primary["code"], expected, "{format}: {stderr}");
+            assert_eq!(primary["retryable"], retryable, "{format}: {stderr}");
+            assert_eq!(receipt["code"], "mutation.outcome_unknown");
+            assert_eq!(receipt["details"]["idempotency_key"], "receipt-fixture");
+            assert_eq!(&receipt["details"]["cause"], primary);
+        }
+    }
+}
