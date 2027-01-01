@@ -1537,6 +1537,65 @@
           }
         }
       }
+    },
+    "mobile.chief.developmentHome.status": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Development Home found. Only commands are supported."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entwicklungs-Home gefunden. Nur Befehle werden unterstützt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home de développement trouvé. Seules les commandes sont prises en charge."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم العثور على Home للتطوير. الأوامر فقط مدعومة."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se encontró un Home de desarrollo. Solo se admiten comandos."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已找到開發用 Home。僅支援命令。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已找到开发用 Home。仅支持命令。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "개발용 Home을 찾았습니다. 명령만 지원합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開発用の Home が見つかりました。コマンドのみ使用できます。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
