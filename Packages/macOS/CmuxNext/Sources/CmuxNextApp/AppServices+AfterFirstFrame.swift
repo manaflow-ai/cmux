@@ -27,13 +27,7 @@ extension AppServices {
         // The GitHub connection is deliberately off by default. Changes in
         // Settings apply to the one feed owner and never create a second
         // inbox store.
-        Task { [weak self, weak settings] in
-            guard let settings else { return }
-            await settings.waitForLoad(atLeast: 1)
-            for await github in ObservationStream({ settings.snapshot.feedGitHub }) {
-                self?.feed.configureGitHub(enabled: github.enabled, pollIntervalSeconds: github.pollIntervalSeconds)
-            }
-        }
+        feed.followGitHubSettings(settings)
         dockMenu.start()
         DebugTimings.markLaunch("launch.post_frame_feeds")
     }
