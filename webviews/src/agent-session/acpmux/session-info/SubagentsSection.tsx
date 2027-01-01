@@ -18,6 +18,7 @@ import { Icon } from "../icons/Icon";
 import type { StartedSession } from "../started/startedSessions";
 import { AgentLine } from "../subagents/AgentLine";
 import { SubagentCardBody } from "../subagents/SubagentPreview";
+import { subagentSetup } from "../subagents/subagentSetup";
 import { ResumeControl, type ResumeActions } from "../subagents/ResumeControl";
 import { useSenderIconLook } from "../subagents/senderIconLook";
 import { useAgentProgress } from "../subagents/agentProgressStore";
@@ -321,6 +322,7 @@ function AgentCard({ item }: { item: Line }) {
       status={item.status}
       state={state}
       task={item.task && item.task !== item.name ? item.task : undefined}
+      setup={item.agent ? subagentSetup(item.agent) : undefined}
     />
   );
 }
