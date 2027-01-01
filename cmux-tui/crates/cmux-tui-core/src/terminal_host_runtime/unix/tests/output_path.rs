@@ -230,6 +230,40 @@ fn a_failed_write_ends_the_writer_and_releases_the_batch() {
 }
 
 #[test]
+fn a_timed_out_writer_ends_the_stream_while_the_input_worker_holds_a_clone() {
+    let (mut stream, mut peer) = UnixStream::pair().unwrap();
+    sys::size_client_send_buffer(&stream);
+    stream.set_write_timeout(Some(Duration::from_millis(100))).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut input = stream.try_clone().unwrap();
+    input.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let (sender, receiver) = mpsc_channel();
+    let tap =
+        HostTap::new(sender, Arc::new(stream.try_clone().unwrap()), MAX_HOST_CLIENT_QUEUED_BYTES);
+
+    // The daemon stops reading after attach. Fill the socket but stay below the
+    // tap's byte limit so only the stalled write can disconnect this client.
+    let frames = numbered_output(32, 64 * 1024);
+    let mut expected = Vec::new();
+    for frame in &frames {
+        write_frame(&mut expected, frame).unwrap();
+    }
+    queue(&tap, &frames);
+    tap.wake_writer();
+    write_queued_frames(&mut stream, &receiver, &tap);
+    drop(stream);
+    drop(tap);
+
+    // Only the input worker's clone remains. The daemon must get the exact
+    // prefix already written and then EOF, even if that cuts a frame in two.
+    let mut bytes = Vec::new();
+    peer.read_to_end(&mut bytes).expect("daemon still waiting after the writer timed out");
+    assert!(!bytes.is_empty() && bytes.len() < expected.len());
+    assert!(expected.starts_with(&bytes));
+    assert_eq!(input.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
 fn an_accepted_client_gets_a_send_buffer_that_holds_one_writer_batch() {
     let host = test_host_shared();
     let (accepted, client) = UnixStream::pair().unwrap();

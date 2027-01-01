@@ -769,4 +769,8 @@ pub(crate) fn write_queued_frames_at_version(
             break;
         }
     }
+    // The input worker holds a socket clone and may be blocked in a PTY write.
+    // Once output ends, let the daemon see EOF and reattach even if a timed-out
+    // write stopped mid-frame. Exit and DetachAck have already drained on success.
+    tap.close();
 }
