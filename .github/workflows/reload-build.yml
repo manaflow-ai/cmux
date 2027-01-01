@@ -103,6 +103,13 @@ concurrency:
   group: reload-build-${{ inputs.tag }}-${{ inputs.platform }}
   cancel-in-progress: true
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
+
 jobs:
   resolve-ref:
     uses: ./.github/workflows/resolve-dispatch-ref.yml
@@ -119,7 +126,8 @@ jobs:
     # re-run), then Blacksmith. iOS builds stay on Blacksmith: the side runners
     # do not carry the glaeda-ios-sim capability (an iOS Simulator runtime).
     # Any other label is honored.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","blacksmith-6vcpu-macos-26"]'), inputs.runner) && (inputs.platform == 'macos' && needs.resolve-ref.outputs.trusted_ref == 'true' && vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","schedule","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26') || startsWith(inputs.runner, 'depot-') && 'blacksmith-6vcpu-macos-26' || inputs.runner) }}
+    # No vars.CI_OVERFLOW_MAC: its Blacksmith macOS image is below scripts/ci/xcode-pins.txt (tests/test_ci_overflow_mac_xcode_pin.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","blacksmith-6vcpu-macos-26"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (inputs.platform == 'macos' && needs.resolve-ref.outputs.trusted_ref == 'true' && 'cmux-mac' || 'blacksmith-6vcpu-macos-26') || inputs.runner }}
     timeout-minutes: 60
     env:
       # The ghostty CLI helper zig build is skipped; GhosttyKit comes prebuilt.
@@ -132,7 +140,7 @@ jobs:
       SWIFT_BACKTRACE: "interactive=no,timeout=0s,symbolicate=off,color=no"
     steps:
       - name: Checkout source ref
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-ref.outputs.sha }}
           submodules: recursive
@@ -175,7 +183,11 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
+          no-cache: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.3.14"
 
       # The macOS app build compiles the bundled cmux-cua (Rust) in a copy-
@@ -263,9 +275,10 @@ jobs:
 
           resolved_file="cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
           source_sha="$(git rev-parse HEAD)"
-          # Cache entries are immutable. A run-scoped save key plus a stable
-          # source prefix lets a cold retry publish a newer repaired entry.
-          cache_run_key="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Bound shared cache writes to one SPM entry per Package.resolved hash and at most one
+          # DerivedData entry per UTC day (tracked-source mtime normalization handles incremental
+          # recompilation across commits), avoiding per-run churn in the 10 GB Actions cache store.
+          cache_day="$(date -u +%Y%m%d)"
           spm_prefix="reload-build-macos-spm-v2-${xcode_key}-${workspace_key}-"
           # DerivedData contains ONLY_ACTIVE_ARCH products and object files;
           # never restore those across OS/architecture changes.
@@ -274,8 +287,8 @@ jobs:
             resolved_hash="$(shasum -a 256 "$resolved_file" | awk '{ print $1 }')"
             spm_cache_enabled=true
             spm_key_base="${spm_prefix}${resolved_hash}"
-            spm_key="${spm_key_base}-run-${cache_run_key}"
-            spm_source_prefix="${spm_key_base}-run-"
+            spm_key="${spm_key_base}"
+            spm_source_prefix="${spm_key_base}"
           else
             echo "::warning::$resolved_file absent in source ref; disabling the SPM cache"
             spm_cache_enabled=false
@@ -283,7 +296,7 @@ jobs:
             spm_key=""
             spm_source_prefix=""
           fi
-          derived_data_key_base="${derived_prefix}commit-${source_sha}"
+          derived_data_key_base="${derived_prefix}day-${cache_day}"
 
           {
             echo "xcode_key=$xcode_key"
@@ -299,8 +312,8 @@ jobs:
             # Xcode re-resolves only the packages that changed.
             echo "spm_fallback_prefix=$spm_prefix"
             echo "derived_data_key_base=$derived_data_key_base"
-            echo "derived_data_key=${derived_data_key_base}-run-${cache_run_key}"
-            echo "derived_data_source_prefix=${derived_data_key_base}-run-"
+            echo "derived_data_key=${derived_data_key_base}"
+            echo "derived_data_source_prefix=${derived_data_key_base}"
             # Newest entry from any commit or branch with the same Xcode, runner
             # OS/arch, and checkout path. Safe to adopt: tracked-source mtimes are
             # derived from blob ids below, so every file that differs from the
@@ -783,12 +796,12 @@ jobs:
           done
 
       - name: Start SPM cache save timer
-        if: ${{ success() && inputs.platform == 'macos' && steps.cache_meta.outputs.spm_cache_enabled == 'true' && (steps.spm_restore.outputs.exact_hit != 'true' || steps.spm_sanitize.outputs.discarded == 'true' || steps.build_macos.outputs.cache_retry == 'true') }}
+        if: ${{ (success() && inputs.platform == 'macos' && steps.cache_meta.outputs.spm_cache_enabled == 'true' && (steps.spm_restore.outputs.exact_hit != 'true' || steps.spm_sanitize.outputs.discarded == 'true' || steps.build_macos.outputs.cache_retry == 'true')) && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         id: spm_save_start
         run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Save SPM SourcePackages cache
-        if: ${{ success() && inputs.platform == 'macos' && steps.cache_meta.outputs.spm_cache_enabled == 'true' && (steps.spm_restore.outputs.exact_hit != 'true' || steps.spm_sanitize.outputs.discarded == 'true' || steps.build_macos.outputs.cache_retry == 'true') }}
+        if: ${{ (success() && inputs.platform == 'macos' && steps.cache_meta.outputs.spm_cache_enabled == 'true' && (steps.spm_restore.outputs.exact_hit != 'true' || steps.spm_sanitize.outputs.discarded == 'true' || steps.build_macos.outputs.cache_retry == 'true')) && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         id: save_spm
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -830,12 +843,12 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Start DerivedData cache save timer
-        if: ${{ success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true') }}
+        if: ${{ (success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true')) && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         id: derived_data_save_start
         run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Save DerivedData cache
-        if: ${{ success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true') }}
+        if: ${{ (success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true')) && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         id: save_derived_data
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5

@@ -15,6 +15,22 @@ extension UpdateController {
         requestUpdateCheck(.manual)
     }
 
+    /// Whether Settings offers Try cmux NEXT: a release build whose channel cmux NEXT ships, on
+    /// Apple silicon (``UpdateFeedResolver/canTryNext(infoFeedURL:)``).
+    public var canTryCmuxNext: Bool {
+        !isDevLikeBundle && UpdateFeedResolver().canTryNext(infoFeedURL: hostBundle.object(forInfoDictionaryKey: "SUFeedURL") as? String)
+    }
+
+    /// Settings' Try cmux NEXT: records the choice (``EditionPreference``), so this and every later
+    /// check reads cmux NEXT's feed for this channel, then checks now as the menu's Check for Updates
+    /// does. The found update installs through the usual prompt; NEXT keeps this app's slot and data.
+    public func tryCmuxNext() {
+        guard canTryCmuxNext else { return }
+        EditionPreference(defaults: defaults).set(EditionPreference.nextValue)
+        log.append("edition: Try cmux NEXT chosen")
+        requestUpdateCheck(.manual)
+    }
+
     func requestUpdateCheck(_ intent: UpdateCheckIntent) {
         // A coincident menu check must not downgrade ownership after the user already accepted an
         // install. It may replace the transport session, but its result still serves that install.

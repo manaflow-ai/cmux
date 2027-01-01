@@ -70,7 +70,9 @@ class IOSSimulatorWorkflowTests(unittest.TestCase):
         producer = job_block("ios-simulator-build")
         consumer = job_block("ios-simulator")
 
-        self.assertIn('[[ "${TEST_FILTER:-}" == cmuxUITests/* ]]', producer)
+        self.assertIn(
+            '[[ "${TEST_FILTER:-}" == cmuxUITests || "${TEST_FILTER:-}" == cmuxUITests/* ]]', producer
+        )
         self.assertIn("-testPlan cmux-ui", producer)
         self.assertIn('-only-testing:"$TEST_FILTER"', consumer)
         self.assertIn("-skip-testing:cmuxUITests", consumer)
@@ -82,6 +84,15 @@ class IOSSimulatorWorkflowTests(unittest.TestCase):
             consumer,
         )
         self.assertIn("selected_tests_passed_despite_xcodebuild_status", consumer)
+
+    def test_default_lane_skips_post_run_diagnostics_collection(self) -> None:
+        # The unfiltered default lane spent 600 s after every passing run in
+        # "Failure collecting diagnostics from simulator: Timed out after
+        # 600.0 seconds", which pushed slow hosts past the 25 min job ceiling.
+        consumer = job_block("ios-simulator")
+        skip_ui = consumer.index("XCODEBUILD_ARGS+=(-skip-testing:cmuxUITests)")
+        default_lane = consumer[consumer.rindex("else\n", 0, skip_ui) : consumer.index("fi\n", skip_ui)]
+        self.assertIn("-collect-test-diagnostics never", default_lane)
 
     def test_focused_family_and_package_only_routing(self) -> None:
         producer = job_block("ios-simulator-build")
@@ -278,6 +289,32 @@ class IOSSimulatorProductTests(unittest.TestCase):
                 manifest.write_bytes(plistlib.dumps(value))
                 with self.assertRaisesRegex(ValueError, "unscoped test"):
                     self.product.stamp(self.stage, self.source)
+
+    def test_stamp_leaves_build_intermediates_out_of_the_product(self) -> None:
+        # The artifact carried the link inputs Xcode leaves beside the products:
+        # 85 *.o, two *.a and the *.swiftmodule dirs, about 465 MB of 2.04 GB.
+        # test-without-building never reads them, and the downloads of a
+        # 635 MB archive at about 1 MB/s ran past the consumer's 25 min limit.
+        config = self.stage / "Build" / "Products" / "Debug-iphonesimulator"
+        (config / "NIOCore.o").write_bytes(b"object")
+        (config / "libghostty-internal.a").write_bytes(b"archive")
+        (config / "NIOCore.swiftmodule" / "Project").mkdir(parents=True)
+        (config / "NIOCore.swiftmodule" / "arm64-apple-ios-simulator.swiftmodule").write_bytes(b"module")
+        (config / "include" / "sentry").mkdir(parents=True)
+        (config / "include" / "sentry" / "Sentry.h").write_bytes(b"header")
+        kept = config / "cmux.app" / "Frameworks" / "Kit.framework" / "Modules" / "Kit.swiftmodule"
+        kept.mkdir(parents=True)
+        (kept / "x.swiftmodule").write_bytes(b"inside a bundle")
+        (config / "PackageFrameworks" / "Lib.framework").mkdir(parents=True)
+        (config / "PackageFrameworks" / "Lib.framework" / "Lib").write_bytes(b"dylib")
+
+        self.stamp_and_copy()
+
+        left = sorted(path.name for path in config.iterdir())
+        self.assertEqual(left, ["PackageFrameworks", "cmux.app", "cmuxTests.xctest"])
+        self.assertTrue((kept / "x.swiftmodule").is_file())
+        self.product.identity = lambda: dict(self.consumer_identity)
+        self.product.restore(self.consumer)
 
     def test_corrupt_product_fails_closed(self) -> None:
         self.stamp_and_copy()

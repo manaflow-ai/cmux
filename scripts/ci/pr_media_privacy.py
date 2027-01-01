@@ -60,6 +60,7 @@ import argparse
 import contextlib
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -69,6 +70,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Iterable, Mapping, TextIO
 import unicodedata
 
@@ -133,6 +136,13 @@ GENERIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 EMAIL = re.compile(r"(?<![a-z0-9._%+-])[a-z0-9._%+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?![a-z0-9-])")
 # Reserved documentation domains and GitHub's public no-reply addresses.
 PUBLIC_EMAIL_DOMAINS = ("example.com", "example.org", "example.net", "test", "users.noreply.github.com")
+# A dotted IPv4 address as text or OCR shows it (httpbin's "origin", a terminal's ssh banner, a
+# browser's error page). Not inside a longer number or a version (`Chrome/159.0.0.0`, `v1.2.3.4`);
+# ip_address_private() then keeps only the addresses that locate a machine.
+IPV4 = re.compile(r"(?<![0-9a-z_.:-])(?<![a-z]/)((?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+                  r"(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3})(?![0-9]|\.[0-9])")
+# Carrier-grade NAT space, which tailnet addresses use: not global, still one machine.
+SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
 
 
 # The category a refusal names for each kind, so whoever captured the media knows what to change;
@@ -145,6 +155,7 @@ KIND_LABELS = {
     "capture-account": "capture account path",
     "private-term": "personal machine or account name",
     "email": "personal email address",
+    "ip-address": "machine IP address",
     "unreadable": "unreadable file",
 }
 FIX = ("Show fixture names in the scene instead (the sample hosts, users and paths the scenes and tours use), "
@@ -214,6 +225,16 @@ def public_email(domain: str) -> bool:
     return any(domain == public or domain.endswith("." + public) for public in PUBLIC_EMAIL_DOMAINS)
 
 
+def ip_address_private(text: str) -> bool:
+    """A public or tailnet address names a machine; loopback, LAN, documentation
+    (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) and unspecified ones do not."""
+    try:
+        address = ipaddress.IPv4Address(text)
+    except ValueError:
+        return False
+    return address.is_global or address in SHARED_ADDRESS_SPACE
+
+
 def findings(lines: list[str], patterns: list[tuple[str, re.Pattern[str]]]) -> list[dict]:
     """Return [{kind, text, line}] for every private name in the OCR or text lines.
 
@@ -233,6 +254,9 @@ def findings(lines: list[str], patterns: list[tuple[str, re.Pattern[str]]]) -> l
             for match in EMAIL.finditer(variant):
                 if match.group(0).isascii() and not public_email(match.group(1)):
                     seen.setdefault(("email", match.start()), match.group(0))
+        for match in IPV4.finditer(lowered):
+            if ip_address_private(match.group(1)):
+                seen.setdefault(("ip-address", match.start()), match.group(1))
         unique = sorted({(kind, text) for (kind, _start), text in seen.items()})
         found.extend({"kind": kind, "text": text, "line": number} for kind, text in unique)
     return found
@@ -344,12 +368,27 @@ def ocr_lines(ocr: str, repo: Path, commit: str, path: str) -> list[str]:
         return ocr_file(ocr, local)
 
 
+OCR_TRIES = 3
+OCR_RETRY_WAIT_S = (10, 30)  # after the 1st and 2nd failed read
+
+
 def ocr_file(ocr: str, local: Path) -> list[str]:
-    """The text Vision reads in one local image or video, frame markers dropped."""
-    done = subprocess.run([ocr, str(local)], capture_output=True, text=True, timeout=600)
-    if done.returncode != 0:
-        raise RuntimeError(f"OCR exited {done.returncode}")
-    return [line for line in done.stdout.splitlines() if not FRAME_SEPARATOR.match(line)]
+    """The text Vision reads in one local image or video, frame markers dropped.
+
+    Vision's accurate model compiles for the Neural Engine on a Mac's first read, and the compile fails (nil error,
+    35-80 s in) while the machine is starved of CPU. The accurate read is never swapped for a weaker one: it is
+    retried after a wait, and when every try fails the file is held unreadable (fail closed) with a message that says
+    what to do."""
+    last = ""
+    for attempt in range(OCR_TRIES):
+        if attempt:
+            time.sleep(OCR_RETRY_WAIT_S[min(attempt, len(OCR_RETRY_WAIT_S)) - 1])
+        done = subprocess.run([ocr, str(local)], capture_output=True, text=True, timeout=600)
+        if done.returncode == 0:
+            return [line for line in done.stdout.splitlines() if not FRAME_SEPARATOR.match(line)]
+        last = f"OCR exited {done.returncode}: {(done.stderr or '').strip()[-200:]}"
+    raise RuntimeError(f"{last}; Vision failed on all {OCR_TRIES} tries, so the file is held unreadable, not read less "
+                       "well. Retry when this Mac is less loaded, or run the check on another Mac.")
 
 
 def ocr_binary(env: Mapping[str, str] = os.environ, out: TextIO | None = None) -> str | None:
@@ -410,7 +449,7 @@ def github_authors(numbers: list[int], repository: str | None = None) -> dict[in
     authors: dict[int, str] = {}
     for start in range(0, len(numbers), AUTHOR_BATCH):
         batch = numbers[start:start + AUTHOR_BATCH]
-        fields = " ".join(f"p{n}: pullRequest(number: {n}) {{ author {{ login }} }}" for n in batch)
+        fields = " ".join(f"p{n}: pullRequest(number: {n}) {{ author {{ login __typename }} }}" for n in batch)
         query = f'query {{ repository(owner: "{owner_name}", name: "{name}") {{ {fields} }} }}'
         done = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"],
                               capture_output=True, text=True)
@@ -423,9 +462,12 @@ def github_authors(numbers: list[int], repository: str | None = None) -> dict[in
         except json.JSONDecodeError:
             return None
         for key, value in repo.items():
-            login = ((value or {}).get("author") or {}).get("login")
+            author = (value or {}).get("author") or {}
+            login = author.get("login")
             if isinstance(login, str):
-                authors[int(key[1:])] = login
+                # GraphQL names an App without REST's suffix; keep it, so an App's PR reads as a bot's.
+                bot = author.get("__typename") == "Bot" and not login.endswith("[bot]")
+                authors[int(key[1:])] = f"{login}[bot]" if bot else login
     return authors
 
 
@@ -459,6 +501,9 @@ def classify(paths: Iterable[str], agents: frozenset[str], lookup) -> dict[str, 
             decisions[path] = ("unknown", "PR author unknown")
         elif authors[number].casefold() in agents:
             decisions[path] = ("agent", "an agent's pull request")
+        elif authors[number].casefold().endswith("[bot]"):
+            # Lanes open PRs through many GitHub Apps; an App's PR is never a teammate's own.
+            decisions[path] = ("agent", "an App's pull request")
         else:
             decisions[path] = ("teammate", "PR author is not an agent")
     return decisions
@@ -605,20 +650,63 @@ def annotation_property(text: str) -> str:
     return annotation(text).replace(":", "%3A").replace(",", "%2C")
 
 
-def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, apply: bool,
-         agents: frozenset[str], lookup, remote: str = "origin") -> dict:
-    report: dict = {"from": start, "to": end, "files": [], "unscanned": [], "removal": None, "marker": end}
-    if not start:
-        print(f"No scanned marker yet; recording {end[:12]} without scanning the existing branch.", flush=True)
-        return report
-    hits: dict[str, list[dict]] = {}
-    for path in changed_files(repo, start, end):
-        is_text = Path(path).suffix.lower() in TEXT_SUFFIXES
-        if not is_text and not ocr:
+def budget_seconds() -> float:
+    """PR_MEDIA_SCAN_BUDGET_SECONDS: stop at the next chunk boundary after this long; 0 or unset is no limit."""
+    try:
+        return float(os.environ.get("PR_MEDIA_SCAN_BUDGET_SECONDS") or 0)
+    except ValueError:
+        return 0.0
+
+
+def chunk_boundaries(repo: Path, start: str, end: str) -> list[str]:
+    """Commits oldest-first, every PR_MEDIA_SCAN_CHUNK_COMMITS-th (default 4), ending at end.
+
+    Falls back to [end] when start is not an ancestor (the weekly squash) or history is not fetched.
+    The budget is checked between chunks, so a chunk bounds how far a run overshoots it: at 20 commits one chunk
+    took 1067 s (job 141168094949, 2026-11-29), past the 600 s budget, and the job hit its 20 min timeout before
+    the marker step ran, so the next run read the same chunk again (12 such timeouts, 11-28 16Z to 11-29 03Z)."""
+    try:
+        size = max(1, int(os.environ.get("PR_MEDIA_SCAN_CHUNK_COMMITS") or 4))
+    except ValueError:
+        size = 4
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", start, end], cwd=repo,
+                              capture_output=True).returncode == 0
+    if not ancestor:
+        return [end]
+    commits = git("rev-list", "--reverse", "--first-parent", f"{start}..{end}", cwd=repo).split()
+    picks = commits[size - 1::size]
+    if not commits or picks[-1:] != commits[-1:]:
+        picks.append(end)
+    return picks
+
+
+def ocr_workers() -> int:
+    """PR_MEDIA_SCAN_WORKERS, default the CPU count: a chunk's files are read side by side (a still is one
+    single-threaded tesseract; read one after another, a chunk of screenshots used one core)."""
+    try:
+        return max(1, int(os.environ.get("PR_MEDIA_SCAN_WORKERS") or os.cpu_count() or 1))
+    except ValueError:
+        return max(1, os.cpu_count() or 1)
+
+
+def scan_chunk(repo: Path, start: str, boundary: str, end: str, ocr: str | None, patterns,
+               hits: dict[str, list[dict]], report: dict) -> None:
+    """OCR the files changed between two commits, in parallel; blobs are read at the boundary that holds them."""
+    paths = changed_files(repo, start, boundary)
+    for path in paths:
+        if Path(path).suffix.lower() not in TEXT_SUFFIXES and not ocr:
             raise BadInput("--ocr is required to scan media files")
+
+    def read(path: str):
         try:
-            lines = ocr_lines(ocr or "", repo, end, path)
+            return path, ocr_lines(ocr or "", repo, boundary, path), None
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            return path, None, error
+
+    with ThreadPoolExecutor(max_workers=min(ocr_workers(), max(1, len(paths)))) as pool:
+        results = list(pool.map(read, paths))
+    for path, lines, error in results:
+        if error is not None:
             report["unscanned"].append({"path": path, "error": str(error)})
             print(f"::error file={annotation_property(path)},title=pr-media privacy::could not read {annotation(path)} ({error})",
                   flush=True)
@@ -626,6 +714,32 @@ def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, app
         found = findings(lines, patterns)
         if found:
             hits[path] = found
+
+
+def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, apply: bool,
+         agents: frozenset[str], lookup, remote: str = "origin") -> dict:
+    report: dict = {"from": start, "to": end, "files": [], "unscanned": [], "removal": None, "marker": end}
+    if not start:
+        print(f"No scanned marker yet; recording {end[:12]} without scanning the existing branch.", flush=True)
+        return report
+    hits: dict[str, list[dict]] = {}
+    started = time.monotonic()
+    boundaries = chunk_boundaries(repo, start, end)
+    previous = start
+    scanned_to = start
+    for index, boundary in enumerate(boundaries):
+        # A scan that stops at a chunk boundary still moves the marker there, so the next run
+        # resumes instead of rescanning from the old marker (the backlog once outlived the job timeout).
+        if budget_seconds() and index and time.monotonic() - started > budget_seconds():
+            print(f"pr-media privacy: time budget spent after {index}/{len(boundaries)} chunks; "
+                  f"marker moves to {scanned_to[:12]}, the next run continues.", flush=True)
+            report["marker"] = scanned_to
+            report["partial"] = True
+            break
+        scan_chunk(repo, previous, boundary, end, ocr, patterns, hits, report)
+        previous = scanned_to = boundary
+        print(f"pr-media privacy: chunk {index + 1}/{len(boundaries)} done at {boundary[:12]} "
+              f"({int(time.monotonic() - started)} s, {len(hits)} file(s) with hits)", flush=True)
     decisions = removable(hits, agents, lookup) if hits else {}
     blobs = {}
     if hits:
@@ -641,7 +755,8 @@ def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, app
         lines += ["", "Found by scripts/ci/pr_media_privacy.py (.github/workflows/pr-media-privacy.yml)."]
         report["removal"] = apply_removal(repo, remote, to_remove, "\n".join(lines) + "\n")
         # The removal holds nothing new to scan when it sits right on the scanned tip.
-        if report["removal"] and git("rev-parse", f"{report['removal']}^", cwd=repo).strip() == end:
+        if (report["removal"] and not report.get("partial")
+                and git("rev-parse", f"{report['removal']}^", cwd=repo).strip() == end):
             report["marker"] = report["removal"]
     for path in sorted(hits):
         kinds = sorted({hit["kind"] for hit in hits[path]})
@@ -744,10 +859,12 @@ def main(argv: list[str] | None = None, lookup=github_authors) -> int:
     if args.report:
         args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     write_summary(report)
+    found, unread = len(report["files"]), len(report["unscanned"])
+    blocking = bool(unread or any(item["action"] != "removed" for item in report["files"]))
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"marker={report['marker']}\n")
-    found, unread = len(report["files"]), len(report["unscanned"])
+            handle.write(f"blocking={'true' if blocking else 'false'}\n")
     print(f"pr-media privacy: {found} file(s) with private names, {unread} unreadable.", flush=True)
     # An unreadable file is not retried, so it fails the run like a hit.
     return 1 if found or unread else 0

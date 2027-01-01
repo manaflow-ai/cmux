@@ -92,6 +92,17 @@ def patch(client, release_id: int, fields: dict) -> dict:
                           body=json.dumps(fields).encode())
 
 
+def verify_published_tag(client, release_id: int, tag: str, prerelease: str | None) -> None:
+    published = tag_release(client, tag)
+    if int(published.get("id", 0)) != release_id or published.get("draft"):
+        raise RuntimeError(
+            f"Tag {tag} resolves to release {published.get('id')} (draft={published.get('draft')}), "
+            f"not the published staged release {release_id}")
+    check_release(published, release_id, tag)
+    if prerelease is not None and bool(published.get("prerelease")) != (prerelease == "true"):
+        raise RuntimeError(f"Release {release_id} prerelease flag is {published.get('prerelease')}")
+
+
 def publish(client, args, deleted: frozenset = frozenset()) -> None:
     staged = release(client, args.release_id)
     check_release(staged, args.release_id, args.tag)
@@ -112,22 +123,18 @@ def publish(client, args, deleted: frozenset = frozenset()) -> None:
     if args.prerelease is not None:
         fields["prerelease"] = args.prerelease == "true"
     # GitHub refuses make_latest on a prerelease or a draft, so settle the
-    # prerelease flag and the metadata first, then publish.
+    # prerelease flag and the metadata first, then publish. Every PATCH on a
+    # draft must repeat tag_name: omitting it causes GitHub to reset the
+    # release's tag_name to untagged-<hash>, publishing an untagged release.
     if fields:
-        patch(client, args.release_id, fields)
-    final: dict = {"draft": False}
+        patch(client, args.release_id, {"tag_name": args.tag, **fields})
+    final: dict = {"tag_name": args.tag, "draft": False}
     if args.make_latest is not None:
         final["make_latest"] = args.make_latest
     patch(client, args.release_id, final)
     print(f"Published release {args.release_id} for {args.tag}", flush=True)
 
-    published = tag_release(client, args.tag)
-    if int(published.get("id", 0)) != args.release_id or published.get("draft"):
-        raise RuntimeError(
-            f"Tag {args.tag} resolves to release {published.get('id')} (draft={published.get('draft')}), "
-            f"not the published staged release {args.release_id}")
-    if args.prerelease is not None and bool(published.get("prerelease")) != (args.prerelease == "true"):
-        raise RuntimeError(f"Release {args.release_id} prerelease flag is {published.get('prerelease')}")
+    verify_published_tag(client, args.release_id, args.tag, args.prerelease)
     assets = check_assets(client, "Published", args.release_id, args.expect_asset, args.expect_count)
     print(f"Verified {args.tag}: release {args.release_id} with {len(assets)} assets", flush=True)
 
@@ -199,7 +206,13 @@ def adopt(client, args) -> None:
         args = argparse.Namespace(**{**vars(args), "generate_notes": False})
     # Notes go onto the draft before anything is deleted, so a failure cannot lose them.
     if carried:
-        patch(client, args.release_id, carried)
+        # Repeat tag_name when no published duplicate currently holds it so
+        # GitHub does not reset the draft to untagged-<hash>. When duplicates
+        # still hold the tag, omit tag_name until after they are deleted and
+        # track the returned tag_name so the restore step below always runs.
+        carried_fields = {"tag_name": args.tag, **carried} if (not empty and current == args.tag) else carried
+        patched = patch(client, args.release_id, carried_fields)
+        current = (patched.get("tag_name") or "") if isinstance(patched, dict) else ""
     for release_id in empty:
         try:
             client.request("DELETE", f"{client.api_url}/repos/{client.repo}/releases/{release_id}")

@@ -30,10 +30,15 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import dataclasses
+import hashlib
+import http.client
 import json
 import os
+import platform
 import re
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -85,14 +90,31 @@ LINUX_ONLY_STEPS = {
 PORTABLE_SUBSTITUTES = {
     "Run canonical CMUX CI guard profile": "scripts/ci/run_ci_guard_payload.sh",
 }
+# Steps that refuse a checkout with untracked files run alone, after every
+# parallel step has finished, so no sibling's scratch file is in the tree.
+ALONE_STEPS = {
+    "Run canonical CMUX CI guard profile",
+}
 GROUP_CONDITION = re.compile(r"matrix\.group\s*==\s*'([a-z0-9-]+)'")
 EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 SHELL = ["bash", "--noprofile", "--norc", "-eo", "pipefail"]
 # Steps run in their own sessions, so Ctrl-C reaches only this process; it
-# stops queued steps and kills the running ones' process groups.
+# stops queued steps and kills the running ones' process groups. RUNNING maps
+# each running step's process group to its name and start time, so a run
+# stopped by a signal (a job timeout) says which steps were still going.
 STOPPING = threading.Event()
-RUNNING: set[int] = set()
+RUNNING: dict[int, tuple[str, float]] = {}
 RUNNING_LOCK = threading.Lock()
+# How many of the slowest steps a finished run lists.
+SLOWEST_SHOWN = 10
+
+
+def running_report(now: float | None = None) -> list[str]:
+    """One line per running step, the longest-running first."""
+    now = time.monotonic() if now is None else now
+    with RUNNING_LOCK:
+        running = sorted(RUNNING.values(), key=lambda item: item[1])
+    return [f"  still running {now - started:6.1f}s  {name}" for name, started in running]
 
 
 def stop_running() -> None:
@@ -117,6 +139,9 @@ class Step:
     run: str
     env: dict[str, str]
     working_directory: str | None
+    # The step's own `timeout-minutes`, which Actions applies to it in CI.
+    # None: unbounded here, as in CI (the job's timeout still applies there).
+    timeout_minutes: float | None = None
 
 
 @dataclasses.dataclass
@@ -137,6 +162,144 @@ class StepResult:
     ok: bool | None  # None: skipped on this platform
     seconds: float
     output: str
+    cached: bool = False
+
+
+_PRISM_GUARD_DISABLED = frozenset({"0", "off", "false", "no"})
+_PRISM_GUARD_AC_SCOPE = "cmux-ci-guards"
+_PRISM_GUARD_AC_TTL_S = 604800
+_PRISM_GUARD_TIMEOUT_S = 0.5
+
+
+class _PrismGuardUnixHTTP(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_GUARD_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_guard_probe(path: str, timeout_s: float = 0.5) -> bool:
+    if not path:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _prism_guard_socket(env: dict[str, str] | None = None, *, candidates: tuple[str, ...] | None = None) -> str:
+    """Resolve a live local prismd AF_UNIX socket honoring Rule #0 Yield-If-Set."""
+    cur = os.environ if env is None else env
+    if cur.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return ""
+    if cur.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_GUARD_DISABLED:
+        return ""
+    if cur.get("CMUX_GUARDS_NO_PRISM_CACHE", "0").strip() == "1":
+        return ""
+    if "PRISM_DAEMON_SOCKET" in cur:
+        sock = cur["PRISM_DAEMON_SOCKET"].strip()
+        return sock if _prism_guard_probe(sock) else ""
+    search: list[str] = []
+    explicit = cur.get("CMUX_PRISMD_SOCKET", "").strip()
+    if explicit:
+        search.append(explicit)
+    if candidates is not None:
+        search.extend(candidates)
+    else:
+        try:
+            import pwd
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except (ImportError, KeyError):
+            real_home = str(Path.home())
+        if real_home:
+            search.append(os.path.join(real_home, "Library/Caches/cmux-prismd/prismd.sock"))
+        home = cur.get("HOME", "")
+        if home and home != real_home:
+            search.append(os.path.join(home, "Library/Caches/cmux-prismd/prismd.sock"))
+        search.append("/run/cmux-prismd/prismd.sock")
+    for cand in search:
+        if _prism_guard_probe(cand):
+            return cand
+    return ""
+
+
+def _prism_guard_step_key(unit: Unit, step: Step, head_tree: str, base_tree: str) -> str:
+    doc = {
+        "schema": "cmux-ci-guard-step/v1",
+        "head_tree": head_tree,
+        "base_tree": base_tree,
+        "job": unit.job,
+        "group": unit.group,
+        "step": step.name,
+        "run": step.run,
+        "working_directory": step.working_directory,
+        "env": sorted(step.env.items()),
+        "platform": platform.system(),
+        "arch": platform.machine(),
+        "python": f"{sys.version_info[0]}.{sys.version_info[1]}",
+    }
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _prism_guard_ac_get(sock_path: str, digest_hex: str) -> dict | None:
+    if not sock_path or not digest_hex:
+        return None
+    conn = _PrismGuardUnixHTTP(sock_path, timeout=_PRISM_GUARD_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_GUARD_AC_SCOPE}/{digest_hex}")
+        resp = conn.getresponse()
+        raw = resp.read(32768)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def _prism_guard_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+    if not sock_path or not digest_hex:
+        return False
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > 32768:
+        return False
+    conn = _PrismGuardUnixHTTP(sock_path, timeout=_PRISM_GUARD_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_GUARD_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_GUARD_AC_TTL_S),
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except (OSError, http.client.HTTPException, ValueError):
+        return False
+    finally:
+        conn.close()
 
 
 def load_yaml(path: Path):
@@ -230,11 +393,30 @@ def plan(workflow: dict, base_sha: str, head_sha: str) -> list[Unit]:
                         run=resolve(raw["run"], context),
                         env=env,
                         working_directory=raw.get("working-directory"),
+                        timeout_minutes=step_timeout_minutes(raw.get("timeout-minutes"), context),
                     )
                 )
             if steps:
                 units.append(Unit(job=job_name, group=group, steps=steps))
     return units
+
+
+def step_timeout_minutes(value, context: dict[str, str]) -> float | None:
+    """A step's `timeout-minutes` as a number of minutes, or None when it has
+    none or it is an expression this runner cannot resolve to a number."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    try:
+        minutes = float(resolve(str(value), context))
+    except (ValueError, PlanError):
+        return None
+    return minutes if minutes > 0 else None
+
+
+# The exit status of a step killed at its timeout-minutes (GNU timeout's).
+STEP_TIMED_OUT = 124
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -260,6 +442,27 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def without_auto_maintenance(env: dict[str, str]) -> dict[str, str]:
+    """Append maintenance.auto=false to env's GIT_CONFIG_* pairs, once (git reads the last pair for a key).
+
+    `git commit`, `fetch` and `clone` start a detached `git maintenance run --auto` that outlives the command; a guard
+    test that copies or removes its temp repo right after races it (cmux#78692: `cp -a` failed on a vanishing
+    .git/objects/maintenance.lock). Every guard step inherits this; a test that rebuilds its git env from scratch
+    still loads tests/git_fixture_env.py itself."""
+    out = dict(env)
+    count = int(out.get("GIT_CONFIG_COUNT") or 0)
+    last = None
+    for index in range(count):
+        if out.get(f"GIT_CONFIG_KEY_{index}") == "maintenance.auto":
+            last = out.get(f"GIT_CONFIG_VALUE_{index}", "")
+    if last is not None and last.strip().lower() in {"false", "no", "off", "0"}:
+        return out
+    out[f"GIT_CONFIG_KEY_{count}"] = "maintenance.auto"
+    out[f"GIT_CONFIG_VALUE_{count}"] = "false"
+    out["GIT_CONFIG_COUNT"] = str(count + 1)
+    return out
+
+
 def is_stateful(unit: Unit) -> bool:
     """Steps that hand state to later steps must run in order."""
     return any(
@@ -281,6 +484,8 @@ def run_steps(
     base_env: dict[str, str],
     base_sha: str,
     keep_going: bool,
+    *,
+    prism_cache: tuple[str, str, str] | None = None,
 ) -> list[StepResult]:
     """Run steps in order in one job-like sandbox (RUNNER_TEMP, GITHUB_ENV...)."""
     results: list[StepResult] = []
@@ -323,14 +528,39 @@ def run_steps(
                     results.append(StepResult(unit, step, None, 0.0, ""))
                     continue
                 step = dataclasses.replace(step, run=PORTABLE_SUBSTITUTES[step.name])
-            returncode, output = run_step(step, cwd, step_env, temp_path / "step.log")
+            step_cache_key: str | None = None
+            if prism_cache is not None and not is_stateful(unit):
+                p_sock, p_head_tree, p_base_tree = prism_cache
+                step_cache_key = _prism_guard_step_key(unit, step, p_head_tree, p_base_tree)
+                hit = _prism_guard_ac_get(p_sock, step_cache_key)
+                if hit is not None and hit.get("status") == "passed" and hit.get("step") == step.name:
+                    results.append(StepResult(unit, step, True, time.monotonic() - started, "[prism-cache hit]", cached=True))
+                    continue
+            returncode, output = run_step(step, cwd, step_env, temp_path / "step.log",
+                                          label=f"{unit.label}: {step.name}")
+            if returncode == 0 and step_cache_key is not None and prism_cache is not None:
+                try:
+                    clean_after = tree_is_clean()
+                except (OSError, subprocess.SubprocessError):
+                    clean_after = False
+                if clean_after:
+                    _prism_guard_ac_put(
+                        prism_cache[0],
+                        step_cache_key,
+                        {
+                            "schema": "cmux-ci-guard-step/v1",
+                            "status": "passed",
+                            "unit": unit.label,
+                            "step": step.name,
+                        },
+                    )
             results.append(StepResult(unit, step, returncode == 0, time.monotonic() - started, output))
             if returncode != 0 and not keep_going:
                 break
     return results
 
 
-def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path) -> tuple[int, str]:
+def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path, label: str = "") -> tuple[int, str]:
     """Run one step in its own session and reap whatever it leaves behind.
 
     Output goes to a file, not a pipe: a test that leaks a background child
@@ -351,18 +581,37 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path) -> tupl
             start_new_session=True,
         )
         with RUNNING_LOCK:
-            RUNNING.add(proc.pid)
+            RUNNING[proc.pid] = (label or step.name, time.monotonic())
+        # The step's own timeout-minutes, as Actions applies it: a hung step
+        # fails by name instead of holding the whole job to its timeout (run
+        # 48247644543: the OCR step hung, and CI fast guards ran 10 minutes
+        # with 242 of 244 steps done at 86 s, naming nothing).
+        limit = step.timeout_minutes * 60 if step.timeout_minutes else None
+        timed_out = False
         try:
-            returncode = proc.wait()
+            try:
+                returncode = proc.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                proc.wait()
+                returncode = STEP_TIMED_OUT
         finally:
             with RUNNING_LOCK:
-                RUNNING.discard(proc.pid)
+                RUNNING.pop(proc.pid, None)
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
         out.seek(0)
-        return returncode, out.read()
+        output = out.read()
+        if timed_out:
+            output += (f"\ncmux guards: step timed out after {step.timeout_minutes:g} minutes "
+                       "(its timeout-minutes) and was killed\n")
+        return returncode, output
 
 
 def select_steps(units: list[Unit], names: set[str]) -> list[Unit]:
@@ -429,6 +678,42 @@ def write_stamp(head_sha: str, groups: list[str], skipped: list[str], seconds: f
     return stamp
 
 
+# Each step's last time on this machine. The pool sorts its tasks longest first by it, so a
+# long step starts with the first workers instead of whenever its place in ci-guards.yml comes
+# up and runs past every other one. A step with no time yet counts as UNTIMED_SECONDS.
+TIMES = Path(os.environ.get("CMUX_GUARDS_TIMES")
+             or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-guards/step-seconds.json")
+UNTIMED_SECONDS = 10.0
+# Times of the long steps, checked in, for a machine with no times of its own: every pool runner
+# is a fresh VM, so without these CI would run the steps in ci-guards.yml order. A step not
+# listed counts as UNTIMED_SECONDS. Refresh it from a run's own file (CMUX_GUARDS_TIMES).
+SEED_TIMES = ROOT / "scripts/ci/guard-step-seconds.json"
+
+
+def _read_seconds(path: Path) -> dict[str, float]:
+    try:
+        body = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: float(v) for k, v in body.items() if isinstance(v, (int, float))} if isinstance(body, dict) else {}
+
+
+def read_times() -> dict[str, float]:
+    return {**_read_seconds(SEED_TIMES), **_read_seconds(TIMES)}
+
+
+def write_times(results: list[StepResult]) -> None:
+    times = _read_seconds(TIMES)
+    times.update({f"{r.unit.label}: {r.step.name}": round(r.seconds, 1) for r in results if r.ok is not None and not r.cached})
+    try:
+        TIMES.parent.mkdir(parents=True, exist_ok=True)
+        scratch = TIMES.with_name(f"{TIMES.name}.{os.getpid()}")
+        scratch.write_text(json.dumps(times, indent=0, sort_keys=True) + "\n")
+        os.replace(scratch, TIMES)
+    except OSError as error:  # a read-only home only loses the ordering
+        print(f"run_ci_guards.py: could not write step times to {TIMES}: {error}", file=sys.stderr)
+
+
 def write_results(path: str, head_sha: str, base_sha: str, units: list[Unit],
                   results: list[StepResult], seconds: float) -> None:
     body = {
@@ -460,6 +745,16 @@ def write_results(path: str, head_sha: str, base_sha: str, units: list[Unit],
 
 def main(argv: list[str]) -> int:
     global ROOT, WORKFLOW
+    # A runner started in the background with nohup (Freestyle's `cmux-linux`
+    # VMs) hands its jobs SIGINT and SIGHUP already ignored, and an ignored
+    # signal survives exec: the Ctrl-C Actions sends on cancel, and every step
+    # that tests its own Ctrl-C or hangup handling, then waits out its timeout.
+    # A caught handler resets on exec, so Python's own SIGINT handler gives every
+    # step a default SIGINT; the others go back to their defaults.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    for signum in (signal.SIGHUP, signal.SIGQUIT):
+        if signal.getsignal(signum) == signal.SIG_IGN:
+            signal.signal(signum, signal.SIG_DFL)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--group", action="append", default=[], help="run these matrix groups or jobs instead of the fast set")
     parser.add_argument("--all", action="store_true", help="run every guard group, not only the fast set")
@@ -467,11 +762,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--list", action="store_true", help="print the plan and exit")
     parser.add_argument("--no-stamp", action="store_true")
     parser.add_argument("--keep-going", action="store_true", help="keep running a sequential group after a failed step")
-    parser.add_argument("--verbose", action="store_true", help="print every step's output")
+    parser.add_argument("--verbose", action="store_true", help="also print every passing step's output")
     parser.add_argument("--step", action="append", default=[], help="run only this step (exact name); repeatable, no stamp")
     parser.add_argument("--root", help="run this checkout's guard steps instead of the runner's own (no stamp)")
     parser.add_argument("--results", help="write {step name: passed} as JSON to this file")
     parser.add_argument("--json", dest="json_path", help="write the plan and every step's result to this file")
+    parser.add_argument("--no-prism-cache", action="store_true", help="disable local prismd Action Cache lookup/write for clean-tree guard steps")
     args = parser.parse_args(argv)
     if args.root:
         ROOT = Path(args.root).resolve()
@@ -481,7 +777,7 @@ def main(argv: list[str]) -> int:
     step_names = {
         str(s.get("name")) for job in GUARD_JOBS for s in (workflow["jobs"].get(job) or {}).get("steps", [])
     }
-    stale = (DEPENDENCY_STEPS | LINUX_ONLY_STEPS | EVENT_CONDITION_STEPS | set(PORTABLE_SUBSTITUTES)) - step_names
+    stale = (DEPENDENCY_STEPS | LINUX_ONLY_STEPS | EVENT_CONDITION_STEPS | ALONE_STEPS | set(PORTABLE_SUBSTITUTES)) - step_names
     # An older checkout (--root, a bisect) may predate a special-cased step; the names only have to be current here.
     if stale and not args.root:
         print(f"run_ci_guards.py: ci-guards.yml has no step named {sorted(stale)}; update this script", file=sys.stderr)
@@ -525,9 +821,27 @@ def main(argv: list[str]) -> int:
         return 0
 
     clean_at_start = tree_is_clean()
-    env = dict(os.environ)
+    env = without_auto_maintenance(dict(os.environ))
     env.setdefault("CI", "true")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    prism_cache: tuple[str, str, str] | None = None
+    if clean_at_start and not args.no_prism_cache:
+        p_sock = _prism_guard_socket(env)
+        if p_sock:
+            head_t = subprocess.run(
+                ["git", "rev-parse", "--verify", f"{head_sha}^{{tree}}"],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+            )
+            if head_t.returncode == 0:
+                base_tree = ""
+                if base_sha and base_sha != "none":
+                    base_t = subprocess.run(
+                        ["git", "rev-parse", "--verify", f"{base_sha}^{{tree}}"],
+                        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+                    )
+                    if base_t.returncode == 0:
+                        base_tree = base_t.stdout.strip()
+                prism_cache = (p_sock, head_t.stdout.strip(), base_tree)
     if sys.platform != "linux":
         # test_ci_change_areas.py forks one worker per test on Linux and runs
         # serially elsewhere (about two minutes on a Mac) unless asked.
@@ -535,7 +849,7 @@ def main(argv: list[str]) -> int:
     started = time.monotonic()
     print(
         f"cmux guards: {len(units)} groups, {sum(len(u.steps) for u in units)} steps, "
-        f"head {head_sha[:12]}, base {base_sha[:12] or 'none'}, {args.jobs} workers",
+        f"head {head_sha[:12]}, base {base_sha[:12] or 'none'}, {args.jobs} workers, {os.cpu_count()} CPUs",
         flush=True,
     )
     # A stateless group's steps are independent tasks; a group whose steps
@@ -546,26 +860,77 @@ def main(argv: list[str]) -> int:
             tasks.append((unit, unit.steps))
         else:
             tasks.extend((unit, [step]) for step in unit.steps)
-    tasks.sort(key=lambda task: -len(task[1]))
+    times = read_times()
+
+    def expected(task: tuple[Unit, list[Step]]) -> float:
+        unit, steps = task
+        return sum(times.get(f"{unit.label}: {step.name}", UNTIMED_SECONDS) for step in steps)
+
+    tasks.sort(key=lambda task: (-expected(task), -len(task[1])))
+    # A step that requires a clean checkout runs after the pool drains: a
+    # sibling step's scratch file in the checkout would fail it (run
+    # 45122790288: "checkout has non-ignored source changes" at 23 s).
+    alone = [task for task in tasks if any(step.name in ALONE_STEPS for step in task[1])]
+    tasks = [task for task in tasks if task not in alone]
     results: list[StepResult] = []
+
+    def report(result: StepResult) -> None:
+        results.append(result)
+        elapsed = time.monotonic() - started
+        # Every step prints as it finishes, so a run cut short by a
+        # timeout still shows what finished and when.
+        if result.ok is False:
+            print(f"  FAIL {result.seconds:6.1f}s  at {elapsed:5.0f}s  {result.unit.label}: {result.step.name}", flush=True)
+            print(f"::group::{result.step.name}\n{result.output.rstrip()}\n::endgroup::", flush=True)
+        elif result.ok:
+            tag = " [prism-cache hit]" if result.cached else ""
+            print(f"  ok   {result.seconds:6.1f}s  at {elapsed:5.0f}s  {result.unit.label}: {result.step.name}{tag}", flush=True)
+            if args.verbose:
+                print(f"::group::{result.step.name}\n{result.output.rstrip()}\n::endgroup::", flush=True)
+
+    # A job timeout ends this run with SIGTERM (Actions sends SIGINT first).
+    # Both stop it the same way, after it names the steps still running.
+    def interrupted(signum: int, _frame) -> None:
+        raise KeyboardInterrupt
+    previous_term = signal.signal(signal.SIGTERM, interrupted)
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs))
-    futures = [pool.submit(run_steps, unit, steps, env, base_sha, args.keep_going) for unit, steps in tasks]
+    futures = [pool.submit(run_steps, unit, steps, env, base_sha, args.keep_going, prism_cache=prism_cache) for unit, steps in tasks]
     try:
         for future in concurrent.futures.as_completed(futures):
             for result in future.result():
-                results.append(result)
-                if result.ok is False:
-                    print(f"  FAIL {result.seconds:6.1f}s  {result.unit.label}: {result.step.name}", flush=True)
-                    print(f"::group::{result.step.name}\n{result.output.rstrip()}\n::endgroup::", flush=True)
-                elif args.verbose and result.ok:
-                    print(f"  ok   {result.seconds:6.1f}s  {result.unit.label}: {result.step.name}", flush=True)
+                report(result)
+        pool.shutdown()
+        for unit, steps in alone:
+            if STOPPING.is_set():
+                break
+            for result in run_steps(unit, steps, env, base_sha, args.keep_going, prism_cache=prism_cache):
+                report(result)
     except KeyboardInterrupt:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        still_running = running_report()
+        print(f"cmux guards: interrupted after {time.monotonic() - started:.1f}s, "
+              f"{len(results)} steps done, {len(still_running)} still running:", flush=True)
+        for line in still_running:
+            print(line, flush=True)
         pool.shutdown(wait=False, cancel_futures=True)
         stop_running()
         print("cmux guards: interrupted", file=sys.stderr)
         return 130
-    pool.shutdown()
+    finally:
+        signal.signal(signal.SIGTERM, previous_term)
     seconds = time.monotonic() - started
+    write_times(results)
+    slowest = sorted((r for r in results if r.ok is not None), key=lambda r: -r.seconds)[:SLOWEST_SHOWN]
+    if slowest:
+        print(f"slowest {len(slowest)} steps:")
+        for result in slowest:
+            print(f"  {result.seconds:6.1f}s  {result.unit.label}: {result.step.name}")
+    # CPU the steps used against what the machine had: near 1.0 the job needs fewer steps or more
+    # cores; well below it, the steps wait (sleeps, subprocess round trips) and more workers help.
+    cpu = sum(os.times()[:4])
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    print(f"cmux guards: cpu {cpu:.0f}s over {seconds:.0f}s wall on {cores} cores "
+          f"({cpu / max(seconds * cores, 1e-9):.0%} busy), {args.jobs} workers", flush=True)
     failed = [r for r in results if r.ok is False]
     skipped = sorted({r.step.name for r in results if r.ok is None})
     passed = sum(1 for r in results if r.ok)

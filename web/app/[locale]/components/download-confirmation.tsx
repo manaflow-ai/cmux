@@ -1,13 +1,27 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { DOWNLOAD_URL, DOWNLOAD_INTENT_PARAM } from "../../lib/download";
+import { usePathname } from "../../../i18n/navigation";
+import { isNextEditionPath } from "../../lib/next-edition";
+import {
+  DEFAULT_MAC_DOWNLOAD_ARCH,
+  DOWNLOAD_ARCH_PARAM,
+  DOWNLOAD_EDITION_PARAM,
+  DOWNLOAD_INTENT_PARAM,
+  MAC_ARCH_LABELS,
+  macDownloadUrl,
+  otherMacDownloadArches,
+  parseMacDownloadArch,
+  parseMacDownloadEdition,
+  type MacDownloadArch,
+  type MacDownloadEdition,
+} from "../../lib/download";
 import { OfficialLinks } from "./official-links";
 
-function triggerDownload() {
+function triggerDownload(url: string) {
   const anchor = document.createElement("a");
-  anchor.href = DOWNLOAD_URL;
+  anchor.href = url;
   // `download` is ignored for cross-origin URLs, but the GitHub release asset
   // is served with Content-Disposition: attachment, so the click downloads the
   // file without navigating away from this page.
@@ -20,9 +34,18 @@ function triggerDownload() {
 
 export function DownloadConfirmation() {
   const t = useTranslations("download");
+  const tc = useTranslations("common");
+  const pathname = usePathname();
+  const pathEdition: MacDownloadEdition = isNextEditionPath(pathname)
+    ? "next"
+    : "classic";
   // Guard against React StrictMode's double-invoke (and any re-render) so the
   // download fires at most once per mount.
   const hasTriggered = useRef(false);
+  const [target, setTarget] = useState<{
+    arch: MacDownloadArch;
+    edition: MacDownloadEdition;
+  }>({ arch: DEFAULT_MAC_DOWNLOAD_ARCH, edition: pathEdition });
 
   useEffect(() => {
     if (hasTriggered.current) return;
@@ -30,11 +53,18 @@ export function DownloadConfirmation() {
     // Auto-download only when the navigation carried the intent marker (set by
     // the Download CTAs). Reading the URL works for client-side `Link`
     // transitions, unlike the Performance navigation type which keeps the
-    // original document's load type. Strip the marker afterwards so refreshing
-    // or navigating back to this page does not re-trigger the download.
+    // original document's load type. Strip only the intent marker afterwards so
+    // refreshing or navigating back keeps the selected arch/edition retry link
+    // without re-triggering the download.
     const params = new URLSearchParams(window.location.search);
+    const arch = parseMacDownloadArch(params.get(DOWNLOAD_ARCH_PARAM));
+    const edition = params.has(DOWNLOAD_EDITION_PARAM)
+      ? parseMacDownloadEdition(params.get(DOWNLOAD_EDITION_PARAM))
+      : pathEdition;
+    setTarget({ arch, edition });
+
     if (params.get(DOWNLOAD_INTENT_PARAM) === "1") {
-      triggerDownload();
+      triggerDownload(macDownloadUrl(arch, edition));
       params.delete(DOWNLOAD_INTENT_PARAM);
       const query = params.toString();
       const cleanUrl =
@@ -43,7 +73,10 @@ export function DownloadConfirmation() {
         window.location.hash;
       window.history.replaceState(window.history.state, "", cleanUrl);
     }
-  }, []);
+  }, [pathEdition]);
+
+  const downloadUrl = macDownloadUrl(target.arch, target.edition);
+  const otherArches = otherMacDownloadArches(target.arch);
 
   return (
     <main className="mx-auto w-full max-w-6xl px-6 py-16 sm:py-20">
@@ -78,13 +111,33 @@ export function DownloadConfirmation() {
               // A real anchor so the download still works without JS (the
               // auto-download useEffect won't run if the bundle never hydrates).
               <a
-                href={DOWNLOAD_URL}
+                href={downloadUrl}
+                download=""
+                rel="noopener"
                 className="underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors"
               >
                 {chunks}
               </a>
             ),
           })}
+        </p>
+        <p className="mt-2 text-[13px] text-muted">
+          <span>{MAC_ARCH_LABELS[target.arch]}</span>
+          <span aria-hidden="true"> · </span>
+          <span>{tc("otherBuilds")} </span>
+          {otherArches.map((arch, index) => (
+            <span key={arch}>
+              {index > 0 && <span aria-hidden="true"> · </span>}
+              <a
+                href={macDownloadUrl(arch, target.edition)}
+                download=""
+                rel="noopener"
+                className="text-foreground/85 underline underline-offset-2 decoration-link-underline transition-colors hover:text-foreground hover:decoration-foreground"
+              >
+                {MAC_ARCH_LABELS[arch]}
+              </a>
+            </span>
+          ))}
         </p>
       </div>
 

@@ -272,7 +272,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             registration: registration,
             phoneAPIOrigin: "https://cmux.com",
             defaults: defaults,
-            authorizationStatus: { .authorized }
+            authorizationStatus: { .authorized },
+            notificationSettingsClock: NeverFiringClock()
         )
         await coordinator.refreshReadiness()
         let mac = MobileHostPhonePushStatus(
@@ -303,7 +304,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             defaults: defaults,
             authorizationStatus: { .authorized },
             requestAuthorization: { true },
-            registerForRemoteNotifications: { registrationRequests += 1 }
+            registerForRemoteNotifications: { registrationRequests += 1 },
+            notificationSettingsClock: NeverFiringClock()
         )
         await coordinator.refreshReadiness()
         #expect(registrationRequests == 1)
@@ -344,7 +346,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             defaults: defaults,
             authorizationStatus: { .authorized },
             requestAuthorization: { true },
-            registerForRemoteNotifications: { registrationRequests += 1 }
+            registerForRemoteNotifications: { registrationRequests += 1 },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         let enabling = Task { await coordinator.enable() }
@@ -374,7 +377,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
                 authorizationRequests += 1
                 return false
             },
-            registerForRemoteNotifications: { registrationRequests += 1 }
+            registerForRemoteNotifications: { registrationRequests += 1 },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         #expect(await coordinator.enable())
@@ -398,7 +402,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             requestAuthorization: {
                 authorizationRequests += 1
                 return false
-            }
+            },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         #expect(!(await coordinator.enable()))
@@ -431,7 +436,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             requestAuthorization: {
                 authorizationRequests += 1
                 return true
-            }
+            },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         await coordinator.workspaceListDidBecomeVisible()
@@ -456,7 +462,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             registration: registration,
             defaults: defaults,
             authorizationStatus: { status },
-            requestAuthorization: { false }
+            requestAuthorization: { false },
+            notificationSettingsClock: NeverFiringClock()
         )
         await coordinator.refreshReadiness()
 
@@ -485,7 +492,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             registration: registration,
             defaults: defaults,
             authorizationStatus: { status },
-            registerForRemoteNotifications: { registrationRequests += 1 }
+            registerForRemoteNotifications: { registrationRequests += 1 },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         await coordinator.refreshReadiness()
@@ -512,7 +520,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             registration: registration,
             defaults: defaults,
             authorizationStatus: { .provisional },
-            registerForRemoteNotifications: { registrationRequests += 1 }
+            registerForRemoteNotifications: { registrationRequests += 1 },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         await coordinator.refreshReadiness()
@@ -534,7 +543,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             registration: registration,
             defaults: defaults,
             authorizationStatus: { .authorized },
-            registerForRemoteNotifications: { registrationRequests += 1 }
+            registerForRemoteNotifications: { registrationRequests += 1 },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         await coordinator.refreshReadiness()
@@ -560,7 +570,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
         let coordinator = MobilePushCoordinator(
             registration: registration,
             defaults: defaults,
-            authorizationStatus: { .authorized }
+            authorizationStatus: { .authorized },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         await coordinator.refreshReadiness()
@@ -592,7 +603,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             defaults: defaults,
             authorizationStatus: { .authorized },
             registerForRemoteNotifications: {},
-            unregisterForRemoteNotifications: {}
+            unregisterForRemoteNotifications: {},
+            notificationSettingsClock: NeverFiringClock()
         )
 
         #expect(await coordinator.enable())
@@ -614,7 +626,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             registration: registration,
             defaults: defaults,
             authorizationStatus: { .authorized },
-            requestAuthorization: { true }
+            requestAuthorization: { true },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         #expect(await enabled.enable())
@@ -626,7 +639,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
         #expect(MobilePushCoordinator(
             registration: registration,
             defaults: defaults,
-            authorizationStatus: { .authorized }
+            authorizationStatus: { .authorized },
+            notificationSettingsClock: NeverFiringClock()
         ).isEnabled)
 
         await enabled.disable()
@@ -638,7 +652,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
         #expect(!MobilePushCoordinator(
             registration: registration,
             defaults: defaults,
-            authorizationStatus: { .authorized }
+            authorizationStatus: { .authorized },
+            notificationSettingsClock: NeverFiringClock()
         ).isEnabled)
     }
 
@@ -659,7 +674,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             authorizationStatus: { .authorized },
             unregisterForRemoteNotifications: {
                 unregistrationRequests += 1
-            }
+            },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         let disabling = Task { await coordinator.disable() }
@@ -687,7 +703,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
                 await settingsGate.pause()
                 return .authorizationOnly(.authorized)
             },
-            requestAuthorization: { true }
+            requestAuthorization: { true },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         let enabling = coordinator.setEnabledIntent(true)
@@ -730,7 +747,8 @@ private final class LifecyclePushURLProtocol: URLProtocol,
         let coordinator = MobilePushCoordinator(
             registration: registration,
             defaults: defaults,
-            authorizationStatus: { .authorized }
+            authorizationStatus: { .authorized },
+            notificationSettingsClock: NeverFiringClock()
         )
 
         let firstRefresh = Task { @MainActor in

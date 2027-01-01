@@ -182,6 +182,15 @@ _DOCUMENTATION_SUFFIXES = (".md", ".mdx", ".txt")
 _DESCRIPTIVE_TABLES = frozenset({".github/warm-sources.json"})
 
 
+def _is_data_fixture(path: str) -> bool:
+    """A JSON file under a tests/fixtures/ directory: recorded input data.
+
+    web/tests/fixtures/vercel-ignore-replay.json (cmux#50036) lists changed
+    paths, helpers among them; a fixture is read by its test, never executed.
+    """
+    return path.endswith(".json") and "/fixtures/" in f"/{path}" and "tests/" in path
+
+
 def routed_workflows(root: Path) -> Optional[frozenset[str]]:
     """ci.yml plus every local workflow it calls, transitively.
 
@@ -711,7 +720,7 @@ def ci_helper_areas(
             referenced = True
             if referrer.endswith(_DOCUMENTATION_SUFFIXES) or referrer.startswith(".github/workflows/"):
                 continue
-            if referrer == ".gitattributes" or referrer in _DESCRIPTIVE_TABLES:
+            if referrer == ".gitattributes" or referrer in _DESCRIPTIVE_TABLES or _is_data_fixture(referrer):
                 continue
             if referrer.startswith(("scripts/", ".github/actions/")):
                 try:
@@ -1840,8 +1849,12 @@ def test_registry_change_is_linux_only(base: str, head: str) -> bool:
             seen = set()
             native = []
             for entry in entries:
-                if not isinstance(entry, dict) or set(entry) - {"path", "lane", "requirements", "reason"}:
+                if not isinstance(entry, dict) or set(entry) - {"path", "lane", "requirements", "reason", "serial"}:
                     raise ValueError("unknown test entry")
+                # Compare native scheduling too. TOML integers 0 and 1 would
+                # otherwise compare equal to Python False and True.
+                if "serial" in entry and not isinstance(entry["serial"], bool):
+                    raise ValueError("invalid serial flag")
                 path, lane = entry.get("path"), entry.get("lane")
                 if not isinstance(path, str) or not isinstance(lane, str) or path in seen:
                     raise ValueError("missing or duplicate test identity")

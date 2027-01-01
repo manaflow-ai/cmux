@@ -64,7 +64,59 @@ runs:
           prefix="${prefix//[[:space:]]/}"
           if [ -n "$prefix" ]; then prefixes+=("$prefix"); fi
         done <<< "$CACHE_RESTORE_KEYS"
-        "$GITHUB_ACTION_PATH/../../../scripts/ci/r2-cache.sh" restore "$CACHE_PATH" "$CACHE_KEY" ${prefixes[@]+"${prefixes[@]}"}
+        case "$CACHE_KEY" in
+          spm-*|swiftpm-manifests-*) ;;
+          *)
+            exec "$GITHUB_ACTION_PATH/../../../scripts/ci/r2-cache.sh" restore "$CACHE_PATH" "$CACHE_KEY" ${prefixes[@]+"${prefixes[@]}"}
+            ;;
+        esac
+
+        # SwiftPM can resolve cold. Bound the entire restore, including the LAN
+        # broker, bucket retries and prefix fallback, so a stall leaves time to build.
+        # Stage both the files and the hit receipt until extraction has finished.
+        budget="${CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS:-420}"
+        scripts="$GITHUB_ACTION_PATH/../../../scripts/ci"
+        target="${CACHE_PATH%/}"
+        case "$target" in
+          ""|.|..|*/.|*/..|*/|*$'\n'*) echo "Expected one cache directory" >&2; exit 2 ;;
+          /*) ;;
+          *) target="$PWD/$target" ;;
+        esac
+        if command -v mountpoint >/dev/null && mountpoint -q "$target" 2>/dev/null; then
+          echo cache-hit=false >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        mkdir -p "$(dirname "$target")"
+        work="$(mktemp -d "$target.r2-restore.XXXXXX")"
+        # Keep the original if the second rename or rollback is interrupted.
+        cleanup() {
+          if [[ -e "$work/previous" || -L "$work/previous" ]]; then
+            if [[ ! -e "$target" && ! -L "$target" ]]; then
+              mv -- "$work/previous" "$target" || return 1
+            else
+              echo "Prior cache retained at $work/previous" >&2
+              return 1
+            fi
+          fi
+          rm -rf -- "$work"
+        }
+        trap cleanup EXIT
+        status=0
+        TMPDIR="$work" GITHUB_OUTPUT="$work/output" python3 "$scripts/run_with_timeout.py" \
+          --timeout-seconds "$budget" -- "$scripts/r2-cache.sh" restore "$work/cache" "$CACHE_KEY" \
+          ${prefixes[@]+"${prefixes[@]}"} || status=$?
+        if [[ "$status" == 124 ]]; then
+          echo "SwiftPM cache restore exceeded ${budget}s; continuing with a cache miss"
+          echo cache-hit=false >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [[ "$status" != 0 ]]; then exit "$status"; fi
+        if [[ -d "$work/cache" ]]; then
+          if [[ -e "$target" || -L "$target" ]]; then mv -- "$target" "$work/previous"; fi
+          mv -- "$work/cache" "$target"
+          rm -rf -- "$work/previous"
+        fi
+        cat "$work/output" >> "$GITHUB_OUTPUT"
 
     - name: Report cache restore evidence
       id: receipt

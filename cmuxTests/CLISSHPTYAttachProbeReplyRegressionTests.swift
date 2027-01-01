@@ -313,17 +313,24 @@ extension CLINotifyProcessIntegrationRegressionTests {
                 result.status == SSHPTYAttachExitCode.bridgeClosedSessionRunning.rawValue,
                 Comment(rawValue: scenario.name)
             )
-            if scenario.confirmsRunning {
-                let claimsAutomaticReconnect = result.stderr.contains("cmux is reconnecting")
+            if scenario.wrapperRetry == "1" {
+                // A pending wrapper retry owns the reconnect presentation, so the
+                // attach exits quietly (`shouldSuppressSSHPTYAttachRetryError`).
+                #expect(result.stderr.isEmpty, Comment(rawValue: "\(scenario.name): \(result.stderr)"))
+            } else if scenario.confirmsRunning {
                 #expect(
-                    claimsAutomaticReconnect == (scenario.wrapperRetry == "1"),
+                    !result.stderr.contains("cmux is reconnecting"),
                     Comment(rawValue: "\(scenario.name): \(result.stderr)")
                 )
-                if scenario.wrapperRetry != "1" {
-                    #expect(result.stderr.contains("remote session may still be running"))
-                }
+                #expect(
+                    result.stderr.contains("remote session may still be running"),
+                    Comment(rawValue: "\(scenario.name): \(result.stderr)")
+                )
             } else {
-                #expect(result.stderr.contains("remote session state could be confirmed"))
+                #expect(
+                    result.stderr.contains("remote session state could be confirmed"),
+                    Comment(rawValue: "\(scenario.name): \(result.stderr)")
+                )
             }
             let requests = state.snapshot().compactMap { self.jsonObject($0) }
             let reconciliationRequests = requests.filter {
@@ -409,7 +416,9 @@ extension CLINotifyProcessIntegrationRegressionTests {
             var environment = ProcessInfo.processInfo.environment
             environment["CMUX_SOCKET_PATH"] = socketPath
             environment["CMUX_CLI_SENTRY_DISABLED"] = "1"
-            environment["CMUX_SSH_PTY_ATTACH_WRAPPER_CAN_RETRY"] = "1"
+            // A direct invocation reports the rejection; a pending wrapper retry
+            // would suppress it (`shouldSuppressSSHPTYAttachRetryError`).
+            environment.removeValue(forKey: "CMUX_SSH_PTY_ATTACH_WRAPPER_CAN_RETRY")
             let result = runProcess(
                 executablePath: cliPath,
                 arguments: [
@@ -731,7 +740,10 @@ extension CLINotifyProcessIntegrationRegressionTests {
         let forwardedBridgeInput = bridgeInput.snapshot()
         #expect(String(data: forwardedBridgeInput, encoding: .utf8) == queuedProbeReplies + forwardedInput)
         let requests = state.snapshot().compactMap { self.jsonObject($0) }
+        // The post-handshake size reconciliation (`requestCurrentResize`) is an
+        // async side connection that may or may not land before EOF cleanup.
         let methods = requests.compactMap { $0["method"] as? String }
+            .filter { $0 != "workspace.remote.pty_resize" }
         #expect(methods == [
             "workspace.remote.pty_bridge",
             "workspace.remote.pty_sessions",

@@ -75,6 +75,15 @@ private final class ViewportSpacingHarness {
     /// many rows at the 10pt test font, mirroring a real iPhone keyboard.
     static let keyboardHeight: CGFloat = 336
 
+    /// Backstop for waits on an EVENT (the debounced natural-grid report, a
+    /// fill, a letterbox). Every wait returns the moment its condition holds,
+    /// so this only bounds a genuine hang. The whole iOS suite runs in one
+    /// simulator process, and the display-link debounce plus the surface
+    /// queue's main-queue completions are starved by sibling tests: a 5s
+    /// wall-clock bound failed "view never reported its natural grid" on a
+    /// loaded runner (job 152864996582) with nothing wrong in the product.
+    static let eventTimeout: TimeInterval = 60
+
     /// A composer band tall enough to change the natural row count by many
     /// rows — the remaining REAL grid input used to drive renegotiation.
     static let tallComposerBand: CGFloat = 160
@@ -140,7 +149,7 @@ private final class ViewportSpacingHarness {
     /// cannot drain the main dispatch queue from inside a main-queue job)
     /// until `condition` holds. Returns false on timeout.
     @discardableResult
-    func pump(timeout: TimeInterval = 5, until condition: () -> Bool) async -> Bool {
+    func pump(timeout: TimeInterval = ViewportSpacingHarness.eventTimeout, until condition: () -> Bool) async -> Bool {
         let deadline = Date(timeIntervalSinceNow: timeout)
         while Date() < deadline {
             if condition() { return true }
@@ -159,7 +168,7 @@ private final class ViewportSpacingHarness {
     }
 
     /// Wait for the next natural-grid report after `count` prior reports.
-    func waitForReport(after count: Int, timeout: TimeInterval = 5) async -> TerminalGridSize? {
+    func waitForReport(after count: Int, timeout: TimeInterval = ViewportSpacingHarness.eventTimeout) async -> TerminalGridSize? {
         guard await pump(timeout: timeout, until: { self.delegate.reports.count > count }) else { return nil }
         return delegate.reports.last
     }
@@ -179,7 +188,7 @@ private final class ViewportSpacingHarness {
     }
 
     /// Wait until the rendered content fills the viewport within one cell.
-    func waitForFill(timeout: TimeInterval = 5) async -> Bool {
+    func waitForFill(timeout: TimeInterval = ViewportSpacingHarness.eventTimeout) async -> Bool {
         await pump(timeout: timeout) {
             let snap = self.snapshot
             guard snap.renderRect.height > 1 else { return false }
@@ -323,7 +332,7 @@ struct TerminalViewportSpacingTests {
         // renegotiation echoes flow automatically from here.
         harness.delegate.autoEchoMacGrid = (cols: initial.columns + 100, rows: initial.rows - 10)
         await harness.view.applyViewSizeAndWait(cols: initial.columns, rows: initial.rows - 10)
-        let shrunkToLetterbox = await harness.pump(timeout: 8) {
+        let shrunkToLetterbox = await harness.pump(timeout: ViewportSpacingHarness.eventTimeout) {
             let snap = harness.snapshot
             return harness.topGap <= 1
                 && harness.bottomGap > harness.cellHeightPoints
@@ -335,7 +344,7 @@ struct TerminalViewportSpacingTests {
         // decays to base and the phone still fills.
         harness.delegate.autoEchoMacGrid = (cols: initial.columns + 100, rows: 10_000)
         await harness.view.applyViewSizeAndWait(cols: initial.columns, rows: initial.rows)
-        let restored = await harness.pump(timeout: 8) {
+        let restored = await harness.pump(timeout: ViewportSpacingHarness.eventTimeout) {
             let snap = harness.snapshot
             return harness.topGap <= harness.cellHeightPoints * 1.5
                 && harness.bottomGap <= 1
@@ -347,7 +356,7 @@ struct TerminalViewportSpacingTests {
         // residual letterbox stays top-pinned with the separator border.
         harness.delegate.autoEchoMacGrid = (cols: initial.columns + 100, rows: 8)
         await harness.view.applyViewSizeAndWait(cols: initial.columns, rows: 8)
-        let letterboxed = await harness.pump(timeout: 8) {
+        let letterboxed = await harness.pump(timeout: ViewportSpacingHarness.eventTimeout) {
             let snap = harness.snapshot
             return snap.effectiveGrid?.rows == 8
                 && harness.topGap <= 1
@@ -491,7 +500,7 @@ struct TerminalViewportSpacingTests {
         // `applyConfirmedViewSize`, so the grant alone is still the
         // full-height render, and everything below compares against this
         // settled state.
-        let letterboxed = await harness.pump(timeout: 8) {
+        let letterboxed = await harness.pump(timeout: ViewportSpacingHarness.eventTimeout) {
             let snap = harness.snapshot
             return snap.effectiveGrid?.rows == macGrid.rows
                 && self.renderMatchesPin(harness)

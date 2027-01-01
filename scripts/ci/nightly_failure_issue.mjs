@@ -193,18 +193,71 @@ async function oldestIncident(github, owner, repo, label) {
   return data.filter((issue) => !issue.pull_request).sort((a, b) => a.number - b.number)[0] || null;
 }
 
-async function isCovered(github, owner, repo, failure, resolutions) {
-  for (const published of resolutions) {
-    if (await covers({ github, owner, repo, published, failure })) return true;
+// Compares asked once. `covers` asks for one pair of commits per failure and
+// publication; two commits never change their relation, so an answer is kept.
+// A branch moves, so its answer is kept only for one `uncovered` pass.
+const COMMIT = /^[0-9a-f]{40}$/i;
+export function rememberCompares(github) {
+  const pairs = new Map();
+  let branches = new Map();
+  const ask = (args) => {
+    const known = args.basehead.split('...').every((side) => COMMIT.test(side)) ? pairs : branches;
+    if (known.has(args.basehead)) return known.get(args.basehead);
+    const answer = github.rest.repos.compareCommitsWithBasehead(args);
+    known.set(args.basehead, answer);
+    // An error is no answer: the next caller asks again.
+    answer.catch(() => { if (known.get(args.basehead) === answer) known.delete(args.basehead); });
+    return answer;
+  };
+  return {
+    newPass() { branches = new Map(); },
+    github: { rest: { repos: {
+      compareCommitsWithBasehead: ask,
+      getCommit: (args) => github.rest.repos.getCommit(args),
+    } } },
+  };
+}
+
+// The publications worth asking about, newest first: one that a newer
+// publication of the same branch includes covers nothing the newer one does
+// not. An incident that stayed open for a month held 95 failures and 97
+// publications, and asking for every pair (up to 9,215 calls) spent the
+// repository's hourly API quota before it could close.
+async function distinctPublications(github, owner, repo, resolutions) {
+  const kept = [];
+  for (const published of [...resolutions].reverse()) {
+    let included = false;
+    for (const newer of kept) {
+      if (newer.ref !== published.ref) continue;
+      const status = newer.sha.toLowerCase() === published.sha.toLowerCase()
+        ? 'identical' : await compareStatus(github, owner, repo, published.sha, newer.sha);
+      if (status === 'ahead' || status === 'identical') { included = true; break; }
+    }
+    if (!included) kept.push(published);
   }
-  return false;
+  return kept;
 }
 
 // The counting failures that neither a later resolution nor `extra` covers.
-async function uncovered({ github, owner, repo, entries, extra = [] }) {
-  const left = [];
-  for (const entry of entries) {
-    if (!(await isCovered(github, owner, repo, entry.failure, [...entry.later, ...extra]))) left.push(entry.failure);
+// Every entry holds the issue's own resolutions (`activeFailures`), so what is
+// asked grows with the failures plus the publications, not their product.
+async function uncovered({ github, owner, repo, entries, extra = [], compares = rememberCompares(github) }) {
+  compares.newPass();
+  const asked = { github: compares.github, owner, repo };
+  let left = entries.map((entry) => entry.failure);
+  const keepUncovered = async (published) => {
+    const still = [];
+    for (const failure of left) if (!(await covers({ ...asked, published, failure }))) still.push(failure);
+    left = still;
+  };
+  const resolutions = [...(entries[0]?.later ?? []), ...extra];
+  const newest = resolutions.at(-1);
+  if (!newest) return left;
+  await keepUncovered(newest); // most failures: no other publication is asked about
+  if (left.length === 0) return left;
+  for (const published of (await distinctPublications(asked.github, owner, repo, resolutions)).slice(1)) {
+    if (left.length === 0) break;
+    await keepUncovered(published);
   }
   return left;
 }
@@ -258,7 +311,7 @@ async function superseding({ github, owner, repo, releaseTag, sha, ref }) {
 // `releaseTag`, a failure that the channel's publication supersedes (an older
 // run that failed after a newer one published, or an older RC line) is not an
 // incident.
-export async function report({ github, owner, repo, channel, appName, ref, sha, body, runUrl = '', releaseTag = null, log = () => {} }) {
+async function reportIncident({ github, owner, repo, channel, appName, ref, sha, body, runUrl = '', releaseTag = null, log = () => {} }) {
   const label = `${channel}-failure`;
   if (releaseTag) {
     const by = await superseding({ github, owner, repo, releaseTag, sha, ref });
@@ -307,7 +360,7 @@ export async function report({ github, owner, repo, channel, appName, ref, sha, 
 
 // Resolves each open incident of the channel when the publication of `sha` on
 // `ref` covers every failure that counts on it, and comments when it does not.
-export async function close({ github, owner, repo, channel, appName, ref, sha, runUrl, log = () => {} }) {
+async function closeIncident({ github, owner, repo, channel, appName, ref, sha, runUrl, log = () => {} }) {
   const label = `${channel}-failure`;
   const published = { sha: sha.toLowerCase(), ref };
   const closed = [];
@@ -345,3 +398,76 @@ export async function close({ github, owner, repo, channel, appName, ref, sha, r
   }
   return closed;
 }
+
+// Rate limits. This runs after a publication, so a GitHub API rate limit must
+// never turn a published run red: each call waits out the limit (bounded by
+// x-ratelimit-reset / retry-after, capped at MAX_WAIT_MS in total), and if the
+// limit outlasts that, the step warns and returns. Real errors still throw.
+export const MAX_WAIT_MS = 4 * 60 * 1000;
+
+export function isRateLimit(error) {
+  const status = error && error.status;
+  const message = String((error && error.message) || '').toLowerCase();
+  if (message.includes('rate limit') || message.includes('abuse detection') || message.includes('secondary rate')) return true;
+  if (status === 429) return true;
+  if (status === 403) {
+    const h = (error.response && error.response.headers) || {};
+    return h['retry-after'] !== undefined || h['x-ratelimit-remaining'] === '0';
+  }
+  return false;
+}
+
+// Milliseconds to wait before the next try; null when the headers give none.
+export function retryDelayMs(error, now = Date.now()) {
+  const h = (error && error.response && error.response.headers) || {};
+  if (h['retry-after'] !== undefined && Number.isFinite(Number(h['retry-after']))) return Number(h['retry-after']) * 1000 + 1000;
+  if (h['x-ratelimit-reset'] !== undefined && Number.isFinite(Number(h['x-ratelimit-reset']))) {
+    return Math.max(0, Number(h['x-ratelimit-reset']) * 1000 - now) + 1000;
+  }
+  return null;
+}
+
+// `github` whose calls wait out rate limits. Functions keep their properties
+// (paginate needs `.endpoint`), so github.paginate(github.rest.x.y, ...) works.
+export function withRateLimitRetry(github, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxWaitMs = MAX_WAIT_MS, log = () => {}, now = () => Date.now() } = {}) {
+  const budget = { waited: 0 };
+  const retrying = (fn, self) => new Proxy(fn, {
+    apply: async (target, thisArg, args) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await Reflect.apply(target, thisArg === undefined ? self : thisArg, args);
+        } catch (error) {
+          if (!isRateLimit(error)) throw error;
+          const wait = Math.min(retryDelayMs(error, now()) ?? 2000 * 2 ** attempt, maxWaitMs);
+          if (budget.waited + wait > maxWaitMs) throw error;
+          budget.waited += wait;
+          log(`GitHub API rate limit: waiting ${Math.ceil(wait / 1000)}s (attempt ${attempt + 1})`);
+          await sleep(wait);
+        }
+      }
+    },
+  });
+  const wrap = (obj) => new Proxy(obj, {
+    get(target, key) {
+      const value = Reflect.get(target, key);
+      if (typeof value === 'function') return retrying(value, target);
+      if (value && typeof value === 'object') return wrap(value);
+      return value;
+    },
+  });
+  return wrap(github);
+}
+
+async function guarded(fn, { github, log = () => {}, warn, sleep, maxWaitMs, now, ...rest }, what) {
+  const emit = warn || ((m) => console.log(`::warning::${m}`));
+  try {
+    return await fn({ ...rest, log, github: withRateLimitRetry(github, { log, sleep, maxWaitMs, now }) });
+  } catch (error) {
+    if (!isRateLimit(error)) throw error;
+    emit(`${what} skipped: GitHub API rate limit persisted (${error.message}). The publication is unaffected; the incident is not updated by this run.`);
+    return null;
+  }
+}
+
+export const report = (args) => guarded(reportIncident, args, 'Nightly failure issue report');
+export const close = (args) => guarded(closeIncident, args, 'Nightly failure issue close');

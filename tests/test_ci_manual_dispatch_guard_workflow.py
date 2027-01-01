@@ -2,6 +2,9 @@
 """Contracts for the privileged manual-dispatch cancellation watcher."""
 
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -50,6 +53,7 @@ def test_only_manual_dispatches_get_a_writer() -> None:
     assert guard["if"] == (
         "github.event.workflow_run.path == '.github/workflows/ci.yml' && "
         "github.event.workflow_run.event == 'workflow_dispatch' && "
+        "github.event.workflow_run.head_repository.full_name == github.repository && "
         "github.event.workflow_run.head_branch == 'main'"
     )
     assert guard["permissions"] == {
@@ -81,6 +85,34 @@ def test_non_main_dispatch_remote_daemon_uses_picked_owned_side_runner() -> None
                              workflow_ref="manaflow-ai/cmux/.github/workflows/ci.yml@refs/heads/topic")
     context["inputs"].update(pr_owned_jobs=" remote-daemon ", pr_side_runner="glaeda-side-std-xcode-26.6")
     assert evaluate(route, context) == "glaeda-side-std-xcode-26.6"
+
+
+def test_app_cache_enabled_for_trusted_jobs_and_disabled_for_forks() -> None:
+    macos = yaml.safe_load((CI.parent / "ci-macos.yml").read_text())
+    gate = macos["env"]["CMUX_CI_ENABLE_APP_COMPILATION_CACHE"]
+    for event in ("workflow_dispatch", "pull_request", "merge_group", "schedule", "push"):
+        for repository in ("manaflow-ai/cmux", "someone/cmux"):
+            context = github_context(event, ref="refs/heads/main")
+            context["github"]["repository"] = repository
+            context["github"]["event_name"] = event
+            context["github"]["event"] = {"pull_request": {"head": {"repo": {"full_name": repository}}}}
+            expected = repository == "manaflow-ai/cmux"
+            assert evaluate(gate, context) == ("1" if expected else "0"), context
+
+
+def test_app_cache_fingerprint_remains_stable() -> None:
+    document = yaml.safe_load(CI.read_text())
+    record = next(step for step in document["jobs"]["changes"]["steps"] if step.get("id") == "coverage-fingerprint")
+    context = github_context("workflow_dispatch")
+    context["github"].update(repository="manaflow-ai/cmux", sha="abc123", ref_name="main")
+    context["inputs"].update(app_compilation_cache_canary=False, release_archs="default")
+    context["steps"]["suite"] = {"outputs": {"full_suite": "true"}}
+    env = {key: str(evaluate(value, context)) for key, value in record["env"].items()}
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        subprocess.run(["bash", "-c", record["run"]], check=True,
+                       env={**os.environ, **env, "GITHUB_OUTPUT": str(output)})
+        assert output.read_text().strip().startswith("fingerprint=")
 
 
 if __name__ == "__main__":

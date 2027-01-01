@@ -1,0 +1,76 @@
+name: Cloud VM image canary
+
+# Pre-merge bake and boot of a PR's Cloud VM image payload, so an image break of that kind is red on the PR, not in
+# the post-merge roll (cloud-vm-image-roll.yml). It is the bake the roll calls (cloud-vm-image-bake.yml: layered bake
+# with the agent tools, acpmux-login-env included, then the 5-clone smoke), run on a throwaway image: never kept,
+# never a roll, never a candidate; the bake's own always() step deletes every VM and the snapshot it made.
+#
+# Where it runs from. GitHub reads a pull_request_target workflow from the default branch (main) only, whatever the
+# PR's base, so main's copy of this file is the one that runs, and a copy kept only on feat-cmux-next never ran (no
+# canary on any PR from #65993 to #82036; hq docs/handbook pattern: a pull_request_target workflow on a non-default
+# branch never runs). Both branches hold it; this copy on main is the one GitHub runs. The run's commit (github.sha)
+# is main's tip, so a local `uses: ./...` resolves main's files: the overlay and the bake are named at feat-cmux-next,
+# and the bake checks out the PR's base commit (github.event.pull_request.base.sha) in canary mode, never github.sha.
+# Neither call passes a secret (tests/test_ci_fork_runner_routing.py: a secret goes only to a workflow of this
+# repository): the overlay takes its public ci-stable fetch (public: true, on a hosted runner for this event), and
+# the bake job reads the VM provider key from its own environment, cmux-next-vm-image-dev.
+#
+# Why pull_request_target, and what it takes from the PR. The bake needs the VM provider key of the cmux-next dev
+# account, a secret of environment cmux-next-vm-image-dev, which allows branch feat-cmux-next only: a pull_request
+# run (ref refs/pull/N/merge) cannot enter it, and widening it would hand the key to any PR's code. So this runs on
+# pull_request_target: the workflow, the bake scripts and every line the runner executes are the base's
+# (feat-cmux-next at the PR's base commit). From the PR head the bake takes only data and guest payload (the "Take the PR's
+# guest payload" step of the bake): the input lock, and the files bake.ts writes into the builder VM (guest/,
+# chief/, machine-health/, net-baseline/, the login shell files, the hygiene script), regular files only. Those run
+# inside a builder VM that holds no key. The paths below are exactly that set, so a PR that changes only runner
+# code (bake.ts, smoke.ts, their imports) starts no canary: running its code would need the key in reach of PR code.
+#
+# Fork PRs never start the job (the same-repository gate). Drafts wait for ready_for_review.
+on:
+  pull_request_target:
+    branches: [feat-cmux-next]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - images/cmux-vm/inputs.lock.json
+      - images/cmux-vm/guest/**
+      - images/cmux-vm/chief/**
+      - images/cmux-vm/machine-health/**
+      - images/cmux-vm/net-baseline/**
+      - web/services/vms/images/shell/**
+      - web/services/vms/hygiene/cmux-machine-hygiene
+
+permissions: {}
+
+# One canary per PR at a time; a newer push cancels the older run (tests/test_ci_pr_runs_cancel_superseded.py). The
+# bake's cleanup steps are if: always(), which GitHub still runs on a cancelled job, so its VMs and snapshot go too.
+concurrency:
+  group: cloud-vm-image-canary-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ci-infra-overlay:
+    # Only the canary reads the overlay, and a fork head never starts the canary. No secret: the public fetch.
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
+    uses: manaflow-ai/cmux/.github/workflows/ci-infra-overlay.yml@feat-cmux-next
+    with:
+      name: cloud-vm-image-canary
+      public: true
+
+  canary:
+    needs: ci-infra-overlay
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
+    permissions:
+      contents: read
+    uses: manaflow-ai/cmux/.github/workflows/cloud-vm-image-bake.yml@feat-cmux-next
+    with:
+      mode: bake
+      clones: "5"
+      keep_snapshot: false
+      probes: false
+      agent_tools: true
+      layered: true
+      roll: false
+      canary_pr: ${{ format('{0}', github.event.pull_request.number) }}
+      canary_head_sha: ${{ github.event.pull_request.head.sha }}
+    # No secrets: the bake job reads the VM provider key from its environment (the dev account). No UI test login:
+    # the agent probes stay off, so no credential reaches a VM running the PR's payload.

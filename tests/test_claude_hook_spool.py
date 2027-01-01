@@ -103,6 +103,13 @@ sys.stdin.read()
             self.owner.stdin.close()
             self.owner.wait(timeout=10)
             self.owner.stdout.close()
+            # The forwarder outlives its owner for a moment while it retires the
+            # spool. Removing the temp dir under it races its last writes
+            # (CI run 47810096466: rmtree "Directory not empty"), so give it a
+            # bounded moment to finish first.
+            deadline = time.monotonic() + 10
+            while self.spool.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
 
     def accept(self):
         while not self.stopping.is_set():

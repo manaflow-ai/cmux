@@ -115,9 +115,27 @@ class PreflightTests(unittest.TestCase):
     def test_timeout_settles_process_and_reports_interrupted(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('import threading\nthreading.Event().wait()\n')
-            result = verify.run(repo, ["xcstrings"], .1, io.StringIO())
+            output = io.StringIO()
+            result = verify.run(repo, ["xcstrings"], .1, output)
             self.assertEqual(result["outcome"]["status"], "interrupted")
             self.assertIsNotNone(result["evidence"]["executions"][0]["exit_code"])
+            self.assertEqual(result["recipe"]["argv"][-2:], ["--timeout", "0.1"])
+            self.assertIn("Rerun from this checkout: python3 scripts/verify-local.py --only xcstrings --timeout 0.1",
+                          output.getvalue())
+
+    def test_receipt_and_rerun_preserve_nondefault_timeout(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text("raise SystemExit(1)\n")
+            for timeout in (60, 2.5):
+                output = io.StringIO()
+                result = verify.run(repo, ["xcstrings"], timeout, output)
+                expected = ["python3", "scripts/verify-local.py", "--only", "xcstrings"]
+                if timeout != 60:
+                    expected += ["--timeout", "2.5"]
+                self.assertEqual(result["recipe"]["argv"], expected)
+                self.assertIn("Rerun from this checkout: " + " ".join(expected) + "\n",
+                              output.getvalue())
+                self.assertEqual(result["outcome"]["status"], "failed")
 
     def test_missing_executable_is_unsupported(self):
         with repo_fixture() as repo:
@@ -143,6 +161,63 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual([e["id"] for e in result["evidence"]["executions"]], ["xcstrings"])
             self.assertEqual(result["outcome"]["status"], "passed")
             self.assertEqual(verify.receipt.check(result, "tests")["status"], "skipped")
+
+    def test_receipt_timing_partitions_run_and_records_flushed_verdicts(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text("print('ok')\n")
+            (repo / "scripts/localization_catalog.py").write_text("raise SystemExit(1)\n")
+            result = verify.run(repo, ["xcstrings", "localization"], 5, io.StringIO())
+            timing = result["evidence"]["timings"]
+            self.assertEqual(set(timing["stage_seconds"]), {
+                "source_before", "selection", "preparation", "checks",
+                "source_after", "assessment",
+            })
+            self.assertTrue(all(value >= 0 for value in timing["stage_seconds"].values()))
+            self.assertAlmostEqual(sum(timing["stage_seconds"].values()),
+                                   timing["total_seconds"], delta=0.000004)
+            reports = timing["check_report_seconds"]
+            self.assertEqual(set(reports), {"xcstrings", "localization"})
+            self.assertEqual(timing["first_check_report_seconds"], reports["xcstrings"])
+            self.assertEqual(timing["first_actionable_report_seconds"], reports["localization"])
+            self.assertLessEqual(reports["xcstrings"], reports["localization"])
+            self.assertLessEqual(reports["localization"], timing["total_seconds"])
+            self.assertEqual(result["outcome"]["status"], "failed")
+
+    def test_timing_empty_swift_selection_has_no_actionable_report(self):
+        with repo_fixture() as repo:
+            result = verify.run(repo, ["swift-syntax"], 5, io.StringIO(),
+                                swift_changed="HEAD")
+            timing = result["evidence"]["timings"]
+            self.assertIsNone(timing["first_actionable_report_seconds"])
+            self.assertEqual(timing["first_check_report_seconds"],
+                             timing["check_report_seconds"]["swift-syntax"])
+            self.assertEqual(result["outcome"]["reason"], "no_swift_inputs")
+
+    def test_timing_clock_tracks_wall_stages_and_first_reports(self):
+        ticks = iter([10., 12., 15., 19., 20., 23., 25., 27., 28., 30.])
+        timer = verify.PreflightTiming(clock=lambda: next(ticks))
+        timer.mark_stage("source_before")
+        timer.mark_stage("selection")
+        timer.mark_stage("preparation")
+        timer.record_report("later-recipe", "failed")
+        timer.record_report("earlier-recipe", "passed")
+        timer.mark_stage("checks")
+        timer.mark_stage("source_after")
+        timer.mark_stage("assessment")
+        # A duplicate diagnostic (e.g. interruption during reporting) must
+        # preserve the first recorded offset.
+        timer.record_report("later-recipe", "failed")
+        timing = timer.snapshot()
+        self.assertEqual(timing["stage_seconds"], {
+            "source_before": 2., "selection": 3., "preparation": 4.,
+            "checks": 6., "source_after": 2., "assessment": 1.,
+        })
+        self.assertEqual(timing["total_seconds"], 18.)
+        self.assertEqual(timing["first_check_report_seconds"], 10.)
+        self.assertEqual(timing["first_actionable_report_seconds"], 10.)
+        self.assertEqual(timing["check_report_seconds"], {
+            "later-recipe": 10., "earlier-recipe": 13.,
+        })
 
     def test_jobs_overlaps_independent_checks_and_keeps_receipt_order(self):
         with repo_fixture() as repo:
@@ -170,6 +245,76 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual([item["id"] for item in result["evidence"]["executions"]],
                              ["xcstrings", "localization"])
             self.assertEqual(result["recipe"]["argv"][-2:], ["--jobs", "2"])
+
+    def test_parallel_failure_is_flushed_before_other_checks_finish(self):
+        with repo_fixture() as repo:
+            failure_visible = threading.Event()
+            peer_observed_failure = []
+
+            class DiagnosticStream(io.StringIO):
+                def flush(self):
+                    if "Rerun from this checkout:" in self.getvalue():
+                        failure_visible.set()
+                    super().flush()
+
+            def fake_execute(_repo, item, _timeout):
+                # The first recipe stays active until the second recipe's
+                # failure and rerun command are available to the caller.
+                failed = item[0] == "localization"
+                if not failed:
+                    peer_observed_failure.append(failure_visible.wait(timeout=2))
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": "failed" if failed else "passed", "executed": True,
+                         "exit_code": int(failed), "output_sha256": "fixture",
+                         "tests": None, "cancelled": False, "elapsed_seconds": 0.01},
+                        "fixture failure" if failed else "")
+
+            output = DiagnosticStream()
+            with patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, output, jobs=2)
+            self.assertEqual(peer_observed_failure, [True],
+                             "a completed failure must be flushed while its peer is still running")
+            self.assertLess(output.getvalue().index("FAILED localization"),
+                            output.getvalue().index("PASSED xcstrings"))
+            self.assertEqual([item["id"] for item in result["evidence"]["executions"]],
+                             ["xcstrings", "localization"])
+            self.assertEqual(result["outcome"]["status"], "failed")
+            timing = result["evidence"]["timings"]
+            self.assertEqual(timing["first_actionable_report_seconds"],
+                             timing["check_report_seconds"]["localization"])
+            self.assertLessEqual(timing["check_report_seconds"]["localization"],
+                                 timing["check_report_seconds"]["xcstrings"])
+
+    def test_parallel_interrupt_after_a_report_does_not_repeat_it(self):
+        with repo_fixture() as repo:
+            original = verify.as_completed
+
+            def interrupt_after_one(futures):
+                yield next(original(futures))
+                raise KeyboardInterrupt
+
+            def fake_execute(_repo, item, _timeout):
+                if item[0] == "xcstrings":
+                    verify._CANCEL_REQUESTED.wait(timeout=5)
+                    status = "interrupted"
+                else:
+                    status = "failed"
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": status, "executed": True, "exit_code": 1,
+                         "output_sha256": "fixture", "tests": None,
+                         "cancelled": status == "interrupted", "elapsed_seconds": 0.01},
+                        "fixture failure" if status == "failed" else "")
+
+            output = io.StringIO()
+            with patch.object(verify, "as_completed", interrupt_after_one), \
+                    patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, output, jobs=2)
+            self.assertEqual(output.getvalue().count("FAILED localization"), 1)
+            self.assertEqual(output.getvalue().count("INTERRUPTED xcstrings"), 1)
+            self.assertEqual([item["status"] for item in result["evidence"]["executions"]],
+                             ["interrupted", "failed"])
+            self.assertEqual(result["outcome"]["status"], "interrupted")
+            self.assertFalse(verify._CANCEL_REQUESTED.is_set())
 
     def test_parallel_interrupt_settles_all_child_checks(self):
         with repo_fixture() as repo:
@@ -277,6 +422,32 @@ class SwiftSyntaxTests(unittest.TestCase):
             self.assertEqual(len(result["evidence"]["swift_inputs"]["before"]), 1)
             self.assertIn("--swift", result["recipe"]["argv"])
 
+    def test_swift_selection_resolves_root_once_and_preserves_canonical_order(self):
+        with repo_fixture() as repo, tempfile.TemporaryDirectory() as other:
+            for name in ("First.swift", "Second.swift"):
+                (repo / name).write_text("let value = 1\n")
+            (repo / "Alias.swift").symlink_to("Second.swift")
+            outside = Path(other) / "Outside.swift"
+            outside.write_text("let value = 2\n")
+            (repo / "Outside.swift").symlink_to(outside)
+            root = repo.resolve()
+            original = Path.resolve
+            root_resolutions = []
+
+            def count_resolve(path, *args, **kwargs):
+                if path == repo:
+                    root_resolutions.append(path)
+                return original(path, *args, **kwargs)
+
+            with patch.object(Path, "resolve", count_resolve):
+                selected = verify.swift_paths(repo, [
+                    "Alias.swift", "First.swift", "Second.swift", "First.swift",
+                ])
+            self.assertEqual(selected, [root / "Second.swift", root / "First.swift"])
+            self.assertEqual(len(root_resolutions), 1)
+            with self.assertRaisesRegex(ValueError, "inside the checkout"):
+                verify.swift_paths(repo, ["First.swift", "Outside.swift"])
+
     def test_no_files_is_an_error_not_a_passing_parse(self):
         with repo_fixture() as repo:
             result = cli(repo, "--only", "swift-syntax")
@@ -310,7 +481,9 @@ class SwiftSyntaxTests(unittest.TestCase):
                 return {"id": item[0], "phase": item[1], "argv": item[3], "tests": None,
                         "cancelled": False, "status": "passed", "executed": True,
                         "elapsed_seconds": 0}, ""
-            with patch.object(verify, "execute", side_effect=changed):
+            # A runner with no swiftc would report "unsupported" before execute runs.
+            with patch.object(verify.shutil, "which", return_value="/usr/bin/swiftc"), \
+                    patch.object(verify, "execute", side_effect=changed):
                 result = verify.run(repo, ["swift-syntax"], 5, io.StringIO(),
                                     swift_files=["Example.swift"])
             self.assertEqual(result["outcome"]["status"], "interrupted")
@@ -394,6 +567,60 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertNotEqual(evidence["base_sha"], self.git(repo, "rev-parse", "HEAD"))
             self.assertEqual(verify.changed_swift_files(repo, "HEAD")[0], ["Dirty.swift"])
 
+    def test_combined_preview_scans_shared_base_once(self):
+        with repo_fixture() as repo:
+            (repo / "Sources").mkdir()
+            for name in ("Edited.swift", "Deleted.swift", "Old.swift", "TypeChanged.swift"):
+                (repo / "Sources" / name).write_text("let value = 1\n")
+            self.commit(repo)
+            (repo / "Sources/Edited.swift").write_text("let value = 2\n")
+            (repo / "Sources/Deleted.swift").unlink()
+            self.git(repo, "mv", "Sources/Old.swift", "Sources/Renamed.swift")
+            (repo / "Sources/TypeChanged.swift").unlink()
+            (repo / "Sources/TypeChanged.swift").symlink_to("Edited.swift")
+            new = "Sources/New with spaces\nand newline.swift"
+            (repo / new).write_text("let value = 3\n")
+
+            # The static scope retains deleted/type-changed inputs; Swift
+            # syntax selection retains only the original ACMR path semantics.
+            static_names, _ = verify.changed_files(repo, "HEAD", include_deleted=True)
+            swift_names, _ = verify.changed_swift_files(repo, "HEAD")
+            self.assertIn("Sources/Deleted.swift", static_names)
+            self.assertIn("Sources/TypeChanged.swift", static_names)
+            self.assertEqual(swift_names, ["Sources/Edited.swift", new, "Sources/Renamed.swift"])
+            output = io.StringIO()
+            with patch.object(sys, "argv", ["verify-local.py", "--repo", str(repo),
+                                            "--affected", "HEAD", "--swift-changed", "HEAD", "--list"]), \
+                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as calls, \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(verify.main(), 0)
+            commands = [call.args[0] for call in calls.call_args_list]
+            self.assertEqual(sum("diff" in argv and "--no-renames" in argv for argv in commands), 1)
+            self.assertEqual(sum("ls-files" in argv for argv in commands), 1)
+            preview = output.getvalue()
+            for name in static_names:
+                self.assertIn(repr(name), preview.split("swift-syntax:")[0])
+            swift_preview = preview.split("swift-syntax:")[1]
+            for name in swift_names:
+                self.assertIn(repr(name), swift_preview)
+            self.assertNotIn("Deleted.swift", swift_preview)
+            self.assertNotIn("TypeChanged.swift", swift_preview)
+
+    def test_combined_run_scans_shared_base_once(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-feature-flags.py").write_text("print('policy ok')")
+            self.commit(repo)
+            (repo / "README.md").write_text("docs")
+            with patch.object(verify.subprocess, "run", wraps=subprocess.run) as calls:
+                result = verify.run(repo, [], 5, stream=io.StringIO(),
+                                    affected="HEAD", swift_changed="HEAD")
+            commands = [call.args[0] for call in calls.call_args_list]
+            self.assertEqual(sum("diff" in argv and "--no-renames" in argv for argv in commands), 1)
+            self.assertEqual(sum("ls-files" in argv for argv in commands), 1)
+            self.assertEqual(result["outcome"]["status"], "passed")
+            self.assertEqual(result["evidence"]["affected_selection"]["paths"], ["README.md"])
+            self.assertEqual(result["evidence"]["swift_selection"]["paths"], [])
+
     def test_missing_base_fails_closed(self):
         with repo_fixture() as repo:
             result = cli(repo, "--swift-changed", "missing-base")
@@ -465,6 +692,44 @@ class SwiftSelectionTests(unittest.TestCase):
 
 
 class AffectedChecksTests(unittest.TestCase):
+    def test_selected_input_hashes_preserve_states_without_full_file_buffering(self):
+        with repo_fixture() as repo:
+            root = repo.resolve()
+            data = bytes(range(256)) * 4096
+            source = root / "Large.swift"
+            source.write_bytes(data)
+            (root / "Directory").mkdir()
+            (root / "Alias.swift").symlink_to(source.name)
+            names = ["Large.swift", "Alias.swift", "Missing.swift", "Directory"]
+            digest = verify.receipt.digest(data)
+            expected = [
+                {"path": "Large.swift", "sha256": digest, "state": "file"},
+                {"path": "Alias.swift", "sha256": digest, "state": "file"},
+                {"path": "Missing.swift", "sha256": None, "state": "absent"},
+                {"path": "Directory", "sha256": None, "state": "directory"},
+            ]
+            with patch.object(Path, "read_bytes", side_effect=AssertionError("full file buffered")):
+                self.assertEqual(verify.affected_inputs(root, names), expected)
+                self.assertEqual(verify.observe_swift_inputs(root, [source, root / "Missing.swift"]), [
+                    {"path": "Large.swift", "sha256": digest},
+                    {"path": "Missing.swift", "sha256": None},
+                ])
+
+            real_open = Path.open
+
+            def denied(path, *args, **kwargs):
+                if path == source:
+                    raise PermissionError("fixture")
+                return real_open(path, *args, **kwargs)
+
+            with patch.object(Path, "open", denied):
+                self.assertEqual(verify.affected_inputs(root, [source.name]), [
+                    {"path": source.name, "sha256": None, "state": "unreadable"},
+                ])
+                self.assertEqual(verify.observe_swift_inputs(root, [source]), [
+                    {"path": source.name, "sha256": None},
+                ])
+
     def commit(self, repo):
         subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
         subprocess.run(["git", "-C", str(repo), "-c", "user.name=fixture",

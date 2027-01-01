@@ -104,17 +104,35 @@ def assess(result):
     return result
 
 
+def git_output_digest(argv):
+    """Hash stdout incrementally without keeping a potentially huge diff."""
+    hashed = hashlib.sha256()
+    with subprocess.Popen(argv, stdout=subprocess.PIPE) as process:
+        try:
+            for chunk in iter(lambda: process.stdout.read(65536), b""):
+                hashed.update(chunk)
+            code = process.wait()
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        if code:
+            raise subprocess.CalledProcessError(code, argv)
+    return hashed.hexdigest()
+
+
 def observe(repo):
     def git(*args):
         return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
     try:
         status = git("status", "--porcelain", "--untracked-files=normal")
         # Path names and raw diffs never enter the public receipt.
-        diff = subprocess.check_output(["git", "-C", str(repo), "diff", "HEAD", "--binary"])
-        return {"commit": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
-                "clean": not bool(status), "tracked_diff_sha256": digest(diff),
+        diff_sha = git_output_digest(["git", "-C", str(repo), "diff", "HEAD", "--binary"])
+        commit, tree = git("rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+        return {"commit": commit, "tree": tree,
+                "clean": not bool(status), "tracked_diff_sha256": diff_sha,
                 "status_sha256": digest(status.encode())}
-    except (subprocess.CalledProcessError, OSError):
+    except (subprocess.CalledProcessError, OSError, ValueError):
         return {"commit": None, "tree": None, "clean": None}
 
 

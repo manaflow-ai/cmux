@@ -122,6 +122,48 @@ class AdapterTests(unittest.TestCase):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "schema"):
                 a.assess(value)
 
+    def test_observe_hashes_binary_diff_without_buffering_it_in_check_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            target = repo / "binary"
+            target.write_bytes(b"\0" + bytes(range(256)) * 1024)
+            for argv in (["init", "-q"], ["add", "."],
+                         ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                          "commit", "-qm", "fixture"]):
+                subprocess.run(["git", "-C", tmp, *argv], check=True, capture_output=True)
+            target.write_bytes(b"\0" + bytes(reversed(range(256))) * 1024)
+            command = ["git", "-C", tmp, "diff", "HEAD", "--binary"]
+            expected = a.digest(subprocess.check_output(command))
+            with patch.object(a.subprocess, "check_output", wraps=subprocess.check_output) as buffered:
+                result = a.observe(repo)
+            self.assertEqual(result["tracked_diff_sha256"], expected)
+            self.assertFalse(result["clean"])
+            self.assertNotIn(command, [call.args[0] for call in buffered.call_args_list])
+            revisions = [call.args[0] for call in buffered.call_args_list if "rev-parse" in call.args[0]]
+            self.assertEqual(len(revisions), 1)
+            self.assertEqual(result["commit"], subprocess.check_output(
+                ["git", "-C", tmp, "rev-parse", "HEAD"], text=True).strip())
+            self.assertEqual(result["tree"], subprocess.check_output(
+                ["git", "-C", tmp, "rev-parse", "HEAD^{tree}"], text=True).strip())
+
+    def test_observe_rejects_partial_diff_from_failed_git_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit",
+                            "--allow-empty", "-qm", "fixture"], check=True)
+            original = subprocess.Popen
+
+            def fail_diff(argv, *args, **kwargs):
+                if "diff" in argv and "--binary" in argv:
+                    argv = ["python3", "-c", "print('partial diff'); raise SystemExit(2)"]
+                return original(argv, *args, **kwargs)
+
+            with patch.object(a.subprocess, "Popen", side_effect=fail_diff):
+                result = a.observe(repo)
+            self.assertEqual(result, {"commit": None, "tree": None, "clean": None})
+
     def test_git_startup_failure_is_unknown_source(self):
         with patch.object(a.subprocess, "check_output", side_effect=FileNotFoundError("git")):
             self.assertEqual(a.observe(Path(".")), {"commit": None, "tree": None, "clean": None})
@@ -222,6 +264,165 @@ class AdapterTests(unittest.TestCase):
                 result = a.local(repo)
             self.assertEqual(a.check(result, "tests")["status"], "interrupted")
             self.assertIsNone(result["evidence"]["exit_code"])
+
+
+class PreflightComparisonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.script = REPO / "scripts/compare-preflight-receipts.py"
+        spec = importlib.util.spec_from_file_location("compare_preflight", cls.script)
+        cls.comparator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.comparator)
+
+    def sample(self, wall=12., commit="a", status="passed"):
+        before = {"commit": commit * 40, "tree": commit * 40, "clean": True,
+                  "tracked_diff_sha256": "b" * 64, "status_sha256": "c" * 64}
+        return {"schema_version": "cmux-verification/v1",
+                "recipe": {"id": "cmux-fast-static-checks/v1", "revision": "d" * 64,
+                           "argv": ["python3", "scripts/verify-local.py", "--only", "xcstrings"]},
+                "source": {"before": before, "after": dict(before)},
+                "environment": {"platform": "Linux", "architecture": "x86_64", "toolchain": None},
+                "outcome": {"status": status, "scope": "selected preflight checks"},
+                "assessment": {"qualifications": ["exact_snapshot_not_established"]},
+                "evidence": {"kind": "local_static_preflight", "executions": [
+                    {"id": "xcstrings", "phase": "static_analysis", "argv": ["python3", "scripts/lint-xcstrings.py"],
+                     "status": status, "executed": True, "tests": None, "script_sha256": "e" * 64}],
+                    "timings": {"stage_seconds": dict.fromkeys(self.comparator.STAGES, wall / 6),
+                                "total_seconds": wall, "first_check_report_seconds": wall / 2,
+                                "first_actionable_report_seconds": None if status == "passed" else wall / 2}}}
+
+    def test_repeated_samples_use_wall_medians_and_ranges(self):
+        result = self.comparator.compare([self.sample(18.), self.sample(12.), self.sample(6.)],
+                                         [self.sample(6.), self.sample(12.)])
+        total = result["metrics"]["total_seconds"]
+        self.assertEqual(total["baseline_median_seconds"], 12.)
+        self.assertEqual(total["candidate_median_seconds"], 9.)
+        self.assertEqual(total["delta_seconds"], -3.)
+        self.assertAlmostEqual(total["speedup"], 4 / 3)
+        self.assertEqual(total["baseline_range_seconds"], [6., 18.])
+        self.assertEqual(result["baseline_samples"], 3)
+        self.assertIsNone(result["metrics"]["first_actionable_report_seconds"])
+        self.assertEqual(result["comparison"], "matched_observations")
+
+    def test_revision_change_needs_opt_in_and_cohorts_stay_homogeneous(self):
+        a, b = self.sample(), self.sample(6., commit="f")
+        with self.assertRaisesRegex(ValueError, "across-revisions"):
+            self.comparator.compare([a], [b])
+        result = self.comparator.compare([a], [b], across_revisions=True)
+        self.assertEqual(result["comparison"], "caller_controlled_revision_change")
+        with self.assertRaisesRegex(ValueError, "within a cohort"):
+            self.comparator.compare([a, b], [b], across_revisions=True)
+
+    def test_changed_jobs_toolchain_checks_and_outcomes_are_rejected(self):
+        a = self.sample()
+        for change in (lambda b: b["recipe"]["argv"].extend(["--jobs", "2"]),
+                       lambda b: b["environment"].update(toolchain="Swift 6"),
+                       lambda b: b["evidence"]["executions"][0].update(tests={"executed": 4}),
+                       lambda b: b["outcome"].update(status="failed")):
+            b = copy.deepcopy(a)
+            change(b)
+            with self.assertRaisesRegex(ValueError, "differs between cohorts"):
+                self.comparator.compare([a], [b], across_revisions=True)
+
+    def test_drift_and_missing_or_invalid_timing_are_rejected(self):
+        a = self.sample()
+        for change, message in ((lambda b: b["source"]["after"].update(clean=False), "source observations"),
+                                (lambda b: b["evidence"].pop("timings"), "lacks local preflight timings"),
+                                (lambda b: b["evidence"]["timings"].update(total_seconds=float("nan")), "finite"),
+                                (lambda b: b["evidence"]["timings"]["stage_seconds"].update(checks=20), "partition"),
+                                (lambda b: b["evidence"]["timings"].update(first_check_report_seconds=99), "exceeds")):
+            b = copy.deepcopy(a)
+            change(b)
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.comparator.compare([a], [b])
+
+    def test_failure_feedback_and_zero_duration_have_distinct_values(self):
+        result = self.comparator.compare([self.sample(12., status="failed")], [self.sample(0., status="failed")])
+        self.assertEqual(result["outcome"], "failed")
+        first = result["metrics"]["first_actionable_report_seconds"]
+        self.assertEqual(first["candidate_median_seconds"], 0.)
+        self.assertIsNone(first["speedup"])
+
+    def test_cli_outputs_json_and_rejects_incompatible_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.json", Path(tmp) / "b.json"
+            a.write_text(json.dumps(self.sample()))
+            b.write_text(json.dumps(self.sample(6., commit="f")))
+            cmd = ["python3", str(self.script), "--baseline", str(a), "--candidate", str(b)]
+            failed = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            self.assertIn("across-revisions", failed.stderr)
+            passed = subprocess.run(cmd + ["--across-revisions"], capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertEqual(json.loads(passed.stdout)["metrics"]["total_seconds"]["speedup"], 2.)
+
+
+    def test_profile_ranks_accumulated_wall_time_and_separates_outcomes(self):
+        passed = self.sample(12.)
+        passed["evidence"]["timings"]["stage_seconds"] = dict(zip(
+            self.comparator.STAGES, [1., 1., 1., 6., 2., 1.]))
+        failed = self.sample(18., commit="f", status="failed")
+        failed["recipe"]["argv"].extend(["--jobs", "2"])
+        failed["evidence"]["timings"]["stage_seconds"] = dict(zip(
+            self.comparator.STAGES, [1., 10., 1., 4., 1., 1.]))
+        result = self.comparator.profile([passed, failed])
+        self.assertEqual(result["authority"], "evidence_only")
+        all_runs = result["all"]
+        self.assertEqual(all_runs["samples"], 2)
+        self.assertEqual(all_runs["accumulated_run_seconds"], 30.)
+        self.assertEqual(all_runs["accounted_stage_seconds"], 30.)
+        top = all_runs["stages"][0]
+        self.assertEqual(top["stage"], "selection")
+        self.assertEqual(top["accumulated_seconds"], 11.)
+        self.assertEqual(top["median_seconds"], 5.5)
+        self.assertEqual(top["share_of_accounted_wall_time"], 11. / 30.)
+        self.assertEqual(top["illustrative_savings_if_halved_seconds"], 5.5)
+        self.assertEqual(result["by_outcome"]["passed"]["stages"][0]["stage"], "checks")
+        self.assertEqual(result["by_outcome"]["failed"]["stages"][0]["stage"], "selection")
+        self.assertEqual(all_runs["feedback"]["first_actionable_report_seconds"],
+                         {"observed_samples": 1, "median_seconds": 9.})
+        self.assertEqual(result["by_outcome"]["passed"]["feedback"]["first_actionable_report_seconds"],
+                         {"observed_samples": 0, "median_seconds": None})
+
+    def test_profile_zero_time_and_rounding_have_honest_shares(self):
+        result = self.comparator.profile([self.sample(0.)])["all"]
+        self.assertEqual([row["stage"] for row in result["stages"]], list(self.comparator.STAGES))
+        self.assertTrue(all(row["share_of_accounted_wall_time"] is None for row in result["stages"]))
+        rounded = self.sample(0.000001)
+        rounded["evidence"]["timings"]["stage_seconds"] = dict.fromkeys(self.comparator.STAGES, 0.)
+        result = self.comparator.profile([rounded])["all"]
+        self.assertEqual(result["accumulated_run_seconds"], 0.000001)
+        self.assertEqual(result["accounted_stage_seconds"], 0.)
+        self.assertTrue(all(row["share_of_accounted_wall_time"] is None for row in result["stages"]))
+
+    def test_profile_rejects_invalid_receipts_without_silent_exclusion(self):
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            self.comparator.profile([])
+        good = self.sample()
+        for change in (lambda r: r["evidence"].pop("timings"),
+                       lambda r: r["source"]["after"].update(clean=False),
+                       lambda r: r["outcome"].update(status="unknown")):
+            bad = copy.deepcopy(good)
+            change(bad)
+            with self.assertRaisesRegex(ValueError, "profile receipt 2"):
+                self.comparator.profile([good, bad])
+
+    def test_profile_cli_and_duplicate_path_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.json", Path(tmp) / "b.json"
+            a.write_text(json.dumps(self.sample()))
+            b.write_text(json.dumps(self.sample(6., commit="f")))
+            cmd = ["python3", str(self.script), "--profile", str(a), str(b)]
+            passed = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertEqual(json.loads(passed.stdout)["all"]["samples"], 2)
+            for args, message in ((cmd + [str(a)], "duplicate profile receipt path"),
+                                  (cmd + ["--across-revisions"], "cannot be combined"),
+                                  (cmd + ["--candidate", str(b)], "cannot be combined"),
+                                  (["python3", str(self.script), "--baseline", str(a)], "requires --candidate")):
+                failed = subprocess.run(args, capture_output=True, text=True)
+                self.assertEqual(failed.returncode, 2, failed.stderr)
+                self.assertIn(message, failed.stderr)
 
 
 if __name__ == "__main__":

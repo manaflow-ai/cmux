@@ -82,6 +82,11 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROFILE_REPLAY="$SCRIPT_DIR/dev-profiles/replay-cli.mjs"
 # shellcheck source=scripts/lib/mobile-attach.sh
 source "$SCRIPT_DIR/lib/mobile-attach.sh"
+# shellcheck source=scripts/lib/prism-local-env.sh
+if [[ -f "$SCRIPT_DIR/lib/prism-local-env.sh" ]]; then
+  source "$SCRIPT_DIR/lib/prism-local-env.sh"
+  cmux_prism_export_daemon_socket
+fi
 
 # Validate before loading credentials, enabling the host, or starting either
 # build. The shared validator also rejects the stable instance sentinel.

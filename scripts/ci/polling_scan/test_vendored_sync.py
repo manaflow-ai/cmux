@@ -32,5 +32,19 @@ class VendoredSync(unittest.TestCase):
         self.assertEqual(blob_id(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
 
 
+class LocalRetryScope(unittest.TestCase):
+    def test_rollback_drill_has_no_local_retry_loop(self):
+        import yaml
+
+        path = ".github/workflows/nightly-next-rollback-drill.yml"
+        header = "for try in 1 2 3; do"
+        entries = json.loads((HERE / "allowlist.json").read_text())["entries"]
+        self.assertEqual([e["match"] for e in entries if e["path"] == path], [])
+        text = (HERE.parents[2] / path).read_text()
+        self.assertEqual(sum(line.strip() == header for line in text.splitlines()), 0)
+        # The workflow's own cron and `start` dispatcher are gone (one dispatcher: the fleet probe).
+        self.assertNotIn("start", yaml.safe_load(text)["jobs"])
+
+
 if __name__ == "__main__":
     unittest.main()

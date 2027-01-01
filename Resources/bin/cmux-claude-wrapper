@@ -11,6 +11,13 @@
 # make them case-insensitive.
 shopt -u nocasematch 2>/dev/null || true
 
+# Keep each caller's logical or physical pwd resolution, but split $0 once.
+case "$0" in
+    */*) cmux_claude_wrapper_parent="${0%/*}"
+         cmux_claude_wrapper_parent="${cmux_claude_wrapper_parent:-/}" ;;
+    *)   cmux_claude_wrapper_parent=. ;;
+esac
+
 cmux_claude_wrapper_is_self_or_shim() {
     local candidate="$1"
     [[ -n "$candidate" ]] || return 1
@@ -262,7 +269,8 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
     esac
 
     local magic
-    magic="$(od -An -N2 -tx1 "$target" 2>/dev/null | tr -d '[:space:]')"
+    magic="$(od -An -N2 -tx1 "$target" 2>/dev/null)"
+    magic="${magic//[[:space:]]/}"
     [[ "$magic" == "2321" ]] || return 1
 
     local first_line snippet
@@ -453,7 +461,7 @@ find_real_claude() {
         fi
     fi
     local self_dir
-    self_dir="$(cd "$(dirname "$0")" && pwd)"
+    self_dir="$(cd "$cmux_claude_wrapper_parent" && pwd)"
     local IFS=:
     for d in $PATH; do
         [[ "$d" == "$self_dir" ]] && continue
@@ -470,7 +478,7 @@ cmux_socket_available() {
     [[ -n "$socket" && -S "$socket" ]] || return 1
 
     local self_dir cmux_bin
-    self_dir="$(cd "$(dirname "$0")" && pwd)"
+    self_dir="$(cd "$cmux_claude_wrapper_parent" && pwd)"
     cmux_bin="$self_dir/cmux"
     [[ -x "$cmux_bin" ]] || cmux_bin="$(command -v cmux || true)"
     [[ -n "$cmux_bin" ]] || return 1
@@ -489,7 +497,7 @@ resolve_hook_cmux_bin() {
         return 0
     fi
 
-    self_dir="$(cd "$(dirname "$0")" && pwd)"
+    self_dir="$(cd "$cmux_claude_wrapper_parent" && pwd)"
     bundled_cli="$self_dir/cmux"
     if [[ -x "$bundled_cli" ]]; then
         printf '%s' "$bundled_cli"
@@ -1317,7 +1325,7 @@ cmux_computer_use_json_escape() {
 
 cmux_claude_load_skill_link_policy() {
     local self_dir resource_dir policy
-    self_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)" || return 1
+    self_dir="$(cd "$cmux_claude_wrapper_parent" 2>/dev/null && pwd -P)" || return 1
     resource_dir="${self_dir%/bin}"
     policy="$resource_dir/cmux-cua/link-policy.sh"
     [[ -r "$policy" ]] || return 1
@@ -1335,7 +1343,7 @@ cmux_claude_client_policy_loaded=""
 cmux_claude_load_client_policy() {
     [[ "$cmux_claude_client_policy_loaded" == "1" ]] && return 0
     local self_dir resource_dir policy
-    self_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)" || return 1
+    self_dir="$(cd "$cmux_claude_wrapper_parent" 2>/dev/null && pwd -P)" || return 1
     resource_dir="${self_dir%/bin}"
     policy="$resource_dir/cmux-cua/client-policy.sh"
     [[ -r "$policy" ]] || return 1
@@ -1507,7 +1515,7 @@ cmux_claude_global_skill_install_enabled() {
 
 cmux_claude_reconcile_skill_links() {
     local self_dir resource_dir source_dir install_requested=0
-    self_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)" || return 1
+    self_dir="$(cd "$cmux_claude_wrapper_parent" 2>/dev/null && pwd -P)" || return 1
     resource_dir="${self_dir%/bin}"
     source_dir="$resource_dir/cmux-cua"
     [[ -f "$source_dir/SKILL.md" ]] || return 1
@@ -1733,6 +1741,44 @@ should_inject_claude_hooks() {
     return 0
 }
 
+# True when argv asks for a headless (`-p`/`--print`) run, reading options up to `--`.
+claude_args_request_headless() {
+    local arg skip_next=false
+    for arg in "$@"; do
+        if [[ "$skip_next" == true ]]; then
+            skip_next=false
+            continue
+        fi
+        case "$arg" in
+            --) return 1 ;;
+            -p|--print|--print=*) return 0 ;;
+            -*)
+                if [[ "$arg" != *=* ]] && claude_option_consumes_value "$arg"; then
+                    skip_next=true
+                fi
+                ;;
+        esac
+    done
+    return 1
+}
+
+# A headless `claude -p` that a live cmux Claude session started from one of its
+# tool calls (review tools and skills do this) is that session's helper, not a new
+# agent on the pane. Given hooks, its SessionStart superseded the parent on the
+# surface, so every later finish of the parent was decided stale and no
+# notification fired, for good (https://github.com/manaflow-ai/cmux/issues/23401).
+# Claude Code marks its tool shells with CLAUDECODE, and the parent's wrapper
+# exported its own PID as CMUX_CLAUDE_PID; while that process lives, the child
+# takes the documented opt-out below, which the issue showed keeps the parent's
+# notifications. A `claude -p` typed into a pane has no live parent and keeps hooks.
+if [[ "$CMUX_CLAUDE_HOOKS_DISABLED" != "1" && "$IN_CMUX" == "1" \
+      && -n "${CLAUDECODE:-}" && "${CMUX_CLAUDE_PID:-}" =~ ^[0-9]+$ \
+      && "$CMUX_CLAUDE_PID" != "$$" ]] \
+      && kill -0 "$CMUX_CLAUDE_PID" 2>/dev/null \
+      && claude_args_request_headless "$@"; then
+    export CMUX_CLAUDE_HOOKS_DISABLED=1
+fi
+
 # CMUX_CLAUDE_HOOKS_DISABLED is the documented MASTER opt-out: the wrapper
 # stays fully inert — no cmux calls, no computer-use attach, no argv changes
 # (the disabled-integration regression asserts exactly this).
@@ -1845,23 +1891,9 @@ export CMUX_CLAUDE_PID=$$
 # Headless (`-p`/`--print`) runs share the pane's surface with any interactive
 # session there, so the agent message hooks skip them.
 export CMUX_CLAUDE_HEADLESS=0
-cmux_claude_skip_next=false
-for cmux_claude_arg in "$@"; do
-    if [[ "$cmux_claude_skip_next" == true ]]; then
-        cmux_claude_skip_next=false
-        continue
-    fi
-    case "$cmux_claude_arg" in
-        --) break ;;
-        -p|--print|--print=*) export CMUX_CLAUDE_HEADLESS=1; break ;;
-        -*)
-            if [[ "$cmux_claude_arg" != *=* ]] && claude_option_consumes_value "$cmux_claude_arg"; then
-                cmux_claude_skip_next=true
-            fi
-            ;;
-    esac
-done
-unset cmux_claude_arg cmux_claude_skip_next
+if claude_args_request_headless "$@"; then
+    export CMUX_CLAUDE_HEADLESS=1
+fi
 # A parent session's hook spool belongs to that session; this launch starts its own below.
 unset CMUX_CLAUDE_HOOK_SPOOL_DIR
 if [[ -z "$cmux_claude_hook_cmux_bin" ]]; then
@@ -2421,12 +2453,22 @@ if [[ -n "$CMUX_COMPUTER_USE_CONFIG" ]]; then
     set -- "--mcp-config=$CMUX_COMPUTER_USE_CONFIG" "$@"
 fi
 
-# One private hook spool and forwarder per session. Queued hooks then publish
+# Headless prompts default to direct enqueue so they need no resident child.
+# Tool-heavy batch callers can request "spool", and "cli" keeps even an
+# interactive session on direct enqueue. Both use the same generated hooks.
+cmux_claude_use_spool=1
+case "${CMUX_CLAUDE_HOOK_TRANSPORT:-}" in
+    cli) cmux_claude_use_spool=0 ;;
+    spool) ;;
+    *) [[ "$CMUX_CLAUDE_HEADLESS" == 1 ]] && cmux_claude_use_spool=0 ;;
+esac
+
+# One private hook spool and forwarder per eligible session. Queued hooks then publish
 # events with zsh builtins instead of launching the cmux CLI for every event;
 # the forwarder admits them over one socket connection. The exec below keeps
 # this PID, so the forwarder is Claude's child and exits after Claude does.
 # Remote relays and settings without the spool path keep the CLI transport.
-if [[ -n "$CMUX_SETTINGS_PATH" && "$OSTYPE" == darwin* && -x /bin/zsh
+if [[ "$cmux_claude_use_spool" == 1 && -n "$CMUX_SETTINGS_PATH" && "$OSTYPE" == darwin* && -x /bin/zsh
       && "$CMUX_CLAUDE_HOOKS_DISABLED" != "1"
       && -x "$CMUX_CLAUDE_HOOK_CMUX_BIN" && "$CMUX_CLAUDE_HOOK_CMUX_BIN" == /*
       && "${CMUX_SOCKET_PATH:-/}" == /* && -z "${CMUX_RELAY_ID:-}"

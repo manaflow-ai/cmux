@@ -50,6 +50,61 @@ struct SSHTuiAttachRetryTests {
         #expect(!SSHTuiAttachRetryPolicy.shouldRetryNow(linkWasConnectedAtFailure: false, linkState: nil))
     }
 
+    @Test("Machine-scoped recovery reads only the changed machine once")
+    func scopedRecoveryReadsAreDeduplicated() {
+        let first = SurfaceMachineID(rawValue: "ssh:fixture-a")
+        let second = SurfaceMachineID(rawValue: "ssh:fixture-b")
+        let machines = Array(repeating: first, count: 64) + Array(repeating: second, count: 64)
+        var reads: [SurfaceMachineID] = []
+        let states = SSHTuiAttachRetryPolicy.recoveryLinkStates(
+            machines: machines,
+            changedMachines: [second.rawValue, second.rawValue],
+            readState: { machine in
+                reads.append(machine)
+                return .connected
+            }
+        )
+        #expect(reads == [second])
+        #expect(states == [second: .connected])
+
+        reads.removeAll()
+        let unrelated = SSHTuiAttachRetryPolicy.recoveryLinkStates(
+            machines: machines,
+            changedMachines: ["ssh:fixture-c"],
+            readState: { machine in
+                reads.append(machine)
+                return .connected
+            }
+        )
+        #expect(reads.isEmpty)
+        #expect(unrelated.isEmpty)
+    }
+
+    @Test("Global recovery changes read all distinct machines including missing ones")
+    func globalRecoveryReadsPreserveDisconnectedMachines() {
+        let first = SurfaceMachineID(rawValue: "ssh:fixture-a")
+        let second = SurfaceMachineID(rawValue: "ssh:fixture-b")
+        var reads: [SurfaceMachineID] = []
+        let states = SSHTuiAttachRetryPolicy.recoveryLinkStates(
+            machines: [first, second, first, second],
+            changedMachines: nil,
+            readState: { machine in
+                reads.append(machine)
+                return machine == first ? .connected : nil
+            }
+        )
+        #expect(reads == [first, second])
+        #expect(states == [first: .connected, second: .offline])
+        #expect(SSHTuiAttachRetryPolicy.shouldRetryNow(
+            linkWasConnectedAtFailure: false,
+            linkState: states[first]
+        ))
+        #expect(!SSHTuiAttachRetryPolicy.shouldRetryNow(
+            linkWasConnectedAtFailure: false,
+            linkState: states[second]
+        ))
+    }
+
     @Test("A transient failure retries after its backoff and connects without reporting")
     func transientFailureConnectsOnRetry() async {
         let clock = CloudReadManualClock()

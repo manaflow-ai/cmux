@@ -1360,25 +1360,24 @@ fn run_search(scope: &Scope, op: &wire::FsSearchOp) -> Result<wire::WorkspaceRes
         let Ok(text) = std::str::from_utf8(&bytes) else { continue };
         let path = slash_path(relative);
         for (index, line) in text.lines().enumerate() {
-            if matches.len() >= cap {
-                break 'files;
-            }
             if !line.contains(query) {
                 continue;
             }
-            let (capped, capped_units) = cap_utf16(line, SEARCH_MAX_TEXT_UNITS);
+            // A match beyond the preview still selects the line. Only search
+            // the visible prefix for spans and count each UTF-16 gap once.
+            let (capped, _) = cap_utf16(line, SEARCH_MAX_TEXT_UNITS);
             let mut spans = Vec::new();
-            for (byte_index, _) in line.match_indices(query) {
-                let start = utf16_units(&line[..byte_index]);
+            let mut previous_byte = 0;
+            let mut previous_units = 0;
+            for (byte_index, _) in capped.match_indices(query) {
+                let start = previous_units + utf16_units(&capped[previous_byte..byte_index]);
                 let end = start + query_units;
-                // Spans that truncation pushed past the capped text are
-                // dropped rather than pointing outside `text`.
-                if end <= capped_units {
-                    spans.push(wire::FsSearchSpan {
-                        start: i64::try_from(start).unwrap_or(0),
-                        end: i64::try_from(end).unwrap_or(0),
-                    });
-                }
+                spans.push(wire::FsSearchSpan {
+                    start: i64::try_from(start).unwrap_or(0),
+                    end: i64::try_from(end).unwrap_or(0),
+                });
+                previous_byte = byte_index + query.len();
+                previous_units = end;
             }
             matches.push(wire::FsSearchMatch {
                 path: path.clone(),
@@ -1386,6 +1385,9 @@ fn run_search(scope: &Scope, op: &wire::FsSearchOp) -> Result<wire::WorkspaceRes
                 text: capped.to_owned(),
                 spans,
             });
+            if matches.len() >= cap {
+                break 'files;
+            }
         }
     }
     let truncated = matches.len() >= cap;
@@ -3076,9 +3078,24 @@ mod tests {
         // The emoji is two UTF-16 units: JS-visible offsets, not bytes.
         assert_eq!(second.spans[0], wire::FsSearchSpan { start: 3, end: 9 });
         assert_eq!(second.spans.len(), 2);
+        assert_eq!(second.spans[1], wire::FsSearchSpan { start: 16, end: 22 });
         let capped = search(1);
         assert_eq!(capped.matches.len(), 1);
         assert!(capped.truncated);
+
+        let prefix = "x".repeat(SEARCH_MAX_TEXT_UNITS - 6);
+        write(
+            &root,
+            "src/app.ts",
+            &format!("{prefix}NEEDLENEEDLE\n{prefix}😀NEEDLE\n"),
+        );
+        let preview = search(SEARCH_MAX_RESULTS);
+        assert_eq!(preview.matches.len(), 2);
+        assert_eq!(
+            preview.matches[0].spans,
+            vec![wire::FsSearchSpan { start: 994, end: 1000 }]
+        );
+        assert!(preview.matches[1].spans.is_empty());
     }
 
     // --- git ops ---------------------------------------------------------

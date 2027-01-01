@@ -128,6 +128,8 @@ def main() -> int:
 
     if args.write:
         for path, expected in outputs.items():
+            if path.exists() and path.read_bytes() == expected.encode("utf-8"):
+                continue
             path.write_text(expected, encoding="utf-8")
             print(f"updated {path.relative_to(REPO_ROOT)}")
         return 0

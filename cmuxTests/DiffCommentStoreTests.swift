@@ -200,3 +200,27 @@ final class DiffCommentsBridgeTokenTests: XCTestCase {
         XCTAssertNil(DiffCommentsBridge.diffViewerToken(from: nil))
     }
 }
+
+final class DiffCommentsBridgeFileURLTests: XCTestCase {
+    func testRelativePathResolvesInsideRepoRoot() {
+        XCTAssertEqual(
+            DiffCommentsBridge.fileURL(repoRoot: "/tmp/repo", relativePath: "docs/feature-flow.md")?.path,
+            "/tmp/repo/docs/feature-flow.md"
+        )
+    }
+
+    func testAbsolutePathInsideRepoRootIsAccepted() {
+        XCTAssertEqual(
+            DiffCommentsBridge.fileURL(repoRoot: "/tmp/repo/", relativePath: "/tmp/repo/a.swift")?.path,
+            "/tmp/repo/a.swift"
+        )
+    }
+
+    func testPathsEscapingRepoRootAreRejected() {
+        XCTAssertNil(DiffCommentsBridge.fileURL(repoRoot: "/tmp/repo", relativePath: "../secret"))
+        XCTAssertNil(DiffCommentsBridge.fileURL(repoRoot: "/tmp/repo", relativePath: "a/../../secret"))
+        XCTAssertNil(DiffCommentsBridge.fileURL(repoRoot: "/tmp/repo", relativePath: "/etc/hosts"))
+        XCTAssertNil(DiffCommentsBridge.fileURL(repoRoot: "/tmp/repo", relativePath: "/tmp/repository/a"))
+        XCTAssertNil(DiffCommentsBridge.fileURL(repoRoot: "/tmp/repo", relativePath: "  "))
+    }
+}

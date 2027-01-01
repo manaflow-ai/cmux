@@ -60,10 +60,15 @@ class RevertTest(unittest.TestCase):
         merge = bin_dir / "merge"
         merge.write_text(f"#!/bin/sh\necho \"$@\" >> {self.merge_log}\n")
         merge.chmod(0o755)
+        self.review_log = self.tmp / "review.log"
+        review = bin_dir / "review"
+        review.write_text(f"#!/bin/sh\necho \"$@\" >> {self.review_log}\n")
+        review.chmod(0o755)
         self.state = self.tmp / "gh.json"
         self.write_state(state="MERGED", open_reverts=[])
         self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_GH_STATE=str(self.state),
-                        GH_REVERT_MERGE_CMD=str(merge), GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@example.com",
+                        GH_REVERT_MERGE_CMD=str(merge), GH_REVERT_REVIEW_CMD=str(review),
+                        GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@example.com",
                         GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@example.com")
 
     def commit(self, name, text, message):
@@ -75,7 +80,7 @@ class RevertTest(unittest.TestCase):
 
     def write_state(self, state, open_reverts):
         pr = {"number": 7, "state": state, "title": "fix: a nit", "baseRefName": "main",
-              "mergeCommit": {"oid": self.merged} if state == "MERGED" else None,
+              "mergeCommit": {"oid": self.merged} if state == "MERGED" else None, "headRefOid": "f" * 40,
               "body": "## Summary\n\nA nit.\n\n## Changelog\n\nFixed: the nit.\n"}
         self.state.write_text(json.dumps({"pr": pr, "open_reverts": open_reverts, "calls": []}))
 
@@ -102,6 +107,20 @@ class RevertTest(unittest.TestCase):
         self.assertIn("Reverts #7", body)
         self.assertIn("## Changelog", body)
         self.assertEqual(self.merge_log.read_text().split(), [f"{REPO}#99"])
+
+    def test_the_revert_is_reviewed_at_its_head_before_it_lands(self):
+        # gh-merge-green needs a SHIP receipt on every base (cmux#81883), so a revert asks for one first.
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.review_log.read_text().split(), [REPO, "99", "--post", "--head", "f" * 40])
+        self.assertEqual(self.merge_log.read_text().split(), [f"{REPO}#99"])
+
+    def test_with_no_reviewer_it_names_the_missing_receipt(self):
+        self.env["GH_REVERT_REVIEW_CMD"] = ""
+        self.env["PATH"] = f"{self.tmp / 'bin'}:/usr/bin:/bin"
+        result = self.run_tool()
+        self.assertIn("SHIP receipt", result.stderr)
+        self.assertFalse(self.review_log.exists())
 
     def test_an_unmerged_pr_is_refused(self):
         self.write_state(state="OPEN", open_reverts=[])

@@ -7,8 +7,8 @@
  * share the same URLs. Those server-side endpoints verify cmux Browser's signed
  * nightly update feed before redirecting to an allowlisted public release asset.
  *
- * `DOWNLOAD_CONFIRMATION_PATH` is the locale-agnostic in-app route that every
- * Download CTA navigates to (same-tab). That page auto-triggers the real
+ * `DOWNLOAD_CONFIRMATION_PATH` is the locale-agnostic in-app route for CTAs
+ * that download the classic installer. That page auto-triggers the real
  * download on mount, which avoids opening a new tab/popup (which browsers can
  * block, interrupting the download).
  *
@@ -20,15 +20,125 @@
  * client-side `Link` transitions, where the document navigation type still
  * reflects the original page load.
  */
-export const DOWNLOAD_URL =
-  "https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos.dmg";
+/**
+ * The classic macOS installer served by the download confirmation flow.
+ * Pin it so that flow continues to install classic when a cmux v2 release ships.
+ */
+export const CLASSIC_RELEASE_TAG = "v0.65.2.2";
+
+export type MacDownloadArch = "arm64" | "x86_64" | "universal";
+
+export const DEFAULT_MAC_DOWNLOAD_ARCH: MacDownloadArch = "arm64";
+
+export const MAC_DOWNLOAD_ARCHES = [
+  "arm64",
+  "x86_64",
+  "universal",
+] as const satisfies readonly MacDownloadArch[];
+
+export const MAC_DMG_FILENAMES: Readonly<Record<MacDownloadArch, string>> = {
+  arm64: "cmux-macos-arm64.dmg",
+  x86_64: "cmux-macos-x86_64.dmg",
+  universal: "cmux-macos.dmg",
+};
+
+export const MAC_ARCH_LABELS: Readonly<Record<MacDownloadArch, string>> = {
+  arm64: "Apple Silicon",
+  x86_64: "Intel",
+  universal: "Universal",
+};
+
+export type MacDownloadEdition = "classic" | "next";
+
+const CMUX_RELEASES_URL = "https://github.com/manaflow-ai/cmux/releases";
+
+/** Direct DMG download URL for a macOS architecture and edition. */
+export function macDownloadUrl(
+  arch: MacDownloadArch = DEFAULT_MAC_DOWNLOAD_ARCH,
+  edition: MacDownloadEdition = "classic",
+): string {
+  const filename = MAC_DMG_FILENAMES[arch];
+  if (edition === "next") {
+    return `${CMUX_RELEASES_URL}/latest/download/${filename}`;
+  }
+  return `${CMUX_RELEASES_URL}/download/${CLASSIC_RELEASE_TAG}/${filename}`;
+}
+
+export const DOWNLOAD_URL = macDownloadUrl(DEFAULT_MAC_DOWNLOAD_ARCH, "classic");
+
+/** GitHub release pages for each edition. */
+export const CMUX_RELEASE_PAGE_URLS = {
+  next: `${CMUX_RELEASES_URL}/latest`,
+  classic: `${CMUX_RELEASES_URL}/tag/${CLASSIC_RELEASE_TAG}`,
+} as const;
 
 export const DOWNLOAD_CONFIRMATION_PATH = "/download/confirmation";
+export const NEXT_DOWNLOAD_CONFIRMATION_PATH = "/next/download/confirmation";
+
+/** Returns whether a locale-stripped pathname is a download confirmation page. */
+export function isDownloadConfirmationPath(pathname: string): boolean {
+  return (
+    pathname === DOWNLOAD_CONFIRMATION_PATH ||
+    pathname === NEXT_DOWNLOAD_CONFIRMATION_PATH
+  );
+}
 
 /** Query-param marker that signals the confirmation page to auto-download. */
 export const DOWNLOAD_INTENT_PARAM = "dl";
 
+/** Query-param selecting the macOS build architecture on the confirmation page. */
+export const DOWNLOAD_ARCH_PARAM = "arch";
+
+/** Query-param selecting the cmux edition on the confirmation page. */
+export const DOWNLOAD_EDITION_PARAM = "edition";
+
 export const DOWNLOAD_CONFIRMATION_HREF = `${DOWNLOAD_CONFIRMATION_PATH}?${DOWNLOAD_INTENT_PARAM}=1`;
+
+/** Parses a query-param architecture value, defaulting to Apple Silicon (arm64). */
+export function parseMacDownloadArch(
+  value: string | null | undefined,
+): MacDownloadArch {
+  if (value === "arm64" || value === "x86_64" || value === "universal") {
+    return value;
+  }
+  return DEFAULT_MAC_DOWNLOAD_ARCH;
+}
+
+/** Parses a query-param edition value, defaulting to classic. */
+export function parseMacDownloadEdition(
+  value: string | null | undefined,
+): MacDownloadEdition {
+  return value === "next" ? "next" : "classic";
+}
+
+/** Builds the same-tab confirmation URL that auto-starts the requested macOS DMG. */
+export function downloadConfirmationHref({
+  arch = DEFAULT_MAC_DOWNLOAD_ARCH,
+  edition = "classic",
+}: {
+  arch?: MacDownloadArch;
+  edition?: MacDownloadEdition;
+} = {}): string {
+  const params = new URLSearchParams();
+  params.set(DOWNLOAD_INTENT_PARAM, "1");
+  if (arch !== DEFAULT_MAC_DOWNLOAD_ARCH) {
+    params.set(DOWNLOAD_ARCH_PARAM, arch);
+  }
+  const path =
+    edition === "next"
+      ? NEXT_DOWNLOAD_CONFIRMATION_PATH
+      : DOWNLOAD_CONFIRMATION_PATH;
+  return `${path}?${params.toString()}`;
+}
+
+/** The secondary macOS architectures to offer alongside the primary build. */
+export function otherMacDownloadArches(
+  primary: MacDownloadArch,
+): readonly MacDownloadArch[] {
+  if (primary === "x86_64") return ["arm64", "universal"];
+  if (primary === "universal") return ["arm64", "x86_64"];
+  return ["x86_64", "universal"];
+}
 
 /** Public repository that owns cmux Browser binaries and corresponding source. */
 export const BROWSER_RELEASE_REPOSITORY_URL =
@@ -103,7 +213,9 @@ export type PlatformDownloadAvailability = Readonly<
  */
 export const PLATFORM_DOWNLOAD_AVAILABILITY = {
   windows: false,
-  linux: true,
+  // Linux is waitlist-only on cmux.com (2026-11-10). The signed feed and its
+  // assets stay published, so installed copies keep updating in place.
+  linux: false,
 } as const satisfies PlatformDownloadAvailability;
 
 const DOWNLOAD_PLATFORM_ORDER = ["windows", "linux"] as const;

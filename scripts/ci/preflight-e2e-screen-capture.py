@@ -33,7 +33,7 @@ def main():
             # group so a hung child cannot keep the probe's output pipes open.
             try:
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             process.wait(timeout=1)
             process.stdout.close()

@@ -1,26 +1,37 @@
 #!/usr/bin/env python3
 """Run CMUX's fast CI static checks locally, before a native build or push."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
+import http.client
+import ipaddress
 import json
 import math
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 # Discovery must not create new inputs in an otherwise clean checkout.
 sys.dont_write_bytecode = True
 import verification_receipt as receipt
+
+DEFAULT_TIMEOUT_SECONDS = 60
 
 # These are the production checks from CI's static-preflight job. Keep command
 # ownership in the existing scripts; local and CI use this one recipe list.
@@ -101,8 +112,8 @@ def automatic_scope(repo, environ):
             "reason": "No usable local remote-default reference: full static recipe; parse local Swift edits"}
 
 
-def affected_checks(repo, base):
-    paths, evidence = changed_files(repo, base, include_deleted=True)
+def affected_checks(repo, base, discovery=None):
+    paths, evidence = changed_files(repo, base, include_deleted=True, discovery=discovery)
     reasons = {item[0]: [] for item in CHECKS}
     # This lint checks review dates against today's date, not just file contents.
     reasons["feature-flags"].append("time_sensitive")
@@ -131,13 +142,21 @@ def affected_checks(repo, base):
     return selected, evidence
 
 
+def file_sha256(path):
+    hashed = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(65536), b""):
+            hashed.update(chunk)
+    return hashed.hexdigest()
+
+
 def affected_inputs(repo, paths):
     result = []
     for name in paths:
         path = repo / name
         state, value = "file", None
         try:
-            value = receipt.digest(path.read_bytes())
+            value = file_sha256(path)
         except FileNotFoundError:
             state = "absent"
         except IsADirectoryError:
@@ -185,6 +204,552 @@ def stop_active_processes():
         stop_process(proc)
 
 
+
+_PRISM_DISABLED_VALUES = frozenset({"0", "off", "false", "no"})
+_PRISM_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+_PRISM_VERIFY_AC_SCOPE = "cmux-verify-local"
+_PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v3"
+_PRISM_VERIFY_AC_TTL_S = 604800
+_PRISM_VERIFY_AC_CONNECT_TIMEOUT_S = 0.5
+_PRISM_VERIFY_AC_TIMEOUT_S = 2.0
+_PRISM_VERIFY_AC_UA = "cmux-verify-local/1"
+_PRISM_TENANT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_PRISM_TS_V4 = ipaddress.ip_network("100.64.0.0/10")
+_PRISM_TS_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+
+
+def _prism_ac_timeout_s(env=None):
+    """Resolve bounded HTTP timeout for prismd AC GET/PUT (default 2.0s for L2 HTTPS read-through)."""
+    cur = os.environ if env is None else env
+    raw = cur.get("CMUX_VERIFY_PRISM_TIMEOUT_S", "").strip()
+    if not raw:
+        return _PRISM_VERIFY_AC_TIMEOUT_S
+    try:
+        val = float(raw)
+    except ValueError:
+        return _PRISM_VERIFY_AC_TIMEOUT_S
+    if not math.isfinite(val):
+        return _PRISM_VERIFY_AC_TIMEOUT_S
+    return max(0.1, min(val, 5.0))
+
+
+class _PrismUnixHTTP(http.client.HTTPConnection):
+    def __init__(self, sock_path, timeout=None):
+        super().__init__("localhost", timeout=_prism_ac_timeout_s() if timeout is None else timeout)
+        self._sock_path = sock_path
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(min(self.timeout, _PRISM_VERIFY_AC_CONNECT_TIMEOUT_S))
+        s.connect(self._sock_path)
+        s.settimeout(self.timeout)
+        self.sock = s
+
+
+def _prism_probe_socket(path, timeout_s=0.5):
+    if not path:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _prism_resolve_socket(base_env=None, *, candidates=None):
+    """Resolve live local prismd socket honoring Rule #0 Yield-If-Set."""
+    env = os.environ if base_env is None else base_env
+    if env.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return ""
+    if env.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_DISABLED_VALUES:
+        return ""
+    if "PRISM_DAEMON_SOCKET" in env:
+        explicit_sock = env["PRISM_DAEMON_SOCKET"].strip()
+        return explicit_sock if _prism_probe_socket(explicit_sock) else ""
+    search = []
+    explicit = env.get("CMUX_PRISMD_SOCKET", "").strip()
+    if explicit:
+        search.append(explicit)
+    if candidates is not None:
+        search.extend(candidates)
+    else:
+        try:
+            import pwd
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except (ImportError, KeyError):
+            real_home = str(Path.home())
+        if real_home:
+            search.append(os.path.join(real_home, "Library/Caches/cmux-prismd/prismd.sock"))
+        home = env.get("HOME", "")
+        if home and home != real_home:
+            search.append(os.path.join(home, "Library/Caches/cmux-prismd/prismd.sock"))
+        search.append("/run/cmux-prismd/prismd.sock")
+    for sock in search:
+        if _prism_probe_socket(sock):
+            return sock
+    return ""
+
+
+def _prism_daemon_env(base_env=None, *, candidates=None):
+    """Return an env mapping with PRISM_DAEMON_SOCKET iff unset and a live local prismd responds.
+
+    Honors Rule #0 (Yield-If-Set): if PRISM_DAEMON_SOCKET is already present in
+    the environment (even as empty string "") or CMUX_PRISMD_DISABLE=1 /
+    CMUX_PRISM_DAEMON=0|off|false|no, returns None so subprocess inherits env unchanged.
+    """
+    env = os.environ if base_env is None else base_env
+    if env.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return None
+    if env.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_DISABLED_VALUES:
+        return None
+    if "PRISM_DAEMON_SOCKET" in env:
+        return None
+    sock = _prism_resolve_socket(env, candidates=candidates)
+    if sock:
+        merged = dict(env)
+        merged["PRISM_DAEMON_SOCKET"] = sock
+        return merged
+    return None
+
+
+def _prism_repo_root_commit(repo):
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "rev-list", "--max-parents=0", "HEAD"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout.strip().splitlines()
+        return out[0] if out else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _prism_dirty_paths(repo):
+    try:
+        raw = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True, timeout=10, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    paths = set()
+    entries = raw.split(b"\0")
+    i = 0
+    while i < len(entries):
+        rec = entries[i]
+        i += 1
+        if len(rec) < 4:
+            continue
+        code = rec[:2]
+        rel = os.fsdecode(rec[3:])
+        if rel:
+            paths.add(rel)
+        if code[:1] in (b"R", b"C") and i < len(entries):
+            orig = os.fsdecode(entries[i])
+            if orig:
+                paths.add(orig)
+            i += 1
+    return sorted(paths)
+
+
+def _prism_path_matches_check(rel_path, check_id, script_rel):
+    if rel_path == script_rel:
+        return True
+    for pattern in CHECK_INPUTS.get(check_id, ()):
+        if fnmatch.fnmatch(rel_path, pattern):
+            return True
+        if pattern.endswith("/**") and (rel_path == pattern[:-3] or rel_path.startswith(pattern[:-2])):
+            return True
+    return False
+
+
+def _prism_validate_https_url(raw):
+    val = (raw or "").strip()
+    if not val or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in val):
+        return ""
+    parsed = urlparse(val)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not host or parsed.username or parsed.password:
+        return ""
+    if scheme == "ssh" or host == "ts.net" or host.endswith(".ts.net"):
+        return ""
+    is_loopback = host == "localhost"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if isinstance(ip_obj, ipaddress.IPv4Address):
+            if ip_obj in _PRISM_TS_V4:
+                return ""
+        else:
+            mapped = ip_obj.ipv4_mapped
+            if ip_obj in _PRISM_TS_V6 or (mapped is not None and mapped in _PRISM_TS_V4):
+                return ""
+        is_loopback = ip_obj.is_loopback
+    if scheme == "https" or (scheme == "http" and is_loopback):
+        return val.rstrip("/")
+    return ""
+
+
+def _prism_resolve_https_ac(base_env=None):
+    """Resolve optional direct plain-HTTPS prism-blobs Action Cache config (fail-open).
+
+    Returns `{url, token, tenant, read_only}` or None. Honors explicit kill switches
+    and `*_READ_ONLY=1` flags; refuses Tailscale/SSH/plaintext remote URLs.
+    """
+    env = os.environ if base_env is None else base_env
+    if env.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return None
+    if env.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_DISABLED_VALUES:
+        return None
+    raw_url = ""
+    for var in ("CI_PRISM_AC_URL", "CMUX_PRISM_AC_URL", "PRISM_AC_URL"):
+        cand = env.get(var, "").strip()
+        if cand:
+            raw_url = cand
+            break
+    url = _prism_validate_https_url(raw_url)
+    if not url:
+        return None
+
+    token = ""
+    inferred_ro = False
+    for var, ro in (
+        ("CI_PRISM_AC_TOKEN_FILE", False),
+        ("CMUX_PRISM_AC_TOKEN_FILE", False),
+        ("PRISM_AC_TOKEN_FILE", False),
+        ("PRISM_READ_TOKEN_FILE", True),
+    ):
+        tf = env.get(var, "").strip()
+        if tf:
+            try:
+                raw = Path(tf).read_text(encoding="utf-8").strip()
+            except OSError:
+                raw = ""
+            if raw:
+                token = raw
+                inferred_ro = ro
+                break
+    if not token:
+        for var, ro in (
+            ("CI_PRISM_AC_TOKEN", False),
+            ("CMUX_PRISM_AC_TOKEN", False),
+            ("PRISM_AC_TOKEN", False),
+            ("PRISM_READ_TOKEN", True),
+        ):
+            raw = env.get(var, "").strip()
+            if raw:
+                token = raw
+                inferred_ro = ro
+                break
+    if not token or any(ch in token for ch in ("\x00", "\r", "\n")):
+        return None
+
+    explicit_ro = any(
+        env.get(var, "").strip().lower() in _PRISM_TRUTHY_VALUES
+        for var in ("CI_PRISM_AC_READ_ONLY", "CMUX_PRISM_AC_READ_ONLY", "PRISM_AC_READ_ONLY")
+    )
+    tenant = ""
+    for var in ("CI_PRISM_AC_TENANT", "CMUX_PRISM_AC_TENANT", "PRISM_TENANT"):
+        cand = env.get(var, "").strip().lower()
+        if cand:
+            if not _PRISM_TENANT_RE.match(cand):
+                return None
+            tenant = cand
+            break
+    return {
+        "url": url,
+        "token": token,
+        "tenant": tenant,
+        "read_only": inferred_ro or explicit_ro,
+    }
+
+
+def _prism_https_ac_route(https_cfg, digest_hex):
+    tenant = https_cfg.get("tenant") or ""
+    if tenant:
+        return f"/x/{tenant}/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}"
+    return f"/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}"
+
+
+def _prism_https_ac_has_route(https_cfg):
+    tenant = https_cfg.get("tenant") or ""
+    if tenant:
+        return f"/x/{tenant}/ac/has"
+    return "/ac/has"
+
+
+def _prism_https_ac_has_batch(https_cfg, digests, *, timeout_s=None):
+    """Batch-check candidate AC digests via POST /ac/has (or /x/<tenant>/ac/has).
+
+    Returns a set of present digest hexes on HTTP 200, or None on any failure/404
+    so callers fail open to direct GET lookups.
+    """
+    if not https_cfg or not digests:
+        return None
+    prefix = f"{_PRISM_VERIFY_AC_SCOPE}/"
+    keys = [prefix + d for d in digests]
+    body = json.dumps({"keys": keys}, separators=(",", ":")).encode("utf-8")
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    req = Request(
+        https_cfg["url"] + _prism_https_ac_has_route(https_cfg),
+        data=body,
+        headers={
+            "Authorization": f"Bearer {https_cfg['token']}",
+            "Content-Type": "application/json",
+            "User-Agent": _PRISM_VERIFY_AC_UA,
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=eff_timeout) as resp:
+            if int(resp.status) != 200:
+                return None
+            data = json.loads(resp.read(65536).decode("utf-8"))
+            present = data.get("present") if isinstance(data, dict) else None
+            if not isinstance(present, list):
+                return None
+            return {
+                k[len(prefix):] if isinstance(k, str) and k.startswith(prefix) else k
+                for k in present
+                if isinstance(k, str)
+            }
+    except HTTPError as exc:
+        exc.close()
+        return None
+    except (URLError, OSError, http.client.HTTPException, ValueError):
+        return None
+
+
+def _prism_https_ac_get(https_cfg, digest_hex, *, timeout_s=None):
+    if not https_cfg or not digest_hex:
+        return None
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    req = Request(
+        https_cfg["url"] + _prism_https_ac_route(https_cfg, digest_hex),
+        headers={
+            "Authorization": f"Bearer {https_cfg['token']}",
+            "User-Agent": _PRISM_VERIFY_AC_UA,
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(req, timeout=eff_timeout) as resp:
+            if int(resp.status) != 200:
+                return None
+            raw = resp.read(65536)
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                return None
+            cache_hdr = resp.headers.get("X-Prism-Cache")
+            if cache_hdr:
+                data = dict(data)
+                data["_x_prism_cache"] = cache_hdr
+            return data
+    except HTTPError as exc:
+        exc.close()
+        return None
+    except (URLError, OSError, http.client.HTTPException, ValueError):
+        return None
+
+
+def _prism_https_ac_put(https_cfg, digest_hex, payload, *, timeout_s=None):
+    if not https_cfg or https_cfg.get("read_only") or not digest_hex:
+        return False
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > 60000:
+        return False
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    req = Request(
+        https_cfg["url"] + _prism_https_ac_route(https_cfg, digest_hex),
+        data=body,
+        headers={
+            "Authorization": f"Bearer {https_cfg['token']}",
+            "Content-Type": "application/json",
+            "X-Prism-TTL-Seconds": str(_PRISM_VERIFY_AC_TTL_S),
+            "User-Agent": _PRISM_VERIFY_AC_UA,
+        },
+        method="PUT",
+    )
+    try:
+        with urlopen(req, timeout=eff_timeout) as resp:
+            resp.read(4096)
+            return 200 <= int(resp.status) < 300
+    except HTTPError as exc:
+        exc.close()
+        return False
+    except (URLError, OSError, http.client.HTTPException, ValueError):
+        return False
+
+
+def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=None):
+    """Compute a deterministic content-addressed SHA-256 key for a static verify-local check.
+
+    Returns None when the check cannot be keyed safely (e.g. non-git checkout,
+    missing script, or unreadable dirty file). Never produces a false hit on
+    dirty or untracked working-tree inputs.
+
+    Intentionally excludes shallow-clone-dependent `root_commit` (`git rev-list
+    --max-parents=0 HEAD` returns HEAD~1 on `fetch-depth: 2` CI checkouts) and
+    OS/arch/Python-minor metadata so shallow Linux CI runners and full-history
+    macOS arm64 dev Macs compute identical SHA-256 keys for the same Git tree.
+    """
+    _ = root_commit  # optional for caller compatibility; tree OID uniquely identifies repo state
+    name, _phase, _label, argv = item
+    if name == "swift-syntax" or not before.get("tree"):
+        return None
+    if dirty_paths is None:
+        return None
+    script_rel = argv[1] if len(argv) > 1 else ""
+    script_path = repo / script_rel
+    if not script_path.is_file():
+        return None
+    try:
+        script_sha = receipt.digest(script_path.read_bytes())
+    except OSError:
+        return None
+
+    relevant_dirty = []
+    for rel in dirty_paths:
+        # Include any dirty path matching this check's inputs, OR any unmapped
+        # path that could affect repo-wide checks, so dirty edits always miss.
+        if _prism_path_matches_check(rel, name, script_rel) or not CHECK_INPUTS.get(name):
+            p = repo / rel
+            if p.is_symlink():
+                try:
+                    state = f"symlink:{os.readlink(p)}"
+                except OSError:
+                    return None
+            elif p.is_file():
+                try:
+                    state = f"file:{receipt.digest(p.read_bytes())}"
+                except OSError:
+                    return None
+            elif not p.exists():
+                state = "deleted"
+            else:
+                state = "dir"
+            relevant_dirty.append([rel, state])
+
+    key_doc = {
+        "schema": _PRISM_VERIFY_AC_SCHEMA,
+        "tree": before["tree"],
+        "id": name,
+        "argv": list(argv),
+        "script_sha256": script_sha,
+        "dirty_inputs": relevant_dirty,
+    }
+    if name == "feature-flags":
+        key_doc["utc_date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _prism_ac_has_batch(sock_path, digests, *, timeout_s=None):
+    """Batch-check candidate AC digests over local prismd AF_UNIX POST /v1/ac/has.
+
+    Returns a set of present digest hexes on HTTP 200, or None on any failure/404
+    so callers fail open to direct GET lookups.
+    """
+    if not sock_path or not digests:
+        return None
+    prefix = f"{_PRISM_VERIFY_AC_SCOPE}/"
+    body = json.dumps({"keys": [prefix + d for d in digests]}, separators=(",", ":")).encode("utf-8")
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    conn = _PrismUnixHTTP(sock_path, timeout=eff_timeout)
+    try:
+        conn.request(
+            "POST",
+            "/v1/ac/has",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+            },
+        )
+        resp = conn.getresponse()
+        raw = resp.read(65536)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        present = data.get("present") if isinstance(data, dict) else None
+        if not isinstance(present, list):
+            return None
+        return {
+            k[len(prefix):] if isinstance(k, str) and k.startswith(prefix) else k
+            for k in present
+            if isinstance(k, str)
+        }
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def _prism_ac_get(sock_path, digest_hex, *, timeout_s=None):
+    if not sock_path or not digest_hex:
+        return None
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    conn = _PrismUnixHTTP(sock_path, timeout=eff_timeout)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}")
+        resp = conn.getresponse()
+        raw = resp.read(65536)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        cache_hdr = resp.headers.get("X-Prism-Cache")
+        if cache_hdr:
+            data = dict(data)
+            data["_x_prism_cache"] = cache_hdr
+        return data
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def _prism_ac_put(sock_path, digest_hex, payload, *, timeout_s=None):
+    if not sock_path or not digest_hex:
+        return False
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > 60000:
+        return False
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    conn = _PrismUnixHTTP(sock_path, timeout=eff_timeout)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_VERIFY_AC_TTL_S),
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except (OSError, http.client.HTTPException, ValueError):
+        return False
+    finally:
+        conn.close()
+
+
 def execute(repo, item, timeout):
     name, phase, label, argv = item
     started = time.monotonic()
@@ -207,8 +772,10 @@ def execute(repo, item, timeout):
                     result["cancelled"] = True
                     output = "Interrupted before this check started."
                 else:
+                    child_env = _prism_daemon_env()
                     proc = subprocess.Popen(argv, cwd=repo, stdout=log, stderr=subprocess.STDOUT,
-                                            start_new_session=True)
+                                            start_new_session=True,
+                                            **({"env": child_env} if child_env is not None else {}))
                     _ACTIVE_PROCESSES.add(proc)
             if proc is None:
                 result["elapsed_seconds"] = round(time.monotonic() - started, 3)
@@ -253,61 +820,87 @@ def execute(repo, item, timeout):
 
 
 def swift_paths(repo, names):
+    root = repo.resolve()
     paths = []
+    seen = set()
     for name in names:
-        path = (repo / name).resolve()
-        if not path.is_relative_to(repo.resolve()) or not path.is_file() or path.suffix != ".swift":
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or not path.is_file() or path.suffix != ".swift":
             raise ValueError(f"--swift requires an existing .swift file inside the checkout: {name}")
-        if path not in paths:
+        if path not in seen:
+            seen.add(path)
             paths.append(path)
     return paths
 
 
 def observe_swift_inputs(repo, paths):
+    root = repo.resolve()
     inputs = []
     for path in paths:
         try:
-            digest = receipt.digest(path.read_bytes())
+            digest = file_sha256(path)
         except OSError:
             digest = None
-        inputs.append({"path": str(path.relative_to(repo.resolve())), "sha256": digest})
+        inputs.append({"path": str(path.relative_to(root)), "sha256": digest})
     return inputs
 
 
-def changed_files(repo, base, include_deleted=False):
-    """Select the current working-tree contents, including nonignored new files."""
+def changed_path_sets(repo, base, error_kind="inputs"):
+    """Discover static and Swift paths from one status-aware Git scan."""
     def git(*args):
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
                               check=True, timeout=15).stdout
     try:
         base_sha = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
         merge_base = git("merge-base", base_sha, "HEAD").decode().strip()
-        changed = git("diff", "--name-only", "-z", "--diff-filter=ACDMRTUXB" if include_deleted else "--diff-filter=ACMR", "--no-renames",
+        changed = git("diff", "--name-status", "-z", "--diff-filter=ACDMRTUXB", "--no-renames",
                       merge_base, "--")
         # Managed native caches may predate the checkout's ignore rules. Do not
         # select generated test runners there as contributor source edits.
         untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--",
                         ".", ":(top,exclude).glaeda/apple-build/**")
     except (OSError, subprocess.SubprocessError) as error:
-        kind = "inputs" if include_deleted else "Swift files"
-        raise ValueError(f"Cannot select changed {kind} against {base!r}; "
+        raise ValueError(f"Cannot select changed {error_kind} against {base!r}; "
                          "check the Git checkout and local base ref") from error
     # Interpreted custom-sidebar templates use `.swift` as their runtime file
     # extension, but are SwiftUI-style source snippets rather than Swift files
     # for the compiler. Keep them out of the native syntax preflight.
-    names = sorted({
-        os.fsdecode(p) for p in (changed + untracked).split(b"\0")
-        if p and (include_deleted or p.endswith(b".swift"))
-        and b"/Resources/CustomSidebarTemplates/" not in p
-        and b"Examples/CustomSidebars/" not in p
-    })
-    return names, {"base_ref": base, "base_sha": base_sha, "merge_base_sha": merge_base,
-                   "excluded_untracked_prefixes": [".glaeda/apple-build/"],
-                   "contents": "current working tree, including staged/unstaged and nonignored untracked files"}
+    def eligible(p):
+        return (p and b"/Resources/CustomSidebarTemplates/" not in p
+                and b"Examples/CustomSidebars/" not in p)
+
+    # --no-renames guarantees one path per status. Keep deleted and
+    # type-changed inputs in the static scope but out of the Swift parser.
+    fields = changed.split(b"\0")[:-1]
+    tracked = list(zip(fields[::2], fields[1::2]))
+    new = {p for p in untracked.split(b"\0") if eligible(p)}
+    static = new | {p for _, p in tracked if eligible(p)}
+    swift = new | {p for status, p in tracked if status[:1] in (b"A", b"C", b"M", b"R") and eligible(p)}
+    evidence = {"base_ref": base, "base_sha": base_sha, "merge_base_sha": merge_base,
+                "excluded_untracked_prefixes": [".glaeda/apple-build/"],
+                "contents": "current working tree, including staged/unstaged and nonignored untracked files"}
+    return sorted(map(os.fsdecode, static)), sorted(os.fsdecode(p) for p in swift if p.endswith(b".swift")), evidence
 
 
-def changed_swift_files(repo, base):
-    return changed_files(repo, base)
+def shared_changed_paths(repo, affected, swift_changed):
+    # Reuse only within this invocation and only for the same requested ref.
+    if affected is not None and affected == swift_changed:
+        return changed_path_sets(repo, affected)
+    return None
+
+
+def changed_files(repo, base, include_deleted=False, discovery=None):
+    """Select the current working-tree contents, including nonignored new files."""
+    if discovery is None:
+        discovery = changed_path_sets(repo, base, "inputs" if include_deleted else "Swift files")
+    static, swift, evidence = discovery
+    # The static selector adds its own reasons to evidence; keep the Swift
+    # selection's metadata independent even when the Git scan is shared.
+    return (static if include_deleted else swift), dict(evidence)
+
+
+def changed_swift_files(repo, base, discovery=None):
+    return changed_files(repo, base, discovery=discovery)
 
 
 def stdin_swift_files(data):
@@ -316,20 +909,54 @@ def stdin_swift_files(data):
     return [os.fsdecode(p) for p in data.split(b"\0") if p.endswith(b".swift")]
 
 
+class PreflightTiming:
+    """Monotonic wall-time evidence; never a verification decision."""
+
+    def __init__(self, clock=None):
+        self.clock = time.monotonic if clock is None else clock
+        self.started = self.previous = self.clock()
+        self.stages = {}
+        self.reports = {}
+        self.first_actionable = None
+
+    def mark_stage(self, name):
+        now = self.clock()
+        self.stages[name] = round(now - self.previous, 6)
+        self.previous = now
+
+    def record_report(self, check_id, status):
+        offset = round(self.clock() - self.started, 6)
+        self.reports.setdefault(check_id, offset)
+        if status in ("failed", "unsupported", "interrupted") and self.first_actionable is None:
+            self.first_actionable = offset
+
+    def snapshot(self):
+        return {
+            "stage_seconds": dict(self.stages),
+            "total_seconds": round(self.previous - self.started, 6),
+            "check_report_seconds": dict(self.reports),
+            "first_check_report_seconds": min(self.reports.values(), default=None),
+            "first_actionable_report_seconds": self.first_actionable,
+        }
+
+
 def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_changed=None, swift_stdin0=None,
-        affected=None, jobs=1):
+        affected=None, jobs=1, no_prism_cache=False):
     if not isinstance(jobs, int) or jobs < 1:
         raise ValueError("jobs must be a positive integer")
+    timing = PreflightTiming()
     before = receipt.observe(repo)
+    timing.mark_stage("source_before")
+    discovery = shared_changed_paths(repo, affected, swift_changed)
     affected_selection = None
     if affected is not None:
-        selected, affected_selection = affected_checks(repo, affected)
+        selected, affected_selection = affected_checks(repo, affected, discovery=discovery)
         affected_before = affected_inputs(repo, affected_selection["paths"])
         explain_affected(affected_selection, stream)
     names = list(swift_files or [])
     selection = {"explicit": bool(names)}
     if swift_changed is not None:
-        changed, selection["changed"] = changed_swift_files(repo, swift_changed)
+        changed, selection["changed"] = changed_swift_files(repo, swift_changed, discovery=discovery)
         names += changed
     if swift_stdin0 is not None:
         names += stdin_swift_files(swift_stdin0)
@@ -341,6 +968,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         selected.append("swift-syntax")
     if "swift-syntax" in selected and not swift_requested:
         raise ValueError("swift-syntax requires --swift FILE ..., --swift-changed [BASE], or --swift-stdin0")
+    timing.mark_stage("selection")
     result = receipt.envelope()
     result["recipe"] = {"id": "cmux-fast-static-checks/v1", "revision": receipt.digest(Path(__file__).read_bytes()),
                         "claim_class": "pre_build_static_sanity",
@@ -354,6 +982,8 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         result["recipe"]["argv"] += ["--swift-changed", swift_changed]
     elif swift_stdin0 is not None:
         result["recipe"]["argv"] += ["--swift-stdin0"]
+    timeout_args = [] if timeout == DEFAULT_TIMEOUT_SECONDS else ["--timeout", str(float(timeout))]
+    result["recipe"]["argv"] += timeout_args
     if jobs != 1:
         result["recipe"]["argv"] += ["--jobs", str(jobs)]
     result["source"]["repository"] = "cmux (caller-supplied checkout)"
@@ -391,6 +1021,40 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 pass  # The parser command still determines this check's result.
     if not items:
         raise ValueError("at least one known check must be selected")
+    prism_cache_enabled = (
+        not no_prism_cache
+        and os.environ.get("CMUX_VERIFY_NO_PRISM_CACHE", "0").strip() != "1"
+    )
+    prism_sock = _prism_resolve_socket() if prism_cache_enabled else ""
+    prism_https = _prism_resolve_https_ac() if prism_cache_enabled else None
+    prism_active = bool(prism_sock or prism_https)
+    prism_dirty_paths = _prism_dirty_paths(repo) if (prism_active and before.get("tree")) else None
+    prism_pending_writes = []
+    prism_writes_lock = threading.Lock()
+    prism_keys = {}
+    if prism_active:
+        for item in items:
+            if item[0] != "swift-syntax":
+                ck = _prism_verify_cache_key(repo, item, before, dirty_paths=prism_dirty_paths)
+                if ck:
+                    prism_keys[item[0]] = ck
+    prismd_present = None
+    https_present = None
+    if len(prism_keys) > 1:
+        ordered_digests = list(dict.fromkeys(prism_keys.values()))
+        if prism_sock:
+            prismd_present = _prism_ac_has_batch(prism_sock, ordered_digests)
+        if prism_https is not None:
+            https_query = (
+                [d for d in ordered_digests if d not in prismd_present]
+                if prismd_present is not None
+                else ordered_digests
+            )
+            if https_query:
+                https_present = _prism_https_ac_has_batch(prism_https, https_query)
+            else:
+                https_present = set()
+
     def run_item(item):
         if item[0] == "swift-syntax" and not paths:
             execution = {"id": item[0], "phase": item[1], "argv": [], "tests": None,
@@ -403,21 +1067,67 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                          "elapsed_seconds": 0}
             output = "swiftc is unavailable; select an installed Swift toolchain and retry."
         else:
+            cache_key = prism_keys.get(item[0]) if prism_active else None
+            if cache_key:
+                t_hit = time.monotonic()
+                cache_source = "prismd"
+                cached = None
+                if prism_sock and (prismd_present is None or cache_key in prismd_present):
+                    cached = _prism_ac_get(prism_sock, cache_key)
+                if cached is None and prism_https is not None and (https_present is None or cache_key in https_present):
+                    cached = _prism_https_ac_get(prism_https, cache_key)
+                    if cached is not None:
+                        cache_source = "prism-https"
+                script_p = repo / item[3][1]
+                cur_script_sha = receipt.digest(script_p.read_bytes()) if script_p.is_file() else None
+                if (
+                    cached is not None
+                    and cached.get("status") == "passed"
+                    and cached.get("id") == item[0]
+                    and cached.get("argv") == list(item[3])
+                    and cached.get("script_sha256") == cur_script_sha
+                ):
+                    execution = {
+                        "id": item[0],
+                        "phase": item[1],
+                        "label": item[2],
+                        "argv": item[3],
+                        "status": "passed",
+                        "executed": True,
+                        "exit_code": 0,
+                        "output_sha256": cached.get("output_sha256"),
+                        "script_sha256": cur_script_sha,
+                        "tests": cached.get("tests"),
+                        "cancelled": False,
+                        "cache": cache_source,
+                        "elapsed_seconds": round(time.monotonic() - t_hit, 3),
+                    }
+                    if cached.get("_x_prism_cache"):
+                        execution["cache_header"] = cached["_x_prism_cache"]
+                    return execution, f"[{cache_source} cache hit]"
             execution, output = execute(repo, item, timeout)
+            if cache_key and execution.get("status") == "passed" and not execution.get("cancelled"):
+                with prism_writes_lock:
+                    prism_pending_writes.append((cache_key, execution))
         return execution, output
 
     def report(item, execution, output):
         count = execution["tests"]
         details = f'; {count["executed"]} tests executed, {count["skipped"]} skipped' if count and count["executed"] is not None else ""
-        print(f'{execution["status"].upper()} {item[0]} ({execution["elapsed_seconds"]:.2f}s{details})', file=stream)
+        cache_tag = f" [{execution['cache']}-cache hit]" if execution.get("cache") else ""
+        print(f'{execution["status"].upper()} {item[0]} ({execution["elapsed_seconds"]:.2f}s{details}){cache_tag}', file=stream)
         if execution["status"] != "passed":
             print(output[-8192:].rstrip(), file=stream)
         if execution["status"] not in ("passed", "skipped"):
             rerun = ["python3", "scripts/verify-local.py", "--only", item[0]]
             if item[0] == "swift-syntax":
                 rerun += ["--swift"] + [str(p.relative_to(repo.resolve())) for p in paths]
+            rerun += timeout_args
             print(f"Rerun from this checkout: {shlex.join(rerun)}", file=stream)
+        stream.flush()
+        timing.record_report(item[0], execution["status"])
 
+    timing.mark_stage("preparation")
     # CI can overlap independent static recipes on one runner. Keep the local
     # default serial so callers retain the historical output and Ctrl-C
     # behavior, while an explicit jobs value makes the speed tradeoff visible.
@@ -442,11 +1152,23 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 print(f"RUN {item[0]}: {item[2]}", file=stream, flush=True)
             pool = None
             submitted = []
+            reported = set()
+            completed = {}
             try:
                 pool = ThreadPoolExecutor(max_workers=min(jobs, len(items)))
                 for item in items:
                     submitted.append((item, pool.submit(run_item, item)))
-                results = [future.result() for _, future in submitted]
+                # Deliver completed verdicts immediately, even while an earlier
+                # recipe is still running. Keep receipt order independent of
+                # completion order so machine consumers see a stable recipe.
+                by_future = {future: item for item, future in submitted}
+                for future in as_completed(by_future):
+                    item = by_future[future]
+                    execution, output = future.result()
+                    completed[item[0]] = (execution, output)
+                    report(item, execution, output)
+                    reported.add(item[0])
+                results = [completed[item[0]] for item in items]
             except KeyboardInterrupt:
                 _CANCEL_REQUESTED.set()
                 stop_active_processes()
@@ -482,7 +1204,9 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 _CANCEL_REQUESTED.clear()
             for item, (execution, output) in zip(items, results):
                 executions.append(execution)
-                report(item, execution, output)
+                if item[0] not in reported:
+                    report(item, execution, output)
+    timing.mark_stage("checks")
     result["source"]["after"] = receipt.observe(repo)
     result["evidence"] = {"kind": "local_static_preflight", "executions": executions}
     if affected_selection is not None:
@@ -494,6 +1218,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         result["evidence"]["swift_inputs"] = {"before": swift_before, "after": swift_after}
         selection["paths"] = [str(p.relative_to(repo.resolve())) for p in paths]
         result["evidence"]["swift_selection"] = selection
+    timing.mark_stage("source_after")
     result["checks"].append({"phase": "static_analysis", "status": "skipped", "executed": False, "evidence": None})
     for phase in ("parsing", "tests", "static_analysis"):
         matching = [e for e in executions if e["phase"] == phase]
@@ -531,12 +1256,38 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     if before["commit"] is None or result["source"]["after"]["commit"] is None:
         status = "unsupported"
         print("Git source observations unavailable; run from a CMUX Git checkout.", file=stream)
+    can_cache_verdicts = (
+        status in ("passed", "failed")
+        and not cancelled
+        and before["commit"] is not None
+        and result["source"]["after"]["commit"] is not None
+        and "source_drift_observed" not in qualifications
+        and "affected_input_drift_observed" not in qualifications
+    )
+    if can_cache_verdicts and prism_active and prism_pending_writes:
+        for cache_key, ex in prism_pending_writes:
+            verdict_payload = {
+                "schema": _PRISM_VERIFY_AC_SCHEMA,
+                "id": ex["id"],
+                "argv": list(ex["argv"]),
+                "status": "passed",
+                "script_sha256": ex.get("script_sha256"),
+                "output_sha256": ex.get("output_sha256"),
+                "tests": ex.get("tests"),
+            }
+            if prism_sock:
+                _prism_ac_put(prism_sock, cache_key, verdict_payload)
+            if prism_https is not None and not prism_https.get("read_only"):
+                _prism_https_ac_put(prism_https, cache_key, verdict_payload)
     result["outcome"] = {"status": status, "scope": "selected preflight checks"}
     if status == "skipped" and not states:
         result["outcome"]["reason"] = "no_swift_inputs"
     print(f'{status.upper()}: {sum(e["executed"] for e in executions)}/{len(items)} selected checks ran. '
           'Native compilation, app tests and app launch were not checked.', file=stream)
     print("Next for Swift changes: use the normal native build/test workflow in CONTRIBUTING.md.", file=stream)
+    stream.flush()
+    timing.mark_stage("assessment")
+    result["evidence"]["timings"] = timing.snapshot()
     return result
 
 
@@ -581,9 +1332,12 @@ Details and examples: docs/verification-receipts.md""")
     execution = parser.add_argument_group("execution")
     execution.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1],
                            help="Trusted target checkout; its scripts execute locally (default: this checkout)")
-    execution.add_argument("--timeout", type=float, default=60, help="Seconds per check (default 60)")
+    execution.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS,
+                           help=f"Seconds per check (default {DEFAULT_TIMEOUT_SECONDS})")
     execution.add_argument("--jobs", type=int, default=1,
                            help="Run independent checks concurrently (default 1; CI may use a bounded value)")
+    execution.add_argument("--no-prism-cache", action="store_true",
+                           help="Disable local prismd Action Cache lookup/write for static checks")
     args = parser.parse_args()
     if args.all and (args.affected is not None or args.only):
         parser.error("--all, --affected and --only are alternatives")
@@ -599,9 +1353,11 @@ Details and examples: docs/verification-receipts.md""")
         parser.error("--affected and --only are alternatives; use --list to inspect affected checks")
     if args.list:
         chosen = args.only
+        discovery = None
         if args.affected is not None:
             try:
-                chosen, evidence = affected_checks(args.repo.resolve(), args.affected)
+                discovery = shared_changed_paths(args.repo.resolve(), args.affected, args.swift_changed)
+                chosen, evidence = affected_checks(args.repo.resolve(), args.affected, discovery=discovery)
             except ValueError as error:
                 parser.error(str(error))
             explain_affected(evidence, sys.stdout)
@@ -613,7 +1369,7 @@ Details and examples: docs/verification-receipts.md""")
             try:
                 swift_names = list(args.swift)
                 if args.swift_changed is not None:
-                    swift_names += changed_swift_files(args.repo.resolve(), args.swift_changed)[0]
+                    swift_names += changed_swift_files(args.repo.resolve(), args.swift_changed, discovery=discovery)[0]
                 if args.swift_stdin0:
                     swift_names += stdin_swift_files(sys.stdin.buffer.read())
                 swift_names = [str(p.relative_to(args.repo.resolve()))
@@ -640,7 +1396,7 @@ Details and examples: docs/verification-receipts.md""")
                      stream=sys.stderr if json_stdout else sys.stdout, swift_files=args.swift,
                      swift_changed=args.swift_changed, affected=args.affected,
                      swift_stdin0=sys.stdin.buffer.read() if args.swift_stdin0 else None,
-                     jobs=args.jobs)
+                     jobs=args.jobs, no_prism_cache=args.no_prism_cache)
     except ValueError as error:
         parser.error(str(error))
     if automatic is not None:

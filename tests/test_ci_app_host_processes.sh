@@ -991,4 +991,21 @@ cmux_reclaim_abandoned_app_host_scopes \
 grep -Fxq preserve "$outside_scope/sentinel" \
   || fail "stale recovery followed an internal home symlink"
 
+# A DerivedData spelled through a link (a runner whose _work links to its own
+# volume) is refused as a changed identity; its physical spelling is accepted.
+# The guard stays strict, so the workflows publish the physical path.
+dd_real="$TMP_DIR/dd-real"
+dd_link="$TMP_DIR/dd-link"
+mkdir -p "$dd_real/_temp/derived"
+ln -s "$dd_real" "$dd_link"
+if cmux_validate_app_host_derived_data "$dd_link/_temp/derived" \
+  > "$TMP_DIR/dd-link.out" 2> "$TMP_DIR/dd-link.err"; then
+  fail "DerivedData spelled through a link was accepted"
+fi
+grep -Fq "DerivedData path changed identity" "$TMP_DIR/dd-link.err" \
+  || fail "link-spelled DerivedData did not report a changed identity"
+dd_physical="$(cd "$dd_link/_temp/derived" && pwd -P)"
+cmux_validate_app_host_derived_data "$dd_physical" \
+  || fail "physical DerivedData path was refused"
+
 echo "PASS: app-host processes require matching receipts and executable vnodes"

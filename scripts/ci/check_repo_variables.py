@@ -28,6 +28,7 @@ MACOS_RUNNER_* is otherwise refused.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -35,11 +36,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pr_runner_pool import PR_XCODE_VARIABLE, SLOTS_VARIABLE, slot_problems  # noqa: E402
 from runner_label_policy import HOSTED_MACOS_LABEL, PolicyUnreadable, drifted_runner_variables  # noqa: E402
-from cloud_overflow_switch import (RECORD_VARIABLE, TRUSTED_BLACKSMITH_LABELS, TRUSTED_VARIABLE,  # noqa: E402
+from cloud_overflow_switch import (RECORD_VARIABLE, TRUSTED_ACCEPTED_LABELS, TRUSTED_VARIABLE,  # noqa: E402
                                    parse_record)
 from signing_runner_variables import allowed_value  # noqa: E402
 
 RUNNER_VARIABLES_ENV = "CMUX_CI_RUNNER_VARIABLES"
+ALL_VARIABLES_ENV = "CMUX_CI_ALL_VARIABLES"
+# A glaeda-* runner label inside any repository variable value (not a runner or host name like test-host-1-glaeda-1).
+# Leo, 2026-12-16: get rid of the glaeda prepend labels; the point of glaeda is not to mess up naming. RFD 0185 words only (mac-std, mac-gui, mac-trusted-std, ...).
+GLAEDA_LABEL = re.compile(r"(?<![A-Za-z0-9_-])glaeda-[a-z0-9][a-z0-9._-]*")
+# Variables that still hold glaeda labels: their writer (ci-dash fleet_gates, keyed by the live census labels) moves
+# with the RFD 0185 phase 3 drop. Remove an entry when its writer is plain; never add one.
+GLAEDA_VARIABLE_BASELINE = frozenset({"CI_FLEET_GATES"})
+# A GitHub-hosted image label (ubuntu-24.04, ubuntu-latest, macos-15, windows-2025). No runner variable names one,
+# a recorded overflow failover included. Leo, 2026-11-19, after a 2026-11-17 outage override kept cmux Linux jobs on
+# GitHub-hosted Ubuntu all day: "Like, why the f*** do you keep having the f***ing GitHub hosted runners? F*** GitHub."
+HOSTED_LABEL = re.compile(r"^(?:ubuntu|macos|windows)(?:-[\w.-]+)?$")
 DAEMON_POOL_VARIABLE = "CI_NEXT_DAEMON_POOL"
 SIDE_LANE_VARIABLE = "CI_SIDE_LANE_RUNNER"
 PIN_POOL_VARIABLE = "CI_PIN_DAEMON_POOL"
@@ -103,8 +115,31 @@ def warnings(env: dict[str, str]) -> list[str]:
                              variables)[1]
 
 
-def problems(env: dict[str, str]) -> list[str]:
+def glaeda_variable_problems(env: dict[str, str]) -> list[str]:
+    """Every repository variable (ALL_VARIABLES_ENV, toJSON(vars)) whose value names a glaeda-* label."""
+    import json
+    raw = env.get(ALL_VARIABLES_ENV, "").strip()
+    if not raw:
+        return []
+    try:
+        variables = json.loads(raw)
+    except ValueError:
+        return [f"{ALL_VARIABLES_ENV} is not JSON: the workflow must pass toJSON(vars)"]
     found: list[str] = []
+    for name, value in sorted((variables if isinstance(variables, dict) else {}).items()):
+        labels = sorted(set(GLAEDA_LABEL.findall(str(value))))
+        if labels and name not in GLAEDA_VARIABLE_BASELINE:
+            found.append(f"{name} names glaeda-* label(s) {labels[:3]}: set it to the RFD 0185 word "
+                         "(mac-std, mac-gui, mac-trusted-std, mac-nightly, ...) that live runners carry")
+    for name in sorted(GLAEDA_VARIABLE_BASELINE):
+        value = variables.get(name) if isinstance(variables, dict) else None
+        if value is not None and not GLAEDA_LABEL.search(str(value)):
+            found.append(f"{name} no longer names a glaeda-* label: drop it from GLAEDA_VARIABLE_BASELINE")
+    return found
+
+
+def problems(env: dict[str, str]) -> list[str]:
+    found: list[str] = glaeda_variable_problems(env)
     try:
         record = parse_record(env.get(RECORD_VARIABLE))
     except ValueError as error:
@@ -127,14 +162,19 @@ def problems(env: dict[str, str]) -> list[str]:
                              "that gate the nightly-next promotion queue behind pull request side lanes. "
                              "Fix: point it at a pool pull requests do not fill, or clear it for the promote pool")
             found.extend(pin_pool_findings(env.get(PIN_POOL_VARIABLE, "").strip(), daemon_pool, variables)[0])
-            drifted = list(drifted_runner_variables(variables))
-            reported = {name for name, _, _ in drifted}
+            hosted = {name for name, value in variables.items() if HOSTED_LABEL.match(value.strip().lower())}
+            for name in sorted(hosted):
+                found.append(f"{name}={variables[name]!r}: a GitHub-hosted label, and no cmux job runs on GitHub-hosted "
+                             f"runners. Fix: gh variable delete {name} -R manaflow-ai/cmux, or name a Blacksmith or "
+                             "owned label")
+            drifted = [entry for entry in drifted_runner_variables(variables) if entry[0] not in hosted]
+            reported = {name for name, _, _ in drifted} | hosted
             for name, value in sorted(variables.items()):
                 # Checked on their own: the drift policy accepts some labels (an older provider's,
                 # say) that no signing job may run on.
                 if name not in reported and not allowed_value(name, value):
-                    found.append(f"{name}={value!r}: signing jobs run on it, so it may only name blacksmith-* "
-                                 "or ubuntu-* (scripts/ci/signing_runner_variables.py)")
+                    found.append(f"{name}={value!r}: signing jobs run on it, so it may only name blacksmith-*, "
+                                 "nscloud-ubuntu-*, or ubuntu-* (scripts/ci/signing_runner_variables.py)")
             for name, value, reason in drifted:
                 if (switched.get(name) == value and not HOSTED_MACOS_LABEL.search(value.strip().lower())
                         and allowed_value(name, value)):
@@ -143,10 +183,10 @@ def problems(env: dict[str, str]) -> list[str]:
                     continue
                 found.append(f"{name}={value!r}: {reason}")
             trusted = variables.get(TRUSTED_VARIABLE, "").strip()
-            if trusted and trusted != "ubuntu-24.04" and trusted not in TRUSTED_BLACKSMITH_LABELS:
+            if trusted and TRUSTED_VARIABLE not in hosted and trusted not in TRUSTED_ACCEPTED_LABELS:
                 # Its readers accept only these, so any other value silently falls back to Blacksmith 4 vCPU.
-                found.append(f"{TRUSTED_VARIABLE}={trusted!r}: its readers accept only ubuntu-24.04, "
-                             + ", ".join(sorted(TRUSTED_BLACKSMITH_LABELS)) + "; anything else falls back")
+                found.append(f"{TRUSTED_VARIABLE}={trusted!r}: its readers accept only "
+                             + ", ".join(sorted(TRUSTED_ACCEPTED_LABELS)) + "; anything else falls back")
         except (ValueError, PolicyUnreadable) as error:
             found.append(str(error))
     for problem in slot_problems(env.get(SLOTS_VARIABLE), env.get(PR_XCODE_VARIABLE)):

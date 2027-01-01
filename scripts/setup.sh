@@ -3,6 +3,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+# Rule #0 (Yield-If-Set): expose live local prismd socket to setup helpers when available.
+if [[ -f "$SCRIPT_DIR/lib/prism-local-env.sh" ]]; then
+  # shellcheck source=scripts/lib/prism-local-env.sh
+  source "$SCRIPT_DIR/lib/prism-local-env.sh"
+  cmux_prism_export_daemon_socket
+fi
 
 cd "$PROJECT_DIR"
 

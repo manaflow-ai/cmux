@@ -343,6 +343,12 @@ public protocol SettingsHostActions: AnyObject, CloudMachinesSettingsActions {
     /// catalog-backed setting.
     func resetAllSettingsSideEffects()
 
+    /// Whether Settings > App shows Try cmux NEXT (a release build on a channel cmux NEXT ships).
+    var canTryCmuxNext: Bool { get }
+
+    /// Settings > App's Try cmux NEXT: the host's updater records the choice and installs cmux NEXT.
+    func tryCmuxNext()
+
     /// Invalidates host-owned shortcut caches after Settings persists a shortcut change.
     func notifyShortcutSettingsDidChange()
 
@@ -515,6 +521,10 @@ public extension SettingsHostActions {
 
     /// Default no-op for hosts with no app-owned reset side effects.
     func resetAllSettingsSideEffects() {}
+
+    /// Package-only hosts have no updater, so Try cmux NEXT stays hidden.
+    var canTryCmuxNext: Bool { false }
+    func tryCmuxNext() {}
 
     /// Default no-op for hosts with no app-owned shortcut caches.
     func notifyShortcutSettingsDidChange() {}

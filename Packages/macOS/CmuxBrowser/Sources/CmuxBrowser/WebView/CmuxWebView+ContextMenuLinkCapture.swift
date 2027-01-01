@@ -23,6 +23,7 @@ extension CmuxWebView {
     /// add stored properties.
     struct ContextMenuCapturedLink: Sendable {
         public let url: URL?
+        public let sourceIsLocalFile: Bool
         public let uptime: TimeInterval
     }
 
@@ -130,14 +131,15 @@ extension CmuxWebView {
         )
     }
 
-    fileprivate nonisolated func noteContextMenuCapturedLink(_ url: URL?) {
+    fileprivate nonisolated func noteContextMenuCapturedLink(_ url: URL?, sourceIsLocalFile: Bool) {
         contextMenuCapturedLink = ContextMenuCapturedLink(
             url: url,
+            sourceIsLocalFile: sourceIsLocalFile,
             uptime: ProcessInfo.processInfo.systemUptime
         )
     }
 
-    private func capturedContextMenuLinkURLForCurrentMenu() -> URL? {
+    private func capturedContextMenuLinkForCurrentMenu() -> ContextMenuCapturedLink? {
         guard let captured = contextMenuCapturedLink,
               let menuOpenUptime = lastContextMenuOpenUptime,
               let menuOpenEventTimestamp = lastContextMenuOpenEventTimestamp,
@@ -149,22 +151,34 @@ extension CmuxWebView {
               // Upper bound for captures that arrive after the menu opened.
               captured.uptime - menuOpenUptime <= Self.contextMenuLinkCaptureMaxAge
         else { return nil }
-        return captured.url
+        return captured
     }
 
-    func resolveContextMenuLinkURL(at point: NSPoint, completion: @escaping (URL?) -> Void) {
+    func resolveContextMenuLinkTarget(at point: NSPoint, completion: @escaping (URL?, Bool) -> Void) {
+        let mainFrameIsLocalFile = url?.isFileURL == true
         if let contextMenuLinkURLProvider {
-            contextMenuLinkURLProvider(self, point, completion)
+            contextMenuLinkURLProvider(self, point) { resolvedURL in
+                completion(resolvedURL, mainFrameIsLocalFile)
+            }
             return
         }
         // Prefer the link captured at contextmenu time: it is the actual event
         // target, so it stays correct under page zoom and inside iframes where
         // a main-frame elementFromPoint hit test resolves the wrong element.
-        if let captured = capturedContextMenuLinkURLForCurrentMenu() {
-            completion(captured)
+        if let captured = capturedContextMenuLinkForCurrentMenu(),
+           let capturedURL = captured.url {
+            completion(capturedURL, captured.sourceIsLocalFile)
             return
         }
-        findLinkURLAtPoint(point, completion: completion)
+        findLinkURLAtPoint(point) { resolvedURL in
+            completion(resolvedURL, mainFrameIsLocalFile)
+        }
+    }
+
+    func resolveContextMenuLinkURL(at point: NSPoint, completion: @escaping (URL?) -> Void) {
+        resolveContextMenuLinkTarget(at: point) { resolvedURL, _ in
+            completion(resolvedURL)
+        }
     }
 
     func canOpenInDefaultBrowser(_ url: URL) -> Bool {
@@ -316,6 +330,9 @@ private final class ContextMenuLinkCaptureMessageHandler: NSObject, WKScriptMess
         // WebKit and AppKit serialize this snapshot on the main thread.
         // Publish before returning so menu tracking sees this click's capture,
         // without requiring a Swift executor token at the framework boundary.
-        webView.noteContextMenuCapturedLink(url)
+        let sourceIsLocalFile =
+            message.frameInfo.securityOrigin.protocol.lowercased() == "file"
+            || message.frameInfo.request.url?.scheme?.lowercased() == "file"
+        webView.noteContextMenuCapturedLink(url, sourceIsLocalFile: sourceIsLocalFile)
     }
 }

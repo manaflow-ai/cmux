@@ -8,7 +8,6 @@ import hashlib
 import json
 import re
 import shutil
-import stat
 from pathlib import Path
 
 
@@ -104,6 +103,13 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# npm pack keeps the modes it finds, so a package's modes are set here, never inherited
+# from the runner's umask or its checkout ("packed mode 751 != 755: package/bin/cmux.js").
+EXECUTABLE_MODE = 0o755
+FILE_MODE = 0o644
+DIRECTORY_MODE = 0o755
+
+
 def write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
@@ -111,8 +117,25 @@ def write_json(path: Path, data: dict) -> None:
 def copy_executable(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dst)
-    mode = dst.stat().st_mode
-    dst.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    dst.chmod(EXECUTABLE_MODE)
+
+
+def set_release_modes(package_dir: Path, executables: set[str]) -> None:
+    """Give every entry of a package its release mode, whatever umask built it.
+
+    executables are paths relative to package_dir; every other file gets FILE_MODE.
+    """
+
+    package_dir.chmod(DIRECTORY_MODE)
+    for path in package_dir.rglob("*"):
+        if path.is_symlink():
+            raise SystemExit(f"npm package entry is a symlink: {path}")
+        if path.is_dir():
+            path.chmod(DIRECTORY_MODE)
+        elif path.relative_to(package_dir).as_posix() in executables:
+            path.chmod(EXECUTABLE_MODE)
+        else:
+            path.chmod(FILE_MODE)
 
 
 def recreate_dir(path: Path) -> None:
@@ -195,6 +218,7 @@ def package_platforms(
                 "files": [f"bin/cmux-tui{ext}", f"bin/cmux-tui-hook{ext}", SSH_MANIFEST],
             },
         )
+        set_release_modes(package_dir, {f"bin/cmux-tui{ext}", f"bin/cmux-tui-hook{ext}"})
 
     for target in relay_targets:
         ext = target.get("ext", "")
@@ -229,6 +253,7 @@ def package_platforms(
                 "files": [f"bin/chatmux-relay{ext}", f"bin/cmux-tui{ext}"],
             },
         )
+        set_release_modes(package_dir, {f"bin/chatmux-relay{ext}", f"bin/cmux-tui{ext}"})
 
 
 def package_launcher(version: str, out_dir: Path, include_windows: bool) -> None:
@@ -248,14 +273,7 @@ def package_launcher(version: str, out_dir: Path, include_windows: bool) -> None
     package_json["optionalDependencies"] = {target["package"]: version for target in targets}
     write_json(package_json_path, package_json)
 
-    launcher_bin = launcher_dir / "bin" / "cmux.js"
-    if launcher_bin.exists():
-        launcher_bin.chmod(
-            launcher_bin.stat().st_mode
-            | stat.S_IXUSR
-            | stat.S_IXGRP
-            | stat.S_IXOTH
-        )
+    set_release_modes(launcher_dir, {"bin/cmux.js"})
 
     relay_source = Path(__file__).resolve().parents[1] / "npm" / "cmux-relay"
     relay_dir = out_dir / "cmux-relay"
@@ -266,14 +284,7 @@ def package_launcher(version: str, out_dir: Path, include_windows: bool) -> None
     relay_json["version"] = version
     relay_json["optionalDependencies"] = {target["package"]: version for target in relay_targets}
     write_json(relay_json_path, relay_json)
-    relay_bin = relay_dir / "bin" / "cmux-relay.js"
-    if relay_bin.exists():
-        relay_bin.chmod(
-            relay_bin.stat().st_mode
-            | stat.S_IXUSR
-            | stat.S_IXGRP
-            | stat.S_IXOTH
-        )
+    set_release_modes(relay_dir, {"bin/cmux-relay.js"})
 
 
 def main() -> None:

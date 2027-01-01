@@ -23,9 +23,9 @@ public final class UpdateController {
     let driver: UpdateDriver
     let log: any UpdateLogging
     let clock: any UpdateClock
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let fileManager: FileManager
-    private let hostBundle: Bundle
+    let hostBundle: Bundle
     /// Whether the running build is a cmux DEV/staging build that must never be compared against
     /// the public release appcast. See ``isDevLikeBundleIdentifier(_:)``.
     let isDevLikeBundle: Bool
@@ -145,7 +145,7 @@ public final class UpdateController {
 
         self.installWatchdog = InstallWatchdog(clock: clock, timeout: installWatchdogTimeout)
         let model = UpdateStateModel()
-        let driver = UpdateDriver(model: model, log: log, clock: clock, isDevLikeBundle: isDevLikeBundle)
+        let driver = UpdateDriver(model: model, log: log, clock: clock, isDevLikeBundle: isDevLikeBundle, editionDefaults: defaults)
         self.driver = driver
         self.updater = updaterFactory(driver, hostBundle)
         driver.eventDelegate = self

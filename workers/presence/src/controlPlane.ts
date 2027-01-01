@@ -16,6 +16,7 @@
 // controlPlaneDo.ts.
 
 import { canonicalEndpointId } from "./endpointId";
+import { resolveSubscribeDeadline } from "./core";
 import type {
   Binding,
   CTLACK,
@@ -55,10 +56,22 @@ export const MAX_CONTROL_MESSAGE_BYTES = 8 * 1024;
  * (alarm-driven, hibernation-friendly) and broadcasts deltas. */
 export const CONTROL_REFRESH_INTERVAL_MS = 60_000;
 
+/** One socket's authority lasts at most 15 minutes, or until its verified
+ * Stack token expires. Clients reconnect with fresh credentials. */
+export const MAX_CONTROL_SOCKET_AGE_MS = 15 * 60_000;
+
+export function resolveControlSocketDeadline(header: string | null, nowMs: number): number | null {
+  return resolveSubscribeDeadline(header, nowMs, MAX_CONTROL_SOCKET_AGE_MS);
+}
+
+function controlLeaseActive(expiresAt: number | undefined, nowMs: number): boolean {
+  return expiresAt !== undefined && Number.isFinite(expiresAt) && expiresAt > nowMs;
+}
+
 /** Application heartbeat for the hibernatable WebSocket. Workers exposes
  * text/binary sends but no portable server-side RFC6455 ping method, so this
  * lightweight frame keeps idle intermediaries from reaping the network path.
- * It is a liveness signal, not an authentication or subscription deadline. */
+ * It is a liveness signal, not an authentication deadline. */
 export const CONTROL_HEARTBEAT_TYPE = "ping" as const;
 
 /** A publish_hint is an ANNOUNCEMENT (phase A never writes hints to Vercel —
@@ -781,9 +794,8 @@ export function directoryDelta(
 
 export interface CtlAttachment {
   sessionId: string;
-  /** Optional lifecycle cutoff used by test doubles and legacy adapters. The
-   * production control adapter uses a non-expiring sentinel after authenticating
-   * the upgrade in the worker. */
+  /** Optional only for attachments serialized by older deployments. New
+   * sockets always carry a deadline; missing or invalid ones expire closed. */
   expiresAt?: number;
   /** Validated x-cmux-app-namespace from the upgrade request; forwarded on
    * upstream calls so discovery/mint see the same namespace the client's own
@@ -885,7 +897,7 @@ export interface CtlDeps {
 
 export interface CtlConnectInput {
   sessionId: string;
-  expiresAt?: number;
+  expiresAt: number;
   bearer: string;
   /** Stack refresh token: the web API's native auth (parseNativeStackTokens)
    * requires BOTH the bearer and x-stack-refresh-token; a bearer alone 401s. */
@@ -943,7 +955,7 @@ export class ControlPlaneCore {
   async handleConnect(socket: CtlSocket, input: CtlConnectInput): Promise<void> {
     socket.setAttachment({
       sessionId: input.sessionId,
-      ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+      expiresAt: input.expiresAt,
       ...(input.namespace ? { namespace: input.namespace } : {}),
     });
     await this.deps.storage.put(
@@ -954,11 +966,7 @@ export class ControlPlaneCore {
       }),
     );
     const now = this.deps.now();
-    await this.deps.scheduleAlarmAt(
-      input.expiresAt === undefined
-        ? now + CONTROL_REFRESH_INTERVAL_MS
-        : Math.min(now + CONTROL_REFRESH_INTERVAL_MS, input.expiresAt),
-    );
+    await this.deps.scheduleAlarmAt(Math.min(now + CONTROL_REFRESH_INTERVAL_MS, input.expiresAt));
   }
 
   async handleClose(socket: CtlSocket): Promise<void> {
@@ -972,7 +980,8 @@ export class ControlPlaneCore {
     const attachment = socket.getAttachment();
     if (!attachment) return;
     const now = this.deps.now();
-    if (attachment.expiresAt !== undefined && attachment.expiresAt <= now) {
+    if (!controlLeaseActive(attachment.expiresAt, now)) {
+      await this.deps.storage.delete(BEARER_PREFIX + attachment.sessionId);
       try {
         socket.close(1000, "subscription expired; reconnect with a fresh token");
       } catch {
@@ -1674,7 +1683,7 @@ export class ControlPlaneCore {
     for (const socket of this.deps.sockets()) {
       const attachment = socket.getAttachment();
       if (!attachment) continue;
-      if (attachment.expiresAt !== undefined && attachment.expiresAt <= now) {
+      if (!controlLeaseActive(attachment.expiresAt, now)) {
         await this.deps.storage.delete(BEARER_PREFIX + attachment.sessionId);
         try {
           socket.close(1000, "subscription expired; reconnect with a fresh token");
@@ -1711,7 +1720,7 @@ export class ControlPlaneCore {
   }
 
   /** Send one lightweight application heartbeat to every live, handshaken
-   * socket. Production control sockets have no subscription deadline. */
+   * socket. A heartbeat grants no authority. */
   private sendHeartbeat(live: CtlSocket[]): void {
     const frame = JSON.stringify({
       v: CONTROL_PROTOCOL_VERSION,
@@ -1721,7 +1730,7 @@ export class ControlPlaneCore {
     for (const socket of live) {
       const attachment = socket.getAttachment();
       if (!attachment || !attachment.helloed
-        || (attachment.expiresAt !== undefined && attachment.expiresAt <= this.deps.now())) {
+        || !controlLeaseActive(attachment.expiresAt, this.deps.now())) {
         continue;
       }
       try {
@@ -1750,8 +1759,7 @@ export class ControlPlaneCore {
         socket.setAttachment(attachment);
         continue;
       }
-      if (broker !== undefined
-        && (attachment.expiresAt === undefined || attachment.expiresAt > now)) {
+      if (broker !== undefined && controlLeaseActive(attachment.expiresAt, now)) {
         if (frameJson === null) {
           frameJson = JSON.stringify(
             directoryFrame(rev, await this.mergedDirectory(broker), rfc3339FromMs(now)),
@@ -1773,9 +1781,8 @@ export class ControlPlaneCore {
 
   /** Re-fetch discovery with a live socket's token and broadcast what changed.
    * Directory facts are account-scoped, so any live socket's token yields the
-   * same account view. When legacy adapters provide deadlines, the socket with
-   * the latest one is preferred because it was verified most recently. Control
-   * sockets omit that field. Endpoint-bound mints never borrow across sockets. */
+   * same account view. Prefer the latest-expiring socket; endpoint-bound mints
+   * never borrow across sockets. */
   private async refreshDirectory(live: CtlSocket[]): Promise<void> {
     const holder = await this.freshestBearerHolder(live);
     if (holder === null) return;
@@ -1788,7 +1795,7 @@ export class ControlPlaneCore {
     for (const socket of live) {
       const attachment = socket.getAttachment();
       if (!attachment || !attachment.snapshotPending) continue;
-      if (attachment.expiresAt !== undefined && attachment.expiresAt <= now) continue;
+      if (!controlLeaseActive(attachment.expiresAt, now)) continue;
       await this.sendDirectory(socket, attachment, rev, fetched.payload);
       await this.finishSnapshot(socket, attachment, rev);
     }
@@ -1799,9 +1806,9 @@ export class ControlPlaneCore {
   private async freshestBearerHolder(live: CtlSocket[]): Promise<CtlAttachment | null> {
     const attachments = live
       .map((socket) => socket.getAttachment())
-      .filter((attachment): attachment is CtlAttachment => attachment !== null)
-      .sort((left, right) => (right.expiresAt ?? Number.POSITIVE_INFINITY)
-        - (left.expiresAt ?? Number.POSITIVE_INFINITY));
+      .filter((attachment): attachment is CtlAttachment =>
+        attachment !== null && controlLeaseActive(attachment.expiresAt, this.deps.now()))
+      .sort((left, right) => (right.expiresAt ?? 0) - (left.expiresAt ?? 0));
     return attachments[0] ?? null;
   }
 
@@ -1919,15 +1926,15 @@ export class ControlPlaneCore {
   }
 
   /** Deltas are deliverable only to sockets that finished their snapshot and
-   * have not passed an adapter-provided lifecycle cutoff. */
+   * have a live lease. */
   private deliverable(attachment: CtlAttachment, now: number): boolean {
-    return (attachment.expiresAt === undefined || attachment.expiresAt > now)
+    return controlLeaseActive(attachment.expiresAt, now)
       && attachment.helloed === true
       && attachment.snapshotPending !== true;
   }
 
   private sendFrame(socket: CtlSocket, attachment: CtlAttachment, frame: unknown): void {
-    if (attachment.expiresAt !== undefined && attachment.expiresAt <= this.deps.now()) return;
+    if (!controlLeaseActive(attachment.expiresAt, this.deps.now())) return;
     try {
       socket.send(JSON.stringify(frame));
     } catch {

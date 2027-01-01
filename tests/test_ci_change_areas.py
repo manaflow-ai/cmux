@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import re
@@ -13,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Optional
 from unittest.mock import patch
@@ -636,14 +639,58 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
         " || github.event_name == 'pull_request'"
         " && github.event.pull_request.head.repo.full_name != github.repository"
         " && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)"
-        " && 'blacksmith-4vcpu-ubuntu-2404'"
-        " || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
+        " && 'ubuntu-24.04'"
+        " || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
     ) in admission
     assert 'TARGET_JOB: "linux-preflight"' in admission
     assert "actions/runs/{run_id}/jobs?filter=latest&per_page=100" in admission
     assert "- release-admission" in release
     assert "needs.release-admission.result == 'success'" in release
     assert "- release-admission" in status
+
+
+def test_release_admission_waits_for_primary_rate_limit_within_job_deadline() -> None:
+    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    admission = workflow["jobs"]["release-admission"]
+    step = next(step for step in admission["steps"] if step.get("name") == "Wait for routed Linux preflight")
+    script = step["run"].splitlines()
+    assert script[0] == "python3 - <<'PY'" and script[-1] == "PY"
+    entrypoint = compile("\n".join(script[1:-1]), str(MACOS_WORKFLOW), "exec")
+    start = 1_800_000_000
+    url = "https://api.github.test"
+    for duration, limit_headers, verdict, expected_exit, expected_waits in (
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "success", 0, [614]),
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 402)}, "success", 0, [403]),
+        (700, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "success", 1, []),
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "failure", 1, [614]),
+        (1200, {"Retry-After": "613"}, "success", 1, []),
+    ):
+        waits = []
+        response = io.BytesIO(json.dumps({
+            "jobs": [{"name": "linux-preflight", "status": "completed", "conclusion": verdict}],
+        }).encode())
+        limit = urllib.error.HTTPError(url, 403, "Forbidden", limit_headers, None)
+        env = {
+            "API_URL": url,
+            "GH_TOKEN": "fixture-token",
+            "REPOSITORY": "fixture/repo",
+            "RUN_ID": "123",
+            "TARGET_JOB": step["env"]["TARGET_JOB"],
+            "JOB_END_EPOCH": str(start + duration),
+        }
+        with (
+            patch.dict(os.environ, env),
+            patch("time.time", side_effect=lambda: start + sum(waits)),
+            patch("time.sleep", side_effect=waits.append),
+            patch("urllib.request.urlopen", side_effect=[limit, response]) as request,
+        ):
+            try:
+                exec(entrypoint, {})
+            except SystemExit as exc:
+                assert (exc.code, waits) == (expected_exit, expected_waits), (duration, limit_headers, verdict)
+            else:
+                raise AssertionError("release admission exited without a verdict")
+        assert request.call_count == 1 + len(expected_waits)
 
 
 def test_native_diff_sidecar_inputs_route_the_web_workflow_explicitly() -> None:
@@ -938,7 +985,7 @@ def test_diff_failure_does_not_look_like_a_known_empty_standalone_diff() -> None
 def test_remote_daemon_rejects_stale_heads_before_allocating_macos() -> None:
     jobs = yaml.safe_load(REMOTE_DAEMON_WORKFLOW.read_text())["jobs"]
     admission = jobs["remote-daemon-admission"]
-    assert "LINUX_RUNNER" in admission["runs-on"]
+    assert admission["runs-on"].endswith("'cmux-linux' }}")
     assert jobs["remote-daemon-macos-tests"]["needs"] == "remote-daemon-admission"
     script = admission["steps"][0]["run"]
     with tempfile.TemporaryDirectory() as directory:
@@ -1531,6 +1578,10 @@ def test_other_workflow_changes_skip_macos_and_web() -> None:
 def test_linux_registry_changes_skip_native_but_preserve_native_changes() -> None:
     base = 'version = 1\n[[test]]\npath = "tests/native.py"\nlane = "macos-shell"\n'
     guard = '\n[[test]]\npath = "tests/guard.py"\nlane = "linux-guard"\n'
+    serial = base + 'serial = true\n'
+    assert module.test_registry_change_is_linux_only(serial, serial + guard)
+    for candidate in (base, base + 'serial = false\n', base + 'serial = 1\n'):
+        assert not module.test_registry_change_is_linux_only(serial, candidate)
     assert module.test_registry_change_is_linux_only(base, base + guard)
     assert module.test_registry_change_is_linux_only(base + guard, base)
     assert module.test_registry_change_is_linux_only(base, base + '\n# comment\n')
@@ -1541,6 +1592,8 @@ def test_linux_registry_changes_skip_native_but_preserve_native_changes() -> Non
         base.replace('version = 1', 'version = 2'),
         'invalid TOML',
         base + guard + guard,
+        base + guard + 'serial = "yes"\n',
+        base + guard + 'unknown = true\n',
     ):
         assert not module.test_registry_change_is_linux_only(base, candidate), candidate
     assert not module.test_registry_change_is_linux_only('invalid TOML', base)
@@ -1576,7 +1629,7 @@ def test_guard_only_tests_skip_macos() -> None:
     # Referenced only by Linux jobs in the CI caller or reusable guard workflow.
     assert_areas(["tests/test_ci_self_hosted_guard.sh"], macos=False, web=False)
     assert_areas(
-        [".github/workflows/ios-testflight.yml", "tests/test_ios_testflight_main_push_filter.py"],
+        [".github/workflows/ios-appstore-upload.yml", "tests/test_ios_appstore_upload_marker.py"],
         macos=False,
         web=False,
     )
@@ -2419,7 +2472,7 @@ def run_detect_step_for_paths(
     workflow_path: Path = CI_WORKFLOW,
     *,
     base_files: dict[str, str] | None = None,
-    head_files: dict[str, str] | None = None,
+    head_files: dict[str, str | None] | None = None,
     standalone: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the changes job's detect step; with `standalone`, then its standalone route."""
@@ -2451,6 +2504,8 @@ def run_detect_step_for_paths(
             # The package-test lane's own inputs, which the router reads to
             # decide whether that lane is worth a macOS runner.
             ROOT / "scripts" / "ci" / "select_package_tests.py",
+            # The lane's PACKAGES list, which the router reads to name them.
+            ROOT / "scripts" / "ci" / "package-test-lane.sh",
             # The trusted base router reads the cmux-cli target from these.
             ROOT / "cmux.xcodeproj" / "project.pbxproj",
             *sorted(ROOT.glob("Packages/*/*/Package.swift")),
@@ -2472,7 +2527,11 @@ def run_detect_step_for_paths(
             for path in paths:
                 target = repo / path
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text((head_files or {}).get(path, "changed\n"), encoding="utf-8")
+                content = (head_files or {}).get(path, "changed\n")
+                if content is None:
+                    target.unlink()
+                else:
+                    target.write_text(content, encoding="utf-8")
             subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True)
             subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=repo, env=git_env, check=True)
             head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=git_env, text=True).strip()
@@ -2538,6 +2597,25 @@ def test_workflow_registry_diff_reaches_normal_and_trusted_router() -> None:
             assert f"release_build={expected}" in outputs, outputs
 
 
+def test_linux_registration_keeps_native_inputs_and_renames() -> None:
+    registry = "tests/test-execution.toml"
+    for path in ("Sources/AppDelegate.swift", XCODE_PROJECT, "cmux.release.entitlements",
+                 ".github/workflows/ci-macos.yml"):
+        areas = module.classify_files([registry, path], test_registry_linux_only=True)
+        assert areas.macos and areas.release_build, (path, areas)
+
+    # A name-only diff with rename detection would hide the deleted Swift file.
+    old, new = "Sources/Old.swift", "docs/ci/Old.md"
+    base = 'version = 1\n[[test]]\npath = "tests/native.py"\nlane = "macos-shell"\n'
+    guard = '\n[[test]]\npath = "tests/guard.py"\nlane = "linux-guard"\n'
+    _, outputs = run_detect_step_for_paths(
+        [registry, old, new],
+        base_files={registry: base, old: "// unchanged\n"},
+        head_files={registry: base + guard, old: None, new: "// unchanged\n"},
+    )
+    assert "macos=true" in outputs and "release_build=true" in outputs, outputs
+
+
 def test_workflow_pbxproj_diff_reaches_normal_and_trusted_router() -> None:
     project = (ROOT / XCODE_PROJECT).read_text(encoding="utf-8")
     cases = [(head, "false") for head in cli_neutral_project_edits(project).values()]
@@ -2595,6 +2673,19 @@ def test_router_change_with_app_source_uses_trusted_base_product_routing() -> No
 
     assert "classifying product inputs with the trusted base router" in result.stdout
     assert outputs == ["macos=true", "web=false", "agent_session_web=false", "cli=false", "swift_packages=false", "release_build=true"]
+
+
+def test_a_package_edit_selects_the_package_lane_on_the_normal_and_trusted_router() -> None:
+    # The trusted base router read the package lane's PACKAGES list from
+    # scripts/ci/package-test-lane.sh, a file its checkout did not copy: a pull
+    # request that edited any scripts/ci file next to a package skipped that
+    # package's tests (cmux#44963: "Could not read scripts/ci/package-test-lane.sh",
+    # swift_packages=false for a CmuxHomeCore test edit).
+    package_test = "Packages/Shared/CmuxHomeCore/Tests/CmuxHomeCoreTests/ManualClock.swift"
+    for policy_change in ([], ["scripts/ci/detect_ci_change_areas.py"]):
+        result, outputs = run_detect_step_for_paths([package_test, *policy_change])
+        assert "swift_packages=true" in outputs, (policy_change, result.stdout, result.stderr)
+        assert "Could not read scripts/ci/package-test-lane.sh" not in result.stderr, result.stderr
 
 
 def test_owned_control_plane_helper_reaches_detector_instead_of_fail_open_guard() -> None:
@@ -2719,6 +2810,15 @@ def test_helper_named_only_in_the_warm_sources_table_is_not_run() -> None:
     assert helper_areas(table) == areas()
     # Any other unplaced file that names the helper still fails open.
     assert helper_areas({".github/other.json": '{"run": "scripts/ci/helper.py"}\n'}) is None
+
+
+def test_helper_named_only_in_a_test_data_fixture_is_not_run() -> None:
+    # cmux#50036's web/tests/fixtures/vercel-ignore-replay.json lists changed
+    # paths; its test reads it, nothing executes it.
+    fixture = {"web/tests/fixtures/replay.json": '{"paths": ["scripts/ci/helper.py"]}\n'}
+    assert helper_areas(fixture) == areas()
+    # A JSON file outside a tests/fixtures/ directory still fails open.
+    assert helper_areas({"web/fixtures-config.json": '{"run": "scripts/ci/helper.py"}\n'}) is None
 
 
 def test_helper_named_only_in_comments_docstrings_or_routing_tables_is_not_run() -> None:
@@ -3401,7 +3501,7 @@ def test_every_setup_bun_step_declares_a_version() -> None:
             if action not in line:
                 continue
             found += 1
-            tail = lines[index + 1:index + 7]
+            tail = lines[index + 1:index + 13]  # room for a private-HOME env block (ETXTBSY)
             assert any("bun-version:" in candidate for candidate in tail), (
                 workflow_path.relative_to(ROOT),
                 index + 1,
@@ -4805,7 +4905,7 @@ def product_runner_output(key: str) -> str:
     # the root label of that pick (same Xcode).
     shard = "inputs.pr_shard_runner || " if "shard-" in key and "cli-regressions" not in key else ""
     gui = "inputs.pr_root_runner || " if "cli-regressions" in key else "inputs.pr_gui_runner || "
-    return ("${{ (github.run_attempt > 2 && (github.triggering_actor == 'github-actions[bot]' || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, " + key + ")) "
+    return ("${{ (github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, " + key + ")) "
             "&& inputs.pr_retry_runner || " + shard + gui + "needs.macos-compile-admission.outputs.runner }}")
 
 
@@ -4859,6 +4959,16 @@ def late_placement_route(workflow: dict, name: str, runs_on: str) -> str:
     return runs_on.replace(prefix.removeprefix("${{ "), "", 1)
 
 
+# The Mac grant (cmuxterm-hq#16502): with scripts/ci/mac-grants.json on, the producer and every
+# consumer take the same `cmux-<run_id>-<run_attempt>-mac` label and Xcode label (the producer's
+# CMUX_PRODUCT_RUNNER restates its first item), so the routes compare without it.
+MAC_GRANT = "github.event_name == 'pull_request' && inputs.pr_grant != '' && fromJSON(inputs.pr_grant)"
+
+
+def without_mac_grant(runs_on: str) -> str:
+    return runs_on.replace(MAC_GRANT + "[0] || ", "").replace(MAC_GRANT + " || ", "")
+
+
 def product_consumer_route_violations(workflow: dict) -> list[str]:
     """Consumers of the admission product whose pool or Xcode can differ from it.
 
@@ -4868,9 +4978,10 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
     overflow's MACOS_RUNNER_DISPLAY in place of MACOS_RUNNER_15.
     """
     producer = workflow["jobs"]["macos-compile-admission"]
+    producer_runs_on = without_mac_grant(producer["runs-on"])
     violations = []
-    if (producer["env"].get("CMUX_PRODUCT_RUNNER") or "").replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
-            .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION) != producer["runs-on"]:
+    if without_mac_grant(producer["env"].get("CMUX_PRODUCT_RUNNER") or "").replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
+            .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION) != producer_runs_on:
         violations.append("macos-compile-admission: CMUX_PRODUCT_RUNNER does not restate runs-on")
     outputs = producer.get("outputs", {})
     if outputs.get("runner") != "${{ env.CMUX_PRODUCT_RUNNER }}":
@@ -4878,7 +4989,7 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
     if outputs.get("xcode_app") != "${{ env.CMUX_CI_XCODE_APP }}":
         violations.append("macos-compile-admission: missing xcode_app output")
     for name, job in app_host_product_consumers(workflow).items():
-        runs_on = late_placement_route(workflow, name, job.get("runs-on", ""))
+        runs_on = without_mac_grant(late_placement_route(workflow, name, job.get("runs-on", "")))
         xcode = (job.get("env") or {}).get("CMUX_CI_XCODE_APP")
         if name in PRODUCT_RUNNER_KEYS and runs_on == product_runner_output(PRODUCT_RUNNER_KEYS[name]) \
                 and xcode == PRODUCT_XCODE_OUTPUT:
@@ -4890,7 +5001,7 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
             # pr_gui_runner is the gui label of admission's own pick (same Xcode).
             and runs_on.replace("vars.MACOS_RUNNER_DISPLAY", "vars.MACOS_RUNNER_15").replace(
                 "' lag '", "' admission '").replace("inputs.pr_gui_runner || ", "")
-            == admission_route(producer["runs-on"])
+            == admission_route(producer_runs_on)
             and xcode == producer["env"]["CMUX_CI_XCODE_APP"]
         ):
             continue
@@ -4912,7 +5023,7 @@ def test_app_host_product_consumers_run_on_the_producers_pool_and_xcode() -> Non
     # The app-host shards read the outputs, so a route added to the admission
     # moves them without an edit here.
     shards = workflow["jobs"]["app-host-unit-tests"]
-    assert late_placement_route(workflow, "app-host-unit-tests", shards["runs-on"]) == PRODUCT_RUNNER_OUTPUT
+    assert without_mac_grant(late_placement_route(workflow, "app-host-unit-tests", shards["runs-on"])) == PRODUCT_RUNNER_OUTPUT
     assert shards["env"]["CMUX_CI_XCODE_APP"] == PRODUCT_XCODE_OUTPUT
 
 
@@ -5669,7 +5780,7 @@ def test_ci_status_requires_the_suite_coverage_gate() -> None:
     gate = workflow_job_block("suite-coverage")
     assert "needs.changes.outputs.coverage_gap == 'true'" in gate
     # A Linux job, so refusing a run never costs a macOS runner.
-    assert "vars.LINUX_RUNNER" in gate
+    assert "'cmux-linux' }}" in gate
     assert "exit 1" in gate
 
 
@@ -6193,8 +6304,10 @@ def test_web_workflow_call_preserves_routes_and_starts_beside_static_checks() ->
     assert "    uses: ./.github/workflows/ci-web.yml" in block
     for route in ("web", "macos", "agent_session_web"):
         assert f"      {route}: ${{{{ needs.changes.outputs.{route} }}}}" in block
-    for route in ("web", "agent_session_web"):
-        assert f"needs.changes.outputs.{route} != 'false'" in block
+    # The call has no `if:`: it runs on every pull request so `web / Web
+    # status` always reports and can be a required check. ci-web.yml skips
+    # each job by these routes, and Web status passes when all of them skip.
+    assert "    if:" not in block
 
 
 def test_web_workflow_parallelizes_typecheck_tests_and_browser_checks() -> None:
@@ -6591,7 +6704,7 @@ PR_LANE_XCODE_PIN = (
     "${{ github.event_name == 'pull_request' "
     "&& (inputs.pr_xcode_app || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) "
     "&& vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) "
-    "|| vars.CMUX_CI_XCODE_APP_MACOS_15 }}"
+    "|| '' }}"
 )
 
 
@@ -6602,8 +6715,9 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # exits non-zero on a pinned path that is not installed, so a pin that does
     # not follow the same lane turns a routing change into a failed job rather
     # than a queued one. Require the pin to resolve through the pull-request
-    # escape hatch exactly as runs-on does, with the macos-15 pin as the default
-    # on both branches so an unset variable keeps today's behavior.
+    # escape hatch exactly as runs-on does, and no pin on main's default route:
+    # MACOS_RUNNER_15 and MACOS_RUNNER_DISPLAY move between pools of different
+    # macOS versions, so select-ci-xcode.sh picks by the booted macOS there.
     # Compile admission, and tests-build-and-lag which restates its route,
     # also send main's full-suite dispatch down the pull-request lane, where
     # seed-derived-data.yml builds the seed admission adopts
@@ -6637,7 +6751,7 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     assert "vars.MACOS_RUNNER_PR" not in package_block
     assert (
         "CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && "
-        "(github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') || "
+        "(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || "
         "github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && "
         "contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) && "
         "(inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || vars.CMUX_CI_XCODE_APP_MACOS_15 }}"
@@ -6650,10 +6764,13 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
 
     release_block = workflow_job_block("release-build", MACOS_WORKFLOW)
     assert (
-        "CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) "
+        "CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) "
         "&& (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || vars.CMUX_CI_XCODE_APP_MACOS_26 }}"
     ) in release_block
-    assert 'CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"' in release_block
+    # release-build derives the SDK major from the Xcode it selects (Xcode 27.2
+    # on the macOS 26 lane), so it requires SDK 27 there and 26 otherwise.
+    assert "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(" in release_block
+    assert "'Xcode_27') && '27' || '26' }}" in release_block
 
 
 def test_required_macos_topology_collapses_display_and_release_helper_jobs() -> None:

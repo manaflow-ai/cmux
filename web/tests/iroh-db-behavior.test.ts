@@ -580,7 +580,7 @@ describe("Iroh trust broker database behavior", () => {
           ${userId},
           ${randomUUID()},
           ${randomUUID()},
-          'dev.cmux.app.demo',
+          'dev.cmux.app.classic',
           'stable',
           'ios',
           ${"3b".repeat(32)},
@@ -602,15 +602,15 @@ describe("Iroh trust broker database behavior", () => {
       rows.map((row) => [row.clientNamespace, row.id]),
     );
 
-    const demo = await Effect.runPromise(repo.discoverySnapshot({
+    const classic = await Effect.runPromise(repo.discoverySnapshot({
       userId,
-      clientNamespace: "dev.cmux.app.demo",
-      callerBindingId: idByNamespace.get("dev.cmux.app.demo")!,
+      clientNamespace: "dev.cmux.app.classic",
+      callerBindingId: idByNamespace.get("dev.cmux.app.classic")!,
       callerPlatform: "ios",
       now: NOW,
     }));
-    expect(demo.bindings.map((row) => row.id).sort()).toEqual([
-      idByNamespace.get("dev.cmux.app.demo"),
+    expect(classic.bindings.map((row) => row.id).sort()).toEqual([
+      idByNamespace.get("dev.cmux.app.classic"),
       idByNamespace.get("mac:stable"),
     ].sort());
 
@@ -2732,6 +2732,10 @@ describe("Iroh trust broker database behavior", () => {
       set revoked_at = ${new Date(NOW.getTime() - 31 * 24 * 60 * 60 * 1_000)}
       where id = ${initiatorId}
     `;
+    // Why: beforeEach's truncate keeps pg_statistic, so without this the planner costs these plans from
+    // whatever rows autovacuum last sampled in an earlier test (main run 49722709345 picked
+    // iroh_endpoint_bindings_revoked_idx plus an incremental sort that way). Analyze this test's own rows.
+    await requiredSql()`analyze iroh_endpoint_bindings, iroh_pair_grant_issuances`;
 
     await requiredSql().begin(async (planSql) => {
       await planSql`set local enable_seqscan = off`;

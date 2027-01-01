@@ -16,6 +16,7 @@ import {
 } from "../native-handoff-cookie";
 import { requestOrigin } from "../../lib/request-origin";
 import { hasAuthRateLimitSignal } from "../../../services/vms/authErrors";
+import { NATIVE_SESSION_EXPIRES_IN_MILLIS } from "../../lib/native-session";
 
 const ANONYMOUS_IF_EXISTS = "anonymous-if-exists[deprecated]" as const;
 
@@ -209,13 +210,23 @@ async function afterSignInMessages(request: NextRequest): Promise<LocalizedAfter
   };
 }
 
+/**
+ * The "Signed in to cmux" page with a button that hands `href` to the app.
+ * `autoOpen` (a verified handoff only) also opens it without a click. The
+ * page stays either way, so a browser that refuses or quietly takes the
+ * launch never leaves the person on a spinner with nothing to click.
+ */
 function nativeReturnResponse(
   href: string,
   localized: LocalizedAfterSignInMessages,
-  switchAccountHref: string | null
+  switchAccountHref: string | null,
+  { autoOpen = false }: { autoOpen?: boolean } = {}
 ): NextResponse {
   const { locale, messages } = localized;
   const escapedHref = escapeHtml(href);
+  const autoOpenTag = autoOpen
+    ? `  <meta http-equiv="refresh" content="0;url=${escapedHref}">\n`
+    : "";
   const switchAccountAction = switchAccountHref
     ? `      <a class="secondary" href="${escapeHtml(switchAccountHref)}">${escapeHtml(messages.switchAccountButton)}</a>\n`
     : "";
@@ -229,7 +240,7 @@ function nativeReturnResponse(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapedTitle}</title>
-  <style>
+${autoOpenTag}  <style>
     body {
       align-items: center;
       background: #fff;
@@ -298,9 +309,20 @@ ${switchAccountAction}    </div>
   return response;
 }
 
-function nativeRedirectResponse(request: NextRequest, href: string): NextResponse {
-  const response = NextResponse.redirect(href);
-  response.headers.set("Cache-Control", "no-store");
+/**
+ * A verified handoff: the page that opens the app at once. Not a bare
+ * redirect to the app's scheme: the browser stays on the page that started a
+ * redirect like that, so the sign-in page kept spinning when the launch was
+ * refused (Chrome refuses one with no fresh user gesture, as after an OAuth
+ * return) or went to the app quietly
+ * (https://github.com/manaflow-ai/cmux/issues/49412).
+ */
+function verifiedNativeReturnResponse(
+  request: NextRequest,
+  href: string,
+  localizedMessages: LocalizedAfterSignInMessages,
+): NextResponse {
+  const response = nativeReturnResponse(href, localizedMessages, switchAccountHref(request), { autoOpen: true });
   clearNativeHandoffCookie(response, request);
   return response;
 }
@@ -364,7 +386,7 @@ type FreshSession =
 
 /**
  * Read the signed-in (or anonymous) user, finish account promotion, billing
- * claims and admin grants, and mint a fresh 30-day session. A Stack throttle
+ * claims and admin grants, and mint a fresh native session. A Stack throttle
  * anywhere in this answers a retry page: continuing with the old cookie
  * tokens would skip the promotion and the claim this callback exists for.
  * Any other failure keeps the cookie tokens, as before.
@@ -390,7 +412,7 @@ async function mintFreshSession(
     if (user.id && user.primaryEmail && (promoted === "promoted" || isVerifiedAccount(user))) {
       await runVerifiedAccountSideEffects(user.id, user.primaryEmail, dependencies);
     }
-    const session = await user.createSession({ expiresInMillis: 30 * 24 * 60 * 60 * 1000 });
+    const session = await user.createSession({ expiresInMillis: NATIVE_SESSION_EXPIRES_IN_MILLIS });
     const tokens = await session.getTokens();
     return { kind: "tokens", refreshToken: tokens.refreshToken || undefined, accessToken: tokens.accessToken || undefined };
   } catch (error) {
@@ -523,7 +545,7 @@ function nativeReturnFlow(
     const href = buildNativeHref(nativeReturnTo, refreshToken, accessCookie);
     if (href) {
       if (verifiedNativeHandoff(request, stackCookies, nativeReturnTo)) {
-        return nativeRedirectResponse(request, href);
+        return verifiedNativeReturnResponse(request, href, localizedMessages);
       }
       return nativeReturnResponse(href, localizedMessages, switchAccountHref(request));
     }

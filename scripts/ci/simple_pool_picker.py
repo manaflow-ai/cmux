@@ -15,7 +15,10 @@ eligible: CI_OWNED_POOL_SLOTS alone says nothing about load, and a run queued on
 a busy mini waits for the rescue (two rounds of CI_PR_POOL_QUEUE_ROUNDS).
 
 A run placed on an owned pool names a Blacksmith `retry_runner`, the pool
-github-actions[bot]'s rescue attempt 3 moves its jobs to (ci-macos.yml).
+github-actions[bot]'s rescue attempt 3 moves its jobs to (ci-macos.yml), whatever
+vars.CI_BLACKSMITH_MACOS says: it is the escape that bounds an owned wait. With
+that switch off, every job of the run is in `owned_jobs`, so only that escape
+and the SDK 15 helper build read it.
 
 CI is minis first; Blacksmith is overflow only, and only while a label has a
 free slot for the run (in flight + queued + reserved below its capacity) and
@@ -26,8 +29,8 @@ shortest expected wait (expected_wait_minutes()) instead of a Blacksmith queue (
 blacksmith-12vcpu-macos-26 queued 5+ hours, about 95 PRs behind 318 queued
 runs). Only a run with no owned pool to wait on (a fork, owned pools off, an
 unread runner list) still takes the least-loaded Blacksmith label. An owned
-pick's retry_runner stays a Blacksmith label (_retry_label): it also carries
-the jobs the minis cannot run.
+pick's retry_runner sends the bot's attempt 3 to Blacksmith unless every
+compatible pool is known dead. Then each job keeps its owned role.
 """
 
 from __future__ import annotations
@@ -41,6 +44,8 @@ import sys
 import urllib.request
 from typing import Any, Mapping, Sequence
 
+# The bot's re-runs (owned_pool_rescue.RESCUE_ACTORS, the same set: tests/test_ci_rerun_bot_actors.py).
+RESCUE_ACTORS = frozenset({"github-actions[bot]", "cmux-bot[bot]"})
 BLACKSMITH = ("blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26", "blacksmith-6vcpu-macos-15")
 CAPACITY = dict(zip(BLACKSMITH, (5, 10, 10)))
 # Public alias retained for callers and table-driven tests.
@@ -84,6 +89,15 @@ def owned_class(label: str) -> str:
     """An owned label's class (std, light, xl), or "" for any other label."""
     match = OWNED_FAMILY.fullmatch(label or "")
     return match.group("class") if match else ""
+
+
+def role_label_of(label: str, role: str) -> str:
+    """An owned label's `role` label (root, side, gui) on the same machines, or "" for any other label."""
+    match = OWNED_FAMILY.fullmatch(label or "")
+    if not match:
+        return ""
+    namespace = f"{match.group('namespace')}-" if match.group("namespace") else ""
+    return f"glaeda-{namespace}{role}-{match.group('class')}-xcode-{match.group('version')}"
 
 
 def owned_family(label: str) -> str:
@@ -155,6 +169,14 @@ class Pool:
     stalled: bool = False
     # Minutes its oldest queued job has waited by now (the snapshot's figure plus its age).
     waited: float = 0.0
+    # An owned pool with a GUI runner: its gui role label is configured in CI_OWNED_POOL_SLOTS or an
+    # online runner of the pool carries it (state_from()). A full or unit suite (State.gui_required)
+    # never waits on one without: run 44150654568's tests-build-and-lag took the light root label and
+    # XCTest timed out enabling automation mode on cmux21. True when unknown (a State built by hand).
+    gui: bool = True
+    # A Blacksmith label with no start for BLACKSMITH_DEAD_MINUTES or a fresh RUNNER_POOLS `_dead` mark: dead, not
+    # only behind a queue. Stalled covers both; this tells them apart when every label is stalled.
+    dead: bool = False
 
     @property
     def available(self) -> int:
@@ -164,8 +186,12 @@ class Pool:
 
     @property
     def unreserved_available(self) -> int:
-        """Slots a new run can use without delaying queued release/nightly jobs."""
-        return max(0, self.available - self.reserved)
+        """Slots a new run can use without delaying queued release/nightly jobs: none while any is queued here.
+
+        A reservation holds the whole label, not one slot: subtracting the reserved count left a label with ten
+        slots and one queued app FFI release build open to pull request runs, which then queued ahead of the
+        build as before (2026-11-10, run 42833220418 waited 66 minutes on blacksmith-6vcpu-macos-26)."""
+        return 0 if self.reserved > 0 else self.available
 
 
 @dataclasses.dataclass(frozen=True)
@@ -183,6 +209,22 @@ class State:
     # fork, which owned_pool_rescue never rescues) and not on the bot's re-run, which has already
     # waited behind the fleet once. Off unless the caller says so (main(), wait_on_owned()).
     wait_on_owned: bool = False
+    # vars.CI_BLACKSMITH_MACOS (blacksmith_allowed()): off, a run an online owned pool can take waits there, never
+    # on a Blacksmith queue. The rescue bot can still use a live paid pool (_retry_label()).
+    blacksmith_on: bool = True
+
+
+# The off switch for Blacksmith macOS (Leo, 2026-11-11: "just stop using blacksmith temporarily"), the same
+# repository variable feat-cmux-next's placement reads (next_macos_cascade.BLACKSMITH_SWITCH). Only `on`
+# lets a same-repository run that an owned pool can take start on a Blacksmith macOS
+# label. On 2026-11-17, with it off, run 43990120167's compile admission waited on the owned light pool
+# and the shards it did not own took the Blacksmith retry_runner, blacksmith-12vcpu-macos-26: five hours queued.
+BLACKSMITH_SWITCH = "CI_BLACKSMITH_MACOS"
+
+
+def blacksmith_allowed(env: Mapping[str, str]) -> bool:
+    """Whether the switch lets a run take Blacksmith macOS: `on`, or a caller that passes no switch at all."""
+    return BLACKSMITH_SWITCH not in env or (env.get(BLACKSMITH_SWITCH) or "").strip() == "on"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -192,7 +234,7 @@ class Choice:
     xcode_app: str = ""
     owned: bool = False
     blocked: bool = False
-    # For an owned pick: the Blacksmith pool rescue attempt 3 moves its jobs to.
+    # For an owned pick, the paid rescue pool. Empty lets each job keep its owned role.
     retry_label: str = ""
     # For a run that overflows to the 6vcpu macOS 26 pool: a free 12vcpu slot
     # for its compile admission, the job every other one waits on.
@@ -210,6 +252,7 @@ def pick(state: State | Mapping[str, Any]) -> Choice:
             overflow_enabled=bool(state.get("overflow_enabled", True)), fallback=str(state.get("fallback", BLACKSMITH[1])),
             gui_required=bool(state.get("gui_required", False)),
             wait_on_owned=bool(state.get("wait_on_owned", False)),
+            blacksmith_on=bool(state.get("blacksmith_on", True)),
         )
     if state.jobs <= 0:
         return Choice(state.fallback, "no macOS jobs")
@@ -225,7 +268,7 @@ def pick(state: State | Mapping[str, Any]) -> Choice:
         for pool in sorted(state.owned, key=lambda pool: owned_order(pool.label)):
             # AWS is deliberately compile-only until its console login is
             # reliable. Keep GUI suites on a pool that advertises a GUI token.
-            if state.gui_required and _owned_namespace(pool.label) == "aws":
+            if state.gui_required and (_owned_namespace(pool.label) == "aws" or not pool.gui):
                 continue
             # A pool with no online runner is no queue to wait in.
             if pool.capacity > 0:
@@ -234,6 +277,12 @@ def pick(state: State | Mapping[str, Any]) -> Choice:
                 retry = _retry_label(state, pool)
                 return Choice(pool.label, "owned label has enough free runners now, its queue counted",
                               pool.xcode_app, True, retry_label=retry)
+    if eligible and not state.blacksmith_on:
+        # Blacksmith macOS is off: a run an owned pool can take waits there, the bot's re-run too, however
+        # free a Blacksmith label looks (a dead one reads as free).
+        pool = min(eligible, key=lambda pool: (expected_wait_minutes(pool, state.jobs), owned_order(pool.label)))
+        return Choice(pool.label, f"Blacksmith macOS is off (vars.{BLACKSMITH_SWITCH} is not `on`); "
+                      "waits on the owned label", pool.xcode_app, True, retry_label=_retry_label(state, pool))
     if eligible and state.wait_on_owned and state.overflow_enabled and _free_blacksmith(state) is None:
         # Never a Blacksmith queue: wait behind the fleet, which the rescue watches, on the owned
         # pool where the run is expected to start soonest (owned order on a tie).
@@ -295,18 +344,16 @@ def _xcode_version(path: str) -> tuple[int, ...]:
 def _retry_label(state: State, owned: Pool) -> str:
     """Choose a Blacksmith rescue image with the owned pool's Xcode when known.
 
-    It stays a Blacksmith label even when every one is full: ci-macos.yml also sends an owned
-    run's jobs the minis cannot run (the SDK 15 helper build, for one) to pr_retry_runner, so an
-    owned label here would fail them. A free, moving label comes first (_pick_blacksmith).
+    The bot can leave the owned queue even with the switch off or a full paid pool.
+    If every compatible pool is dead, an empty retry lets ci-macos.yml fall through
+    to each job's own root, GUI or side runner. The SDK 15 helper has its own route.
     """
     wanted = _xcode_version(owned.xcode_app)
-    if wanted:
-        matching = tuple(pool for pool in state.blacksmith if _xcode_version(pool.xcode_app) == wanted)
-        if matching:
-            lane = _pick_blacksmith(dataclasses.replace(state, blacksmith=matching))
-            return lane.label if lane.label and not lane.blocked else state.fallback
-    lane = _pick_blacksmith(dataclasses.replace(
-        state, blacksmith=tuple(pool for pool in state.blacksmith if not pool.xcode_app)))
+    matching = tuple(pool for pool in state.blacksmith if wanted and _xcode_version(pool.xcode_app) == wanted)
+    candidates = matching or tuple(pool for pool in state.blacksmith if not pool.xcode_app)
+    if candidates and all(pool.dead for pool in candidates):
+        return ""
+    lane = _pick_blacksmith(dataclasses.replace(state, blacksmith=candidates))
     return lane.label if lane.label and not lane.blocked else state.fallback
 
 
@@ -329,8 +376,18 @@ def _pick_blacksmith(state: State) -> Choice:
     for pool in eligible:
         if pool.unreserved_available >= state.jobs:
             return Choice(pool.label, "first Blacksmith label with enough free slots", pool.xcode_app)
-    # A stalled or dead label (Pool.stalled) is the last resort: least loaded among the moving ones first.
-    eligible = [pool for pool in eligible if not pool.stalled] or eligible
+    # A stalled or dead label (Pool.stalled) is the last resort: least loaded among the moving ones first. This
+    # comes before the reservation filter so that, with every moving label held, a run queues on a held moving
+    # label rather than on a dead one.
+    # With every label stalled, a saturated label (it still starts jobs, behind a queue) beats a dead one: a dead
+    # label reads empty, so the least-loaded rule below took it first. 2026-12-15: compile admission of run
+    # 49433094743 (attempt 5, pr_retry_runner) queued 100+ min on blacksmith-12vcpu-macos-26, marked `_dead`.
+    eligible = ([pool for pool in eligible if not pool.stalled]
+                or [pool for pool in eligible if not pool.dead] or eligible)
+    # A label holding queued release, nightly or app FFI release work is never the overflow either: the
+    # least-loaded choice below used to ignore the reservation. Only when every moving label is held does a run
+    # queue on one, as it would on any full label.
+    eligible = [pool for pool in eligible if pool.reserved == 0] or eligible
     if eligible:
         winner = min(eligible, key=lambda pool: ((pool.queued + pool.running) / max(1, pool.capacity),
                                                   BLACKSMITH.index(pool.label)))
@@ -403,23 +460,22 @@ class LiveState:
         return snapshot
 
 
-def _slots(raw: str | None) -> dict[str, int]:
-    """Parse positive, valid owned-pool capacities from CI configuration."""
+def _configured_slots(raw: str | None) -> dict[str, int]:
+    """Parse positive pool and role capacities from CI configuration."""
     try:
         data = json.loads(raw or "{}")
     except (TypeError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
-    result: dict[str, int] = {}
-    for label, count in data.items():
-        try:
-            count = int(count)
-        except (TypeError, ValueError):
-            continue
-        if OWNED.fullmatch(str(label)) and count > 0:
-            result[str(label)] = count
-    return result
+    # Match pr_runner_pool's whole-number contract for both pools and roles.
+    return {label: count for label, count in data.items()
+            if type(count) is int and count > 0 and OWNED_FAMILY.fullmatch(label)}
+
+
+def _slots(raw: str | None) -> dict[str, int]:
+    """E2E callers need only pool capacities, never roles on those same machines."""
+    return {label: count for label, count in _configured_slots(raw).items() if OWNED.fullmatch(label)}
 
 
 def wait_on_owned(env: Mapping[str, str], *, head: str, repository: str) -> bool:
@@ -427,7 +483,7 @@ def wait_on_owned(env: Mapping[str, str], *, head: str, repository: str) -> bool
     if not repository or head != repository:
         return False
     rerun = (env.get("GITHUB_RUN_ATTEMPT") or "1").strip() not in ("", "1")
-    return not (rerun and (env.get("GITHUB_TRIGGERING_ACTOR") or "").strip() == "github-actions[bot]")
+    return not (rerun and (env.get("GITHUB_TRIGGERING_ACTOR") or "").strip() in RESCUE_ACTORS)
 
 
 def observe(*, token: str, repository: str, jobs: int, env: Mapping[str, str], fork: bool,
@@ -468,8 +524,8 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
     owned: list[Pool] = []
     if runners is not None:
         xcode_app = env.get("CMUX_CI_XCODE_APP_PR", "")
-        labels = {label for label in _slots(env.get("CI_OWNED_POOL_SLOTS"))
-                  if owned_matches_xcode(label, xcode_app)}
+        configured = _configured_slots(env.get("CI_OWNED_POOL_SLOTS"))
+        labels = {label for label in configured if OWNED.fullmatch(label) and owned_matches_xcode(label, xcode_app)}
         # Only the configured class pools: a runner can carry an owned-looking
         # label (the aws Macs' glaeda-std-xcode-26.3, five runners per Mac)
         # that is not a pool PR compiles should land on.
@@ -483,8 +539,11 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
             family = owned_family(label)
             queued = sum(count(name, "queued") for name in pools if owned_family(str(name)) == family)
             free = max(0, idle - queued)
+            gui_label = role_label_of(label, "gui")
+            gui = bool(gui_label) and (gui_label in configured or any(
+                item.get("name") == gui_label for runner in online for item in runner.get("labels", ())))
             owned.append(Pool(label, len(online), len(online) - idle, queued, free=free,
-                               xcode_app=owned_xcode_app(label, env.get("CMUX_CI_XCODE_APP_PR", ""))))
+                               xcode_app=owned_xcode_app(label, env.get("CMUX_CI_XCODE_APP_PR", "")), gui=gui))
     age = snapshot_age(snapshot)
     # Each label on its own evidence (blacksmith_dead() or a fresh RUNNER_POOLS `_dead` mark), never
     # dead_macos_26()'s "both dead says nothing": with both dead a cleared queue read as free slots, so
@@ -495,7 +554,9 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
     counts = {label: {"running": count(label, "running"), "queued": count(label, "queued"),
                       "reserved": count(label, "reserved_queued"),
                       "stalled": stalled(count(label, "queued"), count(label, "running"),
-                                         count(label, "oldest_queued_minutes"), age) or label in gone,
+                                         count(label, "oldest_queued_minutes"), age) or label in gone
+                                         or large_backed_up(label, count(label, "queued")),
+                      "dead": label in gone,
                       "waited": count(label, "oldest_queued_minutes") + age if count(label, "queued") else 0.0}
               for label in BLACKSMITH}
     blacksmith = tuple(Pool(label, CAPACITY[label], **counts[label],
@@ -503,7 +564,8 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
                        for label in BLACKSMITH)
     return State(jobs, tuple(owned), blacksmith, fork, owned_enabled,
                  (env.get("CI_PR_POOL_OVERFLOW") or "1") != "0", fallback,
-                 gui_required=(env.get("RUN_FULL_SUITE") == "true" or env.get("RUN_UNIT_SUITE") == "true"))
+                 gui_required=(env.get("RUN_FULL_SUITE") == "true" or env.get("RUN_UNIT_SUITE") == "true"),
+                 blacksmith_on=blacksmith_allowed(env))
 
 
 def snapshot_age(snapshot: Mapping[str, Any] | None) -> float:
@@ -517,6 +579,19 @@ def snapshot_age(snapshot: Mapping[str, Any] | None) -> float:
     if generated.tzinfo is None:
         return 0.0
     return max(0.0, (dt.datetime.now(dt.timezone.utc) - generated).total_seconds() / 60)
+
+
+# One job queued on the 12vcpu label already means it has no idle host: it is served by one Blacksmith macOS host
+# (single-host-fallbacks.json), the capacity above is a count the picker assumes, not one the vendor grants.
+# 2026-11-29: compile admission 141274494514 (run 46239994547) waited 19.6 min there while a 6vcpu job of the same
+# run started in 49 s; on main, dispatch runs 46248694244 and 46247451453 queued there 56+ min (no start in 110 min).
+LARGE_BACKED_UP_QUEUED = 1
+
+
+def large_backed_up(label: str, queued: int) -> bool:
+    """Whether `label` is the 12vcpu one and has a queued job: no room for a new run, a last resort only (the pool is
+    routed around, never switched off: an all-backed-up snapshot still picks it, as for any stalled label)."""
+    return label == BLACKSMITH[0] and queued >= LARGE_BACKED_UP_QUEUED
 
 
 def blacksmith_stalled(queued: int, waited: float) -> bool:
@@ -658,27 +733,24 @@ def planned_jobs(env: Mapping[str, str]) -> int:
     return jobs
 
 
+# Every owned_jobs key ci.yml and ci-macos.yml test (`contains(...owned_jobs, key)`), matrix shards expanded
+# (app-host-unit-tests' shard-1..8, cli-regressions' 1..3); tests/test_ci_simple_pool_picker.py reads them back
+# from the workflows.
+OWNED_JOB_KEYS = ("admission", *(f"shard-{index}" for index in range(1, 9)), "lag", "cli-product",
+                  *(f"cli-regressions-{index}" for index in range(1, 4)), "claude-wrapper", "remote-daemon",
+                  "swift-package", "release-build")
+
+
 def write_outputs(choice: Choice, jobs: int, path: str | None = None,
                   env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Write the stable output names consumed by ci.yml and ci-macos.yml."""
     env = {} if env is None else env
     values = {key: "" for key in ("runner", "xcode_app", "retry_runner", "shard_runner", "owned_jobs", "root_runner", "side_runner", "light_side_runner", "light_side_jobs", "gui_runner", "admission_runner", "admission_route", "admission_warm")}
-    configured = set()
-    try:
-        raw_slots = json.loads(env.get("CI_OWNED_POOL_SLOTS", "{}"))
-        if isinstance(raw_slots, dict):
-            configured = {str(label) for label in raw_slots}
-    except (TypeError, ValueError):
-        pass
+    configured = _configured_slots(env.get("CI_OWNED_POOL_SLOTS"))
+
     def role_label(role: str) -> str:
         """Return the configured role label for the selected owned pool."""
-        if not choice.owned:
-            return ""
-        match = OWNED_FAMILY.fullmatch(choice.label)
-        if not match:
-            return ""
-        namespace = f"{match.group('namespace')}-" if match.group("namespace") else ""
-        return f"glaeda-{namespace}{role}-{match.group('class')}-xcode-{match.group('version')}"
+        return role_label_of(choice.label, role) if choice.owned else ""
 
     root = role_label("root")
     side = role_label("side")
@@ -690,6 +762,7 @@ def write_outputs(choice: Choice, jobs: int, path: str | None = None,
     if gui not in configured:
         gui = ""
     owned_jobs: list[str] = []
+    helper_build = env.get("RUN_FULL_SUITE") == "true" and env.get("RUN_RELEASE_BUILD") == "true"
     if choice.owned:
         if env.get("RUN_MACOS") == "true":
             owned_jobs.append("admission")
@@ -705,7 +778,6 @@ def write_outputs(choice: Choice, jobs: int, path: str | None = None,
         # "Select helper Xcode" exits non-zero rather than falling back. So the
         # lane takes an owned Mac only when it builds no helper
         # (pr_runner_pool.package_lane_owned()).
-        helper_build = env.get("RUN_FULL_SUITE") == "true" and env.get("RUN_RELEASE_BUILD") == "true"
         for key, lane in (("RUN_CLAUDE_WRAPPER", "claude-wrapper"),
                           ("RUN_REMOTE_DAEMON", "remote-daemon"),
                           ("RUN_SWIFT_PACKAGES", "swift-package"),
@@ -714,9 +786,21 @@ def write_outputs(choice: Choice, jobs: int, path: str | None = None,
                 continue
             if env.get(key) == "true":
                 owned_jobs.append(lane)
+    if choice.owned and not blacksmith_allowed(env):
+        # Blacksmith macOS off: every job the run may have waits on the owned labels on attempts 1 and 2,
+        # not only the lanes above (run 43990120167's app-host shards read retry_runner through
+        # `!contains(owned_jobs, key)`). The SDK 15 helper build still needs Blacksmith macOS 15.
+        for lane in OWNED_JOB_KEYS:
+            if lane not in owned_jobs and not (lane == "swift-package" and helper_build):
+                owned_jobs.append(lane)
     values.update(runner=choice.label, xcode_app=choice.xcode_app,
-                  retry_runner=choice.retry_label if choice.owned and choice.retry_label else choice.label,
-                  shard_runner=choice.label,
+                  retry_runner=choice.retry_label if choice.owned else choice.label,
+                  # ci-macos.yml's shards read pr_shard_runner before pr_gui_runner, so on a pool with a gui
+                  # label this stays empty: there the shards take the gui label, one runner per mini, and wait
+                  # in GitHub's queue for a mini whose gui token is free. On the pool label (60 slots, up to 11
+                  # runners a mini) main's run 45238525234 put shards 3, 6 and 7 on one mini together: shard 3
+                  # waited out take-gui's 1800 s behind shard 7, and none of its tests ran.
+                  shard_runner="" if gui else choice.label,
                   persistent="true" if choice.owned else "false", jobs=str(jobs),
                   placed=str(jobs if choice.owned else 0),
                   owned_jobs=f" {' '.join(owned_jobs)} " if owned_jobs else "",
@@ -731,6 +815,30 @@ def write_outputs(choice: Choice, jobs: int, path: str | None = None,
     return values
 
 
+def grant_outputs(env: Mapping[str, str], jobs: int) -> dict[str, str] | None:
+    """The outputs when this run's Mac jobs take the controller-granted cmux-mac label (mac_grants.py), else None.
+
+    With scripts/ci/mac-grants.json on, a same-repository pull request picks no pool: `grant` is the
+    runs-on every Mac job of the run reads first (`["cmux-mac","xcode-<version>"]`), and
+    every pool output is empty, so no marker claims owned machines, admission-placement and late-placement
+    place nothing, and no runner list is read. `xcode_app` keeps the lane's pin, which names the Xcode the
+    grant asks for. Off, or any other run: None, and the pick and its outputs are what they were.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import mac_grants  # noqa: PLC0415
+
+    xcode_app = env.get("CMUX_CI_XCODE_APP_PR") or ""
+    repo_env = {**env, "GITHUB_REPOSITORY": env.get("GH_REPO") or env.get("GITHUB_REPOSITORY") or ""}
+    grant = mac_grants.grant_labels(repo_env, [xcode_app])
+    if not grant:
+        return None
+    values = {key: "" for key in ("runner", "retry_runner", "shard_runner", "owned_jobs", "root_runner",
+                                  "side_runner", "light_side_runner", "light_side_jobs", "gui_runner",
+                                  "admission_runner", "admission_route", "admission_warm")}
+    values.update(xcode_app=xcode_app, persistent="false", jobs=str(jobs), placed="0", grant=grant)
+    return values
+
+
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
     parser = argparse.ArgumentParser()
@@ -740,6 +848,16 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     repository = env.get("GH_REPO") or env.get("GITHUB_REPOSITORY") or ""
     head = env.get("HEAD_REPO") or repository
     trusted_fork = (env.get("CI_PR_POOL_FORK_ALLOWED") or "").strip() == "1"
+    grant = grant_outputs(env, jobs)
+    if grant is not None:
+        if env.get("GITHUB_OUTPUT"):
+            with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+                for key, value in grant.items():
+                    handle.write(f"{key}={value}\n")
+        for key, value in grant.items():
+            print(f"{key}={value}")
+        print(f"Granted {grant['grant']}: scripts/ci/mac-grants.json is on", file=sys.stderr)
+        return 0
     choice = pick(observe(token=env.get("ROUTE_TOKEN") or env.get("GH_TOKEN") or "", repository=repository,
                        jobs=jobs, env=env, fork=head != repository and not trusted_fork,
                        wait_owned=wait_on_owned(env, head=head, repository=repository)))

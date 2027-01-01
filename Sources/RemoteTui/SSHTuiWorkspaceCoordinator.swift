@@ -51,8 +51,12 @@ final class SSHTuiWorkspaceCoordinator {
         agentStatus = SSHTuiAgentStatusProjector(catalog: catalog)
         catalogObserver = NotificationCenter.default.addObserver(
             forName: SurfaceCatalog.didChangeNotification, object: catalog, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.retryRecoveriesWhoseLinkCameUp() }
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                self?.retryRecoveriesWhoseLinkCameUp(
+                    changedMachines: notification.userInfo?["machines"] as? [String]
+                )
+            }
         }
     }
 
@@ -191,10 +195,16 @@ final class SSHTuiWorkspaceCoordinator {
     /// The provider's terminal mirrors reconnect the carrier on their own.
     /// When that brings the machine link up, a waiting or parked restore
     /// attach retries at once so the workspace reports connected promptly.
-    private func retryRecoveriesWhoseLinkCameUp() {
+    private func retryRecoveriesWhoseLinkCameUp(changedMachines: [String]?) {
         guard !recoveries.isEmpty else { return }
+        let linkStates = SSHTuiAttachRetryPolicy.recoveryLinkStates(
+            machines: recoveries.values.lazy.map(\.machine),
+            changedMachines: changedMachines,
+            readState: { catalog.machines[$0]?.linkState }
+        )
+        guard !linkStates.isEmpty else { return }
         for (workspaceID, recovery) in recoveries {
-            let linkState = catalog.machines[recovery.machine]?.linkState
+            guard let linkState = linkStates[recovery.machine] else { continue }
             guard SSHTuiAttachRetryPolicy.shouldRetryNow(
                 linkWasConnectedAtFailure: recovery.linkWasConnectedAtFailure,
                 linkState: linkState

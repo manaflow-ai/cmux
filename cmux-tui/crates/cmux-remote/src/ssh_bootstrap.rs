@@ -332,6 +332,36 @@ impl SshBootstrapper {
         lock
     }
 
+    async fn local_payload(
+        &self,
+        source: &Path,
+        remote: &Platform,
+    ) -> Result<Option<crate::ssh_artifacts::Payload>, BootstrapError> {
+        let source = source.to_path_buf();
+        let remote = remote.clone();
+        let build_identity = self.config.build_identity.clone();
+        let base_url = self.config.payload_base_url.clone();
+        let cache = self.config.payload_cache.clone();
+        let proxy_pac = self.config.payload_proxy_pac.clone();
+        // A bundled executable can be tens of megabytes. Its synchronous
+        // checksum read must not occupy an async executor worker.
+        tokio::task::spawn_blocking(move || {
+            crate::ssh_artifacts::payload(
+                &source,
+                &build_identity,
+                &remote.os,
+                &remote.arch,
+                &crate::ssh_artifacts::PayloadSource {
+                    base_url: &base_url,
+                    cache: cache.as_deref(),
+                    proxy_pac: proxy_pac.as_deref(),
+                },
+            )
+        })
+        .await
+        .map_err(|error| BootstrapError::Io(std::io::Error::other(error.to_string())))?
+    }
+
     async fn install_local_binary(&self) -> Result<BootstrapOutcome, BootstrapError> {
         let deadline = Instant::now() + self.config.timeout;
         let source = self.config.local_binary.as_deref().ok_or_else(|| {
@@ -339,17 +369,7 @@ impl SshBootstrapper {
         })?;
         let remote = self.remote_platform().await?;
         let local = Platform::local();
-        let artifact = match crate::ssh_artifacts::payload(
-            source,
-            &self.config.build_identity,
-            &remote.os,
-            &remote.arch,
-            &crate::ssh_artifacts::PayloadSource {
-                base_url: &self.config.payload_base_url,
-                cache: self.config.payload_cache.as_deref(),
-                proxy_pac: self.config.payload_proxy_pac.as_deref(),
-            },
-        )? {
+        let artifact = match self.local_payload(source, &remote).await? {
             Some(
                 crate::ssh_artifacts::Payload::Bundled(path)
                 | crate::ssh_artifacts::Payload::Client(path),
@@ -839,36 +859,58 @@ fn pinned_package_digest(stdout: &[u8]) -> Option<String> {
     Some(digest.to_owned())
 }
 
-/// Compressed upload bytes, in order, or the read error that ended them.
-type UploadChunks = mpsc::Receiver<std::io::Result<Vec<u8>>>;
+/// The compressor must explicitly finish; channel closure alone can also
+/// mean that its blocking task stopped unexpectedly.
+enum UploadChunk {
+    Bytes(Vec<u8>),
+    Finished,
+}
 
-/// Compresses `source` on a blocking thread into bounded chunks. Dropping the
-/// receiver stops the compressor at its next chunk.
+type UploadChunks = mpsc::Receiver<std::io::Result<UploadChunk>>;
+
+/// Compresses source in bounded chunks on the blocking pool. Wait for output
+/// capacity asynchronously so slow uploads cannot occupy blocking workers.
 fn compress_upload(source: &Path) -> UploadChunks {
     let (sender, receiver) = mpsc::channel(4);
     let source = source.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    tokio::spawn(async move {
         use std::io::Read;
 
-        let file = match std::fs::File::open(&source) {
-            Ok(file) => file,
-            Err(error) => {
-                let _ = sender.blocking_send(Err(error));
+        let mut encoder = match tokio::task::spawn_blocking(move || {
+            std::fs::File::open(source).map(|file| {
+                GzEncoder::new(std::io::BufReader::new(file), Compression::default())
+            })
+        })
+        .await
+        {
+            Ok(Ok(encoder)) => encoder,
+            Ok(Err(error)) => {
+                let _ = sender.send(Err(error)).await;
                 return;
             }
+            Err(_) => return,
         };
-        let mut encoder = GzEncoder::new(std::io::BufReader::new(file), Compression::default());
-        loop {
-            let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
-            match (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk) {
-                Ok(0) => return,
-                Ok(_) => {
-                    if sender.blocking_send(Ok(chunk)).is_err() {
-                        return;
-                    }
+        while let Ok(permit) = sender.reserve().await {
+            // Reserve before computing: each upload keeps at most four
+            // queued or in-progress output chunks.
+            let Ok((next_encoder, result, chunk)) = tokio::task::spawn_blocking(move || {
+                let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
+                let result = (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk);
+                (encoder, result, chunk)
+            })
+            .await
+            else {
+                return;
+            };
+            encoder = next_encoder;
+            match result {
+                Ok(0) => {
+                    permit.send(Ok(UploadChunk::Finished));
+                    return;
                 }
+                Ok(_) => permit.send(Ok(UploadChunk::Bytes(chunk))),
                 Err(error) => {
-                    let _ = sender.blocking_send(Err(error));
+                    permit.send(Err(error));
                     return;
                 }
             }
@@ -890,12 +932,16 @@ async fn write_upload(
         return Err(BootstrapError::Io(std::io::Error::other("SSH stdin pipe is unavailable")));
     };
     while let Some(chunk) = chunks.recv().await {
-        let chunk = chunk.map_err(BootstrapError::Io)?;
-        if stdin.write_all(&chunk).await.is_err() {
-            return Ok(false);
+        match chunk.map_err(BootstrapError::Io)? {
+            UploadChunk::Bytes(bytes) => {
+                if stdin.write_all(&bytes).await.is_err() {
+                    return Ok(false);
+                }
+            }
+            UploadChunk::Finished => return Ok(stdin.shutdown().await.is_ok()),
         }
     }
-    Ok(stdin.shutdown().await.is_ok())
+    Ok(false)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1107,6 +1153,74 @@ mod tests {
         fifo.to_string_lossy().into_owned()
     }
 
+    /// A slow local artifact read must yield to other work on the async executor.
+    /// The writer's watchdog also lets this test finish with the original inline
+    /// checksum implementation, which cannot poll the release future until EOF.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn bundled_payload_verification_yields_to_the_executor() {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("cmux-tui-ssh");
+        std::fs::create_dir(&directory).unwrap();
+        let source = root.path().join("cmux-tui");
+        let bundled = directory.join("cmux-tui-x86_64-unknown-linux-musl");
+        let bytes = b"fixture bundle";
+        std::fs::write(
+            directory.join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "commit": "fixture-build",
+                "binaries": {
+                    "cmux-tui-x86_64-unknown-linux-musl": format!("{:x}", Sha256::digest(bytes)),
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::rename(make_blocking_fifo(root.path()), &bundled).unwrap();
+        let mut config = SshBootstrapConfig::defaults("host");
+        config.build_identity = "fixture-build".into();
+        let bootstrapper = SshBootstrapper::new(config).unwrap();
+        let remote = Platform { os: "linux".into(), arch: "x86_64".into() };
+
+        let (release, ready) = std::sync::mpsc::channel();
+        let pipe = bundled.clone();
+        let writer = std::thread::spawn(move || {
+            let responsive = ready.recv_timeout(Duration::from_secs(3)).is_ok();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut file = loop {
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&pipe)
+                {
+                    Ok(file) => break file,
+                    Err(error) if error.raw_os_error() == Some(libc::ENXIO)
+                        && Instant::now() < deadline =>
+                    {
+                        std::thread::park_timeout(Duration::from_millis(2));
+                    }
+                    Err(error) => panic!("could not open fixture pipe: {error}"),
+                }
+            };
+            file.write_all(bytes).unwrap();
+            responsive
+        });
+        let (artifact, ()) = tokio::join!(
+            biased;
+            bootstrapper.local_payload(&source, &remote),
+            async { let _ = release.send(()); },
+        );
+        assert!(writer.join().unwrap(), "verification blocked the async executor");
+        assert!(matches!(
+            artifact,
+            Ok(Some(crate::ssh_artifacts::Payload::Bundled(path))) if path == bundled
+        ));
+    }
+
     /// Runs the real staging command in `sh` against a stand-in `npm` that
     /// only writes a tarball, as `npm pack` does. The command must extract
     /// the binary without running it, report its SHA-256 and leave nothing
@@ -1131,15 +1245,14 @@ mod tests {
         fs::set_permissions(source.join("package/bin/cmux-tui"), fs::Permissions::from_mode(0o755))
             .unwrap();
         fs::write(source.join("package/package.json"), b"{}").unwrap();
-        fs::write(
-            bin.join("npm"),
+        cmux_test_exec::write_executable(
+            &bin.join("npm"),
             format!(
                 "#!/bin/sh\n[ \"$1 $2 $3 $4\" = 'pack --ignore-scripts --silent cmux-tui-linux-arm64@9.9.9' ] || exit 9\ntar -czf cmux-tui-linux-arm64-9.9.9.tgz -C '{}' package\n",
                 source.display()
             ),
         )
         .unwrap();
-        fs::set_permissions(bin.join("npm"), fs::Permissions::from_mode(0o755)).unwrap();
 
         let command =
             pinned_package_command(&staging.to_string_lossy(), "cmux-tui-linux-arm64@9.9.9");
@@ -1315,17 +1428,14 @@ mod tests {
     #[tokio::test]
     async fn bootstrap_uses_hardened_ssh_argv() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let log = directory.path().join("argv");
         let script = directory.path().join("ssh");
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 127\n", log.display()),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         let mut config = SshBootstrapConfig::defaults("alice@example.com");
         config.ssh_binary = script.to_string_lossy().into_owned();
         config.port = Some(2222);
@@ -1439,8 +1549,6 @@ mod tests {
     #[tokio::test]
     async fn raw_build_uploads_the_exact_binary_to_a_matching_platform() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let installed = directory.path().join("installed");
@@ -1459,7 +1567,7 @@ mod tests {
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
         });
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *\"uname -s -m\"*) printf '%s\\n' '{uname_os} {uname_arch}' ;;\n  *\"mkdir -p \"*|*\"mkdir -m 700 \"*) exit 0 ;;\n  *\".cmux-upload-\"*\" remote-probe --json\"*)\n    [ -f '{staged}' ] || exit 127\n    printf '%s' '{probe}'\n    ;;\n  *\"remote-probe --json\"*)\n    [ -f '{installed}' ] || exit 127\n    printf '%s' '{probe}'\n    ;;\n  *\"exec 3> \"*\".cmux-upload-\"*) cat >'{staged}' ;;\n  *\"mv -f \"*\".cmux-upload-\"*) mv '{staged}' '{installed}' ;;\n  *\"rm -f \"*\".cmux-upload-\"*) rm -f '{staged}' ;;\n  *) exit 2 ;;\nesac\n",
@@ -1468,7 +1576,6 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1483,6 +1590,92 @@ mod tests {
         assert_eq!(fs::read(installed).unwrap(), b"exact unpublished build");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn compressed_upload_requires_producer_completion() {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (sender, chunks) = mpsc::channel(1);
+        // The local compressor stopped without completing its stream.
+        drop(sender);
+
+        let sent = write_upload(Some((child.stdin.take(), chunks))).await.unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        assert!(!sent, "an abandoned producer cannot complete an upload");
+    }
+
+    #[test]
+    fn compression_backpressure_leaves_blocking_pool_available() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("binary");
+        // A deterministic, poorly compressible fixture that exceeds the
+        // four-chunk queue. Repeated text would fit in one compressed chunk.
+        let mut bytes = vec![0_u8; 8 * UPLOAD_CHUNK_BYTES];
+        let mut state = 0x0123_4567_89ab_cdef_u64;
+        for chunk in bytes.chunks_exact_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            chunk.copy_from_slice(&state.to_le_bytes());
+        }
+        std::fs::write(&source, &bytes).unwrap();
+
+        runtime.block_on(async {
+            let mut chunks = compress_upload(&source);
+            let filled = tokio::time::timeout(Duration::from_secs(10), async {
+                while chunks.len() < 4 && !chunks.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(filled.is_ok() && chunks.len() == 4, "fixture must fill the queue");
+            // Leave the upload unconsumed. An unrelated blocking operation
+            // must finish even though the compressor has more bytes to produce.
+            let other = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::task::spawn_blocking(|| 42),
+            )
+            .await;
+            assert!(matches!(other, Ok(Ok(42))), "compression occupied the only blocking worker");
+
+            // After backpressure clears, the same compressor must resume
+            // and deliver a complete gzip stream, byte for byte.
+            let compressed = tokio::time::timeout(Duration::from_secs(10), async {
+                let mut output = Vec::new();
+                while let Some(chunk) = chunks.recv().await {
+                    match chunk.unwrap() {
+                        UploadChunk::Bytes(bytes) => output.extend(bytes),
+                        UploadChunk::Finished => return output,
+                    }
+                }
+                panic!("compressor stopped without completing");
+            })
+            .await
+            .unwrap();
+            let mut decoded = Vec::new();
+            std::io::Read::read_to_end(
+                &mut flate2::read::GzDecoder::new(compressed.as_slice()),
+                &mut decoded,
+            )
+            .unwrap();
+            assert_eq!(decoded, bytes);
+        });
+    }
+
     /// A first connect uploads tens of megabytes over the user's own link, so
     /// the payload must travel compressed when the remote can decompress it,
     /// and the install must not spend a round trip per shell step.
@@ -1490,8 +1683,6 @@ mod tests {
     #[tokio::test]
     async fn raw_build_streams_a_compressed_upload_in_few_round_trips() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let installed = directory.path().join("installed");
@@ -1513,7 +1704,7 @@ mod tests {
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
         });
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{commands}'\ncase \"$*\" in\n  *\"uname -s -m\"*) printf '%s\\n' '{uname_os} {uname_arch}' ;;\n  *\"mkdir -p \"*|*\"mkdir -m 700 \"*) command -v gzip >/dev/null 2>&1 && printf '%s\\n' 'cmux-upload:gzip' ;;\n  *\".cmux-upload-\"*\" remote-probe --json\"*)\n    [ -f '{staged}' ] || exit 127\n    printf '%s' '{probe}'\n    ;;\n  *\"remote-probe --json\"*)\n    [ -f '{installed}' ] || exit 127\n    printf '%s' '{probe}'\n    ;;\n  *\"exec 3> \"*\".cmux-upload-\"*\"gzip -dc\"*) tee '{wire}' | gzip -dc >'{staged}' ;;\n  *\"exec 3> \"*\".cmux-upload-\"*) tee '{wire}' >'{staged}' ;;\n  *\"mv -f \"*\".cmux-upload-\"*) mv '{staged}' '{installed}' ;;\n  *\"rm -f \"*\".cmux-upload-\"*) rm -f '{staged}' ;;\n  *\"rmdir \"*\".cmux-upload-\"*) exit 0 ;;\n  *) exit 2 ;;\nesac\n",
@@ -1524,7 +1715,6 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1549,8 +1739,6 @@ mod tests {
     #[tokio::test]
     async fn raw_build_keeps_existing_remote_binary_when_staged_probe_is_incompatible() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let installed = directory.path().join("installed");
@@ -1580,7 +1768,7 @@ mod tests {
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
         });
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *\"uname -s -m\"*) printf '%s\\n' '{uname_os} {uname_arch}' ;;\n  *\"mkdir -p \"*|*\"mkdir -m 700 \"*) exit 0 ;;\n  *\".cmux-upload-\"*\" remote-probe --json\"*)\n    [ -f '{staged}' ] || exit 127\n    printf '%s' '{staged_probe}'\n    ;;\n  *\"remote-probe --json\"*)\n    [ -f '{installed}' ] || exit 127\n    printf '%s' '{installed_probe}'\n    ;;\n  *\"exec 3> \"*\".cmux-upload-\"*) cat >'{staged}' ;;\n  *\"mv -f \"*\".cmux-upload-\"*) touch '{moved}'; mv '{staged}' '{installed}' ;;\n  *\"rm -f \"*\".cmux-upload-\"*) rm -f '{staged}' ;;\n  *) exit 2 ;;\nesac\n",
@@ -1590,7 +1778,6 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1609,8 +1796,6 @@ mod tests {
     #[tokio::test]
     async fn raw_build_removes_staged_upload_after_upload_stream_failure() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let staged = directory.path().join("staged");
@@ -1619,7 +1804,7 @@ mod tests {
         let uname_os = if std::env::consts::OS == "macos" { "Darwin" } else { "Linux" };
         let uname_arch =
             if std::env::consts::ARCH == "aarch64" { "arm64" } else { std::env::consts::ARCH };
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *\"uname -s -m\"*) printf '%s\\n' '{uname_os} {uname_arch}' ;;\n  *\"mkdir -p \"*|*\"mkdir -m 700 \"*) exit 0 ;;\n  *\"exec 3> \"*\".cmux-upload-\"*) cat >'{staged}'; head -c 5000 /dev/zero ;;\n  *\"rm -f \"*\".cmux-upload-\"*) rm -f '{staged}' ;;\n  *) exit 2 ;;\nesac\n",
@@ -1627,7 +1812,6 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1645,8 +1829,6 @@ mod tests {
     #[tokio::test]
     async fn raw_build_removes_staged_upload_after_move_transport_failure() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let staged = directory.path().join("staged");
@@ -1664,7 +1846,7 @@ mod tests {
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
         });
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *\"uname -s -m\"*) printf '%s\\n' '{uname_os} {uname_arch}' ;;\n  *\"mkdir -p \"*|*\"mkdir -m 700 \"*) exit 0 ;;\n  *\".cmux-upload-\"*\" remote-probe --json\"*) printf '%s' '{probe}' ;;\n  *\"exec 3> \"*\".cmux-upload-\"*) cat >'{staged}' ;;\n  *\"mv -f \"*\".cmux-upload-\"*) head -c 5000 /dev/zero ;;\n  *\"rm -f \"*\".cmux-upload-\"*) rm -f '{staged}' ;;\n  *) exit 2 ;;\nesac\n",
@@ -1672,7 +1854,6 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1689,20 +1870,16 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn no_install_distinguishes_an_incompatible_binary_from_a_missing_one() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let remote_protocol_version = REMOTE_PROTOCOL_VERSION;
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s' '{{\"app\":\"cmux-tui\",\"version\":\"0.0.1\",\"distribution_version\":\"0.0.1\",\"remote_protocol\":{remote_protocol_version},\"os\":\"linux\",\"arch\":\"x86_64\"}}'\n"
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1717,22 +1894,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn explicit_install_recovers_when_a_legacy_probe_is_unrecognized() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let installed = directory.path().join("installed");
         let installed_path = installed.display();
         let remote_protocol_version = REMOTE_PROTOCOL_VERSION;
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *\"npx --yes\"*) touch '{installed_path}'; exit 0 ;;\n  *\"remote-probe --json\"*)\n    if [ -f '{installed_path}' ]; then\n      printf '%s' '{{\"app\":\"cmux-tui\",\"version\":\"0.1.0\",\"distribution_version\":\"9.9.9\",\"npm_bootstrap_version\":\"9.9.9\",\"remote_protocol\":{remote_protocol_version},\"os\":\"linux\",\"arch\":\"x86_64\"}}'\n      exit 0\n    fi\n    printf legacy >&2; exit 2 ;;\nesac\nexit 2\n"
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1747,19 +1920,16 @@ mod tests {
     #[tokio::test]
     async fn timeout_kills_and_reaps_the_ssh_process() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let pid_file = directory.path().join("pid");
         let pid_file_path = pid_file.display();
         let fifo_path = make_blocking_fifo(directory.path());
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!("#!/bin/sh\nprintf '%s' \"$$\" > '{pid_file_path}'\nexec < '{fifo_path}'\n"),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();
@@ -1778,8 +1948,6 @@ mod tests {
     #[cfg(unix)]
     async fn assert_oversized_output_is_bounded(stream: &str) {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
         let pid_file = directory.path().join("pid");
@@ -1790,14 +1958,13 @@ mod tests {
             _ => panic!("unsupported test stream {stream}"),
         };
         let fifo_path = make_blocking_fifo(directory.path());
-        fs::write(
+        cmux_test_exec::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s' \"$$\" > '{pid_file_path}'\ni=0\nwhile [ \"$i\" -lt 4097 ]; do\n  printf x{redirect}\n  i=$((i + 1))\ndone\nexec < '{fifo_path}'\n"
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut config = SshBootstrapConfig::defaults("host");
         config.ssh_binary = script.to_string_lossy().into_owned();

@@ -27,6 +27,18 @@ import { runChild } from "./helpers/run-child";
 
 const SCRIPT = path.join(import.meta.dirname, "../services/vms/hygiene/cmux-machine-hygiene");
 const DAY_S = 24 * 60 * 60;
+// A fixture repository's git ignores the person's config and runs no automatic maintenance:
+// a commit can otherwise start a detached `git maintenance` whose lock files come and go
+// under .git while age() walks the tree, and age() then fails on a lock that is gone.
+const QUIET_GIT = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "maintenance.auto",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_KEY_1: "gc.auto",
+  GIT_CONFIG_VALUE_1: "0",
+};
 
 setDefaultTimeout(30_000);
 
@@ -283,7 +295,7 @@ describe("cmux-machine-hygiene", () => {
     const git = (args: string[]) =>
       runChild("git", args, {
         cwd: repo,
-        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", HOME: m.home },
+        env: { ...process.env, ...QUIET_GIT, HOME: m.home },
       });
     mkdirSync(repo, { recursive: true });
     await git(["init", "-q", "-b", "main"]);
@@ -345,7 +357,7 @@ describe("cmux-machine-hygiene", () => {
     const git = (args: string[]) =>
       runChild("git", args, {
         cwd: repo,
-        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", HOME: m.home },
+        env: { ...process.env, ...QUIET_GIT, HOME: m.home },
       });
     await git(["init", "-q", "-b", "main"]);
     await git(["add", "-f", "package.json", "node_modules/patched/index.js"]);
@@ -375,6 +387,29 @@ describe("cmux-machine-hygiene", () => {
       busy.kill();
       await exited;
     }
+  });
+
+  // The /proc scan runs once per run over every process on the host. A
+  // readlink fork per fd and a cat fork per process took 25-30 s a run on a
+  // busy shared CI host, past this file's per-test timeout.
+  (existsSync("/proc/self/fd") ? test : test.skip)("reads /proc without a fork per process or fd", async () => {
+    const m = machine();
+    age(project(m, "app", "node_modules", "package.json"), 30);
+    const calls = path.join(m.root, "proc.calls");
+    for (const tool of ["readlink", "cat"]) {
+      const real = (await runChild("sh", ["-c", `command -v ${tool}`])).stdout.trim();
+      writeFileSync(
+        path.join(m.bin, tool),
+        ["#!/bin/sh", `printf '%s %s\\n' ${tool} "$*" >> ${JSON.stringify(calls)}`, `exec ${real} "$@"`, ""].join("\n"),
+      );
+      chmodSync(path.join(m.bin, tool), 0o755);
+    }
+    const report = await run(m, ["--only", "project-artifacts"]);
+    expect(report.items.length).toBeGreaterThan(0);
+    const log = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+    // Only a running build tool's cwd may cost a readlink.
+    const perProcess = log.split("\n").filter((line) => / \/proc\//.test(line) && !/^readlink \/proc\/\d+\/cwd$/.test(line));
+    expect(perProcess).toEqual([]);
   });
 
   test("finishes a removal an interrupted run left behind, but not one still running", async () => {

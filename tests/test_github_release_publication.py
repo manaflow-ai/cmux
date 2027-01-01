@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 import urllib.error
@@ -453,6 +454,7 @@ class TransportTests(unittest.TestCase):
         self.addCleanup(setattr, publisher, "_ledger_at_start", None)
         self.addCleanup(setattr, publisher, "_rate_limit_deadline", None)
         self.addCleanup(setattr, publisher, "_secondary_waits", 0)
+        self.addCleanup(setattr, publisher, "_last_write", None)
         waits = []
         with patch.object(publisher, "_sleep", side_effect=waits.append):
             publisher.publish(self.client, 42, [[self.file()], [], []])
@@ -598,8 +600,44 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(len(waits), 1)
         self.assertLessEqual(waits[0], publisher.RATE_LIMIT_BUDGET_SECONDS)
 
+    def test_the_write_spacing_never_waits_longer_than_the_spacing(self):
+        # `pause_between_writes` waits out `WRITE_PAUSE_SECONDS - (now - _last_write)`, which is
+        # only a spacing while `_last_write` came from the same clock as `now`. A stamp from
+        # ahead of that clock -- a test that froze the clock, a reader of another process's
+        # number -- turns a 1 s spacing into hours. A spacing waits at most itself.
+        publisher._last_write = time.monotonic() + 15000  # the stamp, not the clock, comes from elsewhere
+        self.addCleanup(setattr, publisher, "_last_write", None)
+        paused = []
+        with patch.object(publisher, "_pause", side_effect=paused.append):
+            publisher.pause_between_writes()
+        self.assertLessEqual(max(paused, default=0.0), publisher.WRITE_PAUSE_SECONDS)
+
+    def test_the_clock_is_a_seam_of_its_own_not_the_shared_time_module(self):
+        # Freezing a clock through `publisher.time` mutates the stdlib module for the whole
+        # process -- every later test, thread and selector timeout reads the frozen value, and a
+        # module global stamped while it was frozen outlives the patch. Tests freeze this seam.
+        frozen = 15855.009572078305
+        with patch.object(publisher, "_monotonic", return_value=frozen):
+            self.assertEqual(publisher._monotonic(), frozen)
+            self.assertNotEqual(time.monotonic(), frozen)
+
+    def test_rate_limit_wait_is_capped_when_the_deadline_round_trip_rounds_up(self):
+        # The budget is held as a deadline, `monotonic() + budget`, and the remaining wait is read
+        # back as `deadline - monotonic()`. In floating point that round trip can return a hair
+        # more than the budget: at monotonic 15855.009572078305 it is 600.0000000000018, so the
+        # wait handed to _sleep exceeded the cap it was granted on a runner whose clock landed
+        # there. The cap must hold for every clock value, not most of them.
+        self.assertGreater((15855.009572078305 + 600) - 15855.009572078305, 600)
+        reset = int(publisher.time.time()) + 3600
+        with patch.object(publisher, "_monotonic", return_value=15855.009572078305):
+            waits = self.rate_limited_publish(
+                (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(reset)},
+                 {"message": "API rate limit exceeded"}))
+        self.assertEqual(len(waits), 1)
+        self.assertLessEqual(waits[0], publisher.RATE_LIMIT_BUDGET_SECONDS)
+
     def test_rate_limit_that_outlasts_the_budget_fails(self):
-        publisher._rate_limit_deadline = publisher.time.monotonic() - 1
+        publisher._rate_limit_deadline = publisher._monotonic() - 1
         self.addCleanup(setattr, publisher, "_rate_limit_deadline", None)
         self.responses = [(403, {"x-ratelimit-remaining": "0"}, {"message": "API rate limit exceeded"})]
         with patch.object(publisher, "_sleep"):
@@ -690,7 +728,11 @@ class FakeReleases:
             self.table.pop(release_id)
             return None
         if method == "PATCH":
-            self.table[release_id].update(json.loads(body))
+            payload = json.loads(body)
+            was_draft = bool(self.table[release_id].get("draft"))
+            self.table[release_id].update(payload)
+            if was_draft and "tag_name" not in payload:
+                self.table[release_id]["tag_name"] = "untagged-deadbeef"
         return dict(self.table[release_id])
 
 
@@ -934,10 +976,32 @@ class AdoptTests(unittest.TestCase):
     def test_a_draft_already_on_the_tag_skips_the_tag_move(self):
         client = self.client()
         client.table[1]["tag_name"] = "v1.2.3"
-        self.adopt(client)
+        self.adopt(client, generate_notes=False)
         self.assertFalse(client.table[1]["draft"])
-        tag_moves = [body for method, _, body in client.calls if method == "PATCH" and "tag_name" in body]
+        self.assertEqual(client.table[1]["tag_name"], "v1.2.3")
+        tag_moves = [body for method, _, body in client.calls if method == "PATCH" and body == {"tag_name": "v1.2.3"}]
         self.assertEqual(tag_moves, [])
+
+    def test_a_draft_already_on_the_tag_with_notes_restores_tag_after_delete(self):
+        client = self.client()
+        client.table[1]["tag_name"] = "v1.2.3"
+        self.adopt(client, generate_notes=True)
+        self.assertFalse(client.table[1]["draft"])
+        self.assertEqual(client.table[1]["tag_name"], "v1.2.3")
+        self.assertEqual(client.table[1]["body"], "notes")
+        writes = [(method, path) for method, path, body in client.calls
+                  if method == "DELETE" or (method == "PATCH" and "tag_name" in body)]
+        # The empty release is deleted before any PATCH claims tag_name.
+        self.assertEqual(writes[:2], [("DELETE", "/2"), ("PATCH", "/1")])
+
+    def test_adopt_without_duplicates_preserves_tag_when_writing_notes(self):
+        draft = {"id": 1, "tag_name": "v1.2.3", "name": "v1.2.3", "draft": True, "prerelease": True}
+        client = FakeReleases([draft], {1: self.NAMES})
+        self.adopt(client, generate_notes=True)
+        self.assertFalse(client.table[1]["draft"])
+        self.assertEqual(client.table[1]["tag_name"], "v1.2.3")
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertTrue(all(body.get("tag_name") == "v1.2.3" for body in patches))
 
     def test_without_a_notes_flag_the_deleted_release_s_notes_are_kept(self):
         client = self.client()
@@ -984,6 +1048,63 @@ class AdoptTests(unittest.TestCase):
         client_from_env.assert_not_called()
 
 
+
+
+class PublishDraftTagTests(unittest.TestCase):
+    """Draft PATCHes must always include tag_name so GitHub never resets the release to untagged-<hash>."""
+
+    NAMES = ["cmux-macos.dmg", "appcast.xml"]
+
+    def make_client(self, *, prerelease=True):
+        draft = {"id": 485186225, "tag_name": "v2.0.0", "name": "v2.0.0", "draft": True, "prerelease": prerelease}
+        return FakeReleases([draft], {485186225: self.NAMES})
+
+    def publish_args(self, **overrides):
+        defaults = dict(
+            tag="v2.0.0", release_id=485186225, expect_asset=list(self.NAMES), expect_count=2,
+            name=None, target_commitish=None, body_file=None, generate_notes=False,
+            prerelease="false", make_latest="true",
+        )
+        defaults.update(overrides)
+        return finalize.argparse.Namespace(**defaults)
+
+    def test_publish_draft_with_prerelease_patch_preserves_tag_name(self):
+        client = self.make_client(prerelease=True)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(prerelease="false", make_latest="true"))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(patches, [
+            {"tag_name": "v2.0.0", "prerelease": False},
+            {"tag_name": "v2.0.0", "draft": False, "make_latest": "true"},
+        ])
+        published = client.table[485186225]
+        self.assertEqual(published["tag_name"], "v2.0.0")
+        self.assertFalse(published["draft"])
+        self.assertFalse(published["prerelease"])
+
+    def test_publish_draft_without_metadata_fields_still_sends_tag_name(self):
+        client = self.make_client(prerelease=False)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(prerelease=None, make_latest="false"))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(patches, [
+            {"tag_name": "v2.0.0", "draft": False, "make_latest": "false"},
+        ])
+        self.assertEqual(client.table[485186225]["tag_name"], "v2.0.0")
+        self.assertFalse(client.table[485186225]["draft"])
+
+    def test_publish_draft_with_metadata_and_generated_notes_sends_tag_name_on_every_patch(self):
+        client = self.make_client(prerelease=True)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(
+                name="v2.0.0", target_commitish="abc123", generate_notes=True,
+                prerelease="false", make_latest="false",
+            ))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(len(patches), 2)
+        self.assertTrue(all(body.get("tag_name") == "v2.0.0" for body in patches))
+        self.assertEqual(client.table[485186225]["tag_name"], "v2.0.0")
+        self.assertEqual(client.table[485186225]["body"], "notes")
 
 if __name__ == "__main__":
     unittest.main()

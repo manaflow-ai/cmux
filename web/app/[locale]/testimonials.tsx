@@ -3,7 +3,7 @@ export const testimonials = [
     key: "mitchellh",
     name: "Mitchell Hashimoto",
     handle: "@mitchellh",
-    subtitle: "Creator of Ghostty and founder of HashiCorp",
+    subtitleKey: "mitchellh",
     avatar: "/avatars/mitchellh.jpg",
     text: "Another day another libghostty-based project, this time a macOS terminal with vertical tabs, better organization/notifications, embedded/scriptable browser specifically targeted towards people who use a ton of terminal-based agentic workflows.",
     lang: "en",
@@ -25,7 +25,7 @@ export const testimonials = [
     key: "schrockn",
     name: "Nick Schrock",
     handle: "@schrockn",
-    subtitle: "Creator of Dagster. GraphQL co-creator.",
+    subtitleKey: "schrockn",
     avatar: "/avatars/schrockn.jpg",
     text: "This is exactly the product I've been looking for. After two hours this am I've in love.",
     lang: "en",
@@ -36,7 +36,7 @@ export const testimonials = [
     key: "egrefen",
     name: "Edward Grefenstette",
     handle: "@egrefen",
-    subtitle: "Director of Research at Google DeepMind",
+    subtitleKey: "egrefen",
     avatar: "/avatars/egrefen.jpg",
     text: "I've been using this all weekend and it's amazing.",
     lang: "en",
@@ -424,9 +424,9 @@ export function getTestimonialSubtitle(
     }
   }
 
-  if ("subtitle" in testimonial && testimonial.subtitle) {
-    return testimonial.subtitle;
-  }
+  // Every subtitle is a translated subtitleKey now; a plain `subtitle` is English-only.
+  const plain = (testimonial as { subtitle?: string }).subtitle;
+  if (plain) return plain;
 
   return null;
 }

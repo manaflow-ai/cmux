@@ -3,6 +3,7 @@ import argparse
 import importlib.util
 import json
 import os
+import select
 from pathlib import Path
 import signal
 import shutil
@@ -1103,40 +1104,49 @@ class WarmSlotTest(unittest.TestCase):
             sys.executable, "-c",
             "import time; print('SwiftCompile crash', flush=True); time.sleep(30)",
         ]
-        proc = subprocess.Popen(
-            [
-                sys.executable, str(HELPER), "warm", *self.common(),
-                "--target", self.base, "--", *slow,
-            ],
-            cwd=ROOT,
-            env=fake_env(),
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        inflight_path = self.state / "slots/slot/inflight.json"
-        deadline = time.time() + 5
-        while time.time() < deadline and not inflight_path.exists():
-            time.sleep(0.05)
-        self.assertTrue(inflight_path.exists())
-        inflight = json.loads(inflight_path.read_text())
-        while inflight.get("process_group") is None and time.time() < deadline:
-            time.sleep(0.05)
-            inflight = json.loads(inflight_path.read_text())
-        os.kill(proc.pid, signal.SIGKILL)
-        proc.communicate(timeout=5)
-        pgid = inflight["process_group"]
+        inflight_ready_r, inflight_ready_w = os.pipe()
+        proc = None
         try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        deadline = time.time() + 5
-        while time.time() < deadline:
+            proc = subprocess.Popen(
+                [
+                    sys.executable, str(HELPER), "warm", *self.common(),
+                    "--target", self.base,
+                    "--inflight-ready-fd", str(inflight_ready_w),
+                    "--", *slow,
+                ],
+                cwd=ROOT,
+                env=fake_env(),
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                pass_fds=(inflight_ready_w,),
+            )
+        finally:
+            os.close(inflight_ready_w)
+
+        try:
+            ready, _, _ = select.select([inflight_ready_r], [], [], 30)
+            self.assertTrue(ready, "warm helper did not publish its process-group identity")
+            os.read(inflight_ready_r, 1)
+            inflight_path = self.state / "slots/slot/inflight.json"
+            inflight = json.loads(inflight_path.read_text())
+            self.assertIsNotNone(inflight["process_group"])
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.communicate(timeout=5)
+            pgid = inflight["process_group"]
             try:
-                os.killpg(pgid, 0)
+                os.killpg(pgid, signal.SIGKILL)
             except ProcessLookupError:
-                break
-            time.sleep(0.05)
+                pass
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                try:
+                    os.killpg(pgid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+        finally:
+            os.close(inflight_ready_r)
 
         planned = self.call("plan", *self.common(), "--target", self.base)
         self.assertEqual(planned["reason"], "recovery_required")

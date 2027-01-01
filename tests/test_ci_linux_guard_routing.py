@@ -16,6 +16,7 @@ import yaml
 from test_ci_change_areas import (
     linux_preflight_needs,
     module,
+    run_detect_step_for_paths,
     run_guard_status,
     run_linux_preflight,
     run_platform_gate,
@@ -70,6 +71,32 @@ def route(paths, event="pull_request", macos="false"):
 
 
 class LinuxGuardRoutingTests(unittest.TestCase):
+    def test_candidate_registrations_keep_release_guards_without_a_mac(self):
+        registry = "tests/test-execution.toml"
+        guards = ".github/workflows/ci-guards.yml"
+        head = (ROOT / registry).read_text(encoding="utf-8")
+        for name, extra, group in (
+            ("stable_candidate_preview", ".github/workflows/stable-candidate-preview.yml", "release-notary"),
+            ("prepare_candidate_plan", "docs/ci/prepare-candidate.md", "release-tooling"),
+        ):
+            with self.subTest(name=name):
+                test = f"tests/test_{name}.py"
+                registration = f'[[test]]\npath = "{test}"\nlane = "linux-guard"\n'
+                self.assertIn(registration, head)
+                self.assertIn(group, groups_for_path(test))
+                paths = [guards, extra, f"scripts/{name}.py", registry, test]
+                files = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
+                _, outputs = run_detect_step_for_paths(
+                    paths,
+                    base_files={registry: head.replace(registration, ""), guards: files[guards].replace(test, "old.py")},
+                    head_files=files,
+                )
+                for area in ("macos", "release_build", "cli", "swift_packages"):
+                    self.assertIn(f"{area}=false", outputs)
+                routes, groups = route_decision(paths, macos="false")
+                self.assertEqual(routes["linux_guard_tests"], "true")
+                self.assertIn(group, groups)
+
     def test_guard_ownership_manifest_has_no_duplicate_literal_keys(self):
         source = (ROOT / "scripts/ci/workflow_guard_groups.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -104,7 +131,8 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             "ref: ${{ inputs.ref }}",
             workflow_job_block("resolve-ref", workflow_path),
         )
-        self.assertIn("blacksmith-4vcpu-ubuntu-2404", changes)
+        # A Linux runner: the persistent pool label same-repository jobs name (#47956), or Blacksmith.
+        self.assertTrue("'cmux-linux'" in changes or "blacksmith-4vcpu-ubuntu-2404" in changes, changes)
         self.assertIn("Detect cloud-machine package changes", changes)
         self.assertIn("/pulls/{pr_number}/files?per_page=100&page={page}", changes)
         self.assertIn('startswith("Packages/macOS/CmuxCloudMachines/")', changes)
@@ -171,13 +199,13 @@ class LinuxGuardRoutingTests(unittest.TestCase):
 
     def test_testflight_change_routes_only_observing_test_groups(self):
         outputs, groups = route_decision([
-            ".github/workflows/ios-testflight.yml",
             "ios/scripts/upload-testflight.sh",
             "tests/test_ios_appstore_lane_identity.py",
         ])
         # ci-guards.yml shows workflow-guard-tests running the TestFlight lane
-        # identity test, and PATH_OWNERS declares the other two as its indirect
-        # inputs. No history, CLI, or source-lint step reads any of them.
+        # identity test, and PATH_OWNERS declares the upload script as its
+        # indirect input. No history, CLI, or source-lint step reads either.
+        # (The retired ios-testflight.yml used to add preflight and ci here.)
         self.assertEqual(outputs, {
             "linux_guard_tests": "true", "linux_guard_history": "false",
             "linux_guard_cli": "false", "linux_guard_source": "false",
@@ -186,7 +214,7 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         })
         self.assertEqual(
             groups,
-            ("preflight", "ci", "release-ios", "quality-determinism"),
+            ("release-ios", "quality-determinism"),
         )
 
     def test_unknown_and_policy_inputs_fail_open_to_every_test_group(self):

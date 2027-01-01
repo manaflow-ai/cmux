@@ -86,14 +86,14 @@ extension TabManager {
     func publishCmuxWorkspaceSelectedChange(from previousWorkspaceId: UUID?) {
         AppDelegate.shared?.workspacePresenceController.refreshSelection()
         guard let selectedTabId,
-              let workspace = tabs.first(where: { $0.id == selectedTabId }) else { return }
+              let workspace = workspacesById[selectedTabId] else { return }
         CmuxEventBus.shared.publishWorkspaceSelected(
             workspaceId: workspace.id,
             title: workspace.cmuxEventWorkspaceTitle,
             customTitle: workspace.customTitle,
             currentDirectory: workspace.currentDirectory,
             previousWorkspaceId: previousWorkspaceId,
-            index: tabs.firstIndex(where: { $0.id == workspace.id }),
+            index: workspaces.tabIndex(id: workspace.id),
             tabCount: tabs.count
         )
     }
