@@ -17,99 +17,87 @@ import QuartzCore
 /// per-element font-smoothing mode WebKit uses (`shouldSmoothFonts = false` for `-webkit-font-smoothing:
 /// antialiased` HTML pill text, `shouldSmoothFonts = true` for HTML5 `<canvas>` prompt glyphs) so
 /// font weight, glyph shape, and sRGB color match `.imm-bb-intro-terminal` identically on handoff.
-private final class SplashOpeningTerminalContentView: NSView {
+final class SplashOpeningTerminalContentView: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
+    private static let cardBg = NSColor(srgbRed: 15.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0, alpha: 1).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let topRimColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let dotColors: [CGColor] = [
+        NSColor(srgbRed: 1.0, green: 95.0 / 255.0, blue: 87.0 / 255.0, alpha: 1).cgColor, // colour-allow: approved immersive onboarding studio palette
+        NSColor(srgbRed: 254.0 / 255.0, green: 188.0 / 255.0, blue: 46.0 / 255.0, alpha: 1).cgColor, // colour-allow: approved immersive onboarding studio palette
+        NSColor(srgbRed: 40.0 / 255.0, green: 200.0 / 255.0, blue: 64.0 / 255.0, alpha: 1).cgColor, // colour-allow: approved immersive onboarding studio palette
+    ]
+    private static let pillRect = CGRect(x: 79, y: 6, width: 186, height: 30)
+    private static let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 8.5, cornerHeight: 8.5, transform: nil)
+    private static let pillStrokePath = CGPath(roundedRect: pillRect.insetBy(dx: 0.25, dy: 0.25), cornerWidth: 8.25, cornerHeight: 8.25, transform: nil)
+    private static let pillFillColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.068).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let pillStrokeColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.055).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let plusStrokeColor = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.52).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static let innerRimColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.11).cgColor // colour-allow: approved immersive onboarding studio palette
+    // The page's weights are the font's own axis values: 600 for the glyph, 500 for the label.
+    private static let glyphAttr: NSAttributedString = {
+        let font = NSFont.monospacedSystemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.regular).withPageWeight(600)
+        let color = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.56) // colour-allow: approved immersive onboarding studio palette
+        return NSAttributedString(string: ">_", attributes: [.font: font, .foregroundColor: color])
+    }()
+    private static let glyphSize = glyphAttr.size()
+    private static let labelAttr: NSAttributedString = {
+        let font = NSFont.systemFont(ofSize: TypeScale.Base.body, weight: TypeScale.regular).withPageWeight(500)
+        let color = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.78) // colour-allow: approved immersive onboarding studio palette
+        return NSAttributedString(string: "~", attributes: [.font: font, .foregroundColor: color])
+    }()
+    private static let labelSize = labelAttr.size()
+    private(set) var cachedBoundsPaths: (bounds: CGRect, card: CGPath, rim: CGPath)?
+
+    private func boundsPaths(for rect: CGRect) -> (card: CGPath, rim: CGPath) {
+        if let cached = cachedBoundsPaths, cached.bounds == rect { return (cached.card, cached.rim) }
+        let cardR = min(15, min(rect.width, rect.height) / 2)
+        let card = CGPath(roundedRect: rect, cornerWidth: cardR, cornerHeight: cardR, transform: nil)
+        let rimRect = rect.insetBy(dx: 0.25, dy: 0.25)
+        let rimR = max(0, min(14.75, min(rimRect.width, rimRect.height) / 2))
+        let rim = CGPath(roundedRect: rimRect, cornerWidth: rimR, cornerHeight: rimR, transform: nil)
+        cachedBoundsPaths = (rect, card, rim)
+        return (card, rim)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let w = bounds.width
-        let h = bounds.height
+        let w = bounds.width, h = bounds.height
         guard w > 10, h > 10 else { return }
+        let paths = boundsPaths(for: bounds)
 
         ctx.saveGState()
-        // Clip to exact circular 15pt CSS `border-radius`.
-        let cardPath = CGPath(roundedRect: bounds, cornerWidth: 15, cornerHeight: 15, transform: nil)
-        ctx.addPath(cardPath)
-        ctx.clip()
-
-        // Fill `#0f1116` in sRGB.
-        ctx.setFillColor(NSColor(srgbRed: 15.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0, alpha: 1).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.fill(bounds)
-
-        // Match `.imm-bb-window-rim`: `inset 0 1px 0 rgba(255,255,255,0.22)` + `inset 0 0 0 0.5px rgba(255,255,255,0.11)`.
-        ctx.setFillColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.fill(CGRect(x: 0, y: 0, width: w, height: 1.0))
+        // Clip to exact circular 15pt CSS `border-radius`, fill `#0f1116` + top 1px rim in sRGB.
+        ctx.addPath(paths.card); ctx.clip()
+        ctx.setFillColor(Self.cardBg); ctx.fill(bounds)
+        ctx.setFillColor(Self.topRimColor); ctx.fill(CGRect(x: 0, y: 0, width: w, height: 1.0))
 
         // Traffic lights: 12x12 at (15, 15) gap 8.
-        let barH: CGFloat = 42
-        let dotSize: CGFloat = 12
-        let dotLeft: CGFloat = 15
-        let dotTop: CGFloat = 15
-        let dotGap: CGFloat = 8
-        let dotColors: [NSColor] = [
-            NSColor(srgbRed: 1.0, green: 95.0 / 255.0, blue: 87.0 / 255.0, alpha: 1), // colour-allow: approved immersive onboarding studio palette
-            NSColor(srgbRed: 254.0 / 255.0, green: 188.0 / 255.0, blue: 46.0 / 255.0, alpha: 1), // colour-allow: approved immersive onboarding studio palette
-            NSColor(srgbRed: 40.0 / 255.0, green: 200.0 / 255.0, blue: 64.0 / 255.0, alpha: 1), // colour-allow: approved immersive onboarding studio palette
-        ]
-        for (idx, color) in dotColors.enumerated() {
-            let dx = dotLeft + CGFloat(idx) * (dotSize + dotGap)
-            ctx.setFillColor(color.cgColor)
-            ctx.fillEllipse(in: CGRect(x: dx, y: dotTop, width: dotSize, height: dotSize))
+        let barH: CGFloat = 42, dotSize: CGFloat = 12, dotLeft: CGFloat = 15, dotTop: CGFloat = 15, dotGap: CGFloat = 8
+        for (idx, color) in Self.dotColors.enumerated() {
+            ctx.setFillColor(color)
+            ctx.fillEllipse(in: CGRect(x: dotLeft + CGFloat(idx) * (dotSize + dotGap), y: dotTop, width: dotSize, height: dotSize))
         }
 
         // Tab pill: 186x30 at left 79, vertically centered in 42px bar, circular r=8.5.
-        let pillW: CGFloat = 186
-        let pillH: CGFloat = 30
-        let pillX: CGFloat = 79
-        let pillY: CGFloat = (barH - pillH) * 0.5
-        let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
-        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 8.5, cornerHeight: 8.5, transform: nil)
-        ctx.setFillColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.068).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.addPath(pillPath)
-        ctx.fillPath()
-        let pillStrokeRect = pillRect.insetBy(dx: 0.25, dy: 0.25)
-        let pillStrokePath = CGPath(roundedRect: pillStrokeRect, cornerWidth: 8.25, cornerHeight: 8.25, transform: nil)
-        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.055).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.setLineWidth(0.5)
-        ctx.addPath(pillStrokePath)
-        ctx.strokePath()
+        ctx.setFillColor(Self.pillFillColor); ctx.addPath(Self.pillPath); ctx.fillPath()
+        ctx.setStrokeColor(Self.pillStrokeColor); ctx.setLineWidth(0.5); ctx.addPath(Self.pillStrokePath); ctx.strokePath()
 
         // Tab pill text (`>_` and `~`): `-webkit-font-smoothing: antialiased` -> `shouldSmoothFonts = false`.
         ctx.saveGState()
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
+        ctx.setAllowsAntialiasing(true); ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(ProcessFontSmoothing.chrome.smoothsStems)
         ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
-
-        // The page's weights are the font's own axis values: 600 for the glyph, 500 for the label.
-        let glyphFont = NSFont.monospacedSystemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.regular).withPageWeight(600)
-        let glyphColor = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.56) // colour-allow: approved immersive onboarding studio palette
-        let glyphAttr = NSAttributedString(string: ">_", attributes: [.font: glyphFont, .foregroundColor: glyphColor])
-        let glyphSize = glyphAttr.size()
-        // The page's flex row puts the pill's text half a point right of the padding, and the glyph
-        // half a point below the bar's middle (measured against the page, pixel for pixel).
-        let glyphX = pillX + 11.5
-        let glyphY = barH * 0.5 - glyphSize.height * 0.5 + 0.5
-        glyphAttr.draw(at: NSPoint(x: glyphX, y: glyphY))
-
-        let labelFont = NSFont.systemFont(ofSize: TypeScale.Base.body, weight: TypeScale.regular).withPageWeight(500)
-        let labelColor = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.78) // colour-allow: approved immersive onboarding studio palette
-        let labelAttr = NSAttributedString(string: "~", attributes: [.font: labelFont, .foregroundColor: labelColor])
-        let labelSize = labelAttr.size()
-        // CSS `.imm-bb-intro-term-pill` flex `padding: 0 11px; gap: 7px; align-items: center`.
-        let labelX = glyphX + glyphSize.width + 7.0
-        let labelY = barH * 0.5 - labelSize.height * 0.5
-        labelAttr.draw(at: NSPoint(x: labelX, y: labelY))
+        let glyphX = Self.pillRect.minX + 11.5
+        Self.glyphAttr.draw(at: NSPoint(x: glyphX, y: barH * 0.5 - Self.glyphSize.height * 0.5 + 0.5))
+        let labelX = glyphX + Self.glyphSize.width + 7.0
+        Self.labelAttr.draw(at: NSPoint(x: labelX, y: barH * 0.5 - Self.labelSize.height * 0.5))
         ctx.restoreGState()
 
         // Vector `+` matching `<svg width="13" height="13" viewBox="0 0 14 14">` in `.imm-bb-intro-term-plus`.
-        let plusCenterX: CGFloat = pillX + pillW + 8 + 2 + 12 + 0.5
-        let plusCenterY: CGFloat = barH * 0.5 + 0.5
+        let plusCenterX: CGFloat = Self.pillRect.maxX + 8 + 2 + 12 + 0.5, plusCenterY: CGFloat = barH * 0.5 + 0.5
         let plusArm: CGFloat = 4.75 * (13.0 / 14.0)
-        ctx.setStrokeColor(NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.52).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.setLineWidth(1.35 * (13.0 / 14.0))
-        ctx.setLineCap(.round)
+        ctx.setStrokeColor(Self.plusStrokeColor); ctx.setLineWidth(1.35 * (13.0 / 14.0)); ctx.setLineCap(.round)
         ctx.beginPath()
         ctx.move(to: CGPoint(x: plusCenterX, y: plusCenterY - plusArm))
         ctx.addLine(to: CGPoint(x: plusCenterX, y: plusCenterY + plusArm))
@@ -117,17 +105,8 @@ private final class SplashOpeningTerminalContentView: NSView {
         ctx.addLine(to: CGPoint(x: plusCenterX + plusArm, y: plusCenterY))
         ctx.strokePath()
 
-        // Keep the terminal canvas clean while `WKWebView` boots (no frozen static prompt/cursor).
-        // The live `~ % ▌` prompt wakes up seamlessly on frame 0 once `SplashBezelBounceStage` takes over.
-
         // Inner 0.5px rim matching `.imm-bb-window-rim` (`inset 0 0 0 0.5px rgba(255,255,255,0.11)`).
-        let rimRect = bounds.insetBy(dx: 0.25, dy: 0.25)
-        let rimPath = CGPath(roundedRect: rimRect, cornerWidth: 14.75, cornerHeight: 14.75, transform: nil)
-        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.11).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.setLineWidth(0.5)
-        ctx.addPath(rimPath)
-        ctx.strokePath()
-
+        ctx.setStrokeColor(Self.innerRimColor); ctx.setLineWidth(0.5); ctx.addPath(paths.rim); ctx.strokePath()
         ctx.restoreGState()
     }
 }
@@ -138,7 +117,7 @@ final class SplashOpeningTerminalView: NSView {
     private let glowLayer = CALayer()
     private let nearShadowLayer = CALayer()
     private let farShadowLayer = CALayer()
-    private let contentView = SplashOpeningTerminalContentView(); private var lastShadowSize: CGSize?
+    let contentView = SplashOpeningTerminalContentView(); private var lastShadowSize: CGSize?
 
     init(frame: NSRect, opticalScale: CGFloat = 0.64) {
         self.optScale = max(0.35, min(1.0, opticalScale))
@@ -210,9 +189,8 @@ final class SplashOpeningTerminalView: NSView {
             let path = bounds.width > 0 && bounds.height > 0 ? CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil) : nil
             for shadowLayer in [glowLayer, nearShadowLayer, farShadowLayer] { shadowLayer.frame = bounds; shadowLayer.shadowPath = path }
         }
-        contentView.frame = bounds
-        contentView.needsDisplay = true
-        wakeView.frame = bounds
+        if contentView.frame != bounds { contentView.frame = bounds; contentView.needsDisplay = true }
+        if wakeView.frame != bounds { wakeView.frame = bounds }
     }
 }
 

@@ -132,37 +132,31 @@ final class AgentPaneSessionInfoPanel: NSView {
 
     override func layout() {
         super.layout()
-        backing?.frame = bounds
-        stage.frame = bounds
-        let scale = max(0.1, magnification)
-        stage.bounds = CGRect(x: contentOffset.x / scale, y: contentOffset.y / scale,
-                              width: bounds.width / scale, height: bounds.height / scale)
-        // The whole panel's content, of which the stage shows the part on screen.
-        let whole = wholeSize ?? bounds.size
-        content.frame = CGRect(x: 0, y: 0, width: whole.width / scale, height: whole.height / scale)
-        edge.frame = CGRect(x: 0, y: 0, width: AgentPaneSessionInfoEdge.width, height: bounds.height)
+        if let backing, backing.frame != bounds { backing.frame = bounds }
+        if stage.frame != bounds { stage.frame = bounds }
+        let scale = max(0.1, magnification), whole = wholeSize ?? bounds.size
+        let stageBounds = CGRect(x: contentOffset.x / scale, y: contentOffset.y / scale, width: bounds.width / scale, height: bounds.height / scale)
+        if stage.bounds != stageBounds { stage.bounds = stageBounds }
+        let contentFrame = CGRect(x: 0, y: 0, width: whole.width / scale, height: whole.height / scale)
+        if content.frame != contentFrame { content.frame = contentFrame }
+        let edgeFrame = CGRect(x: 0, y: 0, width: AgentPaneSessionInfoEdge.width, height: bounds.height)
+        if edge.frame != edgeFrame { edge.frame = edgeFrame }
         applyHoles()
     }
 
     /// The page's open popups over the panel, in its coordinates (AgentPaneView+SessionInfo.swift).
-    /// The panel draws nothing and takes no clicks in them, so the popup the page draws under it shows
-    /// whole and keeps its hover and clicks; with none the panel is untouched.
-    var holes: [AgentPaneSessionInfoOverlay] = [] {
-        didSet { if holes != oldValue { applyHoles() } }
-    }
+    /// The panel draws nothing and takes no clicks in them; with none the panel is untouched.
+    var holes: [AgentPaneSessionInfoOverlay] = [] { didSet { if holes != oldValue { applyHoles() } } }
+    private(set) var cachedMask: (bounds: CGRect, holes: [AgentPaneSessionInfoOverlay], path: CGPath)?
 
     private func applyHoles() {
         let cut = holes.filter { $0.rect.intersects(bounds) }
-        guard !cut.isEmpty else {
-            if layer?.mask != nil { layer?.mask = nil }
-            return
-        }
+        guard !cut.isEmpty else { if layer?.mask != nil { layer?.mask = nil }; cachedMask = nil; return }
+        if let c = cachedMask, c.bounds == bounds, c.holes == cut, (layer?.mask as? CAShapeLayer)?.frame == bounds { return }
         wantsLayer = true
-        let mask = (layer?.mask as? CAShapeLayer) ?? CAShapeLayer()
-        mask.frame = bounds
-        mask.fillRule = .evenOdd
-        mask.path = Self.maskPath(bounds: bounds, holes: cut)
-        // A mask follows the popup at once: no implicit fade between reports.
+        let mask = (layer?.mask as? CAShapeLayer) ?? CAShapeLayer(), path = Self.maskPath(bounds: bounds, holes: cut)
+        cachedMask = (bounds, cut, path)
+        mask.frame = bounds; mask.fillRule = .evenOdd; mask.path = path
         mask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
         if layer?.mask !== mask { layer?.mask = mask }
     }
@@ -182,9 +176,11 @@ final class AgentPaneSessionInfoPanel: NSView {
     func yields(at point: CGPoint) -> Bool {
         holes.contains { hole in
             guard hole.rect.contains(point) else { return false }
-            let radius = max(0, min(hole.radius, hole.rect.width / 2, hole.rect.height / 2))
-            return CGPath(roundedRect: hole.rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-                .contains(point)
+            let r = max(0, min(hole.radius, hole.rect.width / 2, hole.rect.height / 2))
+            guard r > 0 else { return true }
+            let dx = max(hole.rect.minX + r - point.x, 0, point.x - (hole.rect.maxX - r))
+            let dy = max(hole.rect.minY + r - point.y, 0, point.y - (hole.rect.maxY - r))
+            return dx * dx + dy * dy <= r * r
         }
     }
 
