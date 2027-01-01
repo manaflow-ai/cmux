@@ -398,6 +398,14 @@ final class ConversationHeaderView: UIView {
         return false
     }
 
+    /// The avatar's and name's tap area in iPhone Duo's leading layout (``isLeading``), in this
+    /// view's space; nil in the centred one. A host's navigation bar still spans the top row there
+    /// (its items moved to the vertical bar) and takes those touches, so the host puts its own
+    /// target over this area (``ConversationViewController/headerLeadingInfoFrame``).
+    var leadingInfoTapFrame: CGRect? {
+        isLeading ? avatarTapButton.frame.union(namePillGlass.frame) : nil
+    }
+
     /// The header's height below the safe top: the 92 pt stack, or the
     /// compact bar's bottom, from the top it lays out from (``topLift``).
     var heightBelowSafeTop: CGFloat {

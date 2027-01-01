@@ -154,10 +154,7 @@ extension ChiefConversationScreen {
         }
         CmuxMobileToolbarItem(placement: .principal, hidden: true) {
             // In the title's place, so the tab's title ("Chief") never shows over the avatar.
-            Color.clear
-                .frame(width: 80, height: 44)
-                .contentShape(.rect)
-                .onTapGesture { link.container?.presentSettings() }
+            ChiefHeaderInfoTarget(leadingFrame: link.headerInfoFrame) { link.container?.presentSettings() }
                 .accessibilityHidden(true)
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -169,6 +166,45 @@ extension ChiefConversationScreen {
         // buttons there and the top-leading corner for the avatar and name. A custom view stays in
         // a horizontal bar unless it asks.
         .chiefVerticalPreferred()
+    }
+}
+
+/// The bar's tap target over the header's avatar and name, which open Chief's settings: the bar
+/// spans the header's row and takes its touches. The centred header's avatar is under the bar's
+/// middle, where an 80 pt target sits. iPhone Duo's leading header (the bar's items in the vertical
+/// bar) has the avatar and name in the top-leading corner, under the bar's empty row: there the
+/// target spans the row and takes a tap that lands on them (`leadingFrame`, window space), and the
+/// rest of the row stays inert, as before (Aziz, 2026-12-21: tapping the header did nothing).
+struct ChiefHeaderInfoTarget: View {
+    let leadingFrame: CGRect?
+    let open: () -> Void
+
+    var body: some View {
+        if let leadingFrame {
+            // The bar sizes a principal item to its ideal width (a bare `maxWidth: .infinity` came
+            // out 10 pt wide): ask for more than any row, and the bar gives it the whole row.
+            Color.clear
+                .frame(idealWidth: Self.rowIdealWidth, maxWidth: .infinity, minHeight: 44)
+                .fixedSize(horizontal: true, vertical: false)
+                .contentShape(.rect)
+                .onTapGesture(coordinateSpace: .global) { location in
+                    if Self.opens(at: location, leadingFrame: leadingFrame) { open() }
+                }
+        } else {
+            Color.clear
+                .frame(width: 80, height: 44)
+                .contentShape(.rect)
+                .onTapGesture(perform: open)
+        }
+    }
+
+    /// Wider than any bar's row, so the bar clamps the item to the row it has.
+    static let rowIdealWidth: CGFloat = 2000
+
+    /// A tap in the bar's row opens the settings when it lands on the avatar or the name, across
+    /// their whole height and a little past them (the row is the bar's, so only `x` decides).
+    static func opens(at location: CGPoint, leadingFrame: CGRect) -> Bool {
+        location.x >= leadingFrame.minX - 8 && location.x <= leadingFrame.maxX + 8
     }
 }
 
@@ -276,6 +312,9 @@ struct ChiefBarTrailing: UIViewRepresentable {
     @ObservationIgnored var focusedComposer = false
     /// The top toast's top edge in the screen: 4 pt under the header, or under Chief's bar while one shows.
     var toastTop: CGFloat = 0
+    /// iPhone Duo's leading header: the avatar and name in the window's space, where the bar's tap
+    /// target goes (``ChiefHeaderInfoTarget``); nil for the centred header.
+    var headerInfoFrame: CGRect?
     /// The root's top toast shows: it says why Chief is not answering, so the header's
     /// "Connecting…" line stays off (one thing said once).
     @ObservationIgnored var toastShows = false {
@@ -767,6 +806,14 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         }
     }
 
+    /// Where the bar's header target goes (``ChiefHeaderInfoTarget``): the leading header's avatar and
+    /// name in the window's space, or nil for the centred header.
+    private func placeHeaderInfoTarget() {
+        guard let screenLink else { return }
+        let frame = conversation.headerLeadingInfoFrame.map { conversation.view.convert($0, to: nil) }
+        if screenLink.headerInfoFrame != frame { screenLink.headerInfoFrame = frame }
+    }
+
     /// The root's top toast sits 4 pt under the header, or under Chief's bar while one shows
     /// (``ChiefScreenLink/toastTop``), so it covers neither.
     private func placeRootToast() {
@@ -1057,6 +1104,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         layoutQuestionBar()
         placeRootToast()
         layoutToastMark()
+        placeHeaderInfoTarget()
         // The keyboard moved the field: the list follows it.
         if !slashSuggestions.isHidden { updateSlashSuggestions() }
     }
