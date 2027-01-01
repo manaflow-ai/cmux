@@ -7,6 +7,13 @@ import CmuxMobileTransport
 import Foundation
 import Observation
 
+extension AgentQuestion {
+    /// Only a background Codex ask whose actual reject option is Skip can produce a skip receipt.
+    package var offersBackgroundSkip: Bool {
+        source.harness == .codex && source.async == true && source.rejectOption == "skip" && source.answerOption != "skip"
+    }
+}
+
 /// One prompt and everything the agent did for it.
 public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public enum Status: String, Hashable, Sendable, Codable { case running, completed, cancelled, failed }
@@ -1411,8 +1418,7 @@ public final class AgentChatStore {
                         : optionId == question.source.answerOption)
                     if answered {
                         question.state = .answered(question.recordedAnswer(answers, optionId: optionId))
-                    } else if question.source.harness == .codex, question.source.async == true,
-                              question.source.rejectOption == "skip", optionId == "skip" {
+                    } else if question.offersBackgroundSkip, optionId == "skip" {
                         question.state = .skipped
                     } else {
                         // Withdrawal and session teardown both produce a cancellation with no option.

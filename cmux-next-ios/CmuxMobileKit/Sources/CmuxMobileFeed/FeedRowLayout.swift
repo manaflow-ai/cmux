@@ -504,7 +504,12 @@ private struct FeedRowBuilder {
         }
         switch item.kind {
         case .question(let question):
-            if case .answered(let answer) = question.state { return answeredLayout(question, answer) }
+            if case .answered(let answer) = question.state {
+                if question.offersBackgroundSkip, answer.selections.isEmpty, let resolution = item.resolution {
+                    return secondaryLine("checkmark.circle", resolution)
+                }
+                return answeredLayout(question, answer)
+            }
             if let label = question.state.cancellationLabel { return secondaryLine(label.symbol, label.title) }
             let card = questionLayout(question)
             // A terminal agent's question: answered here, or in its terminal.

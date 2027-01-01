@@ -1782,6 +1782,19 @@ public final class FeedStore {
         }
     }
 
+    /// A read of the journal or a local decline finished. Only refine the same closed card.
+    package func recordClosure(_ state: AgentQuestion.State, for expected: FeedItem) {
+        mutate(expected.id) { item in
+            guard item.macID == expected.macID, item.createdAt == expected.createdAt, item.attempt == expected.attempt,
+                  item.kind == expected.kind, item.resolution == expected.resolution, item.resolution != nil,
+                  case .question(var question) = item.kind, question.offersBackgroundSkip,
+                  state == .skipped || state == .cancelled else { return }
+            question.state = state
+            item.kind = .question(question)
+            item.resolution = state == .skipped ? "Skipped" : "Cancelled"
+        }
+    }
+
     public func answer(_ id: String, answer: AgentQuestionAnswer) {
         if let actions, let item = item(id: id), case .question(let question) = item.kind {
             let attempt = item.attempt + 1
@@ -1820,10 +1833,15 @@ public final class FeedStore {
             $0.resolution = "Declined"
             $0.isRead = true
         }
-        guard let actions else { return }
+        let skip = question.offersBackgroundSkip ? self.item(id: id) : nil
+        guard let actions else {
+            if let skip { recordClosure(.skipped, for: skip) }
+            return
+        }
         Task {
             do {
                 try await actions.decline(item, question: question)
+                if let skip { recordClosure(.skipped, for: skip) }
             } catch {
                 if actions.isAlreadyAnswered(error) { return settleAnsweredElsewhere(id, attempt: attempt) }
                 mutate(id) {

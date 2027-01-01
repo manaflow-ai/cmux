@@ -14,6 +14,8 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/CardViews.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveFeed.swift",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/CodexQuestionReplayTests.swift"
   ]
 }

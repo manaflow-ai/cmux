@@ -1,6 +1,8 @@
 import CmuxAgentQuestion
 @testable import CmuxMobileAgentChat
 @testable import CmuxMobileLive
+import CmuxMobileFeed
+import CmuxMobileTransport
 import Foundation
 import Testing
 
@@ -128,5 +130,134 @@ import Testing
             #expect(store.turns.last?.question("p")?.state == .cancelled)
             #expect(source.sent.isEmpty)
         }
+    }
+
+    @Test func feedAndChatAgreeOnRecordedDecisions() async throws {
+        for (outcome, expected) in [
+            (#"{"outcome":"selected","optionId":"skip"}"#, AgentQuestion.State.skipped),
+            (#"{"outcome":"cancelled","optionId":"skip"}"#, .cancelled),
+            (#"{"outcome":"selected","optionId":"unknown"}"#, .cancelled),
+        ] {
+            let source = Source()
+            let chat = AgentChatStore(source: source)
+            try start(chat)
+            try apply("turn_result", #"{"turnId":"t","status":"completed"}"#, to: chat)
+            let decision = #"{"permissionId":"p","outcome":\#(outcome)}"#
+            try apply("permission_decision", decision, to: chat)
+            let request = ask("async")
+            let late = expected == .skipped ? #"{"outcome":"cancelled"}"# : #"{"outcome":"selected","optionId":"skip"}"#
+            let page = #"""
+            {"events":[
+              {"sessionId":"s","seq":1,"dir":"mux","kind":"permission_request","msg":\#(request)},
+              {"sessionId":"s","seq":2,"dir":"mux","kind":"permission_decision","msg":\#(decision)},
+              {"sessionId":"s","seq":3,"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p","outcome":\#(late)}}]}
+            """#
+            let log = CommandLog()
+            let mac = MockMacLink { _, data in
+                guard let rpc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let method = rpc["method"] as? String, let id = rpc["id"] else { return [] }
+                func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+                switch method {
+                case "initialize": return [reply(#"{"protocolVersion":1}"#)]
+                case "_acpmux/events": log.append(method, nil); return [reply(page)]
+                case "_acpmux/permission_respond": log.append(method, nil); return [reply("{}")]
+                default: return [reply(#"{"sessions":[]}"#)]
+                }
+            }
+            let hub = AcpmuxHub()
+            await hub.bind(try await mac.openChannel(service: "acpmux", args: [:]))
+            let store = FeedStore(items: [])
+            let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+            store.actions = feed
+            let body = try JSONDecoder().decode(JSONValue.self, from: Data(request.utf8))
+            let pending = AcpmuxHub.WatchEvent.permissionPending(sessionID: "s", permissionID: "p", request: try #require(body["request"]))
+            feed.handle(pending, sessions: [:])
+            let row = try #require(AcpmuxSession(.object(["sessionId": .string("s"), "lastSeq": .number(3)])))
+            let event = AcpmuxHub.WatchEvent.sessionChanged(row, recordKind: "permission_decision", seq: 3)
+            feed.handle(event, sessions: [:])
+            feed.handle(event, sessions: [:])
+            #expect(store.item(id: "ask-p")?.needsYou == false)
+            try await waitUntil("the recorded decision") {
+                guard case .question(let question) = store.item(id: "ask-p")?.kind else { return false }
+                return question.state == expected
+            }
+            feed.handle(pending, sessions: [:])
+            #expect(store.items.count == 1)
+            #expect(feed.waitingFor.isEmpty)
+            #expect(chat.turns.last?.question("p")?.state == expected)
+            #expect(source.sent.isEmpty)
+            #expect(log.count == 1 && log.contains("_acpmux/events"))
+        }
+    }
+
+    @Test func feedDeclineNeedsASuccessfulSendAndAnOfferedBackgroundSkip() async throws {
+        for (delivery, fails) in [("async", false), ("async", true), ("sync", false)] {
+            let log = CommandLog()
+            let mac = MockMacLink { _, data in
+                guard let rpc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let method = rpc["method"] as? String, let id = rpc["id"] else { return [] }
+                func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+                switch method {
+                case "initialize": return [reply(#"{"protocolVersion":1}"#)]
+                case "_acpmux/permission_respond":
+                    let params = rpc["params"] as? [String: Any]
+                    log.append(params?["optionId"] as? String ?? "-", nil)
+                    if fails { return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"Send failed"}}"#.utf8)] }
+                    return [reply("{}")]
+                default: return [reply(#"{"sessions":[]}"#)]
+                }
+            }
+            let hub = AcpmuxHub()
+            await hub.bind(try await mac.openChannel(service: "acpmux", args: [:]))
+            let store = FeedStore(items: [])
+            let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+            store.actions = feed
+            let body = try JSONDecoder().decode(JSONValue.self, from: Data(ask(delivery).utf8))
+            feed.handle(.permissionPending(sessionID: "s", permissionID: "p", request: try #require(body["request"])), sessions: [:])
+            #expect(log.count == 0)
+            store.decline("ask-p")
+            store.decline("ask-p")
+            try await waitUntil("the Feed decline to settle") {
+                guard let item = store.item(id: "ask-p"), log.contains("skip") else { return false }
+                return fails ? item.error != nil : item.resolution == (delivery == "async" ? "Skipped" : "Declined")
+            }
+            guard case .question(let question) = store.item(id: "ask-p")?.kind else { Issue.record("Missing question"); return }
+            #expect(question.state == (fails ? .pending : delivery == "async" ? .skipped : .cancelled))
+            #expect(log.count == 1)
+        }
+    }
+
+    @Test func feedIgnoresUnrelatedTruncatedAndStaleReceipts() throws {
+        let store = FeedStore(items: [])
+        let feed = LiveFeed(store: store, hub: nil, place: { _ in nil })
+        func json(_ text: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
+        let request = ask("async")
+        let body = try json(request)
+        feed.handle(.permissionPending(sessionID: "s", permissionID: "p", request: try #require(body["request"])), sessions: [:])
+        let row = try #require(AcpmuxSession(.object(["sessionId": .string("s"), "lastSeq": .number(2)])))
+        feed.handle(.sessionsRead([row]), sessions: [:])
+        let closed = try #require(store.item(id: "ask-p"))
+        #expect(closed.resolution == "Resolved")
+        #expect(!closed.needsYou)
+        let original = #"{"sessionId":"s","seq":1,"dir":"mux","kind":"permission_request","msg":\#(request)}"#
+        let skip = #"{"sessionId":"s","seq":2,"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p","outcome":{"outcome":"selected","optionId":"skip"}}}"#
+        for page in [
+            [skip], [skip, original, skip],
+            [original.replacingOccurrences(of: "Season?", with: "Different?"), skip],
+            [original, skip.replacingOccurrences(of: "permission_decision", with: "permission_resolved")],
+            [original, skip.replacingOccurrences(of: "mux", with: "in")],
+            [original, skip.replacingOccurrences(of: #""s""#, with: #""other""#)],
+            [original, skip.replacingOccurrences(of: "selected", with: "expired")],
+            [original, skip.replacingOccurrences(of: #""skip""#, with: "false")],
+            [original, skip.replacingOccurrences(of: "2", with: "3")],
+        ] {
+            feed.recordClosures(try page.map(json), for: ["p": closed], sessionID: "s", through: 2)
+            #expect(store.item(id: "ask-p") == closed)
+        }
+        var newer = closed
+        newer.attempt += 1
+        store.upsert(newer, atTop: false)
+        feed.recordClosures(try [original, skip].map(json), for: ["p": closed], sessionID: "s", through: 2)
+        #expect(store.item(id: "ask-p") == newer)
     }
 }
