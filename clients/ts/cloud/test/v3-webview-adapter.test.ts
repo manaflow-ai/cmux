@@ -362,6 +362,33 @@ describe("Cloud v3 Webview / Mobile Transport Adapter", () => {
     }
   })
 
+  it("accepts caller cancellation on WebKit without AbortSignal.any", async () => {
+    let calls = 0
+    const adapter = createCloudClient({
+      baseUrl: "https://home.invalid",
+      token: () => "fixture",
+      resilientTransportEnabled: true,
+      fetch: (async () => { calls++; return jsonRes({ ok: true }) }) as unknown as typeof fetch
+    }).createHomeV3WebviewAdapter({
+      vmId: "home", tenantId: "team", fencingEpoch: () => 1, networkMonitor: new ControllableNetwork(true)
+    })
+    const caller = new AbortController()
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, "any")
+    try {
+      Reflect.deleteProperty(AbortSignal, "any")
+      expect(AbortSignal.any).toBeUndefined()
+      const sent = await adapter.sendPrompt({ clientMsgId: "sent", prompt: "first" }, caller.signal)
+      expect(sent.ok).toBe(true)
+      caller.abort(new Error("caller stopped"))
+      await expect(adapter.sendPrompt({ clientMsgId: "later", prompt: "second" }, caller.signal))
+        .rejects.toThrow("caller stopped")
+      expect(calls).toBe(1)
+    } finally {
+      if (any) Object.defineProperty(AbortSignal, "any", any)
+      adapter.dispose()
+    }
+  })
+
   it("stops a direct send in backoff on disposal even with a caller signal", async () => {
     const sleeping = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
