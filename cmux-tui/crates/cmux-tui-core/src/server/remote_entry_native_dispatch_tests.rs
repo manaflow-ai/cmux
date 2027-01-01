@@ -321,7 +321,6 @@ fn native_data_frames_reach_only_the_owner() {
         crate::fs_ops::FS_WRITE_ZSTD_CAPABILITY,
         crate::fs_ops::FS_WRITE_NOFOLLOW_CAPABILITY,
         crate::fs_ops::FS_READ_NOFOLLOW_CAPABILITY,
-        crate::fs_ops::FS_WATCH_CAPABILITY,
         crate::git_seed::GIT_SEED_CAPABILITY,
         crate::git_seed::GIT_SEED_EXPORT_CAPABILITY,
         crate::git_seed::GIT_SEED_HOLD_CAPABILITY,

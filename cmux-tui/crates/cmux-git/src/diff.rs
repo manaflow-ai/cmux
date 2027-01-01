@@ -143,24 +143,6 @@ pub fn between(repository: &Repository, from: String, to: String) -> Comparison 
     }
 }
 
-/// `branch` comparison against an explicit base ref (merge base of HEAD and `base`
-/// against the working tree plus untracked files).
-pub fn branch_with_base(repository: &Repository, base: &str) -> Result<Comparison, ScopeError> {
-    let arguments = ["merge-base", "HEAD", base];
-    let merge_base = match repository.run(&arguments, MAX_SMALL_OUTPUT_BYTES) {
-        Ok(output) => String::from_utf8_lossy(&output.stdout).trim().to_string(),
-        Err(GitFailure::Exit(_)) => return Err(ScopeError::NoMergeBase { base: base.to_string() }),
-        Err(failure) => return Err(ScopeError::Git(failure)),
-    };
-    Ok(Comparison {
-        revisions: Some(vec![merge_base.clone()]),
-        cached: false,
-        untracked: true,
-        head: repository.commit("HEAD"),
-        base: Some(merge_base),
-    })
-}
-
 /// The merge base of HEAD and [`Repository::base_branch`].
 pub fn merge_base(repository: &Repository) -> Result<String, ScopeError> {
     let Some((reference, short)) = repository.base_branch() else {

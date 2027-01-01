@@ -78,7 +78,9 @@ public final class DiffPageProvider: PageProvider {
     var spentOpenGesture: TimeInterval?
 
     private struct RemoteSession {
-        let source: JSONValue; let scope: AgentPaneGitScope; let base: String?; let files: [JSONValue]
+        let source: JSONValue
+        let scope: AgentPaneGitScope
+        let files: [JSONValue]
     }
 
     private static let remoteHandshake: JSONValue = ["type": "handshake", "value": ["protocolVersion": 1, "capabilities": ["session.fileContents"]]]
@@ -292,7 +294,6 @@ public final class DiffPageProvider: PageProvider {
         guard let git else { throw PageError(code: "remoteUnavailable", message: "The remote git service is unavailable") }
         guard let source = params["source"] else { throw PageError.invalidParams("source is required") }
         let scope: AgentPaneGitScope
-        var base: String?
         let diff: JSONValue
         if source["kind"]?.stringValue == "patch" {
             guard let turn = host?.turn(for: tab.grant.repository) ?? tab.turn else {
@@ -303,29 +304,28 @@ public final class DiffPageProvider: PageProvider {
             } catch { throw remoteError(error) }
             scope = .uncommitted
         } else {
-            let baseRef = source["baseRef"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
             switch source["kind"]?.stringValue {
             case "staged": scope = .staged
             case "unstaged": scope = .unstaged
-            case "branch":
-                scope = baseRef == "HEAD" ? .uncommitted : .branch
-                if scope == .branch, let baseRef, !baseRef.isEmpty { base = baseRef }
+            case "branch": scope = source["baseRef"]?.stringValue == "HEAD" ? .uncommitted : .branch
             default: throw PageError.invalidParams("unsupported remote diff source")
             }
             do {
-                diff = try await git.diff(tab.grant.repository, scope: scope, includePatch: true, options: AgentPaneGitDiffOptions(base: base))
+                diff = try await git.diff(tab.grant.repository, scope: scope, includePatch: true)
             } catch { throw remoteError(error) }
         }
         let files = diff["files"]?.arrayValue ?? []
         guard !files.isEmpty else { throw PageError(code: "emptyDiff", message: "No changes to diff") }
-        let patch = DiffTurnPatch.make(diff)
+        let patch: String
         if source["kind"]?.stringValue == "patch" {
+            patch = DiffTurnPatch.make(diff)
             try await Self.writeTurnPatch(patch, to: tab.grant)
         } else {
+            patch = DiffTurnPatch.make(diff)
             try await Self.writeRemotePatch(patch, to: tab.grant)
         }
         let sessionID = params["sessionId"]?.stringValue ?? UUID().uuidString.lowercased()
-        sessions.insert(sessionID); remoteSessions[sessionID] = RemoteSession(source: source, scope: scope, base: base, files: files)
+        remoteSessions[sessionID] = RemoteSession(source: source, scope: scope, files: files)
         return Self.sessionOpened(sessionID: sessionID, source: source, requestPath: source["kind"]?.stringValue == "patch" ? DiffTurnPatch.requestPath : DiffSessionGrant.remotePatchRequestPath,
                                   token: tab.grant.token, byteLength: patch.utf8.count)
     }
@@ -340,7 +340,7 @@ public final class DiffPageProvider: PageProvider {
     private func remoteRequest(_ method: String, params: [String: JSONValue], tab: DiffTabReady) async throws -> JSONValue {
         switch method {
         case "branchList":
-            return try await DiffRemoteBranchesEngine.load(git: git, repository: tab.grant.repository, selectedBase: params["selectedBase"]?.stringValue, mapError: remoteError)
+            return ["type": "branches", "value": ["groups": []]]
         default:
             throw PageError(code: "remoteUnsupported", message: "The remote diff service does not support \(method)")
         }
@@ -359,7 +359,7 @@ public final class DiffPageProvider: PageProvider {
         let diff: JSONValue
         do {
             diff = try await git.diff(tab.grant.repository, scope: scope, includePatch: true,
-                                      options: AgentPaneGitDiffOptions(paths: [path], contextLines: Self.remoteFullFileContextLines, base: session.base))
+                                      options: AgentPaneGitDiffOptions(paths: [path], contextLines: Self.remoteFullFileContextLines))
         } catch { throw remoteError(error) }
         guard let file = diff["files"]?.arrayValue?.first(where: { $0["path"]?.stringValue == path }) else {
             throw PageError(code: "remoteFileUnavailable", message: "The remote file is no longer in this diff")

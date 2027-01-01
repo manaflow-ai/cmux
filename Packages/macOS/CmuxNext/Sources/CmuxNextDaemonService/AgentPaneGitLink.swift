@@ -22,9 +22,8 @@ public final class AgentPaneGitLink {
     private var userLink: AgentPaneGitLink?
     private let hello: ClientHelloIdentity?
     private var opening: Task<DaemonConnection, any Error>?
-    /// Active `fs.watch` subscriptions on this link's read connection.
-    let fileWatches = RemoteFileWatchRegistry()
-    /// Drains the connection's events and delivers `fs-changed` / lifecycle notices to `fileWatches`.
+    /// Reads and drops the connection's tree events: every handshake
+    /// subscribes, and nothing here uses them.
     private var drain: Task<Void, Never>?
 
     public convenience init(daemon: DaemonService, clientName: String = "cmux-next-agent-git") {
@@ -58,7 +57,7 @@ public final class AgentPaneGitLink {
     /// ``AgentPaneGitFailure``: the session host's resource error, or why
     /// the read got no answer (no connection, a timeout).
     public func read(_ request: AgentPaneGitRequest) async throws(AgentPaneGitFailure) -> Data {
-        try await read(request.operation, params: request.sessionHostParams, requiring: request.requiredCapability)
+        try await read(request.operation, params: request.sessionHostParams)
     }
 
     /// Session host read `operation` with `params` as sent (the Files page's `git.files.list`).
@@ -208,9 +207,6 @@ public final class AgentPaneGitLink {
         writeLink = nil
         userLink?.close()
         userLink = nil
-        drain?.cancel()
-        drain = nil
-        fileWatches.closeAll()
         let opening = opening
         self.opening = nil
         // task-owner: one bounded close of a connection nothing else holds
@@ -232,17 +228,10 @@ public final class AgentPaneGitLink {
                 await connection.close()
                 throw error
             }
-            drain?.cancel()
-            let watches = fileWatches
-            // task-owner: drains this connection's subscribe stream and forwards fs.watch events; cancelled on close
-            drain = Task { [weak watches] in
+            drain = Task {
                 do {
-                    for try await envelope in connection.events {
-                        guard let watches else { return }
-                        watches.deliver(envelope.event)
-                    }
+                    for try await _ in connection.events {}
                 } catch {}
-                watches?.handleDisconnect()
             }
             return connection
         }
@@ -266,8 +255,6 @@ extension AgentPaneGitRequest {
                 .merging(options.sessionHostParams) { first, _ in first }
         case .worktreeSetup(let cwd, let since):
             ["path": .string(cwd)].merging(since.map { ["since": JSONValue.string($0)] } ?? [:]) { first, _ in first }
-        case .branches(let cwd, let limit):
-            ["path": .string(cwd)].merging(limit.map { ["limit": JSONValue.number(Double($0))] } ?? [:]) { first, _ in first }
         }
     }
 }
@@ -278,7 +265,6 @@ extension AgentPaneGitDiffOptions {
         var params: [String: JSONValue] = [:]
         if !paths.isEmpty { params["paths"] = .array(paths.map(JSONValue.string)) }
         if let contextLines { params["context_lines"] = .number(Double(contextLines)) }
-        if let base, !base.isEmpty { params["base"] = .string(base) }
         return params
     }
 }

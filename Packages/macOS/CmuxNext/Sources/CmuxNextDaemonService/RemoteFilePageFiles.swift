@@ -14,9 +14,6 @@ public protocol RemoteFileClient: AnyObject {
     func readNoFollow(_ path: String, maxBytes: Int) async throws -> FileSystemReadRequest.Response
     /// ``replace(_:text:expected:)`` that writes through no symlink (`fs-write-nofollow-v1`).
     func replaceNoFollow(_ path: String, text: String, expected: String) async throws -> FileSystemReplaceRequest.Response
-    /// Event-driven watch of `path` (`fs.watch`, `fs-watch-v1`). Throws `DaemonError.missingCapabilities`
-    /// when the daemon does not advertise `fs-watch-v1`, letting ``RemoteFileChangeWatch`` fall back to polling.
-    func watch(_ path: String) async throws -> RemoteFileWatchHandle
 }
 
 extension RemoteFileClient {
@@ -27,10 +24,6 @@ extension RemoteFileClient {
 
     public func replaceNoFollow(_ path: String, text: String, expected: String) async throws -> FileSystemReplaceRequest.Response {
         throw DaemonError.missingCapabilities([FileSystemReplaceNoFollowRequest.requiredCapability ?? ""])
-    }
-
-    public func watch(_ path: String) async throws -> RemoteFileWatchHandle {
-        throw DaemonError.missingCapabilities([FileSystemWatchRequest.requiredCapability ?? "fs-watch-v1"])
     }
 }
 
@@ -115,9 +108,6 @@ public final class RemoteFilePageFiles: FilePageFiles {
     /// after that check reads or writes nothing through it. A machine whose daemon lacks those ops
     /// reads with the check alone, as before they existed; it never saves through a link.
     public let noFollow: Bool
-    /// Last settled regular-file `(hash, revision)` per canonical path, so `fs.watch` attach can
-    /// detect edits that landed between the initial `read` and watch registration.
-    private var loadedRevisions: [String: (hash: String, revision: String)] = [:]
 
     /// The files of the machine named `machine`, through `client`.
     public init(client: any RemoteFileClient, machine: String, noFollow: Bool = false) {
@@ -165,13 +155,7 @@ public final class RemoteFilePageFiles: FilePageFiles {
             guard let snapshot = await Self.snapshot(URL(fileURLWithPath: path), reply: reply, inWorkspace: inWorkspace) else {
                 throw .notFile
             }
-            let revision = settled && after.kind == "file" ? after.revision : nil
-            if let revision {
-                loadedRevisions[path] = (snapshot.hash, revision)
-            } else {
-                loadedRevisions.removeValue(forKey: path)
-            }
-            return (snapshot, revision)
+            return (snapshot, settled && after.kind == "file" ? after.revision : nil)
         }
         throw .notFile
     }
@@ -297,12 +281,6 @@ public final class RemoteFilePageFiles: FilePageFiles {
         FileDocument().hash(Data(text.utf8))
     }
 
-    /// The revision last loaded for `path` when its content hash still matches `hash`.
-    func loadedRevision(for path: String, matchingHash hash: String?) -> String? {
-        guard let hash, let cached = loadedRevisions[path], cached.hash == hash else { return nil }
-        return cached.revision
-    }
-
     public func watch(_ url: URL, inWorkspace: @escaping () -> Bool, clock: any Clock<Duration>,
                       onChange: @escaping (FileSnapshot?) -> Void, onUnavailable: @escaping (String?) -> Void) -> any FilePageWatching {
         RemoteFileChangeWatch(url: canonical(url), files: self, inWorkspace: inWorkspace, clock: clock,
@@ -343,3 +321,109 @@ public final class RemoteFilePageFiles: FilePageFiles {
     }
 }
 
+/// Watches a file on another machine by its revision: every ``interval`` (on the injected clock)
+/// it stats the file, reads it when the revision moved (every poll for a symlink, whose own
+/// revision does not move when its target is written), and reports content whose hash differs
+/// from ``knownHash`` (nil: deleted). A machine that stops answering is reported once through
+/// `onUnavailable` with the reason, and once more (nil) when it answers again.
+public final class RemoteFileChangeWatch: FilePageWatching {
+    /// How often the file's revision is asked.
+    public static let interval: Duration = .seconds(2)
+
+    /// The watched file on the machine.
+    public let url: URL
+    /// The hash last reported (or read at open); a read with the same hash reports nothing.
+    public var knownHash: String?
+    private let files: RemoteFilePageFiles
+    private let inWorkspace: () -> Bool
+    private let clock: any Clock<Duration>
+    private let onChange: (FileSnapshot?) -> Void
+    private let onUnavailable: (String?) -> Void
+    private var poll: Task<Void, Never>?
+    private var revision: String?
+    /// Why the machine does not answer now (as the page shows it); nil while it does.
+    public private(set) var unavailable: String?
+
+    init(url: URL, files: RemoteFilePageFiles, inWorkspace: @escaping () -> Bool, clock: any Clock<Duration>,
+         onChange: @escaping (FileSnapshot?) -> Void, onUnavailable: @escaping (String?) -> Void) {
+        self.url = url
+        self.files = files
+        self.inWorkspace = inWorkspace
+        self.clock = clock
+        self.onChange = onChange
+        self.onUnavailable = onUnavailable
+    }
+
+    public func start() {
+        guard poll == nil else { return }
+        schedule()
+    }
+
+    /// One poll after ``interval``, which schedules the next.
+    private func schedule() {
+        let clock = clock
+        // task-owner: the tab's next poll of its file on the machine; stop() cancels it
+        poll = Task { [weak self] in
+            do {
+                try await clock.sleep(for: Self.interval) // wakeup-allow: the daemon has no file events; one stat per interval while the tab shows a file of another machine
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            await self.check()
+            guard !Task.isCancelled, self.poll != nil else { return }
+            self.schedule()
+        }
+    }
+
+    public func stop() {
+        poll?.cancel()
+        poll = nil
+    }
+
+    /// One poll: the file's revision, then its content when that moved (tests call it directly).
+    public func check() async {
+        let path = url.path
+        let stat: FileSystemStatRequest.Response
+        do {
+            stat = try await files.client.stat(path)
+        } catch {
+            switch files.openFailure(error) {
+            case .notFound:
+                available()
+                revision = nil
+                guard knownHash != nil else { return }
+                knownHash = nil
+                onChange(nil)
+            case .unavailable(let reason):
+                guard unavailable != reason else { return }
+                unavailable = reason
+                onUnavailable(reason)
+            case .notFile, .tooLarge:
+                available()
+            }
+            return
+        }
+        guard !Task.isCancelled else { return }
+        available()
+        guard stat.kind == "symlink" || stat.revision != revision else { return }
+        let snapshot: (snapshot: FileSnapshot, revision: String?)
+        do {
+            snapshot = try await files.load(url, inWorkspace: inWorkspace())
+        } catch {
+            // The next poll tries again (the file may be mid-write); the revision stays unseen.
+            return
+        }
+        guard !Task.isCancelled else { return }
+        revision = snapshot.revision
+        guard snapshot.snapshot.hash != knownHash else { return }
+        knownHash = snapshot.snapshot.hash
+        onChange(snapshot.snapshot)
+    }
+
+    private func available() {
+        guard unavailable != nil else { return }
+        unavailable = nil
+        onUnavailable(nil)
+    }
+}
