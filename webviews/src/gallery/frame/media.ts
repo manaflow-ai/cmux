@@ -13,11 +13,15 @@ export type MediaOverrides = {
 
 const ALWAYS = "(min-width: 0px)";
 const NEVER = "(min-resolution: 999999dppx)";
-const FEATURE = /\(\s*(prefers-color-scheme|prefers-reduced-motion|prefers-contrast)\s*(?::\s*([a-z-]+)\s*)?\)/g;
+const FEATURE = /\(\s*(prefers-color-scheme|prefers-reduced-motion|prefers-contrast)\s*(?::\s*([a-z-]+)\s*)?\)/gi;
 
 /** `query` with each emulated feature test replaced by an always-true or never-true test. */
 export function rewriteMediaQuery(query: string, overrides: MediaOverrides): string {
-  return query.replace(FEATURE, (_, feature: keyof MediaOverrides, value: string | undefined) => {
+  return query.replace(FEATURE, (_, name: string, rawValue: string | undefined) => {
+    // CSS media feature names and keyword values are ASCII case-insensitive. CSSOM may normalize
+    // stylesheet queries, but matchMedia() also receives author-written strings directly.
+    const feature = name.toLowerCase() as keyof MediaOverrides;
+    const value = rawValue?.toLowerCase();
     const actual = overrides[feature];
     // A bare `(prefers-reduced-motion)` is true for any value but `no-preference`.
     const matches = value === undefined ? actual !== "no-preference" && actual !== "light" : value === actual;
