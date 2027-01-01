@@ -141,6 +141,10 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // Lay out the browser's band after the host frame its constraints depend on.
         super.layout()
         toolbar?.view.refreshCorner() // the controls' hover spans the strip's frame, set above or by the band's constraints
+        // Content installed at a frame of its own (`install`) follows the host again, before it is laid out: after, the window's pass has no size for a browser.
+        if !held, hostsContent, let content, content.autoresizingMask.isEmpty, content is PaneParkableContent {
+            content.autoresizingMask = [.width, .height]
+        }
         // Restored terminal views are attached while the pane is still at
         // zero size. Reapply their frame after the host receives its launch
         // bounds so Ghostty and its find/glass overlays get a real first
@@ -158,10 +162,6 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
                 content.needsLayout = true
                 content.layoutSubtreeIfNeeded()
             }
-        }
-        // A chat shown at the frame it was parked at (`install`) follows the host again.
-        if !held, hostsContent, let content, content.autoresizingMask.isEmpty, content is PaneParkableContent {
-            content.autoresizingMask = [.width, .height]
         }
         if !contentHost.isHolding { layoutParked() }
         layoutAgentTag()
