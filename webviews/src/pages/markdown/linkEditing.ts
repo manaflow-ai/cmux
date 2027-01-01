@@ -87,7 +87,9 @@ const anchorLinks = new BlockIndex<number>({
       }
       return true;
     });
-    return [...anchors].map((key) => ({ offset: 0, key, value: block.nodeSize }));
+    const out: { offset: number; key: string; value: number }[] = [];
+    for (const key of anchors) out.push({ offset: 0, key, value: block.nodeSize });
+    return out;
   },
 });
 
@@ -498,9 +500,15 @@ export class LinkBubble {
   private async suggest(value: string): Promise<string[]> {
     if (value.startsWith("#")) {
       const wanted = value.slice(1).toLowerCase();
-      return headingTargets(this.view.state.doc)
-        .filter((heading) => heading.slug.includes(wanted) || heading.text.toLowerCase().includes(wanted))
-        .map((heading) => `#${heading.slug}`);
+      const targets = headingTargets(this.view.state.doc);
+      const out: string[] = [];
+      for (let i = 0; i < targets.length; i += 1) {
+        const heading = targets[i]!;
+        if (heading.slug.includes(wanted) || heading.text.toLowerCase().includes(wanted)) {
+          out.push(`#${heading.slug}`);
+        }
+      }
+      return out;
     }
     const files = this.options.host.listFiles;
     if (!/^[a-z][a-z0-9+.-]*:/i.test(value) && files) return files(value).catch(() => []);

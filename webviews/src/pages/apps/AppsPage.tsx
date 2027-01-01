@@ -972,13 +972,23 @@ function categoryShelves(apps: readonly CatalogApp[]): { category?: string; apps
     if (list) list.push(app);
     else by.set(category, [app]);
   }
-  const shelves = [...by]
-    .filter(([category, list]) => category && list.length >= 2)
-    .sort((a, b) => b[1].length - a[1].length)
-    .map(([category, list]) => ({ category, apps: list }));
-  const shelved = new Set(shelves.flatMap((shelf) => shelf.apps.map((app) => app.id)));
-  const rest = apps.filter((app) => !shelved.has(app.id));
-  return rest.length ? [...shelves, { apps: rest }] : shelves;
+  const shelves: { category?: string; apps: CatalogApp[] }[] = [];
+  for (const [category, list] of by) {
+    if (category && list.length >= 2) shelves.push({ category, apps: list });
+  }
+  if (shelves.length > 1) shelves.sort((a, b) => b.apps.length - a.apps.length);
+  const shelved = new Set<string>();
+  for (let i = 0; i < shelves.length; i += 1) {
+    const shelfApps = shelves[i]!.apps;
+    for (let j = 0; j < shelfApps.length; j += 1) shelved.add(shelfApps[j]!.id);
+  }
+  const rest: CatalogApp[] = [];
+  for (let i = 0; i < apps.length; i += 1) {
+    const app = apps[i]!;
+    if (!shelved.has(app.id)) rest.push(app);
+  }
+  if (rest.length > 0) shelves.push({ apps: rest });
+  return shelves;
 }
 
 function LoadingGrid({ strings }: { strings: Strings }) {
