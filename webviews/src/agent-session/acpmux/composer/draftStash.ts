@@ -36,9 +36,25 @@ let transport: StashTransport | undefined;
 const stacks = new Map<string, readonly StashedDraft[]>();
 /// The chats a composer shows, read again when the transport comes.
 const wanted = new Set<string>();
+const WS_RUN_RE = /\s+/g;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const emit = () => {
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 };
 function pruneChatMap<V>(map: Map<string, V>): void {
   if (map.size <= MAX_STASH_CHATS) return;
@@ -62,20 +78,31 @@ export function draftFrom(value: unknown): StashedDraft | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { id, text, at, attachments } = value as Record<string, unknown>;
   if (typeof id !== "string" || typeof text !== "string" || typeof at !== "number") return undefined;
+  const chips: ComposerAttachment[] = [];
+  if (Array.isArray(attachments)) {
+    for (let i = 0; i < attachments.length; i += 1) {
+      const chip = attachments[i];
+      if (chip && typeof chip === "object") chips.push(chip as ComposerAttachment);
+    }
+  }
   return {
     id,
     text,
     at,
-    attachments: Array.isArray(attachments)
-      ? (attachments.filter((chip) => !!chip && typeof chip === "object") as ComposerAttachment[])
-      : [],
+    attachments: chips,
   };
 }
 
 /// A list answer's drafts (`{drafts: [...]}`), malformed ones left out.
 export function draftsFrom(value: unknown): StashedDraft[] {
   const list = value && typeof value === "object" ? (value as { drafts?: unknown }).drafts : undefined;
-  return Array.isArray(list) ? list.flatMap((row) => draftFrom(row) ?? []) : [];
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const out: StashedDraft[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const draft = draftFrom(list[i]);
+    if (draft) out.push(draft);
+  }
+  return out;
 }
 
 /// Connects the page to acpmux's stash (none: the pane closed). Another connection (a reconnect,
@@ -165,13 +192,13 @@ export async function stashDraft(
     const row = draftFrom((answer as { draft?: unknown } | undefined)?.draft);
     // A connection that changed meanwhile: the composer keeps the draft (the old acpmux has a copy).
     if (!row || link !== transport) return false;
-    setStack(
-      chat,
-      [row, ...(stacks.get(chat) ?? NONE).filter((entry) => entry.id !== row.id && entry.id !== replaces)].slice(
-        0,
-        STASH_LIMIT,
-      ),
-    );
+    const existing = stacks.get(chat) ?? NONE;
+    const nextStack: StashedDraft[] = [row];
+    for (let i = 0; i < existing.length && nextStack.length < STASH_LIMIT; i += 1) {
+      const entry = existing[i]!;
+      if (entry.id !== row.id && entry.id !== replaces) nextStack.push(entry);
+    }
+    setStack(chat, nextStack);
     return true;
   } catch {
     return false;
@@ -199,10 +226,13 @@ export async function readStashed(chat: string, id: string): Promise<StashedDraf
 export async function dropStashed(chat: string, id: string): Promise<boolean> {
   const link = transport;
   if (!link) return false;
-  setStack(
-    chat,
-    (stacks.get(chat) ?? NONE).filter((entry) => entry.id !== id),
-  );
+  const existing = stacks.get(chat) ?? NONE;
+  const remaining: StashedDraft[] = [];
+  for (let i = 0; i < existing.length; i += 1) {
+    const entry = existing[i]!;
+    if (entry.id !== id) remaining.push(entry);
+  }
+  setStack(chat, remaining);
   changed(chat);
   const dropped = await link.drop(chat, id).then(
     () => true,
@@ -261,17 +291,31 @@ async function moveNow(from: string, to: string): Promise<void> {
     changed(to);
     const answer = await link.move(from, to).catch(() => undefined);
     const raw = (answer as { ids?: unknown } | undefined)?.ids;
-    const taken = new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : []);
+    const taken = new Set<string>();
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < raw.length; i += 1) {
+        const item = raw[i];
+        if (typeof item === "string") taken.add(item);
+      }
+    }
     changed(from);
     changed(to);
     await Promise.all([refreshStash(from), refreshStash(to)]);
-    const listed = new Set((stacks.get(to) ?? NONE).map((entry) => entry.id));
+    const toStack = stacks.get(to) ?? NONE;
+    const listed = new Set<string>();
+    for (let i = 0; i < toStack.length; i += 1) listed.add(toStack[i]!.id);
     const sources = moves.get(to);
-    const whole =
-      link === transport &&
-      !!pending?.read &&
-      !(stacks.get(from) ?? NONE).length &&
-      [...pending.ids].every((id) => taken.has(id) || listed.has(id));
+    let allAccounted = false;
+    if (link === transport && pending?.read && !(stacks.get(from) ?? NONE).length) {
+      allAccounted = true;
+      for (const id of pending.ids) {
+        if (!taken.has(id) && !listed.has(id)) {
+          allAccounted = false;
+          break;
+        }
+      }
+    }
+    const whole = allAccounted;
     if (whole && sources) {
       sources.delete(from);
       if (!sources.size) moves.delete(to);
@@ -304,12 +348,19 @@ export function stashMoves(before: StashPlace, now: StashPlace, mounted: boolean
 /// The moves into `chat` a failure left unfinished, tried again (as `chat` shows, and as acpmux
 /// connects again).
 export function retryMoves(chat: string): Promise<void> {
-  return Promise.all([...(moves.get(chat)?.keys() ?? [])].map((from) => moveNow(from, chat))).then(() => undefined);
+  const sources = moves.get(chat);
+  if (!sources || sources.size === 0) return Promise.resolve();
+  const tasks: Promise<void>[] = [];
+  for (const from of sources.keys()) tasks.push(moveNow(from, chat));
+  return Promise.all(tasks).then(() => undefined);
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 
 /// `chat`'s stack, newest first, read from acpmux when the chat shows.
@@ -333,14 +384,32 @@ let paneTab: string | undefined;
 /// The tab this page is, once known.
 export const stashTab = (): string | undefined => paneTab;
 const tabListeners = new Set<() => void>();
+let tabListenersSnapshot: (() => void)[] | null = null;
 export function setStashTab(tab: string | undefined): void {
   if (tab === paneTab) return;
   paneTab = tab;
-  for (const listener of tabListeners) listener();
+  const size = tabListeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    tabListeners.values().next().value!();
+    return;
+  }
+  let snapshot = tabListenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...tabListeners];
+    tabListenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (tabListeners.has(listener)) listener();
+  }
 }
 const subscribeTab = (listener: () => void) => {
   tabListeners.add(listener);
-  return () => void tabListeners.delete(listener);
+  tabListenersSnapshot = null;
+  return () => {
+    if (tabListeners.delete(listener)) tabListenersSnapshot = null;
+  };
 };
 const ownKey = () => `new-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`;
 
@@ -376,5 +445,5 @@ export function resetStashForTests(next?: StashTransport): void {
 
 /// A stashed draft on one line, for its row in the list.
 export function stashPreview(entry: StashedDraft): string {
-  return withoutInlineTokens(entry.text).replace(/\s+/g, " ").trim().slice(0, 120);
+  return withoutInlineTokens(entry.text).replace(WS_RUN_RE, " ").trim().slice(0, 120);
 }

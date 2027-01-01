@@ -31,10 +31,21 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
-  const snapshot = listenersSnapshot;
-  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 /// Takes the context's `warm` (JSON text `{sessions, device}`) as the page's starting chats, and the
@@ -116,7 +127,9 @@ function flush(): void {
   clearScheduled();
   if (!listed || !post) return;
   // The same chats the live list has (a peer's and Cloud's too), so its arrival changes no row.
-  const sessions = [...listed].sort((a, b) => (activityTime(b) ?? 0) - (activityTime(a) ?? 0)).slice(0, KEPT);
+  const sessions = listed.slice();
+  if (sessions.length > 1) sessions.sort((a, b) => (activityTime(b) ?? 0) - (activityTime(a) ?? 0));
+  if (sessions.length > KEPT) sessions.length = KEPT;
   const next: { sessions: Sessions; device: DeviceChat[] } = { sessions, device: deviceChats() };
   const text = JSON.stringify(next);
   if (text === posted) return;

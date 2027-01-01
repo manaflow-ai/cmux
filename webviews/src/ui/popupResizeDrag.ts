@@ -7,6 +7,9 @@
 import { watchPress } from "./pressRelease";
 import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
+const STYLE_OBSERVE_OPTS: MutationObserverInit = { attributes: true, attributeFilter: ["style"] };
+const NOOP = () => {};
+
 /// One size the person dragged a popup to, in px, kept in local storage under `key`. The sizes kept
 /// under `retired` keys (an older default's) are dropped once, so an update that changes the default
 /// starts everyone from it; a drag after that is kept as before (Lucas 2026-11-12). Every open page
@@ -34,6 +37,24 @@ export function sizeStore(key: string, least: number, retired: readonly string[]
   };
   let size = stored();
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
+  const notifyListeners = () => {
+    const sizeNow = listeners.size;
+    if (sizeNow === 0) return;
+    if (sizeNow === 1) {
+      listeners.values().next().value!();
+      return;
+    }
+    let snapshot = listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...listeners];
+      listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (listeners.has(listener)) listener();
+    }
+  };
   const get = (): number | undefined => size;
   const set = (next: number | undefined) => {
     const value = next === undefined ? undefined : Math.max(least, Math.round(next));
@@ -49,7 +70,7 @@ export function sizeStore(key: string, least: number, retired: readonly string[]
     } catch {
       // A blocked store keeps the size for this page only.
     }
-    for (const listener of listeners) listener();
+    notifyListeners();
   };
   // One shared storage listener per store (avoids N listeners each notifying all N subscribers).
   const onStorage = (event: StorageEvent) => {
@@ -57,15 +78,16 @@ export function sizeStore(key: string, least: number, retired: readonly string[]
     const next = stored();
     if (next === size) return;
     size = next;
-    for (const each of listeners) each();
+    notifyListeners();
   };
   const subscribe = (listener: () => void) => {
     if (listeners.size === 0) {
       globalThis.addEventListener?.("storage", onStorage);
     }
     listeners.add(listener);
+    listenersSnapshot = null;
     return () => {
-      listeners.delete(listener);
+      if (listeners.delete(listener)) listenersSnapshot = null;
       if (listeners.size === 0) {
         globalThis.removeEventListener?.("storage", onStorage);
       }
@@ -107,10 +129,14 @@ export interface PopupResizeDrag {
 /// The room the positioner gives `popup`, in px: the --available-width and --available-height Base UI
 /// sets on it. Infinite where it sets none (a popup no positioner sizes).
 function availableRoom(positioner: HTMLElement, popup: HTMLElement): { width: number; height: number } {
-  const computed = popup.ownerDocument.defaultView?.getComputedStyle(popup);
+  let computed: CSSStyleDeclaration | null | undefined;
   const px = (name: string) => {
-    const set = positioner.style.getPropertyValue(name) || computed?.getPropertyValue(name);
-    const value = Number.parseFloat(set || "");
+    let set = positioner.style.getPropertyValue(name);
+    if (!set) {
+      if (computed === undefined) computed = popup.ownerDocument.defaultView?.getComputedStyle(popup) ?? null;
+      set = computed?.getPropertyValue(name) ?? "";
+    }
+    const value = Number.parseFloat(set);
     return Number.isFinite(value) && value > 0 ? value : Infinity;
   };
   return { width: px("--available-width"), height: px("--available-height") };
@@ -164,13 +190,20 @@ export function startPopupResize(
   let width = start.width;
   let height = startHeight;
   let dragging = true;
+  let lastTranslate = popup.style.translate;
+  let lastWrittenWidth = Number.NaN;
+  let lastWrittenHeight = Number.NaN;
   const pin = () => {
     const wantedX = fromEnd ? start.right - width : start.left;
     const wantedY = vertical && fromTop ? start.bottom - popup.getBoundingClientRect().height : start.top;
     const placed = positioner.getBoundingClientRect();
     const x = horizontal ? Math.round((wantedX - placed.left) * 100) / 100 : 0;
     const y = vertical ? Math.round((wantedY - placed.top) * 100) / 100 : 0;
-    popup.style.translate = x || y ? `${x}px ${y}px` : "";
+    const nextTranslate = x || y ? `${x}px ${y}px` : "";
+    if (nextTranslate !== lastTranslate) {
+      lastTranslate = nextTranslate;
+      popup.style.translate = nextTranslate;
+    }
     return x === 0 && y === 0;
   };
   // The positioner places the popup again for its new size a frame later: hold the pinned edges until
@@ -178,7 +211,7 @@ export function startPopupResize(
   const placed = new MutationObserver(() => {
     if (pin() && !dragging) placed.disconnect();
   });
-  placed.observe(positioner, { attributes: true, attributeFilter: ["style"] });
+  placed.observe(positioner, STYLE_OBSERVE_OPTS);
   grip.setPointerCapture?.(event.pointerId ?? 0);
   grip.dataset.dragging = "";
   drag.onStart?.();
@@ -195,16 +228,25 @@ export function startPopupResize(
     if (horizontal) {
       const delta = (pointerX - startX) * (fromEnd ? -1 : 1);
       width = Math.round(Math.min(mostWidth, Math.max(leastWidth, start.width + delta)));
-      popup.style.width = `${width}px`;
-      popup.style.minWidth = `${leastWidth}px`;
-      popup.style.maxWidth = `${mostWidth}px`;
+      if (width !== lastWrittenWidth) {
+        if (Number.isNaN(lastWrittenWidth)) {
+          popup.style.minWidth = `${leastWidth}px`;
+          popup.style.maxWidth = `${mostWidth}px`;
+        }
+        lastWrittenWidth = width;
+        popup.style.width = `${width}px`;
+      }
     }
     if (vertical) {
       const delta = (pointerY - startY) * (fromTop ? -1 : 1);
       height = Math.round(Math.min(mostHeight, Math.max(leastHeight, startHeight + delta)));
-      content.style.minHeight = "";
-      content.style.height = `${height}px`;
-      content.style.maxHeight = `${height}px`;
+      if (height !== lastWrittenHeight) {
+        if (Number.isNaN(lastWrittenHeight)) content.style.minHeight = "";
+        lastWrittenHeight = height;
+        const heightPx = `${height}px`;
+        content.style.height = heightPx;
+        content.style.maxHeight = heightPx;
+      }
     }
     pin();
   };
@@ -237,7 +279,7 @@ export function startPopupResize(
             scheduleApply();
           }
         }, doc)
-      : () => {};
+      : NOOP;
   const end = () => {
     stopVisibility();
     if (frame) view?.cancelAnimationFrame(frame);
