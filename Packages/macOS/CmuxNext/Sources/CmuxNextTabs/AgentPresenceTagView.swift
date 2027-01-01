@@ -8,17 +8,45 @@ import CmuxNextDesign
 /// glyph, the same mark as its tab chip and sidebar row. It passes clicks through
 /// to the content under it.
 public final class AgentPresenceTagView: NSView {
-    let label = ChromeLabel(labelWithString: "")
-    /// What the agent drives, before the text; hidden for quieter activity.
-    private let glyph = CALayer()
-    private static let glyphSide: CGFloat = 11
     struct LabelSizeKey: Equatable {
         let text: String
         let font: NSFont?
         let scale: CGFloat
     }
+
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct RenderKey: Equatable {
+        let background: ColorKey
+        let ink: ColorKey
+        let driveSymbol: String?
+        let scale: CGFloat
+    }
+
+    let label = ChromeLabel(labelWithString: "")
+    /// What the agent drives, before the text; hidden for quieter activity.
+    private let glyph = CALayer()
+    private static let glyphSide: CGFloat = 11
     private(set) var cachedLabelSize: (key: LabelSizeKey, size: NSSize)?
     public private(set) var presence: TabPresence?
+    private var appliedRenderKey: RenderKey?
+    var measureLabelSize: @MainActor (ChromeLabel) -> NSSize = {
+        NSSize(width: ceil($0.naturalSize.width) + 1, height: ceil($0.intrinsicContentSize.height))
+    }
+    var onUpdateLayer: (@MainActor () -> Void)?
 
     override public init(frame: NSRect) {
         super.init(frame: frame)
@@ -43,11 +71,21 @@ public final class AgentPresenceTagView: NSView {
     override public func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     public func configure(_ presence: TabPresence?) {
-        guard presence != self.presence else { return }
+        let captionFont = Typography.caption
+        guard presence != self.presence || label.font != captionFont else { return }
         self.presence = presence
-        isHidden = presence == nil
-        label.stringValue = presence?.summary ?? ""
-        label.font = Typography.caption
+        let nextHidden = presence == nil
+        if isHidden != nextHidden { isHidden = nextHidden }
+        let nextText = presence?.summary ?? ""
+        if label.stringValue != nextText {
+            label.stringValue = nextText
+            cachedLabelSize = nil
+        }
+        if label.font != captionFont {
+            label.font = captionFont
+            cachedLabelSize = nil
+        }
+        if presence == nil { appliedRenderKey = nil }
         needsDisplay = true
         needsLayout = true
     }
@@ -57,7 +95,8 @@ public final class AgentPresenceTagView: NSView {
     public func place(in content: NSRect, top: CGFloat, trailing: CGFloat = 0) {
         let inset = Metrics.space2
         let size = fittingSize(maxWidth: max(0, content.width / 2 - inset - trailing))
-        frame = NSRect(x: content.maxX - inset - trailing - size.width, y: top + inset, width: size.width, height: size.height)
+        let nextFrame = NSRect(x: content.maxX - inset - trailing - size.width, y: top + inset, width: size.width, height: size.height)
+        if frame != nextFrame { frame = nextFrame }
     }
 
     /// The tag's size for its text, at most `maxWidth` wide.
@@ -74,8 +113,7 @@ public final class AgentPresenceTagView: NSView {
     private var labelSize: NSSize {
         let key = LabelSizeKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
         if let cached = cachedLabelSize, cached.key == key { return cached.size }
-        let cell = label.naturalSize
-        let size = NSSize(width: ceil(cell.width) + 1, height: ceil(label.intrinsicContentSize.height))
+        let size = measureLabelSize(label)
         cachedLabelSize = (key, size)
         return size
     }
@@ -85,34 +123,48 @@ public final class AgentPresenceTagView: NSView {
 
     override public func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedLabelSize = nil
         needsLayout = true
     }
 
     override public func layout() {
         super.layout()
         let h = labelSize.height, g = Self.glyphSide
-        glyph.frame = presence?.drive == nil ? .zero : CGRect(x: Metrics.space2, y: (bounds.height - g) / 2, width: g, height: g)
+        let nextGlyphFrame = presence?.drive == nil ? .zero : CGRect(x: Metrics.space2, y: (bounds.height - g) / 2, width: g, height: g)
+        if glyph.frame != nextGlyphFrame { glyph.frame = nextGlyphFrame }
         let x = Metrics.space2 + glyphWidth
-        label.frame = NSRect(x: x, y: (bounds.height - h) / 2, width: max(0, bounds.width - x - Metrics.space2), height: h)
+        let nextLabelFrame = NSRect(x: x, y: (bounds.height - h) / 2, width: max(0, bounds.width - x - Metrics.space2), height: h)
+        if label.frame != nextLabelFrame { label.frame = nextLabelFrame }
     }
 
     override public func updateLayer() {
         guard let presence else { return }
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let agent = AgentPresenceColor(key: presence.colorKey)
-            layer?.backgroundColor = agent.color.cgColor
-            label.textColor = agent.ink
-            let scale = window?.backingScaleFactor ?? 2
-            glyph.contentsScale = scale
+            let background = agent.color
+            let ink = agent.ink
+            let key: RenderKey?
+            if let bgKey = ColorKey(background), let inkKey = ColorKey(ink) {
+                key = RenderKey(background: bgKey, ink: inkKey, driveSymbol: presence.drive?.symbol, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedRenderKey == key { return }
+            layer?.backgroundColor = background.cgColor
+            label.textColor = ink
+            if glyph.contentsScale != scale { glyph.contentsScale = scale }
             glyph.contents = presence.drive.flatMap { drive in
                 TabSymbolCache.shared.layerContents(
                     named: drive.symbol,
-                    tint: agent.ink,
+                    tint: ink,
                     pointSize: Self.glyphSide,
                     weight: .semibold,
                     scale: scale
                 )
             }
+            appliedRenderKey = key
+            onUpdateLayer?()
         }
     }
 }
