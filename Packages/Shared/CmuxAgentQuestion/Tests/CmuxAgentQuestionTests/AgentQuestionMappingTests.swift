@@ -5,6 +5,27 @@ import Testing
 /// The shared fixtures (Sources/CmuxAgentQuestion/Fixtures), which the webviews port replays too:
 /// each acpmux permission record maps to its expected question.
 @Suite struct AgentQuestionMappingTests {
+    @Test func onlyCodexBackgroundAsksCarryTheAsyncMarker() throws {
+        for (harness, delivery, expected) in [("codex", "async", true), ("codex", "sync", false), ("claude", "async", false)] {
+            let normalized: AgentQuestionJSON = [
+                "harness": .string(harness), "delivery": .string(delivery),
+                "items": [["id": "q0", "prompt": "Season?", "options": []]],
+            ]
+            let request: AgentQuestionJSON = ["toolCall": ["_meta": ["acpmux": ["question": normalized]]]]
+            let question = try #require(AgentQuestion(permissionRequest: request, permissionId: "p", session: "s"))
+            let saved = try AgentQuestionJSON(data: JSONEncoder().encode(question))
+            #expect(saved.at("source/async") == (expected ? .bool(true) : nil))
+        }
+    }
+
+    @Test func asyncMarkerAloneDoesNotTurnAPermissionIntoAQuestion() {
+        let request: AgentQuestionJSON = [
+            "toolCall": ["_meta": ["codexAppServer": ["delivery": "async"]]],
+            "options": [["optionId": "allow", "kind": "allow_once"]],
+        ]
+        #expect(AgentQuestion(permissionRequest: request, permissionId: "p", session: "s") == nil)
+    }
+
     @Test func everyFixtureMapsToItsExpectedQuestion() throws {
         let names = AgentQuestionFixture.names
         #expect(names.count >= 11)
