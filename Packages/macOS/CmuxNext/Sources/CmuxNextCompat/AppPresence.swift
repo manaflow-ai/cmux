@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 public import AppKit
 
 /// The app's one set of presence observers: whether cmux is the active app, and whether the Mac is away (asleep, its
@@ -60,3 +61,4 @@ public final class AppPresence {
         for subscriber in subscribers.values { subscriber.handler(event) }
     }
 }
+#endif

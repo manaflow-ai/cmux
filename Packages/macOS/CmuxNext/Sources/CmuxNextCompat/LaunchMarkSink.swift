@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// Streams each launch mark as one `<name> <ms>\n` line to the file
@@ -44,7 +48,11 @@ public nonisolated struct LaunchMarkSink: Sendable {
         let line = "\(name) \(String(format: "%.1f", ms))\n"
         line.utf8CString.withUnsafeBufferPointer { buffer in
             // concurrency-allow: O_NONBLOCK pipe, only when the startup bench passed one; a full pipe drops the line
+            #if canImport(Darwin)
             _ = Darwin.write(fd, buffer.baseAddress, buffer.count - 1)
+            #else
+            _ = Glibc.write(fd, buffer.baseAddress, buffer.count - 1)
+            #endif
         }
     }
 }

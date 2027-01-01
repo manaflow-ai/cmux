@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 public import AppKit
 
 /// Follows a window's occlusion: the tab strip's busy indicators spin only while the window is on
@@ -31,3 +32,4 @@ public final class WindowVisibilityObserver {
         onChange(isVisible)
     }
 }
+#endif
