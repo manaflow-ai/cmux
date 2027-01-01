@@ -6,7 +6,7 @@
 // a moment later earns "kept" instead of "moved" (Leo, 2026-10-26: "wait idk if that control b thing
 // worked"). One short line above the composer, in the pane's notice slot (NoticeSlot.tsx), leaves
 // on the next key or click, after a few seconds, with a newer request, or when the chat changes.
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { StringKey } from "../i18n";
 import { useSessionScopedState } from "../useSessionScopedState";
@@ -76,12 +76,12 @@ export function useBackgroundNotice(sessionId: string | undefined): {
   const generation = useRef(0);
   const session = useRef(sessionId);
   // The pending move check: one at a time, cleared by a newer request, another chat or unmount.
-  const check = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const check = useRef<(() => void) | undefined>(undefined);
   const stopCheck = useCallback(() => {
-    clearTimeout(check.current);
+    check.current?.();
     check.current = undefined;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     session.current = sessionId;
     generation.current += 1;
     stopCheck();
@@ -99,10 +99,48 @@ export function useBackgroundNotice(sessionId: string | undefined): {
         const earned = backgroundNotice(outcome);
         setNotice(earned);
         if (earned !== "moved" || !stillForeground) return;
-        check.current = setTimeout(() => {
-          check.current = undefined;
+        const dueAt = Date.now() + BACKGROUND_CHECK_MS;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let ended = false;
+        let stopVis = () => {};
+        const clearTimer = () => {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+        };
+        const finish = () => {
+          if (ended) return;
+          ended = true;
+          clearTimer();
+          stopVis();
+          if (check.current === cleanup) check.current = undefined;
           if (current() && stillForeground()) setNotice("kept");
-        }, BACKGROUND_CHECK_MS);
+        };
+        const arm = () => {
+          if (ended || timer !== undefined || isPageHidden()) return;
+          const left = dueAt - Date.now();
+          if (left <= 0) {
+            finish();
+            return;
+          }
+          timer = setTimeout(() => {
+            timer = undefined;
+            finish();
+          }, left);
+        };
+        const cleanup = () => {
+          ended = true;
+          clearTimer();
+          stopVis();
+        };
+        check.current = cleanup;
+        stopVis = onPageVisibilityChange((hidden) => {
+          if (ended) return;
+          if (hidden) clearTimer();
+          else arm();
+        });
+        arm();
       };
       (request ?? Promise.reject(Object.assign(new Error(), { code: "native.not_connected" }))).then(
         (answer) => settle({ answer }),

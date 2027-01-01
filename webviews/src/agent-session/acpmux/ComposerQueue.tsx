@@ -1292,7 +1292,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       stopPress.current?.();
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setLeaving((current) => {
       if (current.size === 0) return current;
       const queueIds = new Set<string>();
@@ -1311,13 +1311,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       return next ?? current;
     });
     // The edited prompt left or became a teammate's (authored record arrived): close the editor and
-    // return the typed text to the composer.
+    // return the typed text to the composer before paint.
     if (editing && !queue.some((entry) => entry.id === editing && entry.author === undefined)) {
       const open = draft.current;
       if (open?.id === editing && open.text.trim() && open.text !== (open.initial ?? open.original))
         onLost?.(restoredWireText(open.original, open.text.trim(), skills), editing);
       draft.current = undefined;
-      setEditInitial(undefined);
       setEditInitial(undefined);
       setDropped(new Set());
       setEditingId(undefined);

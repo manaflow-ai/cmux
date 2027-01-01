@@ -15,7 +15,7 @@
 // closed: an open fence stays plain code, so no frame is made or reloaded per token. The frame mounts
 // once the card nears the viewport, so a long chat does not start every frame at once.
 import { cornerAction } from "./cornerActions";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { useNearViewport } from "../useNearViewport";
 import { artifactFrameURL, artifactGallery, artifactNeedsRun } from "./artifactSandbox";
@@ -200,7 +200,7 @@ function NativeFrame({
   const t = useT();
   const html = useMemo(() => nativePassiveHtml(inlinePreviewHtml(kind, code)), [kind, code]);
   const { frame, height, reported } = useRenderFrame(html);
-  useEffect(() => onHeight(height), [onHeight, height]);
+  useLayoutEffect(() => onHeight(height), [onHeight, height]);
   return (
     <iframe
       ref={frame}
@@ -250,7 +250,7 @@ function PreviewFrame({
     addEventListener("message", onMessage);
     return () => removeEventListener("message", onMessage);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (reported !== undefined) onHeight(reported);
   }, [onHeight, reported]);
   return (

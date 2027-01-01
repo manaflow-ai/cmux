@@ -65,7 +65,7 @@ export function useCheckpoints({
       copySeqRef.current += 1;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     client.select(currentTarget);
     copySeqRef.current += 1;
   }, [client, currentTarget]);
