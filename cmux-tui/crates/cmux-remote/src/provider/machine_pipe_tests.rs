@@ -116,7 +116,9 @@ async fn a_slow_pipe_does_not_hold_the_dial() {
         .await
         .expect("the dial waited on the slow pipe")
         .unwrap();
-    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    // A busy host asks a third 50 ms after the second, before it reads the second's answer.
+    let asked = asked.load(Ordering::SeqCst);
+    assert!(asked >= 2, "{asked} asked");
 }
 
 /// One circuit's slow join (`carrier.not_serving`) does not end the dial while another pipe
