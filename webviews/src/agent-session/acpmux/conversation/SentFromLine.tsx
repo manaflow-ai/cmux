@@ -34,7 +34,11 @@ export function SentFromLine({ from, host }: { from: SentFrom; host?: string }) 
   const how = from.confirmed
     ? t("sentFrom.checked", { app: from.checked?.app ?? from.label })
     : t("sentFrom.selfReported");
-  const title = [t("sentFrom.title", { name: from.label }), how, from.checked?.signedBy].filter(Boolean).join("\n");
+  const signedBy = from.checked?.signedBy;
+  const heading = t("sentFrom.title", { name: from.label });
+  let title = heading;
+  if (how) title = title ? `${title}\n${how}` : how;
+  if (signedBy) title = title ? `${title}\n${signedBy}` : signedBy;
   const label = <SenderIdentityLabel identity={identity} describe={false} />;
   return (
     <div className="cv-user__status cv-user__sent-from" data-confirmed={from.confirmed ? "" : undefined}>

@@ -30,6 +30,29 @@ import {
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
 
 type PendingOpen = "picker" | "addAccount" | "accounts" | null;
+const RELATIVE_STYLE = { position: "relative" } as const;
+const EMPTY_ATTRS: Record<string, string> = {};
+
+function visibleCatalog(catalog: ModelPickerProps["catalog"], harness: string | undefined) {
+  if (harness === "unii") return catalog;
+  for (let i = 0; i < catalog.length; i += 1) {
+    if (catalog[i]!.id === "unii") return catalog.filter((entry) => entry.id !== "unii");
+  }
+  return catalog;
+}
+
+function pickerTitle(
+  chipLabel: string,
+  forkText: string | undefined,
+  fastModeText: string | undefined,
+  usage: string | undefined,
+): string {
+  let out = chipLabel;
+  if (forkText) out = out ? `${out} · ${forkText}` : forkText;
+  if (fastModeText) out = out ? `${out} · ${fastModeText}` : fastModeText;
+  if (usage) out = out ? `${out} · ${usage}` : usage;
+  return out;
+}
 
 export function LazyModelPicker(props: ModelPickerProps) {
   const [mod, setMod] = useState(loadedModelPicker);
@@ -79,7 +102,7 @@ export function LazyModelPicker(props: ModelPickerProps) {
     return <LoadedModelPicker {...props} />;
   }
 
-  const harnesses = uniqueHarnesses(props.catalog.filter((entry) => entry.id !== "unii" || props.harness === "unii"));
+  const harnesses = uniqueHarnesses(visibleCatalog(props.catalog, props.harness));
   const currentEntry = harnesses.find((entry) => entry.ids.includes(props.harness ?? ""));
   const current = currentEntry ?? harnesses[0];
   const held = props.fork?.held;
@@ -115,7 +138,7 @@ export function LazyModelPicker(props: ModelPickerProps) {
   const detail = props.reasoningMenu === "separate" && layoutEffort ? undefined : face.detail;
   const detailShort = detail ? face.detailShort : undefined;
   const unfit = detail ? face.detailUnfit : undefined;
-  const unfitAttrs = unfit ? { "data-effort-unfit": "", title: unfit } : {};
+  const unfitAttrs = unfit ? { "data-effort-unfit": "", title: unfit } : EMPTY_ATTRS;
   const forkText = held ? t("picker.forkNext", { harness: held.name }) : undefined;
   const chipLabel = face.name;
   const rowChip = switchingTo ? undefined : props.chip;
@@ -123,7 +146,7 @@ export function LazyModelPicker(props: ModelPickerProps) {
   const chipShort = rowChip?.short && rowChip.short !== chipName ? rowChip.short : undefined;
   const chipFamily = rowChip?.family && rowChip.family !== (chipShort ?? chipName) ? rowChip.family : undefined;
   const fastOn = held ? held.fast === true : props.fastMode !== undefined && fastModeIsOn(props.fastMode);
-  const fastModeText = t("picker.fastMode");
+  const fastModeText = fastOn ? t("picker.fastMode") : undefined;
   const asIcon = showChipIcon ? "" : " icon";
 
   const chipMenu = [
@@ -140,7 +163,7 @@ export function LazyModelPicker(props: ModelPickerProps) {
       className="acpmux-picker acpmux-model"
       data-own-context-menu=""
       data-chip-icon={showChipIcon ? undefined : "off"}
-      style={{ position: "relative" }}
+      style={RELATIVE_STYLE}
       onPointerEnter={() => ensureLoaded()}
       onFocus={() => ensureLoaded()}
     >
@@ -151,7 +174,7 @@ export function LazyModelPicker(props: ModelPickerProps) {
           data-menu={modelText}
           aria-label={modelText}
           /* tooltip-allow: the chip drops the vendor its mark draws; the title keeps it */
-          title={[chipLabel, forkText, fastOn ? fastModeText : undefined, props.usage].filter(Boolean).join(" · ")}
+          title={pickerTitle(chipLabel, forkText, fastModeText, props.usage)}
           data-tooltip-shortcut={switchModelShortcut}
           onClick={() => ensureLoaded("picker")}
           keyboard={(event) => {

@@ -79,21 +79,22 @@ function ReadCard({ id, read, reveal }: { id: string; read: ReadPeek; reveal: nu
   const body = useMoreBelow<HTMLDivElement>(read.code);
   // Past the highlight limits its lines draw plain: cut to the box, only those in its view are
   // mounted, the gutter's numbers with them (lineWindow.ts).
-  const lineWindow = useLineWindow(body, lines, preview.cut && !highlightsCode(read.code), pathName(read.path));
-  const numbers = useMemo(
-    () =>
-      Array.from(
-        { length: Math.max(0, Math.min(lines, lineWindow.to) - lineWindow.from) },
-        (_, index) => read.start + lineWindow.from + index,
-      ).join("\n"),
-    [lines, read.start, lineWindow.from, lineWindow.to],
-  );
+  const displayName = pathName(read.path);
+  const lineWindow = useLineWindow(body, lines, preview.cut && !highlightsCode(read.code), displayName);
+  const numbers = useMemo(() => {
+    const count = Math.max(0, Math.min(lines, lineWindow.to) - lineWindow.from);
+    if (count === 0) return "";
+    const first = read.start + lineWindow.from;
+    let out = String(first);
+    for (let i = 1; i < count; i += 1) out += `\n${first + i}`;
+    return out;
+  }, [lines, read.start, lineWindow.from, lineWindow.to]);
   return (
     <div id={id} className="cv-edit-diff cv-filepeek" style={EDIT_DIFF_VARS as CSSProperties}>
       <div className="cv-edit-diff__header">
         <FileButton path={read.path} line={read.start} className="cv-filepeek__name" label={read.path}>
           <FileKindIcon path={read.path} className="cv-filepeek__icon" />
-          <span className="cv-edit-diff__name">{pathName(read.path)}</span>
+          <span className="cv-edit-diff__name">{displayName}</span>
         </FileButton>
         <span className="cv-filepeek__range" data-find-skip>
           {lines === 1
@@ -137,7 +138,10 @@ function SearchCard({
   const t = useT();
   // Find in Chat opened the call: a match may be past the cut.
   const [all, setAll] = useRevealFlag(reveal, true, reveal > 0);
-  const rows = result.files.reduce((sum, file) => sum + 1 + file.matches.length, 0);
+  let rows = 0;
+  for (let i = 0; i < result.files.length && rows <= SEARCH_PREVIEW_ROWS; i += 1) {
+    rows += 1 + result.files[i]!.matches.length;
+  }
   const long = rows > SEARCH_PREVIEW_ROWS;
   const files = useMemo(() => {
     if (all || !long) return result.files;
@@ -153,15 +157,13 @@ function SearchCard({
     }
     return shown;
   }, [all, long, result.files]);
-  const summary = [
-    // A text search that numbered its matches counts them; a files-only one counts files alone.
-    lines && result.matches > 0 ? t("fileCards.matches", { n: result.matches }) : undefined,
-    t("fileCards.files", { n: result.files.length }),
-    // The harness cut its own list short: the card says so rather than look complete.
-    result.truncated ? t("fileCards.truncated") : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // A text search that numbered its matches counts them; a files-only one counts files alone.
+  const filesSummary = t("fileCards.files", { n: result.files.length });
+  const matchesSummary = lines && result.matches > 0 ? t("fileCards.matches", { n: result.matches }) : "";
+  // The harness cut its own list short: the card says so rather than look complete.
+  const truncatedSummary = result.truncated ? t("fileCards.truncated") : "";
+  const baseSummary = matchesSummary ? `${matchesSummary} · ${filesSummary}` : filesSummary;
+  const summary = truncatedSummary ? `${baseSummary} · ${truncatedSummary}` : baseSummary;
   return (
     <div id={id} className="cv-filematches" data-cut={(long && !all) || undefined}>
       {/* The cut list fades out; Show all is outside the fade, under it (conversation.css). */}

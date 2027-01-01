@@ -8,14 +8,17 @@ const clocks = new Set<Clock>();
 const pageDocument = () => (typeof document === "undefined" ? undefined : document);
 
 export function pageClocks(doc: Document | undefined = pageDocument()) {
-  const items = [...clocks]
-    .filter((clock) => clock.document === doc)
-    .map((clock) => ({ name: clock.name, running: clock.running, subscribers: clock.subscribers() }));
-  return {
-    running: items.filter((clock) => clock.running).length,
-    subscribers: items.reduce((total, clock) => total + clock.subscribers, 0),
-    items,
-  };
+  const items: { name: string; running: boolean; subscribers: number }[] = [];
+  let running = 0;
+  let subscribers = 0;
+  for (const clock of clocks) {
+    if (clock.document !== doc) continue;
+    const count = clock.subscribers();
+    if (clock.running) running += 1;
+    subscribers += count;
+    items.push({ name: clock.name, running: clock.running, subscribers: count });
+  }
+  return { running, subscribers, items };
 }
 
 /** Starts repeating work only while visible. Showing the page starts a fresh deadline; callers
@@ -121,8 +124,9 @@ function scheduleDeadlines() {
   deadlineDue = Number.POSITIVE_INFINITY;
   if (deadlines.size === 0) return;
   const tick = () => {
+    const now = Date.now();
     for (const label of deadlines) {
-      if (label.at > Date.now()) continue;
+      if (label.at > now) continue;
       label.at = label.next();
       label.notify();
     }

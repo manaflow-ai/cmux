@@ -25,7 +25,7 @@ export function RowSlots({
   className?: string;
 }) {
   return (
-    <span className={["cv-row-slots", className].filter(Boolean).join(" ")}>
+    <span className={className ? `cv-row-slots ${className}` : "cv-row-slots"}>
       {lead}
       {body}
       {meta}

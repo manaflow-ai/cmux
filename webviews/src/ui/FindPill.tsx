@@ -248,15 +248,7 @@ export function FindPill(props: FindPillProps) {
     ((labels.wholeWord !== undefined && props.onWholeWordChange !== undefined) ||
       (labels.regex !== undefined && props.onRegexChange !== undefined));
   const widthClass = hasTerminalToggles ? "find-pill--terminal" : toggles || replace ? "find-pill--toggles" : "";
-  const rootClass = [
-    "find-pill",
-    "ui-glass",
-    widthClass,
-    replace?.open ? "find-pill--replace" : "",
-    props.className ?? "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const rootClass = `find-pill ui-glass${widthClass ? ` ${widthClass}` : ""}${replace?.open ? " find-pill--replace" : ""}${props.className ? ` ${props.className}` : ""}`;
   const onRootKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
