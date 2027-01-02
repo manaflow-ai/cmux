@@ -55,11 +55,15 @@ extension CMUXCLI {
         activePromptDepth: Int,
         turnSettled: Bool?
     ) -> Bool {
-        guard agentName == "antigravity" else { return false }
+        guard agentName == "antigravity",
+              activePromptDepth > 0,
+              turnSettled != true else {
+            return false
+        }
         if let invocationNum = antigravityInvocationNumber(in: rawObject) {
             return invocationNum > 0
         }
-        return activePromptDepth > 0 && turnSettled != true
+        return true
     }
 
     /// Copies a valid Antigravity `invocationNum` / `invocation_num` counter
