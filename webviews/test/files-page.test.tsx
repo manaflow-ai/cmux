@@ -845,3 +845,61 @@ for (const scenario of ["undo", "second switch", "newer edit", "undo on reopen",
     expect(await call(FilesOps.read, { path })).toMatchObject({ text });
   });
 }
+
+test("Files can save a third edit after restoring the original disk version before the first reply", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const call = provider.call.bind(provider);
+  const writes: unknown[] = [];
+  let release!: () => void;
+  const reply = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  provider.call = (async (op: string, params: unknown) => {
+    if (op !== FilesOps.save) return call(op, params);
+    writes.push(params);
+    const saved = await call(op, params);
+    if (writes.length === 1) await reply;
+    return saved;
+  }) as typeof provider.call;
+
+  const store = new FilesStore(provider);
+  await store.start();
+  const active = () => store.getSnapshot().activeFile!;
+  const open = (path: string) =>
+    new Promise<void>((resolve) => {
+      const stop = store.subscribe(() => {
+        if (active()?.path !== path || active().loading) return;
+        stop();
+        resolve();
+      });
+      store.openFile(path);
+    });
+  const path = "README.md";
+  await open(path);
+  const { text: original, hash: originalHash } = active();
+  store.setDraft("# Stored");
+  const first = store.saveActive();
+  await open("package.json");
+  await open(path);
+  expect(active().text).toBe("# Stored");
+  store.setDraft(original);
+  await store.saveActive();
+  await open("package.json");
+  await open(path);
+  // Restoring the original disk hash must still allow a later edit to save.
+  expect(active().hash).toBe(originalHash);
+  store.setDraft("# Another");
+  await store.saveActive();
+  await open("package.json");
+  release();
+  await first;
+  await open(path);
+  expect(active().text).toBe("# Another");
+  expect(active().dirty).toBe(false);
+  expect(writes).toHaveLength(3);
+  expect(writes[2]).toEqual({ path, text: "# Another", baseHash: originalHash });
+  expect(await call(FilesOps.read, { path })).toMatchObject({ text: "# Another" });
+});
