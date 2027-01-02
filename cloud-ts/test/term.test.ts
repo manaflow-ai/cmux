@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { join } from "node:path";
 import { StreamClient, TermSession, type TermSessionOpts } from "../packages/client/src/streams.ts";
 import { STREAM_CHUNK, STREAM_WINDOW, type TermInfo } from "@cloud-ts/protocol/ext/index";
 import { start } from "../server/control/src/main.ts";
@@ -138,6 +139,108 @@ test("a terminal survives its client: reattach resumes at the exact offset, with
   await until(() => b.text.includes("kept-10")); // same shell, same state
   c2.close();
 });
+
+test("a build finishes without a viewer and the same shell and preview continue", async () => {
+  expect(app.driver.name).toBe("local");
+  const termId = crypto.randomUUID();
+  const base = `${app.url}/v1/machines/${machineId}`;
+  const file = (ext: string, body?: string) => fetch(`${base}/files/content?path=${termId}.${ext}`, {
+    method: body === undefined ? "GET" : "PUT", body, keepalive: false, signal: AbortSignal.timeout(3000),
+  });
+  const read = async (ext: string) => {
+    const res = await file(ext);
+    expect(res.status).toBe(200);
+    return res;
+  };
+  const source = `
+    import { appendFileSync } from "node:fs";
+    const run: string = "${termId}";
+    appendFileSync(run + ".effects", "executed:" + run + "\\n");
+    const sha256 = Bun.SHA256.hash(await Bun.file(import.meta.path).arrayBuffer(), "hex");
+    console.log("2:" + run + ":" + sha256);
+  `;
+  expect((await file("ts", source)).status).toBe(200);
+  const ready = Promise.withResolvers<{ port: number; boot: string }>();
+  const preview = Bun.spawn([process.execPath, join(import.meta.dir, "preview-server.ts"), "0"], {
+    ipc: (message) => ready.resolve(message), timeout: 25_000,
+  });
+  preview.exited.then(() => ready.reject(new Error("preview exited before listening")));
+  let c = client();
+  try {
+    const { port, boot } = await ready.promise;
+    expect(boot).toMatch(/^[0-9a-f-]{36}$/);
+    const visit = async (n: number) => {
+      const r = await fetch(`${base}/preview/${port}`, { keepalive: false, signal: AbortSignal.timeout(3000) });
+      expect([r.status, await r.text(), r.headers.get("x-boot"), r.headers.get("x-visits")])
+        .toEqual([200, "same page", boot, String(n)]);
+    };
+    const script = `
+      stty -echo -opost
+      id=$CLOUD_TS_TERM_ID
+      bun "$1" "$$"
+      bun "$id.js"
+      read challenge
+      echo "3:$$:$id:$challenge"
+      exit 7
+    `;
+    const cmd = ["/bin/sh", "-ec", script, "build", join(import.meta.dir, "continuation-build.ts")];
+    const a = viewer(c, { termId, create: { cmd } });
+    await until(() => a.text.includes("\n"));
+    const [, pid, builder] = a.text.split(":");
+    expect(pid).toMatch(/^\d+$/);
+    expect(builder).toMatch(/^\d+$/);
+    expect(a.text).toBe(`1:${pid}:${builder}:${termId}\n`);
+    await visit(1);
+    const seen = a.s.next;
+    c.close();
+    const info = async () => {
+      const { terms } = await app.control.ctx.requestMachine<{ terms: TermInfo[] }>(machineId, "term", "list");
+      return terms.find((t) => t.termId === termId)!;
+    };
+    // A test barrier in the disposable local machine directory. No second terminal client drives the build.
+    await until(async () => (await info()).viewers === 0);
+    const detached = await info();
+    expect([detached.viewers, detached.head, detached.createdAt]).toEqual([0, seen, a.s.info!.createdAt]);
+    await Bun.write(join(detached.cwd, termId + ".go"), "");
+    const length = `2:${termId}:`.length + 64 + 1;
+    await until(async () => {
+      const t = await info();
+      return t.head >= seen + length || t.exited;
+    });
+    const finished = await info();
+    expect([finished.viewers, finished.exited, finished.head]).toEqual([0, false, seen + length]);
+
+    expect(a.s.next).toBe(seen);
+    const start = performance.now();
+    c = client();
+    const b = viewer(c, { termId, create: false });
+    b.s.next = seen;
+    await until(() => b.text.includes("\n"));
+    const firstLineMs = performance.now() - start;
+    const artifact = await (await read("js")).arrayBuffer();
+    const sha256 = Bun.SHA256.hash(artifact, "hex");
+    expect(new TextDecoder().decode(artifact)).toContain(termId);
+    expect(await (await read("json")).json()).toEqual({ run: termId, pid: Number(builder), sha256 });
+    const line = `2:${termId}:${sha256}\n`;
+    expect([b.resets, b.text, b.s.next]).toEqual([0, line, finished.head]);
+    expect(b.s.info?.createdAt).toBe(detached.createdAt);
+    await visit(2);
+    expect(preview.exitCode).toBeNull();
+    const challenge = crypto.randomUUID();
+    b.s.write(challenge + "\n");
+    await until(() => b.exit !== undefined);
+    expect([b.exit, b.text]).toEqual([7, line + `3:${pid}:${termId}:${challenge}\n`]);
+    expect(await (await read("effects")).text()).toBe(`${termId}\nexecuted:${termId}\n`);
+    console.log("Local continuation", JSON.stringify({
+      machineId, termId, shellPid: pid, buildPid: builder, previewPid: preview.pid, boot, sha256,
+      outputSha256: Bun.SHA256.hash(a.text + b.text, "hex"), firstLineMs,
+    }));
+  } finally {
+    c.close();
+    preview.kill();
+    await preview.exited;
+  }
+}, 30_000);
 
 test("a viewer's own socket drop heals: it redials and resumes", async () => {
   const c = client();
