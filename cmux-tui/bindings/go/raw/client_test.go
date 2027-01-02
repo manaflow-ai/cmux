@@ -571,8 +571,9 @@ func TestSocketResolutionPreservesLegacySafeSessionNames(t *testing.T) {
 		if err != nil {
 			t.Fatalf("session %q rejected: %v", session, err)
 		}
-		if filepath.Base(path) != session+".sock" {
-			t.Fatalf("session %q path = %q, want leaf %q", session, path, session+".sock")
+		suffix := string(filepath.Separator) + session + ".sock"
+		if !strings.HasSuffix(path, suffix) {
+			t.Fatalf("session %q path = %q, want suffix %q", session, path, suffix)
 		}
 	}
 }
