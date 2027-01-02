@@ -38,6 +38,14 @@ public struct NewTerminalFolderPolicy {
         return tabFolder() ?? trailFolder()
     }
 
+    /// The folder a plain create on this Mac that inherits `inherited` starts in (``WorkspaceSpawn/startFolder(roomFolder:local:daemonDefault:)``):
+    /// what the workspace made ahead of Cmd-N is given, so it is the folder the press gives.
+    public static func nextWorkspaceFolder(inherited: String?, roomFolder: String?, daemonDefault: String?) -> String? {
+        var spawn = WorkspaceSpawn()
+        spawn.inheritedCwd = inherited
+        return spawn.startFolder(roomFolder: roomFolder, local: true, daemonDefault: daemonDefault)
+    }
+
     /// Filters a New Tab page's folder for terminal inheritance on this Mac: home (`~`), paths
     /// above it, and agent-home folders are dropped so they do not shadow window inheritance,
     /// daemon `new_terminal_cwd`, or Ghostty's `working-directory`.

@@ -209,7 +209,7 @@ final class NewTabSparePool {
     /// Prepares parked spares and the reserved Cmd-N workspace once handshaked and painted; never while an open settles.
     private func prepareParked() {
         guard !refills.isOpening else { return }
-        services.agentTabs.prepareReservedWorkspace(on: services.daemon, using: &preparer) { [weak self] in self?.schedulePrepare() }
+        if let window = services.windows.active { services.agentTabs.prepareReservedWorkspace(on: services.daemon, cwd: preparer.folder({ NewTerminalStart.nextWorkspaceFolder(in: window, services: services) }, changed: { [weak self] in self?.schedulePrepare() }), using: &preparer) { [weak self] in self?.schedulePrepare() } }
         let page = preparedPage
         for view in slot.all where view.superview === parking {
             if case .ready(let prepared) = BenchSpans.measure("pool.prepare", { preparer.prepare(view, page: page) { [weak self] in self?.schedulePrepare() } }) {

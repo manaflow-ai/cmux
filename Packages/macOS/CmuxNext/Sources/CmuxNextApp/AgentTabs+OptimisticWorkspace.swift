@@ -114,11 +114,11 @@ extension AgentTabStore {
         release(tabKey, machine: tabStores.entries.first { $0.key.key == tabKey && $0.value === store }?.key.machine)
     }
 
-    /// Keeps the hidden reserved Cmd-N workspace's New Tab page in sync with remembered choices while idle.
-    func prepareReservedWorkspace(on daemon: DaemonService, using preparer: inout AgentPaneNewTabPreparer, whenReady: (@MainActor () -> Void)? = nil) {
+    /// Keeps the hidden reserved Cmd-N workspace's New Tab page in sync with remembered choices and with `cwd`, the folder a press gives now, while idle.
+    func prepareReservedWorkspace(on daemon: DaemonService, cwd: String?, using preparer: inout AgentPaneNewTabPreparer, whenReady: (@MainActor () -> Void)? = nil) {
         guard let tabKey = daemon.store.reservedWorkspace?.tabKey else { return }
         let scoped = AgentTabKey(machine: daemon.machineID, key: tabKey)
-        if let existing = newTabPages[scoped], let view = views[scoped], let updated = firstPage(cwd: existing.page.cwd, token: nil),
+        if newTabPages[scoped] != nil, let view = views[scoped], let updated = firstPage(cwd: cwd, token: nil),
            case .ready(prepared: true) = preparer.prepare(view, page: updated.page, whenReady: whenReady) { newTabPages[scoped] = updated }
     }
 

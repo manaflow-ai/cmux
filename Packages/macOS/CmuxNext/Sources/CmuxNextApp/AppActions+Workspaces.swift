@@ -158,9 +158,7 @@ extension AppActions {
         let focus = decision.focus
         // A person's Cmd-N starts where they work: the focused terminal's folder or the focused
         // agent chat's exact folder, unless `window-inherit-working-directory = false`.
-        if decision.inheritsCwd, let focused {
-            spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
-        }
+        if decision.inheritsCwd { spawn.inheritedCwd = focused.flatMap { NewTerminalStart.inherited(besides: $0.selectedTab, in: $0.pane, services: services) } }
 
         // Shown: the active window, or a new one when none is open. Not
         // shown (the CLI default): the most recent window lists it, or a new

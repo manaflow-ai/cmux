@@ -139,6 +139,7 @@ extension AgentPaneView {
 public struct AgentPaneNewTabPreparer {
     private var awaitingPaint: Set<ObjectIdentifier> = []
     private var awaitingHandshake: Set<ObjectIdentifier> = []
+    private var folderTracking: CancellableTracking.Held?
 
     public init() {}
 
@@ -161,6 +162,16 @@ public struct AgentPaneNewTabPreparer {
         awaitingPaint.remove(id)
         awaitingHandshake.remove(id)
         return .ready(prepared: view.prepareNewTab(page))
+    }
+
+    /// The folder `read` gives for the page to prepare. `changed` runs once when a value it read changes (a `cd` in the
+    /// focused terminal, a chat's folder pick), which moves no focus and no layout; the next read arms it again.
+    @MainActor public mutating func folder(_ read: () -> String?, changed: @escaping @MainActor @Sendable () -> Void) -> String? {
+        let (folder, registration) = CancellableTracking.track(read) {
+            MainDelivery().run { changed() }
+        }
+        folderTracking = registration.held
+        return folder
     }
 
     public mutating func reset() {

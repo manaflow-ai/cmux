@@ -364,11 +364,11 @@ public final class AgentPaneModel {
     @ObservationIgnored var onPaneNoticeAction: (@MainActor (_ id: String) -> Bool)?
     /// The folder this pane's user chose with "Choose Folder…": new chats start there until the
     /// workspace's own field (``workspaceRoots``) carries it.
-    @ObservationIgnored public internal(set) var chosenFolder: String?
-    @ObservationIgnored internal(set) var handshakeCwd: String?
+    public internal(set) var chosenFolder: String?
+    internal(set) var handshakeCwd: String?
     /// The project the person picked on the New Tab page (`workspace.useFolder`) before the first
     /// send: where a terminal from this pane starts until the chat's session names its own.
-    @ObservationIgnored internal(set) var pickedFolder: String?
+    internal(set) var pickedFolder: String?
     /// Counts `workspace.useFolder` picks and folder choices, so a pick that finishes after a
     /// later one never replaces it (``notePicked(_:_:)``).
     @ObservationIgnored var pickSequence = 0
