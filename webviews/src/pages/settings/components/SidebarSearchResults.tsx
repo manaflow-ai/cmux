@@ -1,6 +1,6 @@
 import { Button } from "../../../ui/Button";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
-import { memo, useEffect, useRef, type MouseEvent } from "react";
+import { memo, useLayoutEffect, useRef, type MouseEvent } from "react";
 import { Icon } from "../icons";
 import { t } from "../strings";
 import type {
@@ -126,7 +126,7 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   // Only scroll an option into view when the person stepped with keyboard arrows: calling
   // scrollIntoView on every query mount or defaultActiveIndex flip forces a synchronous style
   // recalc and full layout on the typing hot path.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (rehearsal || scrollStep === 0) return;
     const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-search-index="${activeIndex}"]`);
     if (!activeEl) return;
@@ -156,13 +156,34 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
     };
   }, [activeIndex, scrollStep, rehearsal]);
 
-  // If keyboard stepping scrolled the list, return to the top when a new query replaces it without
-  // reading or writing scroll geometry during ordinary typing.
-  useEffect(() => {
+  // If keyboard stepping scrolled the list, return to the top pre-paint when a new query replaces
+  // it without reading or writing scroll geometry during ordinary typing or while hidden.
+  useLayoutEffect(() => {
     if (rehearsal || !scrolledByStep.current) return;
-    scrolledByStep.current = false;
-    const viewport = listRef.current?.closest<HTMLElement>(".sidebar-scroll-viewport");
-    if (viewport) viewport.scrollTop = 0;
+    const node = listRef.current;
+    const viewport = node?.closest<HTMLElement>(".sidebar-scroll-viewport");
+    if (!viewport) {
+      scrolledByStep.current = false;
+      return;
+    }
+    const doc = viewport.ownerDocument;
+    if (!isPageHidden(doc)) {
+      scrolledByStep.current = false;
+      viewport.scrollTop = 0;
+      return undefined;
+    }
+    let stopVisibility: (() => void) | undefined;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stopVisibility?.();
+      stopVisibility = undefined;
+      if (!scrolledByStep.current) return;
+      scrolledByStep.current = false;
+      if (viewport.isConnected) viewport.scrollTop = 0;
+    }, doc);
+    return () => {
+      stopVisibility?.();
+    };
   }, [query, rehearsal]);
 
   // Delegate hover and click once on the groups container so individual Base UI buttons carry no

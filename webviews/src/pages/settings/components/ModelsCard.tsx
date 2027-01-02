@@ -502,9 +502,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
   const addingStackId = addingStack?.id ?? null;
   const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;
-  useEffect(() => {
-    if (addingStack && !hasAddingStack) setAddingStack(null);
-  }, [addingStack, hasAddingStack]);
+  if (addingStack && !hasAddingStack) setAddingStack(null);
 
   const unsupported =
     cloud &&

@@ -123,9 +123,44 @@ export const OutlineRail = memo(function OutlineRail({ outline, strings }: { out
   const current = Math.max(active, 0);
   useEffect(() => (show ? outline.attach() : undefined), [outline, show]);
   // The rail follows the reader; the list shows the current heading each time it opens.
-  useLayoutEffect(() => centerChild(rail.current, current), [current, headings]);
   useLayoutEffect(() => {
-    if (open) centerChild(list.current, current);
+    const box = rail.current;
+    if (!box) return;
+    const doc = box.ownerDocument;
+    if (!isPageHidden(doc)) {
+      centerChild(box, current);
+      return undefined;
+    }
+    let stopVisibility: (() => void) | undefined;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stopVisibility?.();
+      stopVisibility = undefined;
+      if (box.isConnected) centerChild(box, current);
+    }, doc);
+    return () => {
+      stopVisibility?.();
+    };
+  }, [current, headings]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const box = list.current;
+    if (!box) return;
+    const doc = box.ownerDocument;
+    if (!isPageHidden(doc)) {
+      centerChild(box, current);
+      return undefined;
+    }
+    let stopVisibility: (() => void) | undefined;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stopVisibility?.();
+      stopVisibility = undefined;
+      if (box.isConnected) centerChild(box, current);
+    }, doc);
+    return () => {
+      stopVisibility?.();
+    };
   }, [open, current, headings]);
   useEffect(() => {
     if (!focusList || open !== "pinned") return;

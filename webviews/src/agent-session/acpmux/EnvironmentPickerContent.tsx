@@ -399,13 +399,12 @@ function EnvironmentPickerRows({
     );
   }, [initialContextMenu]);
   const shortcut = useLocationShortcut(menu);
-  useEffect(() => {
-    if (!closeOnTrustAsk || !open) return;
+  if (closeOnTrustAsk && open) {
     setPopoverOpen(false);
     setQuery("");
     setTrail([]);
     setListOnly("main");
-  }, [closeOnTrustAsk, open, setPopoverOpen]);
+  }
   // Sandboxed or Cloud picked: no machine row is checked; a machine pick returns to Persistent.
   const sandboxed = runMode?.mode === "sandboxed";
   const clouded = runMode?.mode === "cloud";
