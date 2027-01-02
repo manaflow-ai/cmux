@@ -1,5 +1,5 @@
 // The changes view's filterable file tree, on @pierre/trees.
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableCallback } from "@pierre/diffs/react";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import type { FileTreeRowDecorationRenderer } from "@pierre/trees";
@@ -153,12 +153,12 @@ export function ChangedFilesTree({
   useLayoutEffect(() => {
     modelRef.current = model;
   }, [model]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     model.setIcons({ set: "complete", colored: true, spriteSheet: statsSpriteSheet });
   }, [model, statsSpriteSheet]);
   // A transcript update rebuilds the files; the tree resets only when the paths differ.
   const shown = useRef(displayPaths);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shown.current.length === displayPaths.length && shown.current.every((path, i) => path === displayPaths[i]))
       return;
     shown.current = displayPaths;

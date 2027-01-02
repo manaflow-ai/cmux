@@ -42,17 +42,22 @@ export function CheckpointReview({
   onRetry?: () => void;
 }) {
   const [selection, setSelection] = useState<{ list: CheckpointList; paths: ReadonlySet<string> }>();
+  const recordId = record?.checkpoint_id;
+  const [trackedRecordId, setTrackedRecordId] = useState(recordId);
   const [copiedFor, setCopiedFor] = useState<string>();
+  if (trackedRecordId !== recordId) {
+    setTrackedRecordId(recordId);
+    if (copiedFor !== undefined) setCopiedFor(undefined);
+  }
   const copySeq = useRef(0);
   const copyCleanup = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    setCopiedFor(undefined);
     return () => {
       copySeq.current += 1;
       copyCleanup.current?.();
       copyCleanup.current = undefined;
     };
-  }, [record?.checkpoint_id]);
+  }, [recordId]);
   const candidateEdges = useScrollEdges();
   const skippedEdges = useScrollEdges();
   const candidates = list?.candidates ?? [];

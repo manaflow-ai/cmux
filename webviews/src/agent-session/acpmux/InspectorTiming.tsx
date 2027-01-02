@@ -56,6 +56,11 @@ export function InspectorTiming({ sessionId, read }: { sessionId: string; read: 
   const [history, setHistory] = useState<InspectorHistory>();
   const [error, setError] = useState<string>();
   const [reads, setReads] = useState(0);
+  const [requestKey, setRequestKey] = useState(() => ({ sessionId, reads }));
+  if (requestKey.sessionId !== sessionId || requestKey.reads !== reads) {
+    setRequestKey({ sessionId, reads });
+    if (error !== undefined) setError(undefined);
+  }
   // The reader may be a new function each render; the read follows the session and Refresh only.
   const readRef = useRef(read);
   useLayoutEffect(() => {
@@ -63,7 +68,6 @@ export function InspectorTiming({ sessionId, read }: { sessionId: string; read: 
   }, [read]);
   useEffect(() => {
     let active = true;
-    setError(undefined);
     void readRef
       .current(sessionId)
       .then((value) => {

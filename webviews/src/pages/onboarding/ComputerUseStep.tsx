@@ -7,11 +7,12 @@
 // to the primary control. Once the person's Allow got the last grant on (`finished`), the head and
 // rows give way to the done view (a green check, "Computer Use Is Ready") and the host closes the
 // window by itself.
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Button } from "../../ui/Button";
 import { DialogButton } from "../../ui/DialogButton";
 import { StableLabel } from "../../ui/StableLabel";
 import { StatusGlyph } from "../../ui/StatusGlyph";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Check } from "../../agent-session/acpmux/conversation/icons";
 import { COMPUTER_USE_TILE } from "../../agent-session/acpmux/toolMentionTiles";
 import { OPS, type ComputerUseRow, type ComputerUseState } from "./ops";
@@ -77,11 +78,31 @@ export function ComputerUseStep({ computerUse }: { computerUse: ComputerUseState
   const { strings, store } = useOnboarding();
   const root = useRef<HTMLDivElement>(null);
   const seen = useRef(computerUse.comebacks);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (computerUse.comebacks === seen.current) return;
     seen.current = computerUse.comebacks;
-    const primary = root.current?.querySelector<HTMLElement>("[data-primary-control]:not([aria-hidden])");
-    primary?.focus({ preventScroll: true });
+    const container = root.current;
+    if (!container) return;
+    const doc = container.ownerDocument;
+    const focusPrimary = () => {
+      if (isPageHidden(doc)) return false;
+      const primary = container.querySelector<HTMLElement>("[data-primary-control]:not([aria-hidden])");
+      primary?.focus({ preventScroll: true });
+      return true;
+    };
+    if (focusPrimary()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusPrimary();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [computerUse.comebacks]);
   const note = computerUseNote(strings, computerUse.note);
   const done = strings.t("onboarding.computerUse.done");
