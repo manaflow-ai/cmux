@@ -3761,6 +3761,69 @@ test("rapid typing followed immediately by Enter submits the live text and opens
   expect(asks).toEqual([]);
 });
 
+test("a split keeps the Cloud peer through a failed start and an explicit retry", async () => {
+  const { chatStartPick } = await import("../chatStartPick");
+  const { newTabHost } = await import("../newTabModel");
+  const { newTabScreenActions } = await import("./screenActions");
+  const snapshot = noChat([], {
+    peers: ["builder"],
+    peerKinds: { builder: "cloud" },
+    peerConnected: { builder: true },
+  });
+  const pick = chatStartPick(
+    { harness: "codex", model: "gpt-6-luna" },
+    {
+      ...snapshot,
+      summary: session({ sessionId: "source", harness: "codex", peer: "builder", host: "builder", hostKind: "cloud" }),
+    },
+  );
+  const startAs = newTabHost({ newTab: { kind: "agent", startAs: pick } })?.startAs;
+  const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+  let available = false;
+  const actions = newTabScreenActions({
+    callNative: async (method, params) => {
+      calls.push([method, params]);
+      if (!available) throw new Error("machine unavailable");
+      return "new-session";
+    },
+    peerCloudRegistry: (peer) => (peer === "builder" ? "registry-a" : undefined),
+    leave: () => {},
+    selectSession: () => {},
+    showAllChats: () => {},
+    runShell: () => {},
+  });
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        {...firstRunProps}
+        snapshot={snapshot}
+        {...(startAs ? { startAs } : {})}
+        environments
+        runMode={{ mode: "cloud", onMode: () => {} }}
+        onCloud={() => {
+          calls.push(["generic Cloud", undefined]);
+          return false;
+        }}
+        onAsk={actions.onAsk}
+      />,
+    );
+  });
+  await press(await typePrompt("check the build"), "Enter");
+  const target = { harness: "codex", peer: "builder", cloudRegistryId: "registry-a", model: "gpt-6-luna" };
+  expect(calls).toEqual([["chat.new", target]]);
+  expect(promptValue()).toBe("check the build");
+  const card = container.querySelector(".acpmux-start-failure");
+  expect(card?.querySelector("[role=alert]")?.textContent).toBeTruthy();
+  const retry = [...card!.querySelectorAll("button")].find((b) => b.textContent === translate("switch.retry"));
+  available = true;
+  await act(async () => retry!.click());
+  expect(calls).toEqual([
+    ["chat.new", target],
+    ["chat.new", target],
+    ["chat.send", expect.objectContaining({ text: "check the build", expectedSessionId: "new-session" })],
+  ]);
+});
+
 test("NewTabScreen applies startAs in place without remounting across undefined -> local -> cloud transitions", async () => {
   const modeCalls: Array<{ mode: string; remember?: boolean }> = [];
   const machineCalls: Array<{ peer: string | null | undefined }> = [];
