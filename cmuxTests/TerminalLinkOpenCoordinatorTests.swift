@@ -226,6 +226,18 @@ struct TerminalLinkOpenCoordinatorTests {
             #expect(workspace.bonsplitController.zoomedPaneId == nil)
         }
         #expect(workspace.bonsplitController.tabs(inPane: filePane).count == 2)
+
+        // The file explorer and `cmux open` target the zoomed pane, but reuse an open file.
+        let terminalPane = try #require(workspace.paneId(forPanelId: terminalPanelId))
+        #expect(workspace.toggleSplitZoom(panelId: terminalPanelId))
+        #expect(workspace.openFileSurfaces(
+            inPane: terminalPane,
+            filePaths: [files[0].path],
+            focus: true,
+            reuseExisting: true
+        ).count == 1)
+        #expect(workspace.bonsplitController.focusedPaneId == filePane)
+        #expect(workspace.bonsplitController.zoomedPaneId == nil)
     }
 
     @Test("A link from a zoomed Dock terminal reveals the browser pane it reuses")
@@ -953,7 +965,7 @@ struct TerminalLinkOpenCoordinatorTests {
         focus: Bool = true
     ) -> TerminalLinkOpenRequest {
         TerminalLinkOpenRequest(
-            rawValue: "https://example.com/\(path)",
+            rawValue: "https://example.invalid/\(path)",
             sourceWorkspaceId: nil,
             sourcePanelId: sourcePanelId,
             workingDirectory: nil,
