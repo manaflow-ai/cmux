@@ -112,7 +112,7 @@ async function until(check: () => boolean, what: string, within = 10_000) {
 
 const machineButton = () =>
   host.querySelector<HTMLButtonElement>('.acpmux-location-picker[data-kind="computer"] button');
-/// Picks the SSH machine devbox. The machine chip's main list is This Mac and Cloud; every machine is
+/// Picks devbox. The machine chip's main list is This Mac and Cloud; every machine is
 /// in Machines… on its right-click menu (#28999).
 async function pickDevbox() {
   await until(() => machineButton() !== null, "the machine chip");
@@ -338,12 +338,13 @@ for (const [remoteStart, trust, reconnectStart, decline, promptTrust] of [
 // `requestChat`) holds the second, so one chat starts and the prompt goes once. Through the real App
 // and its actions (#29011: the test before stood in for them with its own queue). An SSH start keeps
 // the page until it starts; a local one becomes its chat on the first Return.
-test("Return twice while a start has not answered asks once", async () => {
+async function checkDelayedStart(peers: Record<string, unknown>[]) {
   const { MockAcpmuxSocket } = await import("../src/agent-session/acpmux/mock");
   type Answer = (method: string, params: Record<string, any>) => Promise<any>;
   const proto = MockAcpmuxSocket.prototype as unknown as { answer: Answer };
   const answer = proto.answer;
   restoreAnswer = () => (proto.answer = answer);
+  const opened: string[] = [];
   const starts: Record<string, any>[] = [];
   const prompts: Record<string, any>[] = [];
   let release: () => void = () => {};
@@ -355,9 +356,8 @@ test("Return twice while a start has not answered asks once", async () => {
       await released;
     }
     const result = await answer.call(this, method, params);
-    return method === "_acpmux/status"
-      ? { ...result, peers: [{ name: "devbox", kind: "ssh", connected: true }] }
-      : result;
+    if (method === "session/new") opened.push(result.sessionId);
+    return method === "_acpmux/status" ? { ...result, peers } : result;
   };
   const { createRoot } = await import("react-dom/client");
   const { AcpmuxApp } = await import("../src/agent-session/acpmux/App");
@@ -396,12 +396,31 @@ test("Return twice while a start has not answered asks once", async () => {
   }
   for (let turn = 0; turn < 10; turn++) await tick();
   expect(starts).toHaveLength(1);
+  expect(prompts).toHaveLength(0);
   await act(async () => release());
   await until(() => prompts.length >= 1, "the prompt goes once the chat started");
   for (let turn = 0; turn < 10; turn++) await tick();
   expect(starts).toHaveLength(1);
   expect(prompts).toHaveLength(1);
   expect(prompts[0].prompt[0].text).toBe("fix the flaky upload test");
+  return { starts, prompts, opened };
+}
+
+test("Return twice while a start has not answered asks once", async () => {
+  await checkDelayedStart([{ name: "devbox", transport: "ssh", connected: true }]);
+}, 15_000);
+
+test("New Tab starts once on the selected Cloud peer and sends to its returned session", async () => {
+  const cloud = { transport: "ws", group: "agent", connected: true };
+  const { starts, prompts, opened } = await checkDelayedStart([
+    { ...cloud, name: "alpha", cloudRegistryId: "registry-a" },
+    { ...cloud, name: "devbox", cloudRegistryId: "registry-b" },
+    { ...cloud, name: "omega", cloudRegistryId: "registry-c" },
+  ]);
+  expect(starts[0]._meta.acpmux).toMatchObject({ peer: "devbox", cloudRegistryId: "registry-b" });
+  expect(opened).toHaveLength(1);
+  expect(opened[0]).toBeTruthy();
+  expect(prompts[0].sessionId).toBe(opened[0]);
 }, 15_000);
 
 // The 2026-11-12 failure as a person met it (#44964): the app's relay refused every chat's start
