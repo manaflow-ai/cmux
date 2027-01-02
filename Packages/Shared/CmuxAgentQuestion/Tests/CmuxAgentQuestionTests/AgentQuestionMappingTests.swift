@@ -15,6 +15,21 @@ import Testing
         }
     }
 
+    @Test func codexAsyncDeliverySurvivesMappingAndEncoding() throws {
+        let fixture = try AgentQuestionFixture(name: "codex-async")
+        let raw = try #require(fixture.mapped())
+        let saved = try AgentQuestionJSON(data: JSONEncoder().encode(raw))
+        #expect(saved.at("source/async") == .bool(true))
+
+        let normalized: AgentQuestionJSON = [
+            "harness": "codex", "delivery": "async", "items": try #require(saved["items"]),
+        ]
+        let request: AgentQuestionJSON = ["toolCall": ["_meta": ["acpmux": ["question": normalized]]]]
+        let mapped = try #require(AgentQuestion(permissionRequest: request, permissionId: "p", session: "s"))
+        let encoded = try AgentQuestionJSON(data: JSONEncoder().encode(mapped))
+        #expect(encoded.at("source/async") == .bool(true))
+    }
+
     #if canImport(Darwin)
     @Test func deflatedRequestFixtureLoadsIdenticallyToRaw() throws {
         let name = "pending-with-html-preview"

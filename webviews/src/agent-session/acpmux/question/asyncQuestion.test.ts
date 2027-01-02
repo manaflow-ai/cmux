@@ -46,6 +46,7 @@ test("a picked option and a typed answer go as Codex answers with the card's Ans
   expect(picked.optionId).toBe("answer");
   expect(picked.answers).toEqual({ q0: { answers: ["Summer"] } });
   const typed = reply(question, { selections: { q0: selection([], "Late autumn, when it rains") } });
+  expect(typed.optionId).toBe("answer");
   expect(typed.answers).toEqual({ q0: { answers: ["Late autumn, when it rains"] } });
 });
 

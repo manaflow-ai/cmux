@@ -83,13 +83,25 @@ test("adjacent chunks render the complete directive on replay", () => {
   }
 });
 
+const streaming = (source: string, count = 1) =>
+  renderToStaticMarkup(
+    <Markdown streaming fresh={[{ id: 1, born: 0, count }]}>
+      {source}
+    </Markdown>,
+  );
+
 test("a streaming closing brace completes the chip before the fade ends", () => {
-  for (const source of [file, done]) {
-    const fresh = renderToStaticMarkup(
-      <Markdown streaming fresh={[{ id: 1, born: 0, count: 1 }]}>
-        {source}
-      </Markdown>,
-    );
-    expect(fresh).toContain(source === file ? 'data-path="llm-rl-source.zip"' : "<output>");
+  expect(streaming(file)).toContain('data-path="llm-rl-source.zip"');
+  expect(streaming(done)).toContain("<output>");
+});
+
+test("ordinary closing braces still fade, including after a completed directive", () => {
+  for (const source of ["result = {}", "::browser-complete{bad}", done + " then {}"]) {
+    const markup = streaming(source);
+    expect(markup).toContain('class="cv-fresh"');
+    expect(markup).toContain(">}</span>");
   }
+  const together = streaming(done + " then {}", "} then {}".length);
+  expect(together).toContain("<output>");
+  expect(together).toContain("> then {}</span>");
 });

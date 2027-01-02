@@ -383,7 +383,10 @@ export default componentEntry({
     ),
     "codex-async-option-selected": {
       ...variant(asyncAsk, "Codex's async question with Summer highlighted (arrow keys), before it is sent."),
-      play: hoverRow(1),
+      play: async (ctx) => {
+        await hoverRow(1)(ctx);
+        await ctx.waitFor(() => ctx.document.querySelector('.acpmux-question-row[data-row="1"][data-highlighted]'));
+      },
     },
     "codex-async-custom-answer": variant(
       asyncAsk,
