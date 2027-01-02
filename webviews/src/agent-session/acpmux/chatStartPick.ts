@@ -33,17 +33,16 @@ export function startAsKey(pick: ChatStartPick | undefined): string | undefined 
   return `${pick.place ?? ""}\0${pick.peer ?? ""}\0${pick.harness ?? ""}\0${pick.model ?? ""}\0${pick.effort ?? ""}`;
 }
 
-/// Where a started chat runs, as a new chat's Where names it: Cloud for a chat on a Cloud machine, the peer
-/// for a chat acpmux runs on another machine it lists, This Mac for one this Mac's acpmux runs. Undefined for
-/// a chat reached over the app's wire to another machine that is no Cloud of the person's: this Mac's New Tab
-/// names no such place.
+/// Keep a named peer even when its badge says Cloud. A generic Cloud pick starts a fresh
+/// bridge session, while the machine pick sends the new chat to this peer. A remote route
+/// without a peer has no machine pick for this Mac's New Tab.
 export function chatStartPlace(
   snapshot: Pick<AcpmuxSnapshot, "summary" | "origin" | "ownerCloud" | "peerKinds">,
 ): { place: ChatStartPlace; peer?: string } | undefined {
   const summary = snapshot.summary;
+  if (summary?.peer) return { place: "machine", peer: summary.peer };
   const route = chatPlace(snapshot);
   if (chatMachine(summary, undefined, snapshot.peerKinds, route).kind === "cloud") return { place: "cloud" };
-  if (summary?.peer) return { place: "machine", peer: summary.peer };
   if (route.origin === "remote" || route.origin === "peer" || (summary?.host && summary.hostKind !== "local"))
     return undefined;
   return { place: "local" };
