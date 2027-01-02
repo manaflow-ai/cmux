@@ -212,6 +212,7 @@ export class FilesStore {
   private history: Array<{ folder: string; file: string | null }> = [];
   private historyIndex = -1;
   private drafts = new Map<string, { text: string; baseHash: string }>();
+  private readonly pendingSaves = new Set<{ path: string; baseHash: string; text: string }>();
   private pendingReadSaves: {
     readSeq: number;
     entries: Array<{ path: string; baseHash: string; hash: string; text: string }>;
@@ -437,6 +438,7 @@ export class FilesStore {
     this.readSeq++;
     this.activeFile = null;
     this.drafts.clear();
+    this.pendingSaves.clear();
     this.pendingReadSaves = null;
     if (pushHistory) this.pushHistoryEntry(folder, null);
     this.prefetchedSearch = false;
@@ -758,6 +760,8 @@ export class FilesStore {
     if (!this.activeFile || this.activeFile.readOnly) return;
     const dirty = text !== this.activeFile.savedText;
     if (this.activeFile.text === text && this.activeFile.dirty === dirty) return;
+    // An explicit edit back to the displayed disk text supersedes any hidden draft.
+    if (!dirty) this.drafts.delete(this.activeFile.path);
     this.activeFile = { ...this.activeFile, text, dirty, error: undefined };
     this.emit();
   }
@@ -770,14 +774,12 @@ export class FilesStore {
     const textToSave = file.text;
     const baseHash = file.hash;
     const seq = this.readSeq;
+    const request = { path: targetPath, text: textToSave, baseHash };
+    this.pendingSaves.add(request);
     this.activeFile = { ...file, saving: true, error: undefined };
     this.emit();
     try {
-      const saved = await this.client.call<FileSaveResult>(FilesOps.save, {
-        path: targetPath,
-        text: textToSave,
-        baseHash,
-      });
+      const saved = await this.client.call<FileSaveResult>(FilesOps.save, request);
       if (this.rootEpoch !== epoch) return;
       const isSameRead = this.readSeq === seq && this.activeFile?.path === targetPath;
       const isReloadedSameBase =
@@ -855,6 +857,8 @@ export class FilesStore {
         };
       }
       this.emit();
+    } finally {
+      this.pendingSaves.delete(request);
     }
   }
 
@@ -974,8 +978,21 @@ export class FilesStore {
     const file = this.activeFile;
     if (!file || file.loading || file.readOnly) return;
     if (!file.dirty) {
-      this.drafts.delete(file.path);
-      return;
+      let undoneDuringSave = false;
+      for (const pending of this.pendingSaves) {
+        if (pending.path !== file.path) continue;
+        if (file.hash === pending.baseHash) {
+          // Undo returned to the old disk text. It becomes a draft if the write succeeds.
+          undoneDuringSave = true;
+        } else if (file.text === pending.text && this.drafts.get(file.path)?.baseHash === pending.baseHash) {
+          // A reopen saw the write before its reply. Keep the hidden draft for that reply to rebase.
+          return;
+        }
+      }
+      if (!undoneDuringSave) {
+        this.drafts.delete(file.path);
+        return;
+      }
     }
     this.drafts.delete(file.path);
     this.drafts.set(file.path, { text: file.text, baseHash: file.hash });

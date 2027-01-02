@@ -769,3 +769,137 @@ test("when a reopened file reads the new saved hash before the save reply lands,
   expect(store.getSnapshot().activeFile?.saving).toBe(false);
   expect(store.getSnapshot().activeFile?.dirty).toBe(false);
 });
+
+for (const scenario of ["undo", "second switch", "newer edit", "undo on reopen", "refusal"] as const) {
+  test(`Files keeps the latest draft across a delayed save reply: ${scenario}`, async () => {
+    const { FilesStore } = await import("../src/pages/files/store");
+    const { FilesOps } = await import("../src/pages/files/types");
+    const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+    const provider = new MockFilesProvider(structuredClone(sampleTree));
+    const call = provider.call.bind(provider);
+    const writes: unknown[] = [];
+    let release!: () => void;
+    const reply = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    provider.call = (async (op: string, params: unknown) => {
+      if (op !== FilesOps.save) return call(op, params);
+      writes.push(params);
+      if (scenario === "refusal" && writes.length === 1) {
+        await reply;
+        throw new Error("Write refused");
+      }
+      const saved = await call(op, params);
+      await reply;
+      return saved;
+    }) as typeof provider.call;
+
+    const store = new FilesStore(provider);
+    await store.start();
+    const active = () => store.getSnapshot().activeFile!;
+    const open = (path: string) =>
+      new Promise<void>((resolve) => {
+        const stop = store.subscribe(() => {
+          if (active()?.path !== path || active().loading) return;
+          stop();
+          resolve();
+        });
+        store.openFile(path);
+      });
+    const path = "README.md";
+    await open(path);
+    const original = active().text;
+    store.setDraft("# Requested");
+    const saving = store.saveActive();
+    const draft = scenario === "undo" ? original : "# Later edit";
+    store.setDraft(draft);
+    await open("package.json");
+    if (scenario !== "undo" && scenario !== "refusal") {
+      // The write has landed. Its reply has not yet rebased the hidden draft.
+      await open(path);
+      expect(active().text).toBe("# Requested");
+      if (scenario !== "second switch") store.setDraft("# Most recent");
+      if (scenario === "undo on reopen") store.setDraft("# Requested");
+      await open("package.json");
+    }
+    release();
+    await saving;
+    expect(active().path).toBe("package.json");
+    expect(writes).toHaveLength(1);
+
+    await open(path);
+    if (scenario === "undo on reopen") {
+      expect(active().text).toBe("# Requested");
+      expect(active().dirty).toBe(false);
+      return;
+    }
+    const text = scenario === "newer edit" ? "# Most recent" : draft;
+    expect(active().text).toBe(text);
+    expect(active().dirty).toBe(true);
+    expect(active().savedText).toBe(scenario === "refusal" ? original : "# Requested");
+    const baseHash = active().hash;
+    await store.saveActive();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toEqual({ path, text, baseHash });
+    expect(active().dirty).toBe(false);
+    expect(await call(FilesOps.read, { path })).toMatchObject({ text });
+  });
+}
+
+test("Files can save a third edit after restoring the original disk version before the first reply", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const call = provider.call.bind(provider);
+  const writes: unknown[] = [];
+  let release!: () => void;
+  const reply = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  provider.call = (async (op: string, params: unknown) => {
+    if (op !== FilesOps.save) return call(op, params);
+    writes.push(params);
+    const saved = await call(op, params);
+    if (writes.length === 1) await reply;
+    return saved;
+  }) as typeof provider.call;
+
+  const store = new FilesStore(provider);
+  await store.start();
+  const active = () => store.getSnapshot().activeFile!;
+  const open = (path: string) =>
+    new Promise<void>((resolve) => {
+      const stop = store.subscribe(() => {
+        if (active()?.path !== path || active().loading) return;
+        stop();
+        resolve();
+      });
+      store.openFile(path);
+    });
+  const path = "README.md";
+  await open(path);
+  const { text: original, hash: originalHash } = active();
+  store.setDraft("# Stored");
+  const first = store.saveActive();
+  await open("package.json");
+  await open(path);
+  expect(active().text).toBe("# Stored");
+  store.setDraft(original);
+  await store.saveActive();
+  await open("package.json");
+  await open(path);
+  // Restoring the original disk hash must still allow a later edit to save.
+  expect(active().hash).toBe(originalHash);
+  store.setDraft("# Another");
+  await store.saveActive();
+  await open("package.json");
+  release();
+  await first;
+  await open(path);
+  expect(active().text).toBe("# Another");
+  expect(active().dirty).toBe(false);
+  expect(writes).toHaveLength(3);
+  expect(writes[2]).toEqual({ path, text: "# Another", baseHash: originalHash });
+  expect(await call(FilesOps.read, { path })).toMatchObject({ text: "# Another" });
+});
