@@ -14,6 +14,10 @@ public struct AgentPaneNewTabOwedFrame {
     /// (``AgentPaneView/placeMovedChromiumPage(requiringFrame:moved:)``), so the debt ends first and the move
     /// shows the page.
     var limit: Duration = .seconds(2)
+    /// Ends the debt at ``limit``; the payment cancels it, whatever pays.
+    var deadline: DemandTimer?
+    /// When the active debt began (the journal's `ms`).
+    var began = ContinuousClock.now
     /// The page's word that its folder's trust question is in place; a test's own instead of the page's.
     var trustRead: ((@escaping () -> Void) -> Void)?
     /// Runs once the owed frame is paid so a WebKit move cover waits for the new screen before revealing.
@@ -34,16 +38,15 @@ public struct AgentPaneNewTabOwedFrame {
         let serial = view.model.newTabOwedFrame.serial &+ 1
         (view.model.newTabOwedFrame.serial, view.model.newTabOwedFrame.owed, view.model.newTabOwedFrame.awaitsTrust) = (serial, true, needsTrust)
         if !keepsRememberedFrame { view.redraw.forgetRememberedFrame() }
-        let began = ContinuousClock.now
         let limit = DemandTimer(owner: "newTab.owedFrame.limit")
+        view.model.newTabOwedFrame.deadline?.cancel()
+        (view.model.newTabOwedFrame.deadline, view.model.newTabOwedFrame.began) = (limit, .now)
         limit.schedule(after: view.model.newTabOwedFrame.limit) { @MainActor [weak view] in
-            withExtendedLifetime(limit) {}
-            view?.payNewTabFrame(serial, by: "limit", since: began)
+            view?.payNewTabFrame(serial, by: "limit")
         }
         guard needsTrust else {
             view.redraw.afterNextFrame { [weak view] in
-                limit.cancel()
-                view?.payNewTabFrame(serial, by: "frame", since: began)
+                view?.payNewTabFrame(serial, by: "frame")
             }
             return
         }
@@ -52,8 +55,7 @@ public struct AgentPaneNewTabOwedFrame {
             waits -= 1
             guard waits == 0, let view else { return }
             view.redraw.afterNextFrame { [weak view] in
-                limit.cancel()
-                view?.payNewTabFrame(serial, by: "frame", since: began)
+                view?.payNewTabFrame(serial, by: "frame")
             }
         }
         view.redraw.afterNextFrame(next)
@@ -66,12 +68,13 @@ public struct AgentPaneNewTabOwedFrame {
     /// The tab `view` shows in takes the daemon's id (Cmd-N's stand-in becomes the daemon's tab), and the daemon's
     /// pane takes the page from the stand-in's. A page the person sees already owes that pane no frame: held out of it
     /// for the debt, the composer showed for 0.3 s, went for up to the debt's limit, then came back (the recording of
-    /// 2027-01-01). A page that is not on screen yet keeps its debt, and its move its cover.
+    /// 2027-01-01). A page that is not on screen yet, or whose window nobody sees (covered, minimized, another Space),
+    /// keeps its debt, and its move its cover. `unseen`: a test's own answer.
     @MainActor
-    public static func shownTabTookDaemonID(_ view: AgentPaneView) {
-        guard view.owesNewTabFrame, view.isShownToPerson, !view.holdsPageAway, view.pageContent.alphaValue > 0,
+    public static func shownTabTookDaemonID(_ view: AgentPaneView, unseen: ((AgentPaneView) -> Bool)? = nil) {
+        guard view.owesNewTabFrame, view.isShownToPerson, !(unseen?(view) ?? AgentPaneFramePacer.nobodySees(view)), !view.holdsPageAway, view.pageContent.alphaValue > 0,
               view.isOpaqueUpToItsWindow, !(view.superview is PageOffscreenParking) else { return }
-        view.payNewTabFrame(view.model.newTabOwedFrame.serial, by: "shown", since: .now)
+        view.payNewTabFrame(view.model.newTabOwedFrame.serial, by: "shown")
     }
 
     /// Keeps `view`'s page clear until its next presentation frame (or owed screen frame + presentation frame),
@@ -149,10 +152,12 @@ extension AgentPaneView {
 
     /// The debt of context `serial` is paid: a move that kept the page out of its pane for it goes on
     /// (``owedFrameDrew()``). Nothing for a context another one followed, or one paid already.
-    fileprivate func payNewTabFrame(_ serial: UInt64, by how: String, since began: ContinuousClock.Instant) {
+    fileprivate func payNewTabFrame(_ serial: UInt64, by how: String) {
         guard model.newTabOwedFrame.serial == serial, model.newTabOwedFrame.owed else { return }
         (model.newTabOwedFrame.owed, model.newTabOwedFrame.awaitsTrust) = (false, false)
-        PagePictureJournal.note("new-tab owed-frame end by=\(how) ms=\(Int(AgentPaneSpareOpening.milliseconds(since: began)))")
+        model.newTabOwedFrame.deadline?.cancel()
+        model.newTabOwedFrame.deadline = nil
+        PagePictureJournal.note("new-tab owed-frame end by=\(how) ms=\(Int(AgentPaneSpareOpening.milliseconds(since: model.newTabOwedFrame.began)))")
         model.newTabOwedFrame.takePaid()?()
         owedFrameDrew()
     }

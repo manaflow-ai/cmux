@@ -183,10 +183,46 @@ struct CmdNPrebuiltWorkspaceViewTests {
             let work = services.registry.capturingWork {
                 _ = services.registry.perform("newTab", invocation: ActionInvocation(origin: .user))
             }
+            #expect(store.reservedWorkspace?.tabKey != scoped.key, "Cmd-N did not take the workspace made ahead")
             let pressed = try #require(tabs.newTabPages[scoped]?.page, "Cmd-N did not use the workspace made ahead")
             #expect(pressed.cwd == ahead.cwd, "the press gave the page another folder")
             #expect(ahead.drawsSameScreen(as: pressed), "the press gave the page another screen")
             for task in work { _ = await task.value }
+        }
+    }
+
+    /// A `cd` in the focused terminal moves no focus and no layout: the page made ahead takes the new folder all the same.
+    @Test func theWorkspaceMadeAheadFollowsAFolderChangeInTheFocusedTerminal() async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            services.agentTabs.localHost = AgentSessionRef.host(installID: "cn-cmdn-prebuilt-cd")
+            try #require(services.agentTabs.canHostChat, "this build has no New Tab page")
+            let controller = try #require(services.windows.active, "no window"), window = try #require(controller.window)
+            let store = services.daemon.store, tabs = services.agentTabs, machine = services.daemon.machineID
+            let folder = try NewTabRapidPairTests.folder(), next = try NewTabRapidPairTests.folder()
+            var rig: NewTabRapidPairTests.Rig?
+            defer { NewTabRapidPairTests.cleanUp(services, rig, folder); try? FileManager.default.removeItem(at: next) }
+            var spawn = WorkspaceSpawn()
+            spawn.cwd = folder.path
+            let terminal = try await services.windows.createWorkspace(spawn, into: controller.state.id)
+            try await PasswordManagerRouteTests.until({
+                controller.workspaceContent?.workspace.id == terminal && controller.focusedPane?.selectedTab?.cwd?.hasSuffix(folder.lastPathComponent) == true
+            }, within: .seconds(10), report: { "setup: no focused terminal in the folder" })
+            // A page that has painted and answered its handshake: only such a page takes another folder while it waits.
+            NewTabOpenFramesTests.useEachNewTabPage(services)
+            rig = try await NewTabRapidPairTests.filledPool(services, window: window, folder: folder)
+            controller.reservedContent.drop()
+            tabs.releaseReservedWorkspace(on: store, .unshown)
+            controller.reservedContent.fill()
+            try await PasswordManagerRouteTests.until({ controller.reservedContent.ready != nil && store.reservedWorkspace != nil },
+                                                      within: .seconds(10), report: { "the window built no next Cmd-N view" })
+            let scoped = AgentTabKey(machine: machine, key: try #require(store.reservedWorkspace?.tabKey))
+            try #require(tabs.newTabPages[scoped]?.page.cwd?.hasSuffix(folder.lastPathComponent) == true)
+            services.newTabSpares.schedulePrepare()
+            try await Task.sleep(for: .milliseconds(500)) // the prepare of this focus ran: nothing else asks for one
+
+            try #require(controller.focusedPane?.selectedTab).cwd = next.path
+            try await PasswordManagerRouteTests.until({ tabs.newTabPages[scoped]?.page.cwd == next.path }, within: .seconds(5),
+                                                      report: { "after the folder change the workspace made ahead still starts in \(tabs.newTabPages[scoped]?.page.cwd ?? "no folder")" })
         }
     }
 

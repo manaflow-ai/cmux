@@ -199,7 +199,7 @@ final class NewTabSparePool {
         return NewTabPage.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false)
     }
     var preparedFor: [AnyHashable]?
-    var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id, $0.selectedTab?.cwd, services.newTabChoices.revision] } }
+    var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id, services.newTabChoices.revision] } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
     func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
@@ -209,7 +209,7 @@ final class NewTabSparePool {
     /// Prepares parked spares and the reserved Cmd-N workspace once handshaked and painted; never while an open settles.
     private func prepareParked() {
         guard !refills.isOpening else { return }
-        if let window = services.windows.active { services.agentTabs.prepareReservedWorkspace(on: services.daemon, cwd: NewTerminalStart.nextWorkspaceFolder(in: window, services: services), using: &preparer) { [weak self] in self?.schedulePrepare() } }
+        if let window = services.windows.active { services.agentTabs.prepareReservedWorkspace(on: services.daemon, cwd: preparer.folder({ NewTerminalStart.nextWorkspaceFolder(in: window, services: services) }, changed: { [weak self] in self?.schedulePrepare() }), using: &preparer) { [weak self] in self?.schedulePrepare() } }
         let page = preparedPage
         for view in slot.all where view.superview === parking {
             if case .ready(let prepared) = BenchSpans.measure("pool.prepare", { preparer.prepare(view, page: page) { [weak self] in self?.schedulePrepare() } }) {

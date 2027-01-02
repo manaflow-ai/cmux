@@ -382,7 +382,7 @@ struct NewTabOwedFrameTests {
         let daemons = Pane(frame: NSRect(origin: .zero, size: Self.size))
         view.adoptNewTab(Self.there)
         try #require(view.owesNewTabFrame)
-        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in false })
         #expect(view.owesNewTabFrame, "a page in no window lost its debt: its pane shows the screen before")
 
         let window = makeWindow(Self.size)
@@ -396,17 +396,41 @@ struct NewTabOwedFrameTests {
         #expect(view.arrivesByMove(into: daemons), "fixture: the debt does not hold the page out of the next pane")
 
         standIn.isHidden = true
-        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in false })
         #expect(view.owesNewTabFrame, "a page in a hidden pane lost its debt")
         standIn.isHidden = false
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in true })
+        #expect(view.owesNewTabFrame, "a page in a covered window lost its debt: the window comes back with the screen before")
 
-        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
+        let deadline = try #require(view.model.newTabOwedFrame.deadline)
+        #expect(deadline.isScheduled)
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in false })
         #expect(!view.owesNewTabFrame)
+        #expect(!deadline.isScheduled, "the paid debt's deadline still wakes the app")
         #expect(!view.arrivesByMove(into: daemons), "the daemon's pane takes the composer off the screen until the page's read answers")
         daemons.addSubview(view)
         view.layoutSubtreeIfNeeded()
         #expect(!view.holdsPageAway && !view.movedPageWaits)
     }
+
+    /// A `cd` or a folder pick moves no focus and no layout: the prepare of the next workspace's page hears of it here.
+    @Test func thePreparerTellsOnceWhenTheFolderItReadChanges() async throws {
+        let (view, _, _) = try await makePage(chromium: true)
+        var preparer = AgentPaneNewTabPreparer()
+        let told = Told()
+        view.model.pickedFolder = "/work/one"
+        let read = { view.model.pickedFolder }
+        #expect(preparer.folder(read, changed: { told.count += 1 }) == "/work/one")
+        #expect(preparer.folder(read, changed: { told.count += 1 }) == "/work/one")
+        view.model.pickedFolder = "/work/two"
+        let deadline = Date().addingTimeInterval(5)
+        while told.count == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(told.count == 1, "each read left its own registration behind")
+        #expect(preparer.folder(read, changed: {}) == "/work/two")
+    }
+
+    @MainActor private final class Told { var count = 0 }
 
     @Test func aChromiumPageThatOwesItsFrameStaysOutOfItsPaneUntilItDrew() async throws {
         let (view, chromium, frames) = try await makePage(chromium: true)
