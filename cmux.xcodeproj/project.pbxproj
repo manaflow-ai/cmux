@@ -726,6 +726,7 @@
 		5CED58FADE0B275AB70BC5EE /* CLIAgentMessageCommandTests+Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8C7B6139C7D6DE08675A3A /* CLIAgentMessageCommandTests+Support.swift */; };
 		AE55A6E50000000000000005 /* CLIAgentMessageCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE55A6E50000000000000006 /* CLIAgentMessageCommandTests.swift */; };
 		9758A0000000000000000004 /* CLIAmpLifecycleIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9758A0000000000000000003 /* CLIAmpLifecycleIntegrationTests.swift */; };
+		5DF00BADCEC54A556C4E18F2 /* CLIAntigravityPromptDepthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4F8E6CEA8CDDA4D8F6D14C /* CLIAntigravityPromptDepthTests.swift */; };
 		A5D4120DA1B2C3D4E5F60718 /* CLIAuthAliasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D4120EA1B2C3D4E5F60718 /* CLIAuthAliasTests.swift */; };
 		805500000000000000000001 /* CLIBrowserEvalOutputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 805500000000000000000002 /* CLIBrowserEvalOutputTests.swift */; };
 		C0DE1274600000000000000B /* CLICallerWorkspaceDefaultTests+PullRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE1274600000000000000C /* CLICallerWorkspaceDefaultTests+PullRequest.swift */; };
@@ -5605,6 +5606,7 @@
 		5B8C7B6139C7D6DE08675A3A /* CLIAgentMessageCommandTests+Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CLIAgentMessageCommandTests+Support.swift"; sourceTree = "<group>"; };
 		AE55A6E50000000000000006 /* CLIAgentMessageCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIAgentMessageCommandTests.swift; sourceTree = "<group>"; };
 		9758A0000000000000000003 /* CLIAmpLifecycleIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIAmpLifecycleIntegrationTests.swift; sourceTree = "<group>"; };
+		FB4F8E6CEA8CDDA4D8F6D14C /* CLIAntigravityPromptDepthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIAntigravityPromptDepthTests.swift; sourceTree = "<group>"; };
 		A5D4120EA1B2C3D4E5F60718 /* CLIAuthAliasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIAuthAliasTests.swift; sourceTree = "<group>"; };
 		805500000000000000000002 /* CLIBrowserEvalOutputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIBrowserEvalOutputTests.swift; sourceTree = "<group>"; };
 		C0DE1274600000000000000C /* CLICallerWorkspaceDefaultTests+PullRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CLICallerWorkspaceDefaultTests+PullRequest.swift"; sourceTree = "<group>"; };
@@ -9742,6 +9744,7 @@
 				3E18C2CC11FD283EAA50B7D6 /* CLIJumpToLastPromptTests.swift */,
 				8C4EC34292AE45663229DB16 /* CLIAgentMessageCommandTests+Kiro.swift */,
 				5B8C7B6139C7D6DE08675A3A /* CLIAgentMessageCommandTests+Support.swift */,
+				FB4F8E6CEA8CDDA4D8F6D14C /* CLIAntigravityPromptDepthTests.swift */,
 			);
 			path = cmuxCLITests;
 			sourceTree = "<group>";
@@ -15159,6 +15162,7 @@
 				CEF7E11D65E68B00B648617F /* CLIAgentMessageCommandTests+Kiro.swift in Sources */,
 				5CED58FADE0B275AB70BC5EE /* CLIAgentMessageCommandTests+Support.swift in Sources */,
 				AE55A6E50000000000000005 /* CLIAgentMessageCommandTests.swift in Sources */,
+				5DF00BADCEC54A556C4E18F2 /* CLIAntigravityPromptDepthTests.swift in Sources */,
 				5B641D64C1DF4FFEB240B5A1 /* CLIChiefDispatchPlanTests.swift in Sources */,
 				C11757000000000000000042 /* CLIChildEnvironment.swift in Sources */,
 				C11757000000000000000028 /* CLIClaudeHookTimeoutRegressionTests.swift in Sources */,
