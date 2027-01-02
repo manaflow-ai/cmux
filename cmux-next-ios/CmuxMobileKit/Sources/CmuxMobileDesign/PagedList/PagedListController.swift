@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import CmuxMobileListKit
 
 /// One trailing swipe action on a ``PagedList`` row (UIKit's own swipe: slide, full-swipe, haptic).
 public struct PagedListAction {
@@ -946,6 +947,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let heldNewest = newerEdge == .end
         edge = newEdge
         newerEdge = newNewerEdge
+        // A list follows its newest row only while it holds it (the rule a person's move applies in
+        // `scrollViewDidScroll`): a windowed model that left its newest rows on disk has a newer-edge
+        // spinner at the end of the rows shown, not the newest row. Still following then, an update
+        // took no anchor and the `.up` list stayed on the end of the rows shown, so rows the window
+        // brought back below the reader moved them by their whole height (PagedList stress run
+        // 48981473317, STRESS-up-fast-huge: `@n`, the reader moved 5398 pt, follows=true, rows=300).
+        // The update keeps the reader instead; a jump to the newest rows (`jumpToNewest`) lands
+        // with the newest edge held, so it still follows.
+        if followsNewest, !ListFollow.follows(newestHeld: newerEdge == .end) {
+            followsNewest = false
+            heldHeight = 0
+        }
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
         let rowsChanged = newOrder != order || newShape != shape
@@ -1155,29 +1168,51 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         querying += 1
         defer { querying -= 1 }
         let starts = sectionStarts()
+        // The visible cells are the last layout pass's. An offset move since then that no pass has laid
+        // out yet (a spring step or a jump, then an update in the same frame) can leave every one of them
+        // outside the viewport: the anchor came back empty, the update kept no reader (`@n`), and the
+        // rows it brought moved the row being read by their height (PagedList stress, up-fast-huge on
+        // 394b973d: `o+1917.7,@n`, follows=false, the reader moved 1315.7 pt). Those rows are still the
+        // ones being read until a pass lays out the new viewport (the measure follows the row the last
+        // pass read): they are kept where the move put them, past the reader's edge too (`@v` in the
+        // trail). Rows the layout only estimates in the new viewport instead left the row being read to
+        // the rows between them that sized (the same run with them: `@v`, then `m+162`, 162 pt).
+        func pick(_ take: (_ paths: [IndexPath], _ edge: Bool) -> Anchor?) -> Anchor? {
+            let shown = collectionView.indexPathsForVisibleItems
+            let viewport = collectionView.bounds
+            if let anchor = take(shown, true), let row = anchor.rows.first, let path = dataSource.indexPath(for: row.id),
+               collectionView.layoutAttributesForItem(at: path)?.frame.intersects(viewport) == true { return anchor }
+            guard let anchor = take(shown, false) else { return nil }
+            note("@v", 0)
+            return anchor
+        }
         if fromBottom {
             let bottom = bottomEdgeY
-            var rows: [Anchor.Row] = []
-            for indexPath in collectionView.indexPathsForVisibleItems.sorted().reversed() {
-                guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                      attributes.frame.minY < bottom - 0.5,
-                      let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
-                rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes, bottom: true), bottom: true))
+            return pick { paths, edge in
+                var rows: [Anchor.Row] = []
+                for indexPath in paths.sorted().reversed() {
+                    guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
+                          !edge || attributes.frame.minY < bottom - 0.5,
+                          let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
+                    rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes, bottom: true), bottom: true))
+                }
+                return rows.isEmpty ? nil : Anchor(rows: rows, fromBottom: true, reading: readingIndex(in: rows, fromBottom: true))
             }
-            return rows.isEmpty ? nil : Anchor(rows: rows, fromBottom: true, reading: readingIndex(in: rows, fromBottom: true))
         }
         let top = readerTop
-        var rows: [Anchor.Row] = []
-        var straddles = false
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                  attributes.frame.maxY > top + 0.5,
-                  let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
-            if rows.isEmpty { straddles = attributes.frame.minY < top - 0.5 }
-            rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes)))
+        return pick { paths, edge in
+            var rows: [Anchor.Row] = []
+            var straddles = false
+            for indexPath in paths.sorted() {
+                guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
+                      !edge || attributes.frame.maxY > top + 0.5,
+                      let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
+                if rows.isEmpty, edge { straddles = attributes.frame.minY < top - 0.5 }
+                rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes)))
+            }
+            return rows.isEmpty ? nil
+                : Anchor(rows: rows, straddles: straddles && rows.count > 1, reading: readingIndex(in: rows, fromBottom: false))
         }
-        return rows.isEmpty ? nil
-            : Anchor(rows: rows, straddles: straddles && rows.count > 1, reading: readingIndex(in: rows, fromBottom: false))
     }
 
     /// Where the row the last pass read (``passReading``) is among an anchor's rows, when that pass read
@@ -1214,22 +1249,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let survivors = anchor.rows.indices.compactMap { at in
             dataSource.indexPath(for: anchor.rows[at].id).map { (at: at, row: anchor.rows[at], item: flat($0, starts)) }
         }
-        guard !survivors.isEmpty else { return nil }
-        func stable(_ i: Int) -> Bool {
-            // A multi-row anchor needs a surviving neighbour to prove that its row stayed in
-            // place. A window recenter or section replacement can leave one anchored row while
-            // moving it thousands of points. Restoring that lone survivor carries the old reader
-            // position into the new window and is the source of the large landing shifts.
-            guard survivors.count > 1 else { return anchor.rows.count == 1 }
-            let j = i + 1 < survivors.count ? i + 1 : i - 1
-            return PagedListAnchorPick.keptItsPlace(oldGap: survivors[j].row.index - survivors[i].row.index,
-                                                   newGap: survivors[j].item - survivors[i].item)
-        }
+        // An update that holds an anchor restores it on every path (``PagedListAnchorPick/restorePick(survivors:candidates:)``):
+        // a row a surviving neighbour proves kept its place first; with none proven (a window recenter
+        // that left the row being read alone, stress run 48994002945: 742 pt with no restore), the first
+        // candidate still in the list, noted `~`. Skipping it left the reader to UIKit's offset move.
         let order = anchor.candidates
-        guard let pick = order.lazy.compactMap({ at in survivors.firstIndex { $0.at == at } }).first(where: stable).map({ survivors[$0].row }),
-              let now = windowY(of: pick.id, bottom: anchor.fromBottom) else { return nil }
+        guard let picked = PagedListAnchorPick.restorePick(
+                  survivors: survivors.map { .init(at: $0.at, oldIndex: $0.row.index, newIndex: $0.item) }, candidates: order) else { return nil }
+        let pick = survivors[picked.index].row
+        guard let now = windowY(of: pick.id, bottom: anchor.fromBottom) else { return nil }
         let delta = now - (pick.windowY + shift)
-        note(order.first.map { anchor.rows[$0].id == pick.id } == true ? "r" : "r'", delta)
+        note((order.first.map { anchor.rows[$0].id == pick.id } == true ? "r" : "r'") + (picked.proven || anchor.rows.count == 1 ? "" : "~"), delta)
         guard abs(delta) > 0.25 else { return pick }
         if deliberate { moveOffset(to: collectionView.contentOffset.y + delta) } else { correctOffset(by: delta) }
         return pick
@@ -1824,15 +1854,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // Putting the reader back: not part of the scroll.
             note("c", delta)
         } else if ownMoves > 0 {
-            ledger.explain(delta)
+            ledger.explainOwn(delta)
             explainedMoves += 1
             note("o", delta)
         } else if updating || collectionView.laying > 0 || collectionView.layingLayer > 0 {
             // Inside an update or a layout pass: the layout's or UIKit's own move (a row above
             // that sized itself, a batch update), never the finger or a fling, which move the
             // offset between passes.
-            if !updating, collectionView.laying == 0 { layerMoved += delta }
-            note(updating ? "U" : collectionView.laying > 0 ? "L" : "S", delta)
+            if !updating, collectionView.laying > 0,
+               ledger.pulledBack(delta, atNewestEnd: abs(collectionView.contentOffset.y - newestOffset) <= 0.5) {
+                // UIKit took the list's own move (its spring) back to the end the content reaches
+                // once the pass sized its rows: the rows went with it (`ListAnchorLedger.pulledBack`).
+                note("o<", delta)
+            } else {
+                if !updating, collectionView.laying == 0 { layerMoved += delta }
+                note(updating ? "U" : collectionView.laying > 0 ? "L" : "S", delta)
+            }
         } else if ledger.pays(delta) {
             // The layout's own correction for a row above that changed height (UIKit may apply
             // several rows' corrections one at a time or together).
