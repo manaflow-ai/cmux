@@ -333,10 +333,10 @@ mod calls {
 
     fn owner_op_saves_ai_credential(args: &Map<String, Value>) -> bool {
         let body = args.get("body").or_else(|| args.get("body_json")).and_then(|body| match body {
-                Value::Object(body) => Some(body.clone()),
-                Value::String(body) => serde_json::from_str(body).ok(),
-                _ => None,
-            });
+            Value::Object(body) => Some(body.clone()),
+            Value::String(body) => serde_json::from_str(body).ok(),
+            _ => None,
+        });
         body.and_then(|body| {
             body.get("op").and_then(Value::as_str).map(|op| op == "team.agent_key.set")
         })
