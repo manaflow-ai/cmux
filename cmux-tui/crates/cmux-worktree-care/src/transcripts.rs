@@ -342,6 +342,9 @@ pub(crate) fn remove(
     if !meta.is_file() || !shaped(&family.root, path) || !path.starts_with(options.home) {
         return Err(gone());
     }
+    if let Err(why) = crate::delete_guard::check_delete(path, &family.root, true) {
+        return Err(keep(why));
+    }
     let now = crate::inventory::now_ms();
     let before = (meta.len(), modified_ms(&meta));
     let Some(modified) = before.1 else { return Err(keep("its last change could not be read")) };

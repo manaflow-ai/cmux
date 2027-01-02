@@ -83,13 +83,29 @@ fn check(
         return Err("a link".to_owned());
     }
     let inside = match item.why {
-        Why::BuildOutput => item.path.starts_with(root) && item.path != root,
-        Why::StaleCache => options.cache_roots.iter().any(|cache| {
-            item.path.parent() == Some(cache.as_path())
-                && crate::paused_clean::separate_cache(root, cache)
-        }),
+        Why::BuildOutput => {
+            let inside = item.path.starts_with(root) && item.path != root;
+            if inside {
+                crate::delete_guard::check_delete(&item.path, root, false)?;
+            }
+            inside
+        }
+        Why::StaleCache => {
+            let cache = options.cache_roots.iter().find(|cache| {
+                item.path.parent() == Some(cache.as_path())
+                    && crate::paused_clean::separate_cache(root, cache)
+            });
+            match cache {
+                Some(cache) => {
+                    crate::delete_guard::check_delete(&item.path, cache, false)?;
+                    true
+                }
+                None => false,
+            }
+        }
         Why::EndedWorktree => {
             crate::paused_clean_worktrees::recheck(root, options, &item.path)?;
+            crate::delete_guard::check_worktree(&item.path)?;
             true
         }
     };

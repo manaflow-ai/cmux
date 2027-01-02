@@ -37,6 +37,7 @@ pub mod care;
 mod clones;
 #[cfg(feature = "cold")]
 pub mod cold;
+pub mod delete_guard;
 pub mod disk;
 mod external;
 mod finished_memo;

@@ -66,6 +66,7 @@ pub fn trim_guarded(
         }
         preserve(&path)?;
         crate::repository_boundary::check(&worktree.path, &path, deadline)?;
+        crate::delete_guard::check_delete(&path, &worktree.path, false)?;
         let removed = if meta.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -185,6 +186,10 @@ pub fn reclaim_guarded(
         return Err(format!("{why}; it stays"));
     }
     if let Err(why) = preserve(&worktree.path) {
+        discard(&wt, store, &manifest);
+        return Err(format!("{why}; it stays"));
+    }
+    if let Err(why) = crate::delete_guard::check_worktree(&worktree.path) {
         discard(&wt, store, &manifest);
         return Err(format!("{why}; it stays"));
     }

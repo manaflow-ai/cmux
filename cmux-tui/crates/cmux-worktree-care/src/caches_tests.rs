@@ -50,6 +50,81 @@ fn derived(home: &Path, name: &str) -> PathBuf {
 }
 
 #[test]
+fn default_families_never_remove_agent_transcripts() {
+    let home = scratch("caches-transcripts-default");
+    let old_claude = home.join(".claude/projects/-w-app/old.jsonl");
+    let old_codex = home.join(".codex/sessions/2026/01/02/rollout-old.jsonl");
+    for path in [&old_claude, &old_codex] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![b'x'; 128]).unwrap();
+    }
+    age(&home.join(".claude"), 120);
+    age(&home.join(".codex"), 120);
+    let store = Store::open(home.join("store")).unwrap();
+    let families = default_families(&home)
+        .into_iter()
+        .filter(|f| f.source == Source::Fixed || matches!(f.source, Source::Transcripts { .. }))
+        .collect();
+    let report = run(&Options {
+        families,
+        pressure: Pressure::Critical,
+        now_ms: crate::inventory::now_ms(),
+        apply: true,
+        uses: &no_uses,
+        open: &not_open,
+        measure: true,
+        home: &home,
+        never: &crate::never_delete::NONE,
+        store: Some(&store),
+        off: &[],
+        automatic: false,
+    });
+    assert!(old_claude.exists(), "{report:?}");
+    assert!(old_codex.exists(), "{report:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn opted_in_transcript_families_still_remove_old_transcripts() {
+    let home = scratch("caches-transcripts-optin");
+    let old_claude = home.join(".claude/projects/-w-app/old.jsonl");
+    std::fs::create_dir_all(old_claude.parent().unwrap()).unwrap();
+    std::fs::write(&old_claude, vec![b'x'; 128]).unwrap();
+    age(&home.join(".claude"), 120);
+    let store = Store::open(home.join("store")).unwrap();
+    let families: Vec<Family> = super::families(&Layout {
+        home: &home,
+        worktree_roots: &[],
+        clone_roots: &[],
+        clean_old_transcripts: true,
+    })
+    .into_iter()
+    .filter(|family| matches!(family.source, Source::Transcripts { .. }))
+    .collect();
+    assert!(families.iter().any(|family| family.name == "claude-transcripts"));
+    let report = run(&Options {
+        families,
+        pressure: Pressure::Critical,
+        now_ms: crate::inventory::now_ms(),
+        apply: true,
+        uses: &no_uses,
+        open: &not_open,
+        measure: true,
+        home: &home,
+        never: &crate::never_delete::NONE,
+        store: Some(&store),
+        off: &[],
+        automatic: false,
+    });
+    assert!(!old_claude.exists(), "{report:?}");
+    assert!(
+        store.dir.join("transcripts/claude-transcripts/-w-app/old.jsonl.gz").exists(),
+        "{report:?}"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn derived_data_waits_shrink_with_pressure() {
     let family = &default_families(Path::new("/h"))[0];
     let now = 30 * DAY_MS;

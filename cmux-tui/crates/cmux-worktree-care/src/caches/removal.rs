@@ -176,6 +176,19 @@ pub(super) fn remove(
         return Err(kept);
     }
     let command = matches!(family.source, Source::Docker | Source::Simulators);
+    if !command {
+        let root = match &family.source {
+            Source::Clones { roots } => roots
+                .iter()
+                .find(|root| path.starts_with(root))
+                .cloned()
+                .unwrap_or_else(|| family.root.clone()),
+            _ => family.root.clone(),
+        };
+        if let Err(why) = crate::delete_guard::check_delete(path, &root, false) {
+            return Err(verdict(Action::Keep, why));
+        }
+    }
     let again = if command {
         verdict(Action::Reclaim, "a command, not a folder")
     } else {

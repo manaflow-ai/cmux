@@ -136,11 +136,16 @@ fn a_family_filtered_pass_reads_no_worktree_from_sessions() {
 fn whole(home: &Path) -> Config {
     let mut config = config(home, false);
     config.only_families = Vec::new();
-    config.off = caches::families(&caches::Layout { home, worktree_roots: &[], clone_roots: &[] })
-        .iter()
-        .map(|f| f.name.to_string())
-        .filter(|name| name != "xcode-derived-data")
-        .collect();
+    config.off = caches::families(&caches::Layout {
+        home,
+        worktree_roots: &[],
+        clone_roots: &[],
+        clean_old_transcripts: false,
+    })
+    .iter()
+    .map(|f| f.name.to_string())
+    .filter(|name| name != "xcode-derived-data")
+    .collect();
     config
 }
 

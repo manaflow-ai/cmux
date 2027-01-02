@@ -41,6 +41,44 @@ fn old(path: &Path) {
     fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
 }
 
+fn old_tree(root: &Path) {
+    let t = SystemTime::now() - Duration::from_secs(30 * 24 * 60 * 60);
+    let mut stack = vec![root.to_path_buf()];
+    let mut all = Vec::new();
+    while let Some(path) = stack.pop() {
+        if fs::symlink_metadata(&path).unwrap().is_dir() {
+            for entry in fs::read_dir(&path).unwrap().flatten() {
+                stack.push(entry.path());
+            }
+        }
+        all.push(path);
+    }
+    all.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    for path in all {
+        fs::File::open(&path).unwrap().set_modified(t).unwrap();
+    }
+}
+
+#[test]
+fn cache_roots_never_remove_agent_transcripts() {
+    let dir = checkout();
+    let home = tempfile::tempdir().unwrap();
+    let claude = home.path().join(".claude/projects/-p/session.jsonl");
+    let codex = home.path().join(".codex/sessions/2026/01/02/rollout.jsonl");
+    write(&claude, 256);
+    write(&codex, 256);
+    old_tree(&home.path().join(".claude"));
+    old_tree(&home.path().join(".codex"));
+    let options = Options {
+        cache_roots: vec![home.path().join(".claude"), home.path().join(".codex")],
+        ..Options::default()
+    };
+    let out = apply(dir.path(), &options, &on(home.path()));
+    assert!(claude.exists(), "{out:?}");
+    assert!(codex.exists(), "{out:?}");
+    assert!(!dir.path().join("target").exists(), "{out:?}");
+}
+
 fn on(home: &Path) -> ApplyOptions {
     ApplyOptions { enabled: true, home: home.to_path_buf(), never_delete: NeverDelete::default() }
 }
