@@ -37,6 +37,14 @@ env -u BUN_OPTIONS bun test                       # everything; each test file u
 env -u BUN_OPTIONS bun test test/web.test.tsx     # one file
 ```
 
+To check a single disconnect on the local driver, run
+`env -i PATH="$PATH" HOME="$HOME" bun test ./test/term.test.ts -t 'a build finishes without a viewer'`.
+It releases a Bun build after the terminal has zero viewers, then checks the resumed
+output, bundle, shell and preview. The local trace reports `firstLineMs` from opening
+a fresh client to observing the complete, subsequently verified output line. It includes
+test polling and excludes the later file reads and preview visit. This uses a Unix PTY
+and a loopback server, without a remote Home or a device.
+
 ### 3. Run the smoke
 
 ```sh
