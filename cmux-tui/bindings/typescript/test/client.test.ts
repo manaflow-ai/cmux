@@ -521,6 +521,98 @@ test("async iteration reports buffered-event overflow before the first pull", as
   await assert.rejects(() => iterator.next(), /stream event buffer overflow/);
 });
 
+function attachClient(options: { maxBufferedEvents?: number } = {}): {
+  client: CmuxClient;
+  transport: ScriptedTransport;
+} {
+  const transport = new ScriptedTransport((request, connection) => {
+    connection.emit({
+      id: request.id,
+      ok: true,
+      data: request.cmd === "identify" ? identifyResult() : {},
+    });
+  });
+  return { client: new CmuxClient({ transport, timeoutMs: 100, ...options }), transport };
+}
+
+function eventData(event: object): unknown {
+  return (event as { data?: unknown }).data;
+}
+
+test("a closed connection leaves buffered stream events readable before the error", async () => {
+  const { client, transport } = attachClient();
+  const pulled = await client.attachSurface(7n);
+  const iterated = await client.attachSurface(7n);
+  for (const data of ["AQ==", "Ag==", "Aw=="]) {
+    transport.emit({ event: "output", surface: 7, data });
+  }
+  transport.close();
+
+  for (const expected of [1, 2, 3]) {
+    const event = await pulled.next();
+    assert.deepEqual(eventData(event), Uint8Array.of(expected));
+  }
+  await assert.rejects(() => pulled.next(), /session transport closed/);
+  await assert.rejects(() => pulled.next(), /session transport closed/);
+
+  const received: unknown[] = [];
+  await assert.rejects(async () => {
+    for await (const event of iterated) received.push(eventData(event));
+  }, /session transport closed/);
+  assert.deepEqual(received, [Uint8Array.of(1), Uint8Array.of(2), Uint8Array.of(3)]);
+});
+
+test("a stream that received its final event ends without the connection error", async () => {
+  const { client, transport } = attachClient();
+  const stream = await client.attachSurface(7n);
+  transport.emit({ event: "output", surface: 7, data: "AQ==" });
+  transport.emit({ event: "detached", surface: 7, reason: "disconnected-by" });
+  transport.close();
+
+  const received: Record<string, unknown>[] = [];
+  for await (const event of stream) received.push({ ...event });
+  assert.deepEqual(received.map((event) => event.event), ["output", "detached"]);
+  assert.equal(received[1]!.reason, "disconnected-by");
+  assert.equal(stream.error, null);
+});
+
+test("a closed connection rejects every waiting read and later reads on an empty stream", async () => {
+  const { client, transport } = attachClient();
+  const stream = await client.attachSurface(7n);
+  const first = stream.next();
+  const second = stream.next();
+  transport.close();
+
+  await assert.rejects(() => first, /session transport closed/);
+  await assert.rejects(() => second, /session transport closed/);
+  await assert.rejects(() => stream.next(), /session transport closed/);
+});
+
+test("leaving iteration after the connection closed discards the unread events", async () => {
+  const { client, transport } = attachClient();
+  const stream = await client.attachSurface(7n);
+  transport.emit({ event: "output", surface: 7, data: "AQ==" });
+  transport.emit({ event: "output", surface: 7, data: "Ag==" });
+  transport.close();
+  transport.emit({ event: "output", surface: 7, data: "Aw==" });
+
+  for await (const event of stream) {
+    assert.deepEqual(eventData(event), Uint8Array.of(1));
+    break;
+  }
+  await assert.rejects(() => stream.next(), /session transport closed/);
+});
+
+test("a stream that overflowed before the connection closed reports the overflow at once", async () => {
+  const { client, transport } = attachClient({ maxBufferedEvents: 1 });
+  const stream = await client.attachSurface(7n);
+  transport.emit({ event: "output", surface: 7, data: "AQ==" });
+  transport.emit({ event: "output", surface: 7, data: "Ag==" });
+  transport.close();
+
+  await assert.rejects(() => stream.next(), /stream event buffer overflow/);
+});
+
 test("stream rejects an oversized event while a reader is already waiting", async () => {
   const stream = new CmuxStream<{ event: string; bytes: number }>(
     100,

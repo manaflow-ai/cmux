@@ -521,9 +521,9 @@ export class CmuxStream<T extends { event: string }> implements AsyncIterable<T>
   }
 
   close(): void {
-    if (this.closed) return;
     this.buffered.length = 0;
     this.bufferedBytes = 0;
+    if (this.closed) return;
     this.finish();
     this.rejectWaiters(new CmuxConnectionError("stream is closed"));
   }
@@ -566,12 +566,27 @@ export class CmuxStream<T extends { event: string }> implements AsyncIterable<T>
     if (terminal) this.endsAfterDrain = true;
   }
 
+  /** Ends the stream at once with `error` and discards events that were not read. */
   fail(error: Error): void {
     if (this.closed) return;
     this.terminalError = error;
     this.buffered.length = 0;
     this.bufferedBytes = 0;
     this.finish();
+    this.rejectWaiters(error);
+  }
+
+  /**
+   * Ends the stream because its connection is gone. Events that already arrived
+   * stay readable, then reads report `error`. A stream that already received its
+   * final event ends normally instead.
+   */
+  disconnect(error: Error): void {
+    if (this.closed) return;
+    if (!this.endsAfterDrain) {
+      this.terminalError = error;
+      this.finish();
+    }
     this.rejectWaiters(error);
   }
 
@@ -582,8 +597,10 @@ export class CmuxStream<T extends { event: string }> implements AsyncIterable<T>
   async *[Symbol.asyncIterator](): AsyncIterator<T> {
     try {
       while (true) {
-        if (this.terminalError) throw this.terminalError;
-        if (this.closed) return;
+        if (this.buffered.length === 0) {
+          if (this.terminalError) throw this.terminalError;
+          if (this.closed) return;
+        }
         yield await this.next();
       }
     } finally {
@@ -1366,7 +1383,7 @@ export class CmuxClient {
         stream.fail(streamError);
       }
     });
-    terminalSubscription = router.onTerminal((error) => stream.fail(error));
+    terminalSubscription = router.onTerminal((error) => stream.disconnect(error));
 
     const encoded = encodeCommandParams(cmd, rawParams);
     const payload = this.dropUndefined({
