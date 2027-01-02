@@ -18,7 +18,14 @@ extension UpdateSheetContent {
             return UpdateSheetContent(symbol: "arrow.down.circle",
                                       title: version.isEmpty ? UpdaterStrings.availableNoVersion : UpdaterStrings.available(version),
                                       detail: current, link: notes, buttons: [.later, .update])
-        case .notFound:
+        case .notFound(let notFound):
+            if notFound.isNewerThanLatest {
+                let currentLabel = UpdateCard.versionLabel(version: identity.shortVersion, build: identity.build)
+                let detail = notFound.latestVersion.map { UpdaterStrings.newerThanLatestDetail(currentLabel, $0) }
+                    ?? UpdaterStrings.newerThanLatestNoVersion(currentLabel)
+                return UpdateSheetContent(symbol: "info.circle", title: UpdaterStrings.newerThanLatest,
+                                          detail: detail, buttons: [.done])
+            }
             return UpdateSheetContent(symbol: "checkmark.circle", title: UpdaterStrings.upToDate,
                                       detail: UpdaterStrings.onChannel(identity.shortVersion, identity.build, UpdaterStrings.channel(identity.track)),
                                       buttons: [.done])

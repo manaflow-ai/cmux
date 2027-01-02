@@ -5,6 +5,8 @@ import Foundation
 nonisolated public enum UpdateNote: Equatable, Sendable {
     /// Nothing newer for this Mac.
     case upToDate
+    /// Installed build is newer than the newest item published on the feed.
+    case newerThanLatest(latestVersion: String?)
     /// The check failed (the update sheet has the details).
     case checkFailed
     /// A development build's read-only probe found `version`; such a build
@@ -19,6 +21,7 @@ nonisolated public enum UpdateNote: Equatable, Sendable {
     public var text: String {
         switch self {
         case .upToDate: UpdaterStrings.upToDate
+        case .newerThanLatest: UpdaterStrings.newerThanLatest
         case .checkFailed: UpdaterStrings.checkFailed
         case .found(let version): UpdaterStrings.available(version)
         case .needsNewerMacOS(_, let required): UpdaterStrings.needsNewerMacOS(required)

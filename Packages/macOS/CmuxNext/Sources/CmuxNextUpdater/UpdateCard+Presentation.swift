@@ -53,6 +53,11 @@ extension UpdateCard {
         case .note(.upToDate):
             return UpdateCardPresentation(symbol: "checkmark.circle", title: UpdaterStrings.upToDate,
                                           detail: UpdaterStrings.upToDateDetail(current), dismissesAfter: UpdateCard.upToDateDuration)
+        case .note(.newerThanLatest(let latest)):
+            let detail = latest.map { UpdaterStrings.newerThanLatestDetail(current, $0) }
+                ?? UpdaterStrings.newerThanLatestNoVersion(current)
+            return UpdateCardPresentation(symbol: "info.circle", title: UpdaterStrings.newerThanLatest,
+                                          detail: detail, dismissesAfter: UpdateCard.upToDateDuration)
         case .note(.checkFailed):
             return UpdateCardPresentation(symbol: "exclamationmark.triangle", title: UpdaterStrings.noticeCheckFailed,
                                           detail: UpdaterStrings.checkFailedDetail, actions: [.retry, .details])
@@ -113,6 +118,7 @@ extension UpdateCard {
         case .installing: "installing"
         case .available: "available"
         case .note(.upToDate): "up_to_date"
+        case .note(.newerThanLatest): "newer_than_latest"
         case .note(.checkFailed): "check_failed"
         case .note(.found): "found"
         case .note(.needsNewerMacOS): "requires_newer_macos"

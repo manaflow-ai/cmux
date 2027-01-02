@@ -250,7 +250,12 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         // check asked for while the note shows starts at once instead of queueing behind the
         // note's display time (update-check-PERF.md). The note's own dismissal has nothing
         // left to acknowledge.
-        setState(.notFound(.init(acknowledgement: {})))
+        let info = noUpdateFoundInfo(from: error)
+        setState(.notFound(.init(
+            acknowledgement: {},
+            isNewerThanLatest: info.reason == .onNewerThanLatestVersion,
+            latestVersion: info.latestVersion
+        )))
         acknowledgement()
     }
 

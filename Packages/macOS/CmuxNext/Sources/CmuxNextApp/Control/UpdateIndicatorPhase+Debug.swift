@@ -29,7 +29,7 @@ extension UpdateIndicatorPhase {
 }
 
 extension UpdateNote {
-    /// `{note: "up_to_date" | "check_failed" | "found" | "requires_newer_macos",
+    /// `{note: "up_to_date" | "newer_than_latest" | "check_failed" | "found" | "requires_newer_macos",
     /// version?, required?}`; `error: true` is check_failed.
     init(debugParams params: [String: JSONValue]) {
         if params["error"]?.boolValue == true {
@@ -38,6 +38,8 @@ extension UpdateNote {
         }
         switch params["note"]?.stringValue {
         case "check_failed": self = .checkFailed
+        case "newer_than_latest":
+            self = .newerThanLatest(latestVersion: params["version"]?.stringValue)
         case "found": self = .found(version: params["version"]?.stringValue ?? "1.99.0")
         case "requires_newer_macos":
             self = .needsNewerMacOS(version: params["version"]?.stringValue ?? "1.99.0", required: params["required"]?.stringValue ?? "27.0")

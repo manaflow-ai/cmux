@@ -129,17 +129,11 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
         // Delegate callbacks also arrive for automatic/informational probes. They may clear the
         // passive detection cache, but must never answer or erase a foreground Sparkle prompt.
         model.clearDetectedUpdate()
-        let nsError = error as NSError
-        let reasonValue = (nsError.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber)?.intValue
-        let reason = reasonValue.map { SPUNoUpdateFoundReason(rawValue: OSStatus($0)) } ?? nil
-        let reasonText = reason.map(describeNoUpdateFoundReason) ?? "unknown"
-        let userInitiated = (nsError.userInfo[SPUNoUpdateFoundUserInitiatedKey] as? NSNumber)?.boolValue ?? false
-        let latestItem = nsError.userInfo[SPULatestAppcastItemFoundKey] as? SUAppcastItem
-        let latestVersion = latestItem?.displayVersionString ?? ""
-        if latestVersion.isEmpty {
-            log.append("no update found (reason=\(reasonText), userInitiated=\(userInitiated))")
+        let info = noUpdateFoundInfo(from: error)
+        if let latestVersion = info.latestVersion {
+            log.append("no update found (reason=\(info.reasonText), userInitiated=\(info.userInitiated), latest=\(latestVersion))")
         } else {
-            log.append("no update found (reason=\(reasonText), userInitiated=\(userInitiated), latest=\(latestVersion))")
+            log.append("no update found (reason=\(info.reasonText), userInitiated=\(info.userInitiated))")
         }
     }
 
@@ -176,22 +170,37 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
     }
 }
 
-private func describeNoUpdateFoundReason(_ reason: SPUNoUpdateFoundReason) -> String {
-    switch reason {
-    case .unknown:
-        return "unknown"
-    case .onLatestVersion:
-        return "onLatestVersion"
-    case .onNewerThanLatestVersion:
-        return "onNewerThanLatestVersion"
-    case .systemIsTooOld:
-        return "systemIsTooOld"
-    case .systemIsTooNew:
-        return "systemIsTooNew"
-    case .hardwareDoesNotSupportARM64:
-        return "hardwareDoesNotSupportARM64"
-    @unknown default:
-        // Preserve forward compatibility when a future Sparkle release adds another reason.
-        return "unknown"
+extension UpdateDriver {
+    func noUpdateFoundInfo(from error: any Error) -> (reason: SPUNoUpdateFoundReason?, reasonText: String, userInitiated: Bool, latestVersion: String?) {
+        let nsError = error as NSError
+        let reasonValue = (nsError.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber)?.intValue
+        let reason = reasonValue.flatMap { SPUNoUpdateFoundReason(rawValue: OSStatus($0)) }
+        let reasonText = reason.map(Self.describeNoUpdateFoundReason) ?? "unknown"
+        let userInitiated = (nsError.userInfo[SPUNoUpdateFoundUserInitiatedKey] as? NSNumber)?.boolValue ?? false
+        let latestItem = nsError.userInfo[SPULatestAppcastItemFoundKey] as? SUAppcastItem
+        let rawDisplay = latestItem?.displayVersionString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawVersion = latestItem?.versionString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let latestVersion = rawDisplay.isEmpty ? (rawVersion.isEmpty ? nil : rawVersion) : rawDisplay
+        return (reason, reasonText, userInitiated, latestVersion)
+    }
+
+    private static func describeNoUpdateFoundReason(_ reason: SPUNoUpdateFoundReason) -> String {
+        switch reason {
+        case .unknown:
+            return "unknown"
+        case .onLatestVersion:
+            return "onLatestVersion"
+        case .onNewerThanLatestVersion:
+            return "onNewerThanLatestVersion"
+        case .systemIsTooOld:
+            return "systemIsTooOld"
+        case .systemIsTooNew:
+            return "systemIsTooNew"
+        case .hardwareDoesNotSupportARM64:
+            return "hardwareDoesNotSupportARM64"
+        @unknown default:
+            // Preserve forward compatibility when a future Sparkle release adds another reason.
+            return "unknown"
+        }
     }
 }

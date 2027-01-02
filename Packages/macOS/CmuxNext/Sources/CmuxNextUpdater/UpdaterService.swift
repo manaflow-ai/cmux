@@ -234,6 +234,8 @@ public final class UpdaterService {
     public internal(set) var ring: UpdateRing = .nightly
     /// The App applied `updates.channel` once (launch); a later move is the person's pick and checks at once.
     @ObservationIgnored var ringFollowed = false
+    /// Last ring request observed while ignoring fixed-feed settings changes, so unrelated reloads do not spam logs.
+    @ObservationIgnored var lastIgnoredRing: UpdateRing?
     /// The `updates.*` settings the gate reads (set by the App).
     public var preferences = UpdatePreferences.defaults
     /// Going back to an earlier build, step by step (``UpdateDropBack``); nil when not going back.
@@ -406,6 +408,8 @@ public final class UpdaterService {
         tipCheck = TipUpdateCheck(clock: clock)
         releasePushRetry = DemandTimer(owner: "UpdaterService.releasePush", clock: clock)
         self.identity = identity
+        let feedChannel = identity.feed().channel
+        self.ring = (feedChannel == .nightly || feedChannel == .nightlyNext) ? .nightly : .stable
         self.policy = policy
         self.prober = prober
         self.defaults = defaults

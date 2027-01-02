@@ -77,4 +77,117 @@ import Testing
         }
         #expect(UpdatesChannelSetting.allCases.map(\.rawValue) == UpdateRing.allCases.map(\.rawValue))
     }
+
+    /// Issue #91897: a stable 2.0.0 (117) build checks only the stable feed and has no release
+    /// rings. `updates.channel` must not change its ring or trigger a misleading check, and
+    /// `settingsPageJSON` must report the actual track and lock state.
+    @MainActor @Test func stableBuildIgnoresRingSettingAndReportsFixedTrack() throws {
+        let stableIdentity = UpdateBuildIdentity(
+            bundleIdentifier: "com.cmuxterm.app",
+            shortVersion: "2.0.0",
+            build: "117",
+            minimumSystemVersion: nil,
+            infoFeedURL: "https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml",
+            hasPublicKey: true
+        )
+        let suiteName = "UpdateRingProbeTests.stable.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let updater = UpdaterService(
+            identity: stableIdentity,
+            policy: ManagedUpdatePolicy { false },
+            prober: UpdateProber(fetcher: StaticFeed(xml: Self.feed), architecture: .arm64),
+            defaults: defaults,
+            enableSparkle: false,
+            recordsUpdates: false
+        )
+        updater.announcementsFetch = false
+
+        #expect(updater.ring == .stable)
+        #expect(updater.settingsPageJSON["track"] == .string("stable"))
+        #expect(updater.settingsPageJSON["supports_rings"] == .bool(false))
+        #expect(updater.settingsPageJSON["channel_locked_label"] == .string("Stable"))
+        #expect(updater.settingsPageJSON["channel_locked_reason"]?.stringValue?.isEmpty == false)
+
+        // Launch value and subsequent user picks must leave the ring alone and trigger no check.
+        // Repeated identical settings reloads must not spam the updater log.
+        updater.follow(ring: "nightly")
+        updater.follow(ring: "nightly")
+        #expect(updater.ring == .stable)
+        #expect(updater.log.recent.filter { $0.contains("update ring ignored:") }.isEmpty)
+        updater.follow(ring: "canary")
+        updater.follow(ring: "canary")
+        #expect(updater.ring == .stable)
+        #expect(updater.log.recent.filter { $0.contains("update ring ignored:") }.count == 1)
+        #expect(!updater.isProbing)
+        #expect(!updater.log.recent.contains { $0.contains("update ring picked:") })
+    }
+
+    @MainActor @Test func rcBuildReportsReleaseCandidateLockedLabel() throws {
+        let rcIdentity = UpdateBuildIdentity(
+            bundleIdentifier: "com.cmuxterm.app.rc",
+            shortVersion: "2.0.0-rc.1",
+            build: "118",
+            minimumSystemVersion: nil,
+            infoFeedURL: "https://files.cmux.com/rc/appcast.xml",
+            hasPublicKey: true
+        )
+        let suiteName = "UpdateRingProbeTests.rc.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let updater = UpdaterService(
+            identity: rcIdentity,
+            policy: ManagedUpdatePolicy { false },
+            prober: UpdateProber(fetcher: StaticFeed(xml: Self.feed), architecture: .arm64),
+            defaults: defaults,
+            enableSparkle: false,
+            recordsUpdates: false
+        )
+        updater.announcementsFetch = false
+
+        #expect(updater.settingsPageJSON["track"] == .string("rc"))
+        #expect(updater.settingsPageJSON["supports_rings"] == .bool(false))
+        #expect(updater.settingsPageJSON["channel_locked_label"] == .string("Release Candidate"))
+        #expect(updater.settingsPageJSON["channel_locked_reason"]?.stringValue?.isEmpty == false)
+    }
+
+    @MainActor @Test func nightlyNextBuildReportsRingSupportAndUpdatesRing() throws {
+        let nightlyNextIdentity = UpdateBuildIdentity(
+            bundleIdentifier: "com.cmuxterm.app.nightly.cmux-next",
+            shortVersion: "2.0.0",
+            build: "200",
+            minimumSystemVersion: nil,
+            infoFeedURL: "https://files-next.cmux.com/nightly-next/next/appcast-arm64.xml",
+            hasPublicKey: true
+        )
+        let suiteName = "UpdateRingProbeTests.next.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let updater = UpdaterService(
+            identity: nightlyNextIdentity,
+            policy: ManagedUpdatePolicy { false },
+            prober: UpdateProber(fetcher: StaticFeed(xml: Self.feed), architecture: .arm64),
+            defaults: defaults,
+            enableSparkle: false,
+            recordsUpdates: false
+        )
+        updater.announcementsFetch = false
+
+        #expect(updater.settingsPageJSON["track"] == .string("nightly-next"))
+        #expect(updater.settingsPageJSON["supports_rings"] == .bool(true))
+        #expect(updater.settingsPageJSON["channel_locked_label"] == nil)
+        #expect(updater.settingsPageJSON["channel_locked_reason"] == nil)
+        updater.follow(ring: "canary")
+        #expect(updater.ring == .canary)
+    }
+
+    /// Issue #91897: `onNewerThanLatestVersion` must not render as "Up to date".
+    @MainActor @Test func newerThanLatestNotFoundMapsToNewerThanLatestNote() {
+        let state = UpdateState.notFound(.init(acknowledgement: {}, isNewerThanLatest: true, latestVersion: "0.65.2"))
+        #expect(UpdateIndicatorPhase(state, version: nil) == .note(.newerThanLatest(latestVersion: "0.65.2")))
+        #expect(UpdateCard.note(.newerThanLatest(latestVersion: "0.65.2")).kind == "newer_than_latest")
+        let presented = UpdateCard.note(.newerThanLatest(latestVersion: "0.65.2")).presentation(version: "2.0.0", build: "117")
+        #expect(presented.title != UpdaterStrings.upToDate)
+        #expect(presented.detail?.contains("0.65.2") == true)
+    }
 }

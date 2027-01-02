@@ -110,8 +110,9 @@ public enum UpdateState: Equatable {
             return true
         case (.updateAvailable(let lUpdate), .updateAvailable(let rUpdate)):
             return lUpdate.appcastItem.displayVersionString == rUpdate.appcastItem.displayVersionString
-        case (.notFound, .notFound):
-            return true
+        case (.notFound(let lNotFound), .notFound(let rNotFound)):
+            return lNotFound.isNewerThanLatest == rNotFound.isNewerThanLatest
+                && lNotFound.latestVersion == rNotFound.latestVersion
         case (.error(let lErr), .error(let rErr)):
             return lErr.error.localizedDescription == rErr.error.localizedDescription
         case (.startingDownload, .startingDownload):
@@ -132,12 +133,24 @@ public enum UpdateState: Equatable {
     public struct NotFound {
         /// Tells Sparkle the "no update" result was acknowledged/dismissed.
         public let acknowledgement: () -> Void
+        /// Whether the installed build is newer than the newest item in the feed
+        /// (`SPUNoUpdateFoundReason.onNewerThanLatestVersion`).
+        public let isNewerThanLatest: Bool
+        /// The newest display version reported by the feed, when Sparkle included it.
+        public let latestVersion: String?
 
         /// Creates the payload.
         ///
-        /// - Parameter acknowledgement: Tells Sparkle the result was acknowledged.
-        public init(acknowledgement: @escaping () -> Void) {
+        /// - Parameters:
+        ///   - acknowledgement: Tells Sparkle the result was acknowledged.
+        ///   - isNewerThanLatest: Whether the running version is newer than the feed's latest.
+        ///   - latestVersion: The feed's latest display version string, if known.
+        public init(acknowledgement: @escaping () -> Void,
+                    isNewerThanLatest: Bool = false,
+                    latestVersion: String? = nil) {
             self.acknowledgement = acknowledgement
+            self.isNewerThanLatest = isNewerThanLatest
+            self.latestVersion = latestVersion
         }
     }
 

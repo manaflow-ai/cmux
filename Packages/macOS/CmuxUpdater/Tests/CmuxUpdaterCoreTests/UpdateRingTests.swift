@@ -24,9 +24,12 @@ import CmuxUpdaterCore
         let resolver = UpdateFeedResolver()
         for feed in ["https://files.cmux.com/nightly/appcast.xml", "https://files.cmux.com/rc/appcast.xml",
                      "https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml"] {
+            let channel = resolver.resolve(infoFeedURL: feed).channel
+            #expect(!channel.supportsRings, "\(feed)")
             for ring in UpdateRing.allCases {
-                #expect(resolver.resolve(infoFeedURL: feed).channel.allowedSparkleChannels(ring: ring).isEmpty, "\(feed) \(ring)")
+                #expect(channel.allowedSparkleChannels(ring: ring).isEmpty, "\(feed) \(ring)")
             }
         }
+        #expect(resolver.resolve(infoFeedURL: "https://files-next.cmux.com/nightly-next/next/appcast-arm64.xml").channel.supportsRings)
     }
 }

@@ -94,6 +94,7 @@ extension UpdaterService {
             var reason = note.text
             if note == .checkFailed, let failure = failureReason { reason += ": \(failure)" }
             if note == .upToDate { reason += " (build \(identity.build))" }
+            if case .newerThanLatest = note { reason += " (build \(identity.build))" }
             return .refused(reason)
         case .hidden where moved:
             return .refused("the update check ended without an update to install")
