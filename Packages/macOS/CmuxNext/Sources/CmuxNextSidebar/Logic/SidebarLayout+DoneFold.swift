@@ -95,16 +95,23 @@ nonisolated extension SidebarLayout {
     /// archived workspace moved to the end, in order (``SidebarLayoutOptions/sinksArchived``). Fold rows (negative
     /// indices, whose depth is a count) and the rows they open stay where the fold put them.
     static func sinkingArchived(_ drawn: [(index: Int, depth: Int)], workspace: (Int) -> SidebarWorkspace?) -> [(index: Int, depth: Int)] {
-        var kept: [(index: Int, depth: Int)] = [], sunk: [(index: Int, depth: Int)] = []
         var sinking = false, afterFold = false
-        for entry in drawn {
+        func shouldSink(_ entry: (index: Int, depth: Int)) -> Bool {
             if entry.index < 0 || entry.depth == 0 || afterFold {
                 sinking = entry.index >= 0 && workspace(entry.index)?.isArchived == true
             }
             afterFold = entry.index < 0
-            if sinking { sunk.append(entry) } else { kept.append(entry) }
+            return sinking
         }
-        return sunk.isEmpty ? drawn : kept + sunk
+        // Leave an unchanged list in its original storage, without building a temporary array of kept rows.
+        guard let first = drawn.firstIndex(where: shouldSink) else { return drawn }
+        var kept = Array(drawn[..<first]), sunk = [drawn[first]]
+        kept.reserveCapacity(drawn.count)
+        for entry in drawn[(first + 1)...] {
+            if shouldSink(entry) { sunk.append(entry) } else { kept.append(entry) }
+        }
+        kept.append(contentsOf: sunk)
+        return kept
     }
 
     /// Whether a drag of `dragged` unfolds every list: Rust rule `dragUnfolds`. `workspace` looks up the session tree's
