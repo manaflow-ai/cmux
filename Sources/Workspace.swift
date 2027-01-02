@@ -10459,6 +10459,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
 
         // Match terminal behavior: enforce deterministic selection + focus.
         if shouldFocusNewTab {
+            revealPanelHiddenBySplitZoom(browserPanel.id)
             bonsplitController.focusPane(paneId)
             bonsplitController.selectTab(newTabId)
             browserPanel.focus()
@@ -10553,6 +10554,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         for (existingId, panel) in panels {
             guard let md = panel as? MarkdownPanel else { continue }
             if (md.filePath as NSString).resolvingSymlinksInPath == canonical {
+                revealPanelHiddenBySplitZoom(existingId)
                 focusPanel(existingId)
                 return md
             }
@@ -10684,6 +10686,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         }
         publishCmuxSurfaceCreated(markdownPanel.id, paneId: paneId, kind: "markdown", origin: "markdown_tab", focused: shouldFocusNewTab)
         if shouldFocusNewTab {
+            revealPanelHiddenBySplitZoom(markdownPanel.id)
             bonsplitController.focusPane(paneId)
             bonsplitController.selectTab(newTabId)
             applyTabSelection(tabId: newTabId, inPane: paneId)
@@ -10882,6 +10885,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         for (existingId, panel) in panels {
             guard let preview = panel as? FilePreviewPanel else { continue }
             if (preview.filePath as NSString).resolvingSymlinksInPath == canonical {
+                revealPanelHiddenBySplitZoom(existingId)
                 focusPanel(existingId)
                 return preview
             }
@@ -10941,6 +10945,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         }
         publishCmuxSurfaceCreated(filePreviewPanel.id, paneId: paneId, kind: "file_preview", origin: "file_preview_tab", focused: shouldFocusNewTab)
         if shouldFocusNewTab {
+            revealPanelHiddenBySplitZoom(filePreviewPanel.id)
             bonsplitController.focusPane(paneId)
             bonsplitController.selectTab(newTabId)
             filePreviewPanel.focus()
@@ -12359,6 +12364,14 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     @discardableResult
     func clearSplitZoom() -> Bool {
         bonsplitController.clearPaneZoom()
+    }
+
+    /// Ends a split zoom that hides `panelId`'s pane, so the panel is on screen
+    /// when it takes focus. A zoom on that pane itself stays.
+    func revealPanelHiddenBySplitZoom(_ panelId: UUID) {
+        guard let zoomedPaneId = bonsplitController.zoomedPaneId,
+              paneId(forPanelId: panelId) != zoomedPaneId else { return }
+        clearSplitZoom()
     }
 
     @discardableResult
