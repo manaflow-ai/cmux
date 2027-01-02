@@ -757,15 +757,12 @@ extension CMUXCLI {
                 maximumLength: 80
             )
         }
-        for key in [
-            "fullyIdle",
-            "cmux_notification_routed",
-            Self.relayClaudeForkSessionPayloadKey,
-        ] {
+        for key in ["fullyIdle", "cmux_notification_routed", Self.relayClaudeForkSessionPayloadKey] {
             if let value = rawObject[key] as? Bool {
                 fallback[key] = value
             }
         }
+        Self.preserveAntigravityInvocationNumber(from: rawObject, into: &fallback)
         if let forkParentSessionID = rawObject[
             Self.relayClaudeForkParentSessionIDPayloadKey
         ] as? String {
