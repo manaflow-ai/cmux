@@ -66,6 +66,25 @@ class WriterTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o640)
             self.assertEqual(output.read_bytes(), b"protocol=10\n")
 
+    @unittest.skipUnless(os.name == "nt", "Windows read-only attribute")
+    def test_read_only_destination_leaves_no_temporary_file(self) -> None:
+        tree = generate_twice(self.emitter, self.ir)
+        with tempfile.TemporaryDirectory() as raw_directory:
+            root = Path(raw_directory)
+            write_generated(root, tree)
+            output = root / "test" / "generated" / "z.txt"
+            output.write_bytes(b"original\n")
+            output.chmod(stat.S_IREAD)
+            try:
+                with self.assertRaises(PermissionError) as error:
+                    write_generated(root, tree)
+                self.assertEqual(list(output.parent.glob(".z.txt.*")), [])
+                self.assertEqual(error.exception.filename2, str(output))
+                self.assertEqual(output.read_bytes(), b"original\n")
+                self.assertFalse(output.stat().st_mode & stat.S_IWRITE)
+            finally:
+                output.chmod(stat.S_IWRITE)
+
     def test_check_reports_changed_and_missing_files(self) -> None:
         tree = generate_twice(self.emitter, self.ir)
         with tempfile.TemporaryDirectory() as raw_directory:
