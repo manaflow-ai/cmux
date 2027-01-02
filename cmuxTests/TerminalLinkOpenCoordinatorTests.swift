@@ -146,6 +146,129 @@ struct TerminalLinkOpenCoordinatorTests {
         #expect(externallyOpened.isEmpty)
     }
 
+    @Test("A link from a zoomed terminal reveals the browser pane it reuses")
+    @MainActor
+    func linkFromZoomedTerminalRevealsReusedBrowserPane() throws {
+        let workspace = Workspace()
+        defer { workspace.teardownAllPanels() }
+        let terminalPanelId = try #require(workspace.focusedPanelId)
+        let coordinator = makeCoordinator(container: workspace)
+
+        #expect(coordinator.open(makeLinkRequest("first", from: terminalPanelId)))
+        let browserPane = try #require(workspace.bonsplitController.focusedPaneId)
+        #expect(workspace.toggleSplitZoom(panelId: terminalPanelId))
+        #expect(workspace.bonsplitController.isSplitZoomed)
+
+        #expect(coordinator.open(makeLinkRequest("second", from: terminalPanelId)))
+
+        #expect(workspace.bonsplitController.allPaneIds.count == 2)
+        #expect(workspace.bonsplitController.tabs(inPane: browserPane).count == 2)
+        #expect(workspace.bonsplitController.focusedPaneId == browserPane)
+        #expect(workspace.bonsplitController.zoomedPaneId == nil)
+    }
+
+    @Test("A link opened in the background keeps the terminal zoomed")
+    @MainActor
+    func backgroundLinkKeepsTerminalZoomed() throws {
+        let workspace = Workspace()
+        defer { workspace.teardownAllPanels() }
+        let terminalPanelId = try #require(workspace.focusedPanelId)
+        let terminalPane = try #require(workspace.paneId(forPanelId: terminalPanelId))
+        let coordinator = makeCoordinator(container: workspace)
+
+        #expect(coordinator.open(makeLinkRequest("first", from: terminalPanelId)))
+        let browserPane = try #require(workspace.bonsplitController.focusedPaneId)
+        #expect(workspace.toggleSplitZoom(panelId: terminalPanelId))
+
+        #expect(coordinator.open(makeLinkRequest("second", from: terminalPanelId, focus: false)))
+
+        #expect(workspace.bonsplitController.tabs(inPane: browserPane).count == 2)
+        #expect(workspace.bonsplitController.zoomedPaneId == terminalPane)
+    }
+
+    @Test("A file clicked in a zoomed terminal reveals the pane it opens in", arguments: ["txt", "md"])
+    @MainActor
+    func fileClickedInZoomedTerminalRevealsItsPane(pathExtension: String) throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-zoomed-click-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ["first", "second"].map { directory.appendingPathComponent("\($0).\(pathExtension)") }
+        for file in files {
+            try "hello".write(to: file, atomically: true, encoding: .utf8)
+        }
+
+        let defaults = makeDefaults()
+        let workspace = Workspace()
+        defer { workspace.teardownAllPanels() }
+        let terminalPanelId = try #require(workspace.focusedPanelId)
+        func click(_ file: URL) -> Bool {
+            CommandClickFileOpenRouter.openInCmux(
+                workspace: workspace,
+                sourcePanelId: terminalPanelId,
+                filePath: file.path,
+                defaults: defaults
+            )
+        }
+
+        #expect(click(files[0]))
+        let filePane = try #require(workspace.bonsplitController.focusedPaneId)
+
+        // files[1] opens a new tab in the hidden pane; files[0] is already open there.
+        for file in files.reversed() {
+            #expect(workspace.toggleSplitZoom(panelId: terminalPanelId))
+            #expect(workspace.bonsplitController.isSplitZoomed)
+
+            #expect(click(file))
+
+            #expect(workspace.bonsplitController.allPaneIds.count == 2)
+            #expect(workspace.bonsplitController.focusedPaneId == filePane)
+            #expect(workspace.bonsplitController.zoomedPaneId == nil)
+        }
+        #expect(workspace.bonsplitController.tabs(inPane: filePane).count == 2)
+
+        // The file explorer and `cmux open` target the zoomed pane, but reuse an open file.
+        let terminalPane = try #require(workspace.paneId(forPanelId: terminalPanelId))
+        #expect(workspace.toggleSplitZoom(panelId: terminalPanelId))
+        #expect(workspace.openFileSurfaces(
+            inPane: terminalPane,
+            filePaths: [files[0].path],
+            focus: true,
+            reuseExisting: true
+        ).count == 1)
+        #expect(workspace.bonsplitController.focusedPaneId == filePane)
+        #expect(workspace.bonsplitController.zoomedPaneId == nil)
+    }
+
+    @Test("A link from a zoomed Dock terminal reveals the browser pane it reuses")
+    @MainActor
+    func linkFromZoomedDockTerminalRevealsReusedBrowserPane() throws {
+        let store = DockSplitStore(
+            workspaceId: UUID(),
+            baseDirectoryProvider: { FileManager.default.temporaryDirectory.path },
+            browserAvailabilityProvider: { true }
+        )
+        defer { store.closeAllPanels() }
+        let terminalPane = try #require(store.bonsplitController.allPaneIds.first)
+        let terminalPanelId = try #require(
+            store.newSurface(kind: .terminal, inPane: terminalPane, focus: true)
+        )
+        let coordinator = makeCoordinator(container: store)
+
+        #expect(coordinator.open(makeLinkRequest("first", from: terminalPanelId)))
+        let browserPane = try #require(
+            store.bonsplitController.allPaneIds.first { $0 != terminalPane }
+        )
+        #expect(store.toggleDockPaneZoom(inPane: terminalPane))
+        #expect(store.bonsplitController.isSplitZoomed)
+
+        #expect(coordinator.open(makeLinkRequest("second", from: terminalPanelId)))
+
+        #expect(store.bonsplitController.tabs(inPane: browserPane).count == 2)
+        #expect(store.bonsplitController.focusedPaneId == browserPane)
+        #expect(store.bonsplitController.zoomedPaneId == nil)
+    }
+
     @Test("A request naming the system browser leaves cmux even with the setting on")
     @MainActor
     func systemBrowserDestinationOverridesTheSetting() throws {
@@ -824,6 +947,30 @@ struct TerminalLinkOpenCoordinatorTests {
             directory.appendingPathComponent("notes.md").path,
             directory.appendingPathComponent("index.html").path
         ]
+    }
+
+    @MainActor
+    private func makeCoordinator(container: any TerminalLinkOpenContainer) -> TerminalLinkOpenCoordinator {
+        TerminalLinkOpenCoordinator(
+            defaults: makeDefaults(),
+            containerResolver: { _, _ in container },
+            externalOpen: { _ in false },
+            deferOperation: { operation in operation() }
+        )
+    }
+
+    private func makeLinkRequest(
+        _ path: String,
+        from sourcePanelId: UUID,
+        focus: Bool = true
+    ) -> TerminalLinkOpenRequest {
+        TerminalLinkOpenRequest(
+            rawValue: "https://example.invalid/\(path)",
+            sourceWorkspaceId: nil,
+            sourcePanelId: sourcePanelId,
+            workingDirectory: nil,
+            focus: focus
+        )
     }
 
     private func makeHTMLFixture(pathExtension: String) throws -> URL {

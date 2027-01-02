@@ -54,10 +54,16 @@ extension DockSplitStore: TerminalLinkOpenContainer {
                 url: url,
                 focus: false
             ) else { return false }
-            if focus { focusPanelFromDockInteraction(
-                panelId,
-                window: NSApp.keyWindow ?? NSApp.mainWindow
-            ) }
+            if focus {
+                // The zoom would hide the reused pane and the page opened in it.
+                if let zoomedPaneId = bonsplitController.zoomedPaneId, zoomedPaneId != targetPane {
+                    _ = toggleDockPaneZoom(inPane: zoomedPaneId)
+                }
+                focusPanelFromDockInteraction(
+                    panelId,
+                    window: NSApp.keyWindow ?? NSApp.mainWindow
+                )
+            }
             return true
         }
         if focus { noteKeyboardFocusIntent(window: NSApp.keyWindow ?? NSApp.mainWindow) }
