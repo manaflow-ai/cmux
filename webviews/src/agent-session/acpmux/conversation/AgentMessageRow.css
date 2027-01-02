@@ -281,7 +281,8 @@ button.cv-agentmsg__name:focus-visible {
   line-height: var(--cv-message-preview-line);
   letter-spacing: var(--text-detail--letter-spacing);
   cursor: default;
-  user-select: none;
+  user-select: text;
+  -webkit-user-select: text;
 }
 /* In a column that spaces its parts by the tool group's inner gap (`.cv-agentmsg`, `.cv-disclosure`),
    the first line still sits right under its row, as a send's does: the row and its first line are
