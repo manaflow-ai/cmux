@@ -40651,17 +40651,13 @@ export default {
                     stopStaleCodexPromptSubmit()
                     return
                 }
-                try? recordAgentTurnDiffBaseline(
-                    agent: def.name,
-                    sessionId: sessionId,
-                    turnId: input.turnId,
-                    cwd: hookCwd ?? mapped?.cwd,
-                    workspaceId: workspaceId,
-                    surfaceId: surfaceId,
-                    env: env,
-                    preserveExistingTurnBaseline: activePromptDepth > 0 &&
-                        (normalizedHookValue(input.turnId).map { $0 == activePromptTurnId } ?? false)
-                )
+                if !Self.shouldSkipTurnDiffBaselineRecapture(agentName: def.name, rawObject: input.rawObject, activePromptDepth: activePromptDepth, turnSettled: mapped?.turnSettled) {
+                    try? recordAgentTurnDiffBaseline(
+                        agent: def.name, sessionId: sessionId, turnId: input.turnId,
+                        cwd: hookCwd ?? mapped?.cwd, workspaceId: workspaceId, surfaceId: surfaceId, env: env,
+                        preserveExistingTurnBaseline: activePromptDepth > 0 && (normalizedHookValue(input.turnId).map { $0 == activePromptTurnId } ?? false)
+                    )
+                }
             }
             if incomingCodexTurnIsTerminal || codexPromptTurnWentTerminal() {
                 stopStaleCodexPromptSubmit()

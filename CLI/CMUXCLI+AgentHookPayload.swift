@@ -146,10 +146,9 @@ extension CMUXCLI {
             }
         }
         for key in ["fullyIdle", "cmux_notification_routed"] {
-            if let value = object[key] as? Bool {
-                compact[key] = value
-            }
+            if let value = object[key] as? Bool { compact[key] = value }
         }
+        Self.preserveAntigravityInvocationNumber(from: object, into: &compact)
 
         // The message keys above are capped at 240 characters, so a consumer
         // reading the compacted payload cannot tell a long prompt from a short

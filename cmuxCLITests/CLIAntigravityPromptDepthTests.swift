@@ -103,17 +103,15 @@ struct CLIAntigravityPromptDepthTests {
         let harness = try HookHarness(root: root, workspaceID: workspaceID, surfaceID: surfaceID)
         defer { harness.close() }
 
-        _ = harness.run(
+        expectSuccess(harness.run(
             "session-start",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"SessionStart"}"#
-        )
+        ))
         for _ in 0..<3 {
-            let submit = harness.run(
+            expectSuccess(harness.run(
                 "prompt-submit",
                 input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation"}"#
-            )
-            #expect(!submit.timedOut, Comment(rawValue: submit.stderr))
-            #expect(submit.status == 0, Comment(rawValue: submit.stderr))
+            ))
         }
 
         let midTurnSession = try persistedSession(sessionID: sessionID, root: root)
@@ -203,32 +201,32 @@ struct CLIAntigravityPromptDepthTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        try initializeGitRepo(at: root)
         let harness = try HookHarness(root: root, workspaceID: workspaceID, surfaceID: surfaceID)
         defer { harness.close() }
 
-        _ = harness.run(
+        expectSuccess(harness.run(
             "session-start",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"SessionStart"}"#
-        )
-        _ = harness.run(
+        ))
+        expectSuccess(harness.run(
             "prompt-submit",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
-        )
-        _ = harness.run(
+        ))
+        let initialBaseline = try turnDiffBaselineCapturedAt(sessionID: sessionID, root: root)
+        expectSuccess(harness.run(
             "notification",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Allow tool execution?"}"#
-        )
+        ))
 
         let waitingSession = try persistedSession(sessionID: sessionID, root: root)
         #expect(waitingSession["runtimeStatus"] as? String == "needsInput")
 
         let resumeStartIndex = harness.commands.snapshot().count
-        let resume = harness.run(
+        expectSuccess(harness.run(
             "prompt-submit",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":1}"#
-        )
-        #expect(!resume.timedOut, Comment(rawValue: resume.stderr))
-        #expect(resume.status == 0, Comment(rawValue: resume.stderr))
+        ))
 
         let resumeCommands = Array(harness.commands.snapshot().dropFirst(resumeStartIndex))
         #expect(
@@ -238,6 +236,10 @@ struct CLIAntigravityPromptDepthTests {
         let resumedSession = try persistedSession(sessionID: sessionID, root: root)
         #expect(resumedSession["activePromptDepth"] as? Int == 1)
         #expect(resumedSession["runtimeStatus"] as? String == "running")
+        #expect(
+            try turnDiffBaselineCapturedAt(sessionID: sessionID, root: root) == initialBaseline,
+            "Continuation PreInvocation after approval must preserve the turn's original diff baseline"
+        )
 
         let stopStartIndex = harness.commands.snapshot().count
         let stop = harness.run(
@@ -261,35 +263,30 @@ struct CLIAntigravityPromptDepthTests {
         let harness = try HookHarness(root: root, workspaceID: workspaceID, surfaceID: surfaceID)
         defer { harness.close() }
 
-        _ = harness.run(
+        expectSuccess(harness.run(
             "session-start",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"SessionStart"}"#
-        )
-        _ = harness.run(
+        ))
+        expectSuccess(harness.run(
             "prompt-submit",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
-        )
-        let bgStop = harness.run(
+        ))
+        expectSuccess(harness.run(
             "stop",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","fullyIdle":false}"#
-        )
-        #expect(!bgStop.timedOut, Comment(rawValue: bgStop.stderr))
-        #expect(bgStop.status == 0, Comment(rawValue: bgStop.stderr))
-
-        let resumed = harness.run(
+        ))
+        expectSuccess(harness.run(
             "prompt-submit",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":1}"#
-        )
-        #expect(!resumed.timedOut, Comment(rawValue: resumed.stderr))
-        #expect(resumed.status == 0, Comment(rawValue: resumed.stderr))
+        ))
 
         let midSession = try persistedSession(sessionID: sessionID, root: root)
         #expect(midSession["activePromptDepth"] as? Int == 1)
 
-        _ = harness.run(
+        expectSuccess(harness.run(
             "notification",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Need approval"}"#
-        )
+        ))
         let finalStopStart = harness.commands.snapshot().count
         let finalStop = harness.run(
             "stop",
@@ -320,21 +317,93 @@ struct CLIAntigravityPromptDepthTests {
         )
         defer { harness.close() }
 
-        _ = harness.run(
+        expectSuccess(harness.run(
             "prompt-submit",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
-        )
+        ))
         let stopStartIndex = harness.commands.snapshot().count
         let stop = harness.run(
             "stop",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","last_assistant_message":"Subagent finished"}"#
         )
-        #expect(!stop.timedOut, Comment(rawValue: stop.stderr))
-        #expect(stop.status == 0, Comment(rawValue: stop.stderr))
+        expectSuccess(stop)
 
         let stopCommands = Array(harness.commands.snapshot().dropFirst(stopStartIndex))
         #expect(!stopCommands.contains { $0.hasPrefix("notify_target_async ") })
         #expect(!stopCommands.contains { $0.contains("set_status antigravity Idle") })
+    }
+
+    @Test("Queued compaction of oversized PreInvocation payloads preserves invocationNum")
+    func queuedOversizedContinuationPreservesInvocationNum() throws {
+        let root = temporaryRoot("queued-compact")
+        let sessionID = "antigravity-queued-compact"
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let harness = try HookHarness(root: root, workspaceID: workspaceID, surfaceID: surfaceID)
+        defer { harness.close() }
+
+        expectSuccess(harness.run(
+            "prompt-submit",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        ))
+
+        let oversizedPadding = String(repeating: "x", count: 80_000)
+        let oversizedPayload = #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":2,"padding":"\#(oversizedPadding)"}"#
+        let enqueueStart = harness.commands.snapshot().count
+        expectSuccess(harness.runEnqueue("prompt-submit", input: oversizedPayload))
+
+        let enqueueCommands = Array(harness.commands.snapshot().dropFirst(enqueueStart))
+        let enqueueLine = try #require(enqueueCommands.first { $0.contains("\"agent.hook.enqueue\"") })
+        let enqueueObj = try #require(JSONSerialization.jsonObject(with: Data(enqueueLine.utf8)) as? [String: Any])
+        let params = try #require(enqueueObj["params"] as? [String: Any])
+        let compactedPayload = try #require(params["payload"] as? String)
+        #expect(compactedPayload.utf8.count < oversizedPayload.utf8.count)
+
+        let replayStart = harness.commands.snapshot().count
+        expectSuccess(harness.run("prompt-submit", input: compactedPayload))
+        let replayCommands = Array(harness.commands.snapshot().dropFirst(replayStart))
+        #expect(
+            !replayCommands.contains { $0.contains("\"kind\":\"agent.turn.started\"") },
+            "Compacted continuation PreInvocation must keep invocationNum and skip duplicate turn.started, saw \(replayCommands)"
+        )
+    }
+
+    private func expectSuccess(_ result: CodexHookProcessRunResult) {
+        #expect(!result.timedOut, Comment(rawValue: result.stderr))
+        #expect(result.status == 0, Comment(rawValue: result.stderr))
+    }
+
+    private func initializeGitRepo(at directory: URL) throws {
+        let gitEnv = ["PATH": "/usr/bin:/bin", "HOME": directory.path, "GIT_CONFIG_NOSYSTEM": "1"]
+        expectSuccess(runCodexHookProcess(
+            executablePath: "/usr/bin/git",
+            arguments: ["init", "-q", directory.path],
+            environment: gitEnv,
+            timeout: 5
+        ))
+        try "hello\n".write(to: directory.appendingPathComponent("note.txt"), atomically: true, encoding: .utf8)
+        expectSuccess(runCodexHookProcess(
+            executablePath: "/usr/bin/git",
+            arguments: ["-C", directory.path, "add", "note.txt"],
+            environment: gitEnv,
+            timeout: 5
+        ))
+        expectSuccess(runCodexHookProcess(
+            executablePath: "/usr/bin/git",
+            arguments: ["-C", directory.path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "init"],
+            environment: gitEnv,
+            timeout: 5
+        ))
+    }
+
+    private func turnDiffBaselineCapturedAt(sessionID: String, root: URL) throws -> Double {
+        let url = root.appendingPathComponent("agent-turn-diff-baselines.json")
+        let data = try Data(contentsOf: url)
+        let obj = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let records = try #require(obj["records"] as? [[String: Any]])
+        let record = try #require(records.first { $0["sessionId"] as? String == sessionID })
+        return try #require(record["capturedAt"] as? Double)
     }
 
     private func temporaryRoot(_ suffix: String) -> URL {
@@ -391,8 +460,17 @@ private final class HookHarness {
     }
 
     func run(_ subcommand: String, input: String) -> CodexHookProcessRunResult {
+        runArguments(["hooks", "antigravity", subcommand], input: input)
+    }
+
+    func runEnqueue(_ subcommand: String, input: String) -> CodexHookProcessRunResult {
+        runArguments(["hooks", "enqueue", "antigravity", subcommand], input: input)
+    }
+
+    private func runArguments(_ arguments: [String], input: String) -> CodexHookProcessRunResult {
         var env: [String: String] = [
             "HOME": root.path,
+            "CFFIXED_USER_HOME": root.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "PWD": root.path,
             "CMUX_SOCKET_PATH": socketPath,
@@ -406,7 +484,7 @@ private final class HookHarness {
         }
         return runCodexHookProcess(
             executablePath: cliPath,
-            arguments: ["hooks", "antigravity", subcommand],
+            arguments: arguments,
             environment: env,
             standardInput: input,
             timeout: 5

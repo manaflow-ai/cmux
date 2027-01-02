@@ -45,6 +45,35 @@ extension CMUXCLI {
         return invocationNum > 0
     }
 
+    /// Preserves the turn diff baseline across continuation Antigravity
+    /// `PreInvocation` callbacks (such as resuming after a `needsInput`
+    /// approval or a `fullyIdle: false` Stop) so `cmux diff --last-turn`
+    /// keeps edits made earlier in the same turn.
+    static func shouldSkipTurnDiffBaselineRecapture(
+        agentName: String,
+        rawObject: [String: Any]?,
+        activePromptDepth: Int,
+        turnSettled: Bool?
+    ) -> Bool {
+        guard agentName == "antigravity" else { return false }
+        if let invocationNum = antigravityInvocationNumber(in: rawObject) {
+            return invocationNum > 0
+        }
+        return activePromptDepth > 0 && turnSettled != true
+    }
+
+    /// Copies a valid Antigravity `invocationNum` / `invocation_num` counter
+    /// into a compacted hook payload so queued delivery keeps continuation
+    /// detection working when large payloads are truncated.
+    static func preserveAntigravityInvocationNumber(
+        from source: [String: Any],
+        into destination: inout [String: Any]
+    ) {
+        if let invocationNum = antigravityInvocationNumber(in: source) {
+            destination["invocationNum"] = invocationNum
+        }
+    }
+
     private static func antigravityInvocationNumber(in rawObject: [String: Any]?) -> Int? {
         guard let rawObject else { return nil }
         for key in ["invocationNum", "invocation_num"] {
