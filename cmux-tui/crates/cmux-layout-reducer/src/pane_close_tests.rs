@@ -179,6 +179,33 @@ fn even_sizing_equalizes_the_closed_panes_chain() {
 }
 
 #[test]
+fn explicit_equalizing_evens_every_split_in_the_same_axis_chain() {
+    let root = h("outer", 0.25, h("inner", 0.8, leaf("a"), leaf("b")), leaf("c"));
+    assert_eq!(
+        equalizing(&root, Axis::Horizontal),
+        vec![
+            RatioChange { split: "outer".into(), ratio: 2.0 / 3.0 },
+            RatioChange { split: "inner".into(), ratio: 0.5 },
+        ]
+    );
+    assert_eq!(
+        equalizing(
+            &h("outer", 0.25, leaf("a"), v("cross", 0.2, leaf("b"), leaf("c"))),
+            Axis::Horizontal
+        ),
+        vec![RatioChange { split: "outer".into(), ratio: 0.5 }]
+    );
+    assert!(equalizing(&root, Axis::Vertical).is_empty());
+    assert!(
+        equalizing(
+            &h("outer", 2.0 / 3.0, h("inner", 0.5, leaf("a"), leaf("b")), leaf("c")),
+            Axis::Horizontal
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn fit_screen_shares_the_viewport_while_columns_fit() {
     let old = Layout::Columns(vec![
         column("c1", 0.3, leaf("a")),
