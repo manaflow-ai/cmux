@@ -406,6 +406,8 @@ public final class UpdaterService {
         tipCheck = TipUpdateCheck(clock: clock)
         releasePushRetry = DemandTimer(owner: "UpdaterService.releasePush", clock: clock)
         self.identity = identity
+        let feedChannel = identity.feed().channel
+        self.ring = (feedChannel == .nightly || feedChannel == .nightlyNext) ? .nightly : .stable
         self.policy = policy
         self.prober = prober
         self.defaults = defaults

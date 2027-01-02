@@ -64,13 +64,16 @@ public struct UpdateFeedResolver: Sendable {
             allowedSparkleChannels(ring: .nightly)
         }
 
+        /// Whether this channel's appcast uses release rings (`sparkle:channel` tags).
+        /// Only the cmux-next feed has rings; stable, classic nightly, and RC follow fixed feeds.
+        public var supportsRings: Bool {
+            self == .nightlyNext
+        }
+
         /// The `sparkle:channel` values accepted on `ring`. Only the cmux-next feed has rings;
         /// every other feed accepts no tagged item whatever the ring.
         public func allowedSparkleChannels(ring: UpdateRing) -> Set<String> {
-            switch self {
-            case .nightlyNext: ring.acceptedSparkleChannels
-            case .stable, .nightly, .rc: []
-            }
+            supportsRings ? ring.acceptedSparkleChannels : []
         }
     }
 

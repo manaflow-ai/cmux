@@ -277,3 +277,56 @@ test("the dialog's Cancel brings the button back with no reason; a failed switch
   expect(failedRow.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.disabled).toBe(false);
   failed.unmount();
 });
+
+test("a stable build ignores the nightly default setting, hides Nightly in the hero, and locks the channel row", async () => {
+  const page = await renderPage({
+    path: "/settings/updates",
+    mock: { values: { "updates.channel": "nightly" } },
+  });
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      app_update: {
+        title: "App Update",
+        phase: "idle",
+        status: "You have 2.0.0 (117).",
+        detail: null,
+        track: "stable",
+        supports_rings: false,
+        channel_locked_reason: "This build follows the fixed Stable feed.",
+        actions: [{ id: "check", title: "Check Now", prominent: false }],
+      },
+    }),
+  );
+  await settle();
+  const element = card(page.container)!;
+  expect(element.querySelector(".update-hero-title")?.textContent).toContain("cmux");
+  expect(element.querySelector(".update-hero-title")?.textContent).not.toContain("Nightly");
+  expect(element.querySelector("[data-channel]")?.getAttribute("data-channel")).toBe("stable");
+  const channelRow = page.container.querySelector<HTMLElement>('[data-row-key="updates.channel"]')!;
+  expect(channelRow.hasAttribute("data-channel-locked")).toBe(true);
+  expect(channelRow.textContent).toContain("This build follows the fixed Stable feed.");
+  const rowControl = channelRow.querySelector<HTMLElement>(".row-control")!;
+  expect(rowControl.textContent).toContain("Stable");
+  expect(rowControl.textContent).not.toContain("Nightly");
+  const control = channelRow.querySelector<HTMLElement>("button, select, input")!;
+  expect(control.hasAttribute("disabled") || control.getAttribute("aria-disabled") === "true").toBe(true);
+  page.unmount();
+});
+
+test("a newer-than-latest check shows the host status instead of Up to date", async () => {
+  const page = await show({
+    title: "App Update",
+    phase: "newer_than_latest",
+    status: "Newer Than Latest Release",
+    detail: "You have 2.0.0 (117); the latest on this feed is 0.65.2.",
+    track: "stable",
+    supports_rings: false,
+    actions: [{ id: "check", title: "Check Now", prominent: false }],
+  });
+  const element = card(page.container)!;
+  expect(element.textContent).toContain("Newer Than Latest Release");
+  expect(element.textContent).toContain("0.65.2");
+  expect(element.textContent).not.toContain("Up to date");
+  page.unmount();
+});

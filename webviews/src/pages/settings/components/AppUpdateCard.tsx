@@ -23,7 +23,18 @@ import iconStableLight from "../assets/app-icon-stable.png";
 
 type AppIconChannel = "nightly" | "rc" | "dev" | "stable";
 
-function detectChannel(status: string, channelSetting: unknown, devBuild: boolean | undefined): AppIconChannel {
+function detectChannel(
+  status: string,
+  channelSetting: unknown,
+  devBuild: boolean | undefined,
+  track: AppUpdateState["track"],
+): AppIconChannel {
+  // Prefer the host's authoritative build track so a fixed stable build never reads as Nightly
+  // from the shared `updates.channel` default.
+  if (track === "stable") return "stable";
+  if (track === "rc") return "rc";
+  if (track === "nightly" || track === "nightly-next") return "nightly";
+  if (track === "development") return "dev";
   const s = status.toLowerCase();
   const c = typeof channelSetting === "string" ? channelSetting.toLowerCase() : "";
   if (devBuild || /\bdev\b/.test(s)) return "dev";
@@ -103,7 +114,7 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   const lastUpdated = state.schedule?.find((line) => !/next/i.test(line.id) && !/next check/i.test(line.label));
 
   if (embedded) {
-    const channel = detectChannel(state.status, channelSetting, devBuild);
+    const channel = detectChannel(state.status, channelSetting, devBuild, state.track);
     const hero = parseHeroHeading(state.status, channel);
     const statusDetail = state.detail || (hero.upToDate ? "Up to date" : null);
     const appIconSrc = appIconFor(channel, colorScheme);

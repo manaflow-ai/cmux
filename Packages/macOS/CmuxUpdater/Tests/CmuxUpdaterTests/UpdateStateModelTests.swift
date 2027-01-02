@@ -266,3 +266,103 @@ import Testing
         #expect(UpdateManualDownloadRecovery().url(for: err) == nil)
     }
 }
+
+@MainActor
+@Suite struct UpdateChannelAndNotFoundReasonTests {
+    private func makeItem(_ version: String) -> SUAppcastItem {
+        SUAppcastItem(dictionary: [
+            "title": "cmux \(version)",
+            "pubDate": "Wed, 25 Mar 2026 12:00:00 +0000",
+            "enclosure": [
+                "url": "https://example.com/cmux.zip",
+                "length": "1024",
+                "sparkle:version": version,
+                "sparkle:shortVersionString": version,
+            ],
+        ]) ?? SUAppcastItem.empty()
+    }
+
+    /// Issue #91897: Sparkle reports `onNewerThanLatestVersion` when 2.0.0 (117) checks the
+    /// stable feed (latest 0.65.2). `UpdateState.NotFound` must preserve that reason and version
+    /// instead of collapsing it into "up to date".
+    @Test func showUpdateNotFoundPreservesNewerThanLatestReasonAndVersion() {
+        let model = UpdateStateModel()
+        let driver = UpdateDriver(model: model, log: NoopUpdateLog(), clock: SystemUpdateClock())
+        let latest = makeItem("0.65.2")
+        let error = NSError(
+            domain: SUSparkleErrorDomain,
+            code: 1001,
+            userInfo: [
+                SPUNoUpdateFoundReasonKey: NSNumber(value: SPUNoUpdateFoundReason.onNewerThanLatestVersion.rawValue),
+                SPULatestAppcastItemFoundKey: latest,
+            ]
+        )
+        var acknowledged = false
+        driver.showUpdateNotFoundWithError(error) { acknowledged = true }
+        #expect(acknowledged)
+        guard case .notFound(let notFound) = model.state else {
+            Issue.record("expected .notFound, got \(model.state)")
+            return
+        }
+        #expect(notFound.isNewerThanLatest)
+        #expect(notFound.latestVersion == "0.65.2")
+    }
+
+    @Test func showUpdateNotFoundMarksOnLatestVersionAsNotNewer() {
+        let model = UpdateStateModel()
+        let driver = UpdateDriver(model: model, log: NoopUpdateLog(), clock: SystemUpdateClock())
+        let latest = makeItem("2.0.0")
+        let error = NSError(
+            domain: SUSparkleErrorDomain,
+            code: 1001,
+            userInfo: [
+                SPUNoUpdateFoundReasonKey: NSNumber(value: SPUNoUpdateFoundReason.onLatestVersion.rawValue),
+                SPULatestAppcastItemFoundKey: latest,
+            ]
+        )
+        driver.showUpdateNotFoundWithError(error) {}
+        guard case .notFound(let notFound) = model.state else {
+            Issue.record("expected .notFound, got \(model.state)")
+            return
+        }
+        #expect(!notFound.isNewerThanLatest)
+        #expect(notFound.latestVersion == "2.0.0")
+    }
+
+    /// Issue #91897 / #29765: changing `driver.ring` must never cross bundle-ID feeds or enable
+    /// Sparkle channel tags on non-ring feeds; ring-capable cmux-next feeds honor `driver.ring`.
+    @Test func driverFeedStaysImmutableAndAllowedChannelsHonorRingOnlyOnNightlyNext() {
+        let stableFeed = "https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml"
+        let nightlyNextFeed = "https://files-next.cmux.com/nightly-next/next/appcast-arm64.xml"
+        let dummyUpdater = SPUUpdater(
+            hostBundle: Bundle.main,
+            applicationBundle: Bundle.main,
+            userDriver: UpdateDriver(model: UpdateStateModel(), log: NoopUpdateLog(), clock: SystemUpdateClock()),
+            delegate: nil
+        )
+
+        let stableDriver = UpdateDriver(
+            model: UpdateStateModel(),
+            log: NoopUpdateLog(),
+            clock: SystemUpdateClock(),
+            infoFeedURLProvider: { stableFeed }
+        )
+        for ring in UpdateRing.allCases {
+            stableDriver.ring = ring
+            #expect(stableDriver.resolvedFeedURL() == stableFeed)
+            #expect(stableDriver.allowedChannels(for: dummyUpdater).isEmpty)
+        }
+
+        let nextDriver = UpdateDriver(
+            model: UpdateStateModel(),
+            log: NoopUpdateLog(),
+            clock: SystemUpdateClock(),
+            infoFeedURLProvider: { nightlyNextFeed }
+        )
+        for ring in UpdateRing.allCases {
+            nextDriver.ring = ring
+            #expect(nextDriver.resolvedFeedURL() == nightlyNextFeed)
+            #expect(nextDriver.allowedChannels(for: dummyUpdater) == ring.acceptedSparkleChannels)
+        }
+    }
+}

@@ -41,8 +41,10 @@ nonisolated public enum UpdateIndicatorPhase: Equatable, Sendable {
             // Only with `updates.downloadAutomatically` off: background
             // installs accept every other found update at once.
             self = .available(version: available.appcastItem.displayVersionString)
-        case .notFound:
-            self = .note(.upToDate)
+        case .notFound(let notFound):
+            self = notFound.isNewerThanLatest
+                ? .note(.newerThanLatest(latestVersion: notFound.latestVersion))
+                : .note(.upToDate)
         case .error:
             self = .note(.checkFailed)
         case .startingDownload:

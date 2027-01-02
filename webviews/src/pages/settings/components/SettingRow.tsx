@@ -1,6 +1,6 @@
 import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
-import { useRowState, useStore, type RowState } from "../context";
+import { deepEqual, useRowState, useSettingsSelector, useStore, type RowState } from "../context";
 import { labsGateOf, releaseGateOf } from "../labsGates";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { Editor } from "../editors/Editor";
@@ -63,6 +63,8 @@ const SettingRowBody = memo(function SettingRowBody({
   inactive = false,
   searching = false,
   lazyEditor = false,
+  lockedReason = null,
+  displayValue,
 }: {
   row: SchemaRow;
   /** A search result: a switch or menu draws its face (EditorFace.tsx) until the pointer enters the
@@ -76,14 +78,20 @@ const SettingRowBody = memo(function SettingRowBody({
   inactive?: boolean;
   /** Outside the search filter: collapsed in place, inert and hidden from assistive technology. */
   filtered?: boolean;
+  /** Host-localized explanation when the running build locks this setting (e.g. fixed update feed). */
+  lockedReason?: string | null;
+  /** Overrides the displayed editor value when the running build ignores the stored setting. */
+  displayValue?: unknown;
 }) {
   const state = useRowState(row.key);
   const condition = PHASE1_CONDITIONAL[row.key];
   const parentState = useRowState(condition?.parent ?? row.key);
   const store = useStore();
   const labelId = useId();
-  const isInactive = inactive || Boolean(condition && !condition.active(parentState.value));
+  const isLocked = lockedReason !== null;
+  const isInactive = inactive || isLocked || Boolean(condition && !condition.active(parentState.value));
   const disabled = isInactive || !state.connected || !state.readable || state.managed !== null;
+  const shownValue = displayValue !== undefined ? displayValue : state.value;
   const menu = rowMenu(row.key, state, store);
   const beta = useBetaChips() && isExperimentalRow(row);
   const consent = asksConsent(row);
@@ -108,6 +116,7 @@ const SettingRowBody = memo(function SettingRowBody({
       state={state}
       filtered={filtered}
       data-inactive={isInactive ? "" : undefined}
+      data-channel-locked={isLocked ? "" : undefined}
       // Revealed once the owner's values arrive: before that every control is disabled.
       rowRef={focused && state.readable ? revealRow : undefined}
     >
@@ -120,6 +129,11 @@ const SettingRowBody = memo(function SettingRowBody({
           {summaryText && (
             <div className="row-help">
               <Highlight text={summaryText} />
+            </div>
+          )}
+          {lockedReason && (
+            <div className="row-help" data-channel-locked-reason="">
+              {lockedReason}
             </div>
           )}
           {searching && (
@@ -135,7 +149,7 @@ const SettingRowBody = memo(function SettingRowBody({
             {consent ? (
               // Turning it on asks first (ConsentPrompt.tsx); turning it off never does.
               <Switch
-                checked={state.value === true}
+                checked={shownValue === true}
                 disabled={disabled}
                 labelId={labelId}
                 onToggle={(next) => {
@@ -144,11 +158,11 @@ const SettingRowBody = memo(function SettingRowBody({
                 }}
               />
             ) : face === "switch" ? (
-              <SwitchFace row={row} checked={state.value === true} disabled={disabled} labelId={labelId} />
+              <SwitchFace row={row} checked={shownValue === true} disabled={disabled} labelId={labelId} />
             ) : face === "menu" ? (
-              <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
+              <MenuFace row={row} value={shownValue} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
             ) : (
-              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
+              <Editor row={row} value={shownValue} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
             )}
           </div>
         </ContextMenu>
@@ -170,10 +184,31 @@ const SettingRowBody = memo(function SettingRowBody({
   );
 });
 
+type SettingRowProps = Omit<ComponentProps<typeof SettingRowBody>, "lockedReason" | "displayValue">;
+
+function UpdatesChannelSettingRow(props: SettingRowProps) {
+  const lock = useSettingsSelector((s) => {
+    const update = s.host?.app_update;
+    return update?.supports_rings === false
+      ? { track: update.track ?? null, reason: update.channel_locked_reason ?? "" }
+      : null;
+  }, deepEqual);
+  const displayValue = lock
+    ? lock.track === "stable" || lock.track === "rc"
+      ? "stable"
+      : lock.track === "nightly"
+        ? "nightly"
+        : lock.track === "development"
+          ? "dev"
+          : undefined
+    : undefined;
+  return <SettingRowBody {...props} lockedReason={lock ? lock.reason : null} displayValue={displayValue} />;
+}
+
 /**
  * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts).
  */
-export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
+export const SettingRow = memo(function SettingRow(props: SettingRowProps) {
   const gate = labsGateOf(props.row.key);
   const flag = useRowState(gate ?? props.row.key);
   // A row behind a release flag (cmux Cloud's) is hidden the same way while the flag is off.
@@ -181,6 +216,7 @@ export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof 
   const released = useReleaseFlag(release ?? "cloudRelease");
   if (gate && flag.value !== true) return null;
   if (release && !released) return null;
+  if (props.row.key === "updates.channel") return <UpdatesChannelSettingRow {...props} />;
   return <SettingRowBody {...props} />;
 });
 

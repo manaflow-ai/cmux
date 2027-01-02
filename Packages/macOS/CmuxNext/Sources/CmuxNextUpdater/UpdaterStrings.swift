@@ -14,6 +14,7 @@ nonisolated enum UpdaterStrings {
     // Titles
     static var checking: String { text("updater.title.checking", "Checking for Updates…") }
     static var upToDate: String { text("updater.title.upToDate", "cmux Is Up to Date") }
+    static var newerThanLatest: String { text("updater.title.newerThanLatest", "Newer Than Latest Release") }
     static func available(_ version: String) -> String { format("updater.title.available", "cmux %@ Is Available", version) }
     static var availableNoVersion: String { text("updater.title.availableNoVersion", "An Update Is Available") }
     static func needsNewerMacOS(_ version: String) -> String { format("updater.title.needsNewerMacOS", "Update Needs macOS %@", version) }
@@ -204,6 +205,15 @@ nonisolated enum UpdaterStrings {
     static func youHave(_ version: String) -> String { format("updater.notice.youHave", "You have %@.", version) }
     static func upToDateDetail(_ version: String) -> String {
         format("updater.notice.upToDateDetail", "Version %@, checked just now", version)
+    }
+    static func newerThanLatestDetail(_ current: String, _ latest: String) -> String {
+        format("updater.notice.newerThanLatestDetail", "You have %1$@; the latest on this feed is %2$@.", current, latest)
+    }
+    static func newerThanLatestNoVersion(_ current: String) -> String {
+        format("updater.notice.newerThanLatestNoVersion", "You have %@, which is newer than the latest release on this feed.", current)
+    }
+    static func channelLockedReason(_ channel: String) -> String {
+        format("updater.settings.channelLocked", "This build follows the fixed %@ feed. Changing channels requires installing that app build.", channel)
     }
     // The loading card through a download and install (Lawrence 2026-10-20).
     static func downloadedOf(_ received: String, _ expected: String, _ percent: String) -> String {
