@@ -48,22 +48,28 @@ extension CMUXCLI {
     /// Preserves the turn diff baseline across continuation Antigravity
     /// `PreInvocation` callbacks (such as resuming after a `needsInput`
     /// approval or a `fullyIdle: false` Stop) so `cmux diff --last-turn`
-    /// keeps edits made earlier in the same turn.
+    /// keeps edits made earlier in the same turn, while recapturing a fresh
+    /// baseline once a turn has genuinely settled to idle.
     static func shouldSkipTurnDiffBaselineRecapture(
         agentName: String,
         rawObject: [String: Any]?,
         activePromptDepth: Int,
-        turnSettled: Bool?
+        mapped: ClaudeHookSessionRecord?
     ) -> Bool {
-        guard agentName == "antigravity",
-              activePromptDepth > 0,
-              turnSettled != true else {
+        guard agentName == "antigravity" else {
             return false
         }
-        if let invocationNum = antigravityInvocationNumber(in: rawObject) {
+        let invocationNum = antigravityInvocationNumber(in: rawObject)
+        if activePromptDepth > 0 && mapped?.turnSettled != true {
+            if let invocationNum {
+                return invocationNum > 0
+            }
+            return true
+        }
+        if mapped?.runtimeStatus == .running, let invocationNum {
             return invocationNum > 0
         }
-        return true
+        return false
     }
 
     /// Copies a valid Antigravity `invocationNum` / `invocation_num` counter

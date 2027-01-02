@@ -19,19 +19,16 @@ struct CLIAntigravityPromptDepthTests {
         let harness = try HookHarness(root: root, workspaceID: workspaceID, surfaceID: surfaceID)
         defer { harness.close() }
 
-        let start = harness.run(
+        expectSuccess(harness.run(
             "session-start",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"SessionStart"}"#
-        )
-        #expect(!start.timedOut, Comment(rawValue: start.stderr))
-        #expect(start.status == 0, Comment(rawValue: start.stderr))
+        ))
 
         let firstSubmit = harness.run(
             "prompt-submit",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
         )
-        #expect(!firstSubmit.timedOut, Comment(rawValue: firstSubmit.stderr))
-        #expect(firstSubmit.status == 0, Comment(rawValue: firstSubmit.stderr))
+        expectSuccess(firstSubmit)
         #expect(firstSubmit.stdout == "{}\n")
 
         let continuationStartIndex = harness.commands.snapshot().count
@@ -40,8 +37,7 @@ struct CLIAntigravityPromptDepthTests {
                 "prompt-submit",
                 input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":\#(invocationNum)}"#
             )
-            #expect(!submit.timedOut, Comment(rawValue: submit.stderr))
-            #expect(submit.status == 0, Comment(rawValue: submit.stderr))
+            expectSuccess(submit)
             #expect(submit.stdout == "{}\n")
         }
 
@@ -52,10 +48,7 @@ struct CLIAntigravityPromptDepthTests {
         )
 
         let midTurnSession = try persistedSession(sessionID: sessionID, root: root)
-        #expect(
-            midTurnSession["activePromptDepth"] as? Int == 1,
-            "Repeated PreInvocation callbacks in one turn must not inflate activePromptDepth"
-        )
+        #expect(midTurnSession["activePromptDepth"] as? Int == 1)
         #expect(midTurnSession["runtimeStatus"] as? String == "running")
 
         let stopStartIndex = harness.commands.snapshot().count
@@ -63,8 +56,7 @@ struct CLIAntigravityPromptDepthTests {
             "stop",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","last_assistant_message":"Finished after tool calls"}"#
         )
-        #expect(!stop.timedOut, Comment(rawValue: stop.stderr))
-        #expect(stop.status == 0, Comment(rawValue: stop.stderr))
+        expectSuccess(stop)
         #expect(stop.stdout == "{}\n")
 
         let stopCommands = Array(harness.commands.snapshot().dropFirst(stopStartIndex))
@@ -175,8 +167,7 @@ struct CLIAntigravityPromptDepthTests {
             "stop",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","last_assistant_message":"Recovered turn"}"#
         )
-        #expect(!stop.timedOut, Comment(rawValue: stop.stderr))
-        #expect(stop.status == 0, Comment(rawValue: stop.stderr))
+        expectSuccess(stop)
 
         let stopCommands = harness.commands.snapshot()
         #expect(
@@ -242,24 +233,34 @@ struct CLIAntigravityPromptDepthTests {
         )
 
         let stopStartIndex = harness.commands.snapshot().count
-        let stop = harness.run(
+        expectSuccess(harness.run(
             "stop",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","last_assistant_message":"Approved work done"}"#
-        )
-        #expect(!stop.timedOut, Comment(rawValue: stop.stderr))
-        #expect(stop.status == 0, Comment(rawValue: stop.stderr))
+        ))
         let stopCommands = Array(harness.commands.snapshot().dropFirst(stopStartIndex))
         #expect(stopCommands.contains { $0.contains("notify_target_async \(workspaceID) \(surfaceID) Antigravity|") })
         #expect(stopCommands.contains { $0.contains("set_status antigravity Idle") })
+
+        // Once the turn has settled to Idle, a subsequent PreInvocation (even with
+        // a positive invocationNum) must capture a fresh turn diff baseline.
+        expectSuccess(harness.run(
+            "prompt-submit",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":1}"#
+        ))
+        #expect(
+            try turnDiffBaselineCapturedAt(sessionID: sessionID, root: root) > initialBaseline,
+            "PreInvocation after a settled Idle stop must recapture a fresh turn diff baseline"
+        )
     }
 
-    @Test("PreInvocation with invocationNum > 0 after background Stop reopens prompt depth so Stop preserves Needs input")
+    @Test("PreInvocation with invocationNum > 0 after background Stop reopens prompt depth and preserves baseline")
     func continuationAfterBackgroundStopReopensPromptDepth() throws {
         let root = temporaryRoot("background-reopen")
         let sessionID = "antigravity-background-reopen"
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        try initializeGitRepo(at: root)
         let harness = try HookHarness(root: root, workspaceID: workspaceID, surfaceID: surfaceID)
         defer { harness.close() }
 
@@ -271,6 +272,7 @@ struct CLIAntigravityPromptDepthTests {
             "prompt-submit",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
         ))
+        let initialBaseline = try turnDiffBaselineCapturedAt(sessionID: sessionID, root: root)
         expectSuccess(harness.run(
             "stop",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","fullyIdle":false}"#
@@ -282,6 +284,10 @@ struct CLIAntigravityPromptDepthTests {
 
         let midSession = try persistedSession(sessionID: sessionID, root: root)
         #expect(midSession["activePromptDepth"] as? Int == 1)
+        #expect(
+            try turnDiffBaselineCapturedAt(sessionID: sessionID, root: root) == initialBaseline,
+            "Continuation PreInvocation after a fullyIdle: false background stop must preserve the turn's original diff baseline"
+        )
 
         expectSuccess(harness.run(
             "notification",

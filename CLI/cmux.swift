@@ -40651,7 +40651,7 @@ export default {
                     stopStaleCodexPromptSubmit()
                     return
                 }
-                if !Self.shouldSkipTurnDiffBaselineRecapture(agentName: def.name, rawObject: input.rawObject, activePromptDepth: activePromptDepth, turnSettled: mapped?.turnSettled) {
+                if !Self.shouldSkipTurnDiffBaselineRecapture(agentName: def.name, rawObject: input.rawObject, activePromptDepth: activePromptDepth, mapped: mapped) {
                     try? recordAgentTurnDiffBaseline(
                         agent: def.name, sessionId: sessionId, turnId: input.turnId,
                         cwd: hookCwd ?? mapped?.cwd, workspaceId: workspaceId, surfaceId: surfaceId, env: env,
