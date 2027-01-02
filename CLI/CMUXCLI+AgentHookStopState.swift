@@ -19,4 +19,51 @@ extension CMUXCLI {
             terminationReason: terminationReason
         ).shouldPreserveNeedsInput
     }
+
+    /// Antigravity fires `PreInvocation` before every model call within a
+    /// single turn (`invocationNum: 0, 1, 2, ...`) and fires `Stop` once when
+    /// the turn completes, so prompt depth for a session must stay bounded to
+    /// one active prompt rather than nesting per invocation.
+    static func usesSinglePromptDepth(agentName: String) -> Bool {
+        agentName == "antigravity"
+    }
+
+    /// Returns whether a payload is a continuation Antigravity `PreInvocation`
+    /// (`invocationNum > 0`) inside an already-active running turn.
+    static func shouldSkipAntigravityContinuationPreInvocation(
+        agentName: String,
+        rawObject: [String: Any]?,
+        mapped: ClaudeHookSessionRecord?
+    ) -> Bool {
+        guard agentName == "antigravity",
+              mapped?.runtimeStatus == .running,
+              (mapped?.activePromptDepth ?? 0) > 0,
+              mapped?.turnSettled != true,
+              let invocationNum = antigravityInvocationNumber(in: rawObject) else {
+            return false
+        }
+        return invocationNum > 0
+    }
+
+    private static func antigravityInvocationNumber(in rawObject: [String: Any]?) -> Int? {
+        guard let rawObject else { return nil }
+        for key in ["invocationNum", "invocation_num"] {
+            guard let raw = rawObject[key] else { continue }
+            if let number = raw as? NSNumber,
+               CFGetTypeID(number) != CFBooleanGetTypeID() {
+                if CFNumberIsFloatType(number) {
+                    if let exact = Int(exactly: number.doubleValue) {
+                        return exact
+                    }
+                    continue
+                }
+                return number.intValue
+            }
+            if let string = raw as? String,
+               let parsed = Int(string.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return parsed
+            }
+        }
+        return nil
+    }
 }

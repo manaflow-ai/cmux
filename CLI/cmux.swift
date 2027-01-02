@@ -1175,7 +1175,7 @@ final class ClaudeHookSessionStore {
         updateRuntimeStatus: Bool = false,
         updateLastSummary: Bool = false,
         autoNameMessages: [AutoNamingTranscriptMessage] = [],
-        rejectTerminalTurn: Bool = false
+        rejectTerminalTurn: Bool = false, allowNestedPromptDepth: Bool = true
     ) throws -> (staleTerminalTurn: Bool, nested: Bool) {
         let normalized = normalizeSessionId(sessionId)
         guard !normalized.isEmpty else { return (staleTerminalTurn: false, nested: false) }
@@ -1220,6 +1220,19 @@ final class ClaudeHookSessionStore {
                 now: now
             )
             appendAutoNameMessages(autoNameMessages, to: &record)
+            if !allowNestedPromptDepth {
+                if let normalizedTurnId {
+                    markPromptTurnActive(normalizedTurnId, on: &record)
+                    setActivePromptTurnStack([normalizedTurnId], totalDepth: 1, on: &record)
+                    record.lastPromptTurnId = normalizedTurnId
+                } else {
+                    record.activePromptDepth = 1
+                    record.activePromptTurnId = nil
+                    record.activePromptTurnIds = nil
+                }
+                state.sessions[normalized] = record
+                return (staleTerminalTurn: false, nested: false)
+            }
             if let normalizedTurnId {
                 markPromptTurnActive(normalizedTurnId, on: &record)
                 var turnStack = activePromptTurnStack(from: record)
@@ -1290,46 +1303,38 @@ final class ClaudeHookSessionStore {
         lastBody: String?,
         lastNotificationStatus: AgentHookNotificationStatus? = nil,
         updateLastNotificationStatus: Bool = false,
-        runtimeStatus: AgentHookRuntimeStatus? = nil,
-        updateRuntimeStatus: Bool = false,
-        autoNameMessages: [AutoNamingTranscriptMessage] = []
+        runtimeStatus: AgentHookRuntimeStatus? = nil, updateRuntimeStatus: Bool = false,
+        autoNameMessages: [AutoNamingTranscriptMessage] = [], clearPromptDepthOnStop: Bool = false
     ) throws -> Bool {
         let normalized = normalizeSessionId(sessionId)
         guard !normalized.isEmpty else { return false }
         return try withLockedState { state in
             let now = Date().timeIntervalSince1970
-            var record = makeSessionRecord(
-                state: state,
-                sessionId: normalized,
-                workspaceId: workspaceId,
-                surfaceId: surfaceId,
-                now: now
-            )
+            var record = makeSessionRecord(state: state, sessionId: normalized, workspaceId: workspaceId, surfaceId: surfaceId, now: now)
             let depthBeforeStop = max(0, record.activePromptDepth ?? 0)
-            let depthAfterStop = max(0, depthBeforeStop - 1)
+            let depthAfterStop = clearPromptDepthOnStop ? 0 : max(0, depthBeforeStop - 1)
             let settlesTurn = depthAfterStop == 0
             record.turnSettled = settlesTurn
             update(
-                &record,
-                workspaceId: workspaceId,
-                surfaceId: surfaceId,
-                cwd: cwd,
-                transcriptPath: transcriptPath,
-                pid: pid,
-                launchCommand: launchCommand,
-                isRestorable: nil,
-                agentLifecycle: settlesTurn ? agentLifecycle : .running,
-                hookEventName: hookEventName,
-                lastSubtitle: lastSubtitle,
-                lastBody: lastBody,
-                lastNotificationStatus: lastNotificationStatus,
+                &record, workspaceId: workspaceId, surfaceId: surfaceId, cwd: cwd, transcriptPath: transcriptPath,
+                pid: pid, launchCommand: launchCommand, isRestorable: nil,
+                agentLifecycle: settlesTurn ? agentLifecycle : .running, hookEventName: hookEventName,
+                lastSubtitle: lastSubtitle, lastBody: lastBody, lastNotificationStatus: lastNotificationStatus,
                 updateLastNotificationStatus: settlesTurn && updateLastNotificationStatus,
-                runtimeStatus: settlesTurn ? runtimeStatus : .running,
-                updateRuntimeStatus: updateRuntimeStatus,
-                now: now
+                runtimeStatus: settlesTurn ? runtimeStatus : .running, updateRuntimeStatus: updateRuntimeStatus, now: now
             )
             appendAutoNameMessages(autoNameMessages, to: &record)
             let normalizedTurnId = normalizeOptional(turnId)
+            if clearPromptDepthOnStop {
+                if let normalizedTurnId {
+                    markPromptTurnTerminal(normalizedTurnId, on: &record)
+                }
+                record.activePromptDepth = nil
+                record.activePromptTurnId = nil
+                record.activePromptTurnIds = nil
+                state.sessions[normalized] = record
+                return false
+            }
             if let normalizedTurnId {
                 var turnStack = activePromptTurnStack(from: record)
                 var totalDepthBeforeStop = max(depthBeforeStop, turnStack.count)
@@ -40408,6 +40413,11 @@ export default {
 
         case .promptSubmit:
             let mapped = sessionId.isEmpty ? nil : (try? store.lookup(sessionId: sessionId))
+            if Self.shouldSkipAntigravityContinuationPreInvocation(agentName: def.name, rawObject: input.rawObject, mapped: mapped) {
+                didSendFeedTelemetry = true
+                print("{}")
+                return
+            }
             guard let target = resolveAgentHookTarget(mapped: mapped) else {
                 if def.name == "codex", !sessionId.isEmpty, let codexLifecycle {
                     _ = codexLifecycle.promptSubmit(
@@ -40619,13 +40629,8 @@ export default {
                         agentLifecycle: .running,
                         hookEventName: persistedHookEventName,
                         updateLastSummary: true,
-                        autoNameMessages: autoNamingMessages(
-                            for: def,
-                            parsedInput: input,
-                            client: client,
-                            workspaceId: workspaceId
-                        ),
-                        rejectTerminalTurn: def.name == "codex"
+                        autoNameMessages: autoNamingMessages(for: def, parsedInput: input, client: client, workspaceId: workspaceId),
+                        rejectTerminalTurn: def.name == "codex", allowNestedPromptDepth: !Self.usesSinglePromptDepth(agentName: def.name)
                     )) ?? (staleTerminalTurn: false, nested: false)
                     if recordResult.staleTerminalTurn {
                         stopStaleCodexPromptSubmit()
@@ -41090,12 +41095,8 @@ export default {
                     hookEventName: persistedHookEventName,
                     lastSubtitle: nil,
                     lastBody: nil,
-                    autoNameMessages: autoNamingMessages(
-                        for: def,
-                        parsedInput: input,
-                        client: client,
-                        workspaceId: workspaceId
-                    )
+                    autoNameMessages: autoNamingMessages(for: def, parsedInput: input, client: client, workspaceId: workspaceId),
+                    clearPromptDepthOnStop: Self.usesSinglePromptDepth(agentName: def.name)
                 )) ?? false
             } else {
                 nestedPromptStop = false
@@ -41875,12 +41876,8 @@ export default {
                             && !idleReminderForActiveSession,
                         runtimeStatus: storedRuntimeStatus,
                         updateRuntimeStatus: true,
-                        autoNameMessages: autoNamingMessages(
-                            for: def,
-                            parsedInput: input,
-                            client: client,
-                            workspaceId: workspaceId
-                        )
+                        autoNameMessages: autoNamingMessages(for: def, parsedInput: input, client: client, workspaceId: workspaceId),
+                        clearPromptDepthOnStop: Self.usesSinglePromptDepth(agentName: def.name)
                     )
                 } else {
                     _ = try? store.upsert(
@@ -42107,12 +42104,8 @@ export default {
                         updateLastNotificationStatus: true,
                         runtimeStatus: .idle,
                         updateRuntimeStatus: true,
-                        autoNameMessages: autoNamingMessages(
-                            for: def,
-                            parsedInput: input,
-                            client: client,
-                            workspaceId: mapped.workspaceId
-                        )
+                        autoNameMessages: autoNamingMessages(for: def, parsedInput: input, client: client, workspaceId: mapped.workspaceId),
+                        clearPromptDepthOnStop: Self.usesSinglePromptDepth(agentName: def.name)
                     )
                 }
 #if DEBUG

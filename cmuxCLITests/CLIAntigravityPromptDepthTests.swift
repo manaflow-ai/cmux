@@ -240,13 +240,69 @@ struct CLIAntigravityPromptDepthTests {
         #expect(resumedSession["runtimeStatus"] as? String == "running")
 
         let stopStartIndex = harness.commands.snapshot().count
-        _ = harness.run(
+        let stop = harness.run(
             "stop",
             input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","last_assistant_message":"Approved work done"}"#
         )
+        #expect(!stop.timedOut, Comment(rawValue: stop.stderr))
+        #expect(stop.status == 0, Comment(rawValue: stop.stderr))
         let stopCommands = Array(harness.commands.snapshot().dropFirst(stopStartIndex))
         #expect(stopCommands.contains { $0.contains("notify_target_async \(workspaceID) \(surfaceID) Antigravity|") })
         #expect(stopCommands.contains { $0.contains("set_status antigravity Idle") })
+    }
+
+    @Test("PreInvocation with invocationNum > 0 after background Stop reopens prompt depth so Stop preserves Needs input")
+    func continuationAfterBackgroundStopReopensPromptDepth() throws {
+        let root = temporaryRoot("background-reopen")
+        let sessionID = "antigravity-background-reopen"
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let harness = try HookHarness(root: root, workspaceID: workspaceID, surfaceID: surfaceID)
+        defer { harness.close() }
+
+        _ = harness.run(
+            "session-start",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"SessionStart"}"#
+        )
+        _ = harness.run(
+            "prompt-submit",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        let bgStop = harness.run(
+            "stop",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop","fullyIdle":false}"#
+        )
+        #expect(!bgStop.timedOut, Comment(rawValue: bgStop.stderr))
+        #expect(bgStop.status == 0, Comment(rawValue: bgStop.stderr))
+
+        let resumed = harness.run(
+            "prompt-submit",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"PreInvocation","invocationNum":1}"#
+        )
+        #expect(!resumed.timedOut, Comment(rawValue: resumed.stderr))
+        #expect(resumed.status == 0, Comment(rawValue: resumed.stderr))
+
+        let midSession = try persistedSession(sessionID: sessionID, root: root)
+        #expect(midSession["activePromptDepth"] as? Int == 1)
+
+        _ = harness.run(
+            "notification",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Need approval"}"#
+        )
+        let finalStopStart = harness.commands.snapshot().count
+        let finalStop = harness.run(
+            "stop",
+            input: #"{"session_id":"\#(sessionID)","cwd":"\#(root.path)","hook_event_name":"Stop"}"#
+        )
+        #expect(!finalStop.timedOut, Comment(rawValue: finalStop.stderr))
+        #expect(finalStop.status == 0, Comment(rawValue: finalStop.stderr))
+
+        let finalStopCommands = Array(harness.commands.snapshot().dropFirst(finalStopStart))
+        #expect(
+            !finalStopCommands.contains { $0.contains("set_status antigravity Idle") },
+            "Stop after a same-turn needs-input prompt must preserve Needs input instead of flipping to Idle, saw \(finalStopCommands)"
+        )
     }
 
     @Test("Explicit subagent suppression still suppresses Antigravity Stop notifications")
