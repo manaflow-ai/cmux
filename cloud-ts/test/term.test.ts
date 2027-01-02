@@ -242,6 +242,112 @@ test("a build finishes without a viewer and the same shell and preview continue"
   }
 }, 30_000);
 
+// Both cases use the same machine-facing requests. Only the negative control replaces
+// the listener while the terminal has no viewer. Local processes share the host kernel.
+for (const mode of ["keep", "replace"]) {
+  test(`machine-owned preview across a detached build: ${mode} the listener`, async () => {
+    expect(app.driver.name).toBe("local");
+    const termId = crypto.randomUUID();
+    const base = `${app.url}/v1/machines/${machineId}`;
+    const request = async (path: string, body?: string) => {
+      const r = await fetch(base + path, {
+        method: body === undefined ? "GET" : "PUT", body, keepalive: false,
+        redirect: "error", signal: AbortSignal.timeout(3000),
+      });
+      if (!r.ok) throw new Error(`${path}: ${r.status}`);
+      return r;
+    };
+    const file = (ext: string) => `/files/content?path=${termId}.${ext}`;
+    const put = async (ext: string, text: string) => {
+      const result = await (await request(file(ext), text)).json();
+      expect(result).toMatchObject({ ok: true, size: Buffer.byteLength(text) });
+    };
+    const info = async () => {
+      const { terms } = await (await request("/terminals")).json() as { terms: TermInfo[] };
+      return terms.find((t) => t.termId === termId)!;
+    };
+    for (const [ext, name] of Object.entries({
+      "preview.ts": "preview-server.ts", "build.ts": "continuation-build.ts", "run.ts": "continuation-workload.ts",
+    })) await put(ext, await Bun.file(join(import.meta.dir, name)).text());
+    await put("ts", `
+      import { appendFileSync } from "node:fs";
+      import release from "./${termId}.go" with { type: "text" };
+      const run: string = "${termId}";
+      appendFileSync(run + ".effects", "executed:" + run + "\\n");
+      console.log("2:" + run + ":" + release + ":" + Bun.SHA256.hash(await Bun.file(import.meta.path).arrayBuffer(), "hex"));
+    `);
+
+    let c = client();
+    let exited = false;
+    try {
+      const script = 'stty -echo -opost; bun "$CLOUD_TS_TERM_ID.run.ts" "$$" "$1"; echo "4:$$"; exit 7';
+      const a = viewer(c, { termId, create: { cmd: ["/bin/sh", "-ec", script, "build", mode] } });
+      await until(() => a.text.endsWith(termId + "\n") || a.exit !== undefined);
+      const [, port, pid, boot, shell, builder] =
+        /^preview:(\d+):(\d+):([0-9a-f-]{36})\n1:(\d+):(\d+):/.exec(a.text)!;
+      expect(a.text).toBe(`preview:${port}:${pid}:${boot}\n1:${shell}:${builder}:${termId}\n`);
+      const visit = async () => {
+        const r = await request("/preview/" + port);
+        expect([r.status, await r.text()]).toEqual([200, "same page"]);
+        return { boot: r.headers.get("x-boot"), visits: r.headers.get("x-visits") };
+      };
+      const initial = await visit();
+      expect(initial).toEqual({ boot: boot!, visits: "1" });
+      const seen = a.s.next;
+      expect(seen).toBe(Buffer.byteLength(a.text));
+      c.close();
+      await until(async () => (await info()).viewers === 0);
+      expect(await info()).toMatchObject({ head: seen, viewers: 0, exited: false });
+      // Import the release as text at build time. The bundle must contain a value
+      // that only becomes available through Files after the viewer disconnects.
+      const release = crypto.randomUUID();
+      await put("go", release);
+      const head = seen + `2:${termId}:${release}:`.length + 64 + 1;
+      await until(async () => {
+        const t = await info();
+        return t.head >= head || t.exited;
+      });
+      expect(await info()).toMatchObject({ head, viewers: 0, exited: false });
+
+      c = client();
+      const b = viewer(c, { termId, create: false });
+      b.s.next = seen;
+      await until(() => b.text.includes("\n"));
+      const bytes = await (await request(file("js"))).arrayBuffer();
+      const sha256 = Bun.SHA256.hash(bytes, "hex");
+      const artifact = new TextDecoder().decode(bytes);
+      expect(artifact).toContain(termId);
+      expect(artifact).toContain(release);
+      expect(await (await request(file("json"))).json()).toEqual({ run: termId, pid: Number(builder), sha256 });
+      const line = `2:${termId}:${release}:${sha256}\n`;
+      expect([b.resets, b.s.next, b.text]).toEqual([0, head, line]);
+      expect(b.s.info?.createdAt).toBe(a.s.info!.createdAt);
+
+      const page = await visit();
+      const challenge = crypto.randomUUID();
+      b.s.write(challenge + "\n");
+      await until(() => b.exit !== undefined);
+      exited = true;
+      const current = /\n3:\d+:(\d+):/.exec(b.text)![1];
+      expect([b.exit, b.text]).toEqual([7, line + `3:${builder}:${current}:${page.boot}:${challenge}\n4:${shell}\n`]);
+      const survived = current === pid && page.boot === boot && page.visits === "2";
+      expect(survived).toBe(mode === "keep");
+      if (mode === "replace") {
+        expect(page.boot).not.toBe(boot);
+        expect(page.visits).toBe("1");
+      }
+      expect(await (await request(file("effects"))).text()).toBe(`${termId}\nexecuted:${termId}\n`);
+      console.log("Machine continuation", JSON.stringify({
+        machineId, termId, shell, builder, seen, head, sha256, port, survived,
+        before: { pid, ...initial }, after: { pid: current, ...page },
+      }));
+    } finally {
+      c.close();
+      if (!exited) await fetch(`${base}/terminals/${termId}`, { method: "DELETE", signal: AbortSignal.timeout(3000) });
+    }
+  }, 30_000);
+}
+
 test("a viewer's own socket drop heals: it redials and resumes", async () => {
   const c = client();
   const v = viewer(c, { termId: "t-redial" });

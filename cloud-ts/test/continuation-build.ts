@@ -9,10 +9,21 @@ const result = await Bun.build({
   plugins: [{
     name: "wait-for-disconnect",
     setup(builder) {
+      // The machine uploads this import after the build starts. Bun can miss the
+      // new file during directory resolution, even after the barrier sees it.
+      const releasePath = run + ".go";
+      builder.onResolve({ filter: /\.go$/ }, ({ path }) => {
+        if (path !== "./" + releasePath) throw new Error("unexpected release import");
+        return { path: releasePath, namespace: "build-release" };
+      });
+      builder.onLoad({ filter: /.*/, namespace: "build-release" }, async ({ path }) => ({
+        contents: await Bun.file(path).bytes(),
+        loader: "text",
+      }));
       builder.onStart(async () => {
         appendFileSync(run + ".effects", run + "\n");
         console.log(`1:${Bun.argv[2]}:${process.pid}:${run}`);
-        const released = Bun.file(run + ".go");
+        const released = Bun.file(releasePath);
         const deadline = performance.now() + 10_000;
         while (!(await released.exists())) {
           if (performance.now() > deadline) throw new Error("build was never released");
