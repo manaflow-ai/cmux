@@ -7493,6 +7493,138 @@
         }
       }
     },
+    "chat.upload.turnedOff": {
+      "comment": "Error for a file dropped into a chat on another machine, refused by an administrator.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "مؤسستك لا تسمح بنسخ الملفات إلى أجهزة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vaša organizacija ne dozvoljava kopiranje datoteka na druge mašine."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Din organisation tillader ikke, at filer kopieres til andre maskiner."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Deine Organisation erlaubt es nicht, Dateien auf andere Rechner zu kopieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your organization doesn’t allow copying files to other machines."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tu organización no permite copiar archivos a otras máquinas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Votre organisation n’autorise pas la copie de fichiers vers d’autres machines."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La tua organizzazione non consente di copiare file su altre macchine."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "組織により、ほかのマシンへのファイルのコピーは許可されていません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ស្ថាប័នរបស់អ្នកមិនអនុញ្ញាតឱ្យចម្លងឯកសារទៅម៉ាស៊ីនផ្សេងទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "조직에서 다른 기기로 파일을 복사하는 것을 허용하지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Organisasjonen din tillater ikke kopiering av filer til andre maskiner."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Twoja organizacja nie zezwala na kopiowanie plików na inne komputery."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sua organização não permite copiar arquivos para outras máquinas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваша организация не разрешает копировать файлы на другие компьютеры."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "องค์กรของคุณไม่อนุญาตให้คัดลอกไฟล์ไปยังเครื่องอื่น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kuruluşunuz dosyaların başka makinelere kopyalanmasına izin vermiyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваша організація не дозволяє копіювати файли на інші комп’ютери."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tổ chức của bạn không cho phép sao chép tệp sang máy khác."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的组织不允许将文件拷贝到其他机器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的組織不允許將檔案拷貝到其他機器。"
+          }
+        }
+      }
+    },
     "chat.upload.peerTooLarge": {
       "comment": "Agent chat composer notice when a dropped or pasted file is over the size a chat on an ssh peer machine (%@, its name) takes.",
       "extractionState": "manual",

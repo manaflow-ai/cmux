@@ -117,6 +117,7 @@ struct AgentPeerUploads {
         // The page's own note: this chat takes no uploads (cloudUploads.ts `NOT_TAKEN`).
         case .unsupported: AgentPaneReply.failure(code: "unsupported", message: AgentPeerUploadStrings.failed(machine))
         case .tooLarge: AgentPaneReply.failure(code: "too_large", message: AgentPeerUploadStrings.tooLarge(machine))
+        case .turnedOff: AgentPaneReply.failure(code: "upload_refused", message: AgentPeerUploadStrings.turnedOff)
         case .failed: AgentPaneReply.failure(code: "upload_failed", message: AgentPeerUploadStrings.failed(machine))
         }
     }
@@ -125,6 +126,9 @@ struct AgentPeerUploads {
 /// A peer chat upload's failure text, shown in the composer. Keys live in Resources/Cloud.xcstrings
 /// beside the Cloud and local chat uploads'.
 enum AgentPeerUploadStrings {
+    static var turnedOff: String {
+        String(localized: "chat.upload.turnedOff", defaultValue: "Your organization doesn’t allow copying files to other machines.", table: "Cloud", bundle: .module.inAppLanguage)
+    }
     static func failed(_ machine: String) -> String {
         machine.isEmpty ? AgentChatUploadStrings.failed : String(localized: "chat.upload.peerFailed", defaultValue: "Couldn't send the file to \(machine).", table: "Cloud", bundle: .module.inAppLanguage)
     }

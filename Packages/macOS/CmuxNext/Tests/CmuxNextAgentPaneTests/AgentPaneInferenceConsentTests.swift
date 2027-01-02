@@ -111,4 +111,13 @@ struct AgentPaneInferenceConsentTests {
         let reply = await model.respond(to: .cloudInferenceConsent(ask))
         #expect(reply["ok"] as? Bool == false)
     }
+
+    @Test func aManagedCloudLockRefusesInferenceConsentBeforeShowingTheSheet() async throws {
+        let model = AgentPaneModel(host: NoHost())
+        model.cloudPolicyAllows = { false }
+        let ask = try #require(AgentPaneInferenceConsent(params: Self.params))
+        let reply = await model.respond(to: .cloudInferenceConsent(ask))
+        #expect(reply["ok"] as? Bool == false)
+        #expect((reply["error"] as? [String: Any])?["code"] as? String == "feature.disabled")
+    }
 }

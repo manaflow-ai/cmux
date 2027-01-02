@@ -30,24 +30,20 @@ public nonisolated struct CFManagedPreferenceReader: ManagedPreferenceReader {
         let app = domain as CFString
         CFPreferencesAppSynchronize(app)
         for key in keys {
-            guard let raw = CFPreferencesCopyAppValue(key as CFString, app),
-                  let value = ManagedPreferences.json(fromPropertyList: raw) else { continue }
+            guard let raw = CFPreferencesCopyAppValue(key as CFString, app) else { continue }
             if CFPreferencesAppValueIsForced(key as CFString, app) {
-                result.forced[key] = value
+                result.forced[key] = ManagedPreferences.forcedJSON(key, fromPropertyList: raw)
             } else {
-                result.recommended[key] = value
+                result.recommended[key] = ManagedPreferences.json(fromPropertyList: raw)
             }
         }
         let legacy = ManagedPreferences.legacyDomain as CFString
         CFPreferencesAppSynchronize(legacy)
-        for key in ManagedPreferences.legacyKeys where result.forced[key] == nil {
-            // The legacy domain is the app's own domain, so only forced values count.
-            guard CFPreferencesAppValueIsForced(key as CFString, legacy),
-                  let raw = CFPreferencesCopyAppValue(key as CFString, legacy),
-                  let value = ManagedPreferences.json(fromPropertyList: raw) else { continue }
-            result.forced[key] = value
+        return result.addingClassic { key in
+            guard let raw = CFPreferencesCopyAppValue(key as CFString, legacy),
+                  let value = ManagedPreferences.forcedJSON(key, fromPropertyList: raw) else { return nil }
+            return (value, CFPreferencesAppValueIsForced(key as CFString, legacy))
         }
-        return result
     }
 }
 
@@ -68,7 +64,7 @@ public nonisolated struct PlistManagedPreferenceReader: ManagedPreferenceReader 
         for (key, raw) in plist {
             if key == "Recommended", let nested = raw as? [String: Any] {
                 result.recommended = nested.compactMapValues { ManagedPreferences.json(fromPropertyList: $0) }
-            } else if let value = ManagedPreferences.json(fromPropertyList: raw) {
+            } else if let value = ManagedPreferences.forcedJSON(key, fromPropertyList: raw) {
                 result.forced[key] = value
             }
         }

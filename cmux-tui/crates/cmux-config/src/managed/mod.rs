@@ -10,7 +10,11 @@
 mod cf;
 #[cfg(feature = "full")]
 pub mod chrome;
-#[cfg(feature = "full")]
+#[cfg(feature = "managed-read")]
+pub mod classic;
+#[cfg(feature = "managed-read")]
+pub mod credentials;
+#[cfg(any(feature = "managed-read", feature = "full"))]
 pub mod features;
 #[cfg(feature = "full")]
 pub mod manifest;
@@ -52,11 +56,9 @@ pub use team::{TeamPolicyLayer, feature_value as team_feature_value};
 /// The managed preference domain every channel reads.
 #[cfg(feature = "managed-read")]
 pub const DOMAIN: &str = "com.manaflow.cmux";
-/// The shipped updater's domain; only its forced `DisableAutoUpdate` is read.
+/// Classic cmux's domain: only the forced keys of [`classic`] are read.
 #[cfg(feature = "managed-read")]
 pub const LEGACY_DOMAIN: &str = "com.cmuxterm.app";
-#[cfg(feature = "managed-read")]
-pub const LEGACY_KEYS: [&str; 1] = ["DisableAutoUpdate"];
 /// Debug builds read this file instead of the platform source.
 #[cfg(feature = "managed-read")]
 pub const FILE_OVERRIDE_KEY: &str = "CMUX_NEXT_MANAGED_PREFS_FILE";
@@ -125,6 +127,22 @@ pub fn applied_to(key: &str, file: Option<Value>) -> Option<Value> {
         .filter(allowed)
         .or(file)
         .or_else(|| values.recommended.remove(key).filter(allowed))
+}
+
+/// Whether an administrator forces the lock `key` (`DisableFileTransfer`) in cmux's domain or
+/// classic's, read now, so a profile installed meanwhile holds from the next call. Only `true`
+/// locks, as in classic.
+#[cfg(feature = "managed-read")]
+pub fn locked(key: &str) -> bool {
+    read_keys(&[key], |name| std::env::var(name).ok()).forced.get(key) == Some(&Value::Bool(true))
+}
+
+/// Whether an administrator turns `feature` off with `DisabledFeatures`, read now. A value that
+/// cannot be read turns every feature off ([`features::disabled_features`]).
+#[cfg(feature = "managed-read")]
+pub fn feature_off(feature: &str) -> bool {
+    let values = read_keys(&["DisabledFeatures"], |name| std::env::var(name).ok());
+    features::disabled_features(values.forced.get("DisabledFeatures")).0.contains(&feature)
 }
 
 /// Who manages a settings key: the device's MDM profile, or the policy of

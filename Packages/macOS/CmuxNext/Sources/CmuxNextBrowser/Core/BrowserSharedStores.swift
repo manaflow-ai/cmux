@@ -25,6 +25,8 @@ public final class BrowserSharedStores {
     public let siteZoom: SiteZoomLevels
     /// Persisted website top chrome colors per site, appearance, and profile (``SiteChromeColors``).
     public let siteChrome: SiteChromeColors
+    /// What the organization locks in both engines (``BrowserManagedLocks``); the App sets it from the managed policy.
+    public let managedLocks = BrowserManagedLocks()
     /// HTTP sign-ins the user chose to remember (the WebKit engine's).
     package let httpCredentials: any BrowserHTTPCredentialStoring
     /// The app's one login keychain guard (``application(loginKeychain:)``); nil in memory-only stores, which never

@@ -10,6 +10,11 @@ public nonisolated struct TerminalFilePaste: Sendable, Encodable {
         public var data: Data
     }
 
+    /// The upload an organization's policy refused.
+    public struct TurnedOff: Error {
+        public init() {}
+    }
+
     public var files: [String]?
     public var image: Image?
 }
@@ -34,7 +39,7 @@ nonisolated struct TerminalFilePasteQueue: Sendable {
     private let continuation: AsyncStream<TerminalOutgoing>.Continuation
     private let task: Task<Void, Never>
 
-    init(io: any TerminalIO, onFailure: @escaping @MainActor @Sendable () -> Void) {
+    init(io: any TerminalIO, onFailure: @escaping @MainActor @Sendable (any Error) -> Void) {
         // concurrency-allow: carries only user file/image pastes, produced at human rate
         let (stream, continuation) = AsyncStream<TerminalOutgoing>.makeStream(bufferingPolicy: .unbounded)
         self.continuation = continuation
@@ -43,7 +48,7 @@ nonisolated struct TerminalFilePasteQueue: Sendable {
                 do { try await io.pasteFiles(item.filePaste()) }
                 catch {
                     if Task.isCancelled { return }
-                    await onFailure()
+                    await onFailure(error)
                 }
             }
         }
@@ -78,7 +83,7 @@ extension TerminalSession {
         } else if TerminalPasteboard.pasteText(from: contents)?.isEmpty ?? true, TerminalPasteboard.hasImageData(contents) {
             // A TIFF (a screenshot) becomes a PNG on the writer task, in its place in the input stream: that encode
             // waited seconds on page-ins on the main thread (hang-watch 3cbda935f7). One that fails reports as an
-            // upload that failed (``filePasteFailed()``).
+            // upload that failed (``filePasteFailed(_:)``).
             input.pasteImageEncoding(contents)
             return true
         } else {
@@ -88,11 +93,14 @@ extension TerminalSession {
         return true
     }
 
-    func filePasteFailed() {
+    func filePasteFailed(_ error: any Error) {
         guard !isClosed, surfaceView.window != nil else { return }
+        let why = error is TerminalFilePaste.TurnedOff
+            ? String(localized: "terminal.filePaste.failed.managedOff", defaultValue: "Your organization doesn’t allow copying files to other machines.", table: "TerminalFilePaste", bundle: .localizedModule)
+            : String(localized: "terminal.filePaste.failed.message", defaultValue: "The upload could not be confirmed. Check the terminal before pasting again.", table: "TerminalFilePaste", bundle: .localizedModule)
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
             title: String(localized: "terminal.filePaste.failed.title", defaultValue: "Couldn’t paste the file", table: "TerminalFilePaste", bundle: .localizedModule),
-            lines: [String(localized: "terminal.filePaste.failed.message", defaultValue: "The upload could not be confirmed. Check the terminal before pasting again.", table: "TerminalFilePaste", bundle: .localizedModule)],
+            lines: [why],
             buttons: [.init(id: "ok", title: String(localized: "terminal.filePaste.failed.dismiss", defaultValue: "Close", table: "TerminalFilePaste", bundle: .localizedModule), role: .cancel)])
         CmuxDialogCenter.shared.present(spec, in: .tab(surfaceView)) { _ in }
     }

@@ -16,7 +16,7 @@ use serde_json::Value;
 
 #[cfg(feature = "full")]
 use super::{DOMAIN, published_keys};
-use super::{LEGACY_DOMAIN, LEGACY_KEYS, ManagedPreferences, ManagedReader, json_from_plist};
+use super::{LEGACY_DOMAIN, ManagedPreferences, ManagedReader, classic, json_from_plist, reader};
 #[cfg(feature = "full")]
 use crate::schema::Schema;
 
@@ -56,15 +56,7 @@ impl ManagedReader for CfManagedReader {
         let legacy = CFString::new(LEGACY_DOMAIN);
         // SAFETY: `legacy` is a valid CFString for the duration of the call.
         unsafe { CFPreferencesAppSynchronize(legacy.as_concrete_TypeRef()) };
-        for key in LEGACY_KEYS {
-            if result.forced.contains_key(key) {
-                continue;
-            }
-            // The legacy domain is the app's own domain, so only forced values count.
-            if let Some((value, true)) = copy_value(key, &legacy) {
-                result.forced.insert(key.to_string(), value);
-            }
-        }
+        classic::read_into(&mut result.forced, |key| copy_value(key, &legacy));
         result
     }
 
@@ -99,10 +91,11 @@ fn copy_value(key: &str, app: &CFString) -> Option<(Value, bool)> {
     let owned = unsafe { CFType::wrap_under_create_rule(raw) };
     let data = create_data(owned.as_CFTypeRef(), kCFPropertyListXMLFormat_v1_0).ok()?;
     let plist = plist::Value::from_reader_xml(data.bytes()).ok()?;
-    let value = json_from_plist(&plist)?;
     // SAFETY: both strings are valid for the duration of the call.
     let forced = unsafe {
         CFPreferencesAppValueIsForced(cf_key.as_concrete_TypeRef(), app.as_concrete_TypeRef())
     } != 0;
-    Some((value, forced))
+    let value =
+        if forced { reader::forced_from_plist(key, &plist) } else { json_from_plist(&plist) };
+    Some((value?, forced))
 }

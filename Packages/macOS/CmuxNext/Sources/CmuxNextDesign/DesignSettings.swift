@@ -439,6 +439,12 @@ public final class DesignSettings {
         }
     }
 
+    /// Release gates an organization's policy closes, whatever ``setReleaseGates(_:)`` says (``releaseGate(_:)``).
+    /// A change repaints, as one of ``experiments`` does.
+    public var gatesClosedByPolicy: Set<String> = [] {
+        didSet { if gatesClosedByPolicy != oldValue { ThemeScope.app.store.repaintAll() } }
+    }
+
     /// Whether the `experiments.<name>` switch is on (`DesignSettings.shared.experiment("menuStyleV2")`).
     public func experiment(_ name: String) -> Bool { experiments[name] == true }
     /// `experiments.themedPrompts` (Settings > Experiments > Themed Floating Prompts, off by default: Leo's UI merge

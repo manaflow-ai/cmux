@@ -28,6 +28,7 @@ impl Hub {
     ) -> Result<(HarnessProfile, Option<String>, Option<std::path::PathBuf>), RpcError> {
         // Lockdown mode's allowlists hold at every start, the session pool's included.
         crate::lockdown::check_start(&meta.harness, meta.model_request.as_deref())?;
+        crate::particle_lock::check(&meta.harness, profile, meta.model_request.as_deref())?;
         let mut p = profile.clone();
         let mut digest = None;
         for (k, v) in defaults_env {

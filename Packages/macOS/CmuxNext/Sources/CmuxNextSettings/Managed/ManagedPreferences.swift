@@ -30,10 +30,9 @@ public nonisolated struct ManagedPreferences: Sendable, Equatable {
     /// reads. Not a bundle id, so the app's own `UserDefaults` never mix in;
     /// non-forced values there act only as defaults (a user could write them).
     public static let domain = "com.manaflow.cmux"
-    /// The shipped app's domain; only its forced `DisableAutoUpdate` and
-    /// `DisableTelemetry` are read (profiles written for the shipped app keep working).
+    /// Classic cmux's domain: only the forced ``classicKeys`` are read, so a profile
+    /// written for it keeps its locks after the update to 2.0 (cmux#86216).
     public static let legacyDomain = "com.cmuxterm.app"
-    public static let legacyKeys = ["DisableAutoUpdate", "DisableTelemetry"]
     /// DEV and test builds read this plist instead of the domain.
     public static let fileOverrideKey = "CMUX_NEXT_MANAGED_PREFS_FILE"
 
@@ -54,11 +53,37 @@ public nonisolated struct ManagedPreferences: Sendable, Equatable {
                          help: "Computer use can act as me: clicks and key presses computer use makes in a chat count as the person's for Send, Retry and Approve, and nothing else. Off by default. Honored only as a forced value from an installed profile; the person can still turn it off until cmux restarts, and every action it lets through is logged."),
         ManagedPolicyKey("HelpersAllowedSources", type: .choice(["any", "developerID"]),
                          help: "Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code."),
+        ManagedPolicyKey("BrowserURLAllowlist", type: .stringArray([]),
+                         help: "Hosts a browser tab may open: example.com, *.example.com (its subdomains only) or https://example.com:8443. An empty list allows no website. Local servers and files stay available unless the two keys below turn them off. URLBlocklist still applies."),
+        ManagedPolicyKey("BrowserAllowLocalhost", type: .boolean,
+                         help: "false blocks localhost and loopback addresses in browser tabs, even one BrowserURLAllowlist names."),
+        ManagedPolicyKey("BrowserAllowLocalFiles", type: .boolean,
+                         help: "false blocks local files in browser tabs."),
+        ManagedPolicyKey("DisableTLSTrustBypass", type: .boolean,
+                         help: "Offer no way past a certificate warning in browser tabs, and honor no earlier choice to proceed."),
+        ManagedPolicyKey("DisableFileTransfer", type: .boolean,
+                         help: "Refuse files cmux would copy between this Mac and another machine or phone."),
+        ManagedPolicyKey("DisableDeviceDiscovery", type: .boolean,
+                         help: "Do not list the other computers on this Mac's private network as machines to add. A machine added by its address still works."),
+        ManagedPolicyKey("DisableAICredentialUpload", type: .boolean,
+                         help: "Refuse saving this Mac's AI provider keys and sign-ins to cmux."),
+        ManagedPolicyKey("SocketControlMode", type: .choice(["off", "cmuxOnly"]),
+                         help: "Force who may use the automation socket: off, or cmuxOnly for processes cmux started. Any other forced value means off."),
     ]
 
     /// Whether `key` names a cmux.json setting (as opposed to a policy key).
     public static func isSettingKey(_ key: String) -> Bool {
         SettingsRust.answer("managed.is_setting_key", ["key": .string(key)])["valid"]?.boolValue ?? false
+    }
+
+    /// The forced value of `key` as JSON. A policy key whose value has no JSON form (`<data>`, `<date>`) keeps a
+    /// null: the administrator did force it, and a policy that closes on a value of the wrong type
+    /// (`BrowserURLAllowlist`, `DisabledFeatures`, `SocketControlMode`) must see one.
+    static func forcedJSON(_ key: String, fromPropertyList value: Any) -> JSONValue? {
+        if let json = json(fromPropertyList: value) { return json }
+        let isPolicy = key != "Recommended" && key.first.map { ("A"..."Z").contains($0) } == true
+        guard isPolicy else { return nil }
+        return .some(.null)
     }
 
     /// Converts a property list value (CFPreferences or a plist file) to JSON.

@@ -182,6 +182,14 @@ void cmux_shim_set_focus_request_handler(cmux_shim_focus_request_fn handler) {
   host().focus_request = handler;
 }
 
+void cmux_shim_set_page_blocked_handler(cmux_shim_page_blocked_fn handler) {
+  host().page_blocked = handler;
+}
+
+void cmux_shim_set_certificate_bypass_refused(int refused) {
+  host().certificate_bypass_refused = refused != 0;
+}
+
 void cmux_shim_set_unhandled_key_handler(cmux_shim_key_fn handler) {
   host().unhandled_key = handler;
 }

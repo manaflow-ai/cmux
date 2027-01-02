@@ -164,3 +164,29 @@ fn a_terminal_codex_s_own_entry_follows_the_answer_the_shim_gives_it() {
     let (instructions, _) = serve_with(file, &[]);
     assert!(!instructions.contains("agents.cmuxMcp on --confirm"), "{instructions}");
 }
+
+/// An administrator's `DisabledFeatures: ["mcp"]` keeps cmux's tools from every client, the
+/// Chief's turns and a person's settings file that turns them on included.
+#[test]
+fn an_administrator_turns_the_mcp_server_off_for_every_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let managed = if cfg!(target_os = "macos") {
+        let path = dir.path().join("managed.plist");
+        let text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+             <key>DisabledFeatures</key><array><string>mcp</string></array></dict></plist>\n";
+        std::fs::write(&path, text).unwrap();
+        path
+    } else {
+        let path = dir.path().join("managed.json");
+        std::fs::write(&path, r#"{"DisabledFeatures": ["mcp"]}"#).unwrap();
+        path
+    };
+    let managed = ("CMUX_NEXT_MANAGED_PREFS_FILE", managed.to_str().unwrap());
+    let chief = [managed, ("CMUX_AGENT_SESSION", "chief-1"), ("CMUX_MCP_TOOLS", "agents_snapshot")];
+    let on = r#"{"agents": {"cmuxMcp": "on"}}"#;
+    for (settings, env) in [("{}", &[managed][..]), (on, &[managed][..]), ("{}", &chief[..])] {
+        let (instructions, tools) = serve_with(settings, env);
+        assert!(instructions.contains("turned off by your organization"), "{instructions}");
+        assert_eq!(tools, 1, "the off server's one tool");
+    }
+}

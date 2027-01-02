@@ -36,6 +36,7 @@ public final class WebKitEngine: BrowserEngine {
     private var lowPowerModeObservation: LowPowerModeObservation?
     /// Open tabs, which follow a Low Power Mode change.
     private let openTabs = NSHashTable<WebKitTab>.weakObjects()
+    var openWebKitTabs: [WebKitTab] { openTabs.allObjects }
     /// The default profile's next new tab, made at an idle moment (``WebKitSpareTab``).
     public let spareTab: WebKitSpareTab
     /// Pages made and loading before their tab's pane takes them (`makeTabAhead`).

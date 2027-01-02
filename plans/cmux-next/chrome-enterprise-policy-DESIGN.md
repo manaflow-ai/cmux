@@ -73,6 +73,29 @@ Code: `CmuxNextSettings/Managed/Chrome/` (readers, mapping,
 | DeveloperToolsAvailability, IncognitoModeAvailability, DownloadRestrictions, SafeBrowsing* | Native for Chromium's own UI; cmux's own DevTools/incognito entrypoints do not read them yet | Unsupported | later |
 | BrowserSignin, SyncDisabled, CloudPrint*, Chrome-OS-only policies | Native/irrelevant (cmux has no Google sign-in or sync) | n/a | — |
 
+## Classic cmux's own locks (#89361)
+
+Forced under `com.cmuxterm.app` or `com.manaflow.cmux` (which wins); the key table is
+`cmux-config` `managed::classic`. They hold beside the Chrome lists: a page must pass both.
+
+| Key | Where 2.0 enforces it |
+| --- | --- |
+| `BrowserURLAllowlist`, `BrowserAllowLocalhost`, `BrowserAllowLocalFiles`, `DisableEmbeddedBrowser` | `BrowserOriginPolicy`, asked for each main-frame navigation: WebKit's `decidePolicyFor`, Chromium's `OnBeforeBrowse` (redirects included) |
+| `DisableTLSTrustBypass` | no Proceed in either engine; Chromium's `OnCertificateError` cancels, and earlier choices are forgotten |
+| `SocketControlMode` | `ControlService.managedAccessMode`; a changed profile restarts the listener |
+| `DisableFileTransfer` | every `cmux link` command that copies a folder (`link/managed.rs`; a live sync stops), `cmux ssh --repo`, the folder of `acpmux session move`, `cmux remote cp`, terminal paste, chat uploads and media to and from another machine or phone, the Cloud scp endpoint |
+| `DisableDeviceDiscovery` | the host candidates acpmux lists, `cmux device list` and Add Device |
+| `DisableAICredentialUpload` | team keys (CLI and app), a provider's key saved as a vault, Cloud environment or automation secret, the key a new Cloud chat carries, the login a moved chat carries |
+| `DisableCustomSidebars` | `DisabledFeatures`: `apps` |
+
+- A page open when a lock arrives is covered by the reason it is blocked; its document stays loaded underneath.
+- Chromium may show a page it kept in memory when the person goes Back, without asking `OnBeforeBrowse`.
+- The person's own account data (`cmux link memory`) is not a file transfer.
+- As in classic, the allowlist is asked for the page's own address only, not for frames or requests in it.
+- `DisableAutomationWebhooks` has nothing to act on: automations send no webhooks.
+- `DisabledFeatures` also takes the features that are not released yet (`features::GATED_FEATURES`). No schema,
+  document or message names one before its release.
+
 ## Settings: "Managed by your organization"
 
 A mapped policy becomes a forced (or recommended) key of the MDM layer, so

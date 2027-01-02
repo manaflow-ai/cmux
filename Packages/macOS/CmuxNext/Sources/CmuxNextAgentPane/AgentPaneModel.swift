@@ -519,6 +519,9 @@ public final class AgentPaneModel {
     /// Asks the person about a Cloud plan limit in the view's native dialog and answers the page's reply
     /// (``AgentPaneCloudLimitAsk/reply(_:)``); nil: the page draws its own sheet.
     @ObservationIgnored public var onCloudLimitAsk: (@MainActor (_ ask: AgentPaneCloudLimitAsk) async -> [String: Any])?
+    /// Whether host-owned Cloud and inference requests may run under the current managed policy.
+    /// The app wires this to ``DisabledFeatures`` so Cloud v2 and v3 share one fail-closed gate.
+    @ObservationIgnored public var cloudPolicyAllows: @MainActor () -> Bool = { true }
     /// Asks the user to enable a folder harness profile (the view's native Enable harness sheet).
     @ObservationIgnored public var onConfirmHarness: (@MainActor (_ prompt: AgentPaneHarnessEnablePrompt, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
 
@@ -606,6 +609,9 @@ public final class AgentPaneModel {
             }
             if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
             pageTouched = true
+        }
+        if request.isCloudPolicySensitive, !cloudPolicyAllows() {
+            return AgentPaneReply.failure(code: "feature.disabled", message: "Cloud is turned off by your organization")
         }
         switch request {
         case .uiPointerReport: return AgentPaneReply.success()

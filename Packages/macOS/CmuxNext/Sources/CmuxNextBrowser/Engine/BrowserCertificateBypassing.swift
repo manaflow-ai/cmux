@@ -8,6 +8,13 @@ public protocol BrowserCertificateBypassing: AnyObject {
     /// until the app quits; Chromium keeps the choice in the profile), and
     /// loads the page again.
     func proceedPastCertificateError()
+    /// The organization lets nobody past the warning (`DisableTLSTrustBypass`).
+    var refusesCertificateBypass: Bool { get }
+}
+
+extension BrowserCertificateBypassing {
+    /// Not locked, for a tab no organization's policy reaches (a test's).
+    public var refusesCertificateBypass: Bool { false }
 }
 
 /// A tab that can turn certificate warnings on again for a site the user

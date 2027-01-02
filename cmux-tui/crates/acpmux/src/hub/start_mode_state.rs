@@ -58,6 +58,9 @@ pub(crate) struct StartModeState {
     /// Lockdown mode's allowlists as the app last pushed them (`crate::lockdown`); `None` off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lockdown: Option<crate::lockdown::Lockdown>,
+    /// Particle inference turned off by policy, as the app last pushed it (`crate::particle_lock`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub particle_off: bool,
 }
 
 impl StartModeState {
@@ -133,6 +136,7 @@ impl StartModeCell {
         if let Some(state) = &state {
             crate::claude_stdio::prompt_suggestions::set_managed(state.prompt_suggestions_managed);
             crate::lockdown::set(state.lockdown.clone());
+            crate::particle_lock::set(state.particle_off);
         }
         Self(StdMutex::new(state), tokio::sync::watch::channel(0).0)
     }
@@ -240,6 +244,19 @@ impl Hub {
             );
         }
         crate::lockdown::set(lockdown);
+    }
+
+    /// Particle inference as the app pushed the policy (`crate::particle_lock`). Kept in
+    /// `start-mode.json` so it holds across a daemon restart before the app pushes again.
+    pub async fn apply_particle_push(&self, off: bool) {
+        let path = state_file(&*self.config.read().await);
+        let (before, _) = self.update_start_mode_state(path.as_deref(), |state| {
+            state.particle_off = off;
+        });
+        if before.particle_off != off {
+            tracing::info!(off, "particleInference: the app pushed a new policy value");
+        }
+        crate::particle_lock::set(off);
     }
 
     /// The app's push (`_acpmux/chat_settings`): the effective setting and

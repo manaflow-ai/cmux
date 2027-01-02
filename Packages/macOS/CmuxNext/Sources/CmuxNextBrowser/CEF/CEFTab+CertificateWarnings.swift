@@ -3,7 +3,12 @@ import Foundation
 /// Proceed on cmux's certificate warning page, which an agent-driven tab
 /// shows (`ChromiumNetError.proceed`); other tabs show Chromium's interstitial.
 extension CEFTab: BrowserCertificateBypassing {
-    public func proceedPastCertificateError() { ChromiumNetError.proceed(on: self) }
+    public func proceedPastCertificateError() {
+        guard !refusesCertificateBypass else { return }
+        ChromiumNetError.proceed(on: self)
+    }
+
+    public var refusesCertificateBypass: Bool { runtime.stores.managedLocks.refusesCertificateBypass }
 }
 
 /// Page Info's "Turn on warnings" on Chromium. Chromium keeps the user's

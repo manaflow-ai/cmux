@@ -191,6 +191,8 @@ struct Host {
   cmux_shim_key_fn unhandled_key = nullptr;
   cmux_shim_window_request_fn window_request = nullptr;
   cmux_shim_focus_request_fn focus_request = nullptr;
+  cmux_shim_page_blocked_fn page_blocked = nullptr;
+  bool certificate_bypass_refused = false;
 };
 
 ForkApi& fork_api();

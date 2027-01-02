@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextCompat
+import CmuxNextDesign
 import Observation
 
 /// `DisabledFeatures` beyond the action registry (spec/enterprise.md 5.2,
@@ -28,5 +29,8 @@ struct FeaturePolicyEnforcer {
         services.ssh.applyPolicy(disabled: disabled.contains(.remoteHosts))
         services.serverReach.applyPolicy(disabled: disabled.contains(.remoteHosts))
         services.apps.applyPolicy(disabled: disabled.contains(.apps))
+        // Closed by the organization, whatever the server's release gate says; only the server opens it.
+        let closed: Set<String> = disabled.contains(.particleInference) ? ["particleInferenceRelease"] : []
+        if DesignSettings.shared.gatesClosedByPolicy != closed { DesignSettings.shared.gatesClosedByPolicy = closed }
     }
 }

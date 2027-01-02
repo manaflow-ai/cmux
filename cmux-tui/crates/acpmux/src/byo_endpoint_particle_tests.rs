@@ -75,3 +75,20 @@ fn other_endpoints_and_harnesses_are_not_particle() {
     assert!(!is_particle("particles", &profile(&[], &["claude-opus-5-5"])));
     assert!(!is_particle("claude", &profile(&[], &[])));
 }
+
+#[test]
+fn a_model_is_particles_by_its_provider_and_not_by_a_name_like_it() {
+    for model in [
+        "particle-1",
+        "byo/particle-1",
+        "particle-ai/particle-1",
+        "claude/particle-ai/particle-1",
+        "openrouter/Particle-AI/next",
+    ] {
+        assert!(is_particle_model(model), "{model}");
+    }
+    for model in ["acme/particle-physics", "particles", "claude-opus-5-5", "x/not-particle-ai", ""]
+    {
+        assert!(!is_particle_model(model), "{model}");
+    }
+}

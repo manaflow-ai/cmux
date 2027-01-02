@@ -16,6 +16,10 @@ pub type PlatformOriginFn =
 pub type SeedFetchFn =
     fn(&std::path::Path, &std::path::Path, &str, bool, bool) -> (serde_json::Value, i32);
 
+/// Runs its argument once an administrator forbids file transfer, with the message for the person
+/// (`cmux-tui/src/link/managed.rs`).
+pub type WhenTransferForbiddenFn = fn(Box<dyn FnOnce(&'static str) + Send>);
+
 /// Callbacks provided by the enclosing `cmux-tui` library at startup.
 #[derive(Clone, Copy)]
 pub struct HostHooks {
@@ -24,6 +28,7 @@ pub struct HostHooks {
     pub platform_origin: PlatformOriginFn,
     pub app_access_token: fn() -> Result<String, String>,
     pub seed_fetch: SeedFetchFn,
+    pub when_transfer_forbidden: WhenTransferForbiddenFn,
 }
 
 static HOOKS: OnceLock<HostHooks> = OnceLock::new();
@@ -79,6 +84,15 @@ pub(crate) fn seed_fetch(
             }),
             1,
         ),
+    }
+}
+
+/// Calls `stop` once an administrator forbids file transfer, for a server that goes on copying after
+/// its command was let through (`live serve`, `project serve`).
+pub(crate) fn when_transfer_forbidden(stop: impl FnOnce(&'static str) + Send + 'static) {
+    match hooks() {
+        Some(h) => (h.when_transfer_forbidden)(Box::new(stop)),
+        None => eprintln!("cmux link: when_transfer_forbidden host hook is not installed"),
     }
 }
 

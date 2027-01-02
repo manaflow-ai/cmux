@@ -629,6 +629,10 @@ pub(super) enum Caller {
 /// can run the cmux CLI. The setting is the person's switch for their
 /// agents, not a sandbox.
 pub(super) fn refusal(path: &std::path::Path) -> Option<String> {
+    // `DisabledFeatures` with `mcp`: off for every client, whatever the person's file says.
+    if cmux_config::managed::feature_off("mcp") {
+        return Some(messages::messages().managed_off.into());
+    }
     let set = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
     // An agent cmux started: a chat (`CMUX_AGENT_SESSION`), or a Codex cmux started whose
     // person's own `cmux` entry it told the answer (`CMUX_AGENT_TOOLS_ANSWER`; the terminal shim).

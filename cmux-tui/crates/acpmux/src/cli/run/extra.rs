@@ -869,6 +869,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         }
                     };
                     crate::home_fs::create_dirs(local.parent().unwrap())?;
+                    crate::hub::managed_transfer::check_copy()?;
                     let argv =
                         crate::hosts::scp_fetch_argv(&url, &remote_path, &local.to_string_lossy())?;
                     let status = std::process::Command::new("scp").args(argv).status()?;

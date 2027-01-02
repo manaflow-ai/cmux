@@ -18612,6 +18612,138 @@
         }
       }
     },
+    "browser.certificate.proceedManagedOff": {
+      "comment": "Certificate warning page: shown where Proceed would be, when an administrator refuses going past warnings.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "مؤسستك لا تسمح بتجاوز تحذيرات الشهادات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vaša organizacija ne dozvoljava nastavak nakon upozorenja o certifikatu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Din organisation tillader ikke, at certifikatadvarsler tilsidesættes."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Deine Organisation erlaubt es nicht, Zertifikatswarnungen zu übergehen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your organization doesn’t allow going past certificate warnings."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tu organización no permite omitir las advertencias de certificados."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Votre organisation n’autorise pas à ignorer les avertissements de certificat."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La tua organizzazione non consente di ignorare gli avvisi sui certificati."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "組織により、証明書の警告を無視して進むことは許可されていません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ស្ថាប័នរបស់អ្នកមិនអនុញ្ញាតឱ្យរំលងការព្រមានអំពីវិញ្ញាបនបត្រទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "조직에서 인증서 경고를 무시하고 계속하는 것을 허용하지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Organisasjonen din tillater ikke at du går forbi sertifikatadvarsler."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Twoja organizacja nie zezwala na pomijanie ostrzeżeń o certyfikatach."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sua organização não permite ignorar avisos de certificado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваша организация не разрешает пропускать предупреждения о сертификатах."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "องค์กรของคุณไม่อนุญาตให้ข้ามคำเตือนเกี่ยวกับใบรับรอง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kuruluşunuz sertifika uyarılarının geçilmesine izin vermiyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваша організація не дозволяє пропускати попередження про сертифікати."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tổ chức của bạn không cho phép bỏ qua cảnh báo chứng chỉ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的组织不允许忽略证书警告继续访问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的組織不允許略過憑證警告繼續前往。"
+          }
+        }
+      }
+    },
     "browser.auth.title": {
       "extractionState": "manual",
       "localizations": {

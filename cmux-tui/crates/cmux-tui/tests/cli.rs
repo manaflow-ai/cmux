@@ -3845,6 +3845,9 @@ mod left_dock_undock;
 mod list_filters;
 #[path = "cli/lone_width.rs"]
 mod lone_width;
+#[cfg(unix)]
+#[path = "cli/managed_locks.rs"]
+mod managed_locks;
 #[path = "cli/new_terminal_cwd.rs"]
 mod new_terminal_cwd;
 #[cfg(unix)]

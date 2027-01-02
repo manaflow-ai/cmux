@@ -13,7 +13,9 @@ public final class SettingsMobileHostAccess: MobileHostSettingsAccess {
     public var startFromPhone: Bool { controller.snapshot.mobile.startFromPhone }
     public var autoApprovePhones: Bool { controller.snapshot.mobile.autoApprovePhones }
     public var siteDataHandoff: Bool { controller.snapshot.mobile.siteDataHandoff }
-    public var phoneFolderAccess: Bool { controller.snapshot.mobile.phoneFolderAccess }
+    public var phoneFolderAccess: Bool {
+        controller.snapshot.mobile.phoneFolderAccess && controller.managedPolicy["DisableFileTransfer"] != .bool(true)
+    }
     public var chatFileRoots: [String] {
         let chats = controller.chatSettings
         return chats.roots + chats.managedRoots

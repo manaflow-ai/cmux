@@ -40,6 +40,8 @@ final class LoadErrorView: NSView {
     var onSightChanged: ((Bool) -> Void)?
     var onBack: (() -> Void)?
     var onProceed: (() -> Void)?
+    /// Whether the warning page offers Proceed; an organization can refuse it.
+    var offersProceed: () -> Bool = { true }
     private let titleLabel = ChromeLabel(labelWithString: Strings.loadFailedTitle)
     private let messageLabel = ChromeLabel(wrappingLabelWithString: "")
     // Targets are set in init (no IUOs).
@@ -209,7 +211,8 @@ final class LoadErrorView: NSView {
         if detailsButton.title != buttonTitle { detailsButton.title = buttonTitle }
         let labelHidden = !(isCertificateInterstitial && showsDetails)
         if detailsLabel.isHidden != labelHidden { detailsLabel.isHidden = labelHidden }
-        if proceedButton.isHidden != labelHidden { proceedButton.isHidden = labelHidden }
+        let proceedHidden = labelHidden || !offersProceed()
+        if proceedButton.isHidden != proceedHidden { proceedButton.isHidden = proceedHidden }
     }
 
     /// Return on the interstitial goes Back to Safety. A key handler on the

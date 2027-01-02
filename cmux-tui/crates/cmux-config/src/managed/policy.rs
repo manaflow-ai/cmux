@@ -24,7 +24,7 @@ pub struct PolicyKey {
 }
 
 /// Every policy key, in documentation order.
-pub const POLICY_KEYS: [PolicyKey; 11] = [
+pub const POLICY_KEYS: [PolicyKey; 19] = [
     PolicyKey {
         name: "EnrollmentToken",
         ty: PolicyType::String,
@@ -86,6 +86,46 @@ pub const POLICY_KEYS: [PolicyKey; 11] = [
         name: "HelpersAllowedSources",
         ty: PolicyType::Choice(&["any", "developerID"]),
         help: "Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code.",
+    },
+    PolicyKey {
+        name: "BrowserURLAllowlist",
+        ty: PolicyType::StringArray(&[]),
+        help: "Hosts a browser tab may open: example.com, *.example.com (its subdomains only) or https://example.com:8443. An empty list allows no website. Local servers and files stay available unless the two keys below turn them off. URLBlocklist still applies.",
+    },
+    PolicyKey {
+        name: "BrowserAllowLocalhost",
+        ty: PolicyType::Boolean,
+        help: "false blocks localhost and loopback addresses in browser tabs, even one BrowserURLAllowlist names.",
+    },
+    PolicyKey {
+        name: "BrowserAllowLocalFiles",
+        ty: PolicyType::Boolean,
+        help: "false blocks local files in browser tabs.",
+    },
+    PolicyKey {
+        name: "DisableTLSTrustBypass",
+        ty: PolicyType::Boolean,
+        help: "Offer no way past a certificate warning in browser tabs, and honor no earlier choice to proceed.",
+    },
+    PolicyKey {
+        name: "DisableFileTransfer",
+        ty: PolicyType::Boolean,
+        help: "Refuse files cmux would copy between this Mac and another machine or phone.",
+    },
+    PolicyKey {
+        name: "DisableDeviceDiscovery",
+        ty: PolicyType::Boolean,
+        help: "Do not list the other computers on this Mac's private network as machines to add. A machine added by its address still works.",
+    },
+    PolicyKey {
+        name: "DisableAICredentialUpload",
+        ty: PolicyType::Boolean,
+        help: "Refuse saving this Mac's AI provider keys and sign-ins to cmux.",
+    },
+    PolicyKey {
+        name: "SocketControlMode",
+        ty: PolicyType::Choice(&["off", "cmuxOnly"]),
+        help: "Force who may use the automation socket: off, or cmuxOnly for processes cmux started. Any other forced value means off.",
     },
 ];
 

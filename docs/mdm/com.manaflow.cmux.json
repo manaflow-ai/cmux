@@ -4080,6 +4080,24 @@
       "title" : "Wake Tabs on Hover",
       "type" : "boolean"
     },
+    "BrowserAllowLocalFiles" : {
+      "description" : "false blocks local files in browser tabs.",
+      "title" : "BrowserAllowLocalFiles",
+      "type" : "boolean"
+    },
+    "BrowserAllowLocalhost" : {
+      "description" : "false blocks localhost and loopback addresses in browser tabs, even one BrowserURLAllowlist names.",
+      "title" : "BrowserAllowLocalhost",
+      "type" : "boolean"
+    },
+    "BrowserURLAllowlist" : {
+      "description" : "Hosts a browser tab may open: example.com, *.example.com (its subdomains only) or https://example.com:8443. An empty list allows no website. Local servers and files stay available unless the two keys below turn them off. URLBlocklist still applies.",
+      "items" : {
+        "type" : "string"
+      },
+      "title" : "BrowserURLAllowlist",
+      "type" : "array"
+    },
     "chat.on" : {
       "default" : "",
       "description" : "Where cmux chat starts a chat with no --on: here, cloud, vm:NAME or a device name.",
@@ -4475,9 +4493,19 @@
       "title" : "Wrap Lines",
       "type" : "boolean"
     },
+    "DisableAICredentialUpload" : {
+      "description" : "Refuse saving this Mac's AI provider keys and sign-ins to cmux.",
+      "title" : "DisableAICredentialUpload",
+      "type" : "boolean"
+    },
     "DisableAutoUpdate" : {
       "description" : "Turn off automatic updates (also honored in the legacy com.cmuxterm.app domain).",
       "title" : "DisableAutoUpdate",
+      "type" : "boolean"
+    },
+    "DisableDeviceDiscovery" : {
+      "description" : "Do not list the other computers on this Mac's private network as machines to add. A machine added by its address still works.",
+      "title" : "DisableDeviceDiscovery",
       "type" : "boolean"
     },
     "DisabledFeatures" : {
@@ -4496,9 +4524,19 @@
       "title" : "DisabledFeatures",
       "type" : "array"
     },
+    "DisableFileTransfer" : {
+      "description" : "Refuse files cmux would copy between this Mac and another machine or phone.",
+      "title" : "DisableFileTransfer",
+      "type" : "boolean"
+    },
     "DisableTelemetry" : {
       "description" : "Turn off anonymous telemetry, crash reports included, whatever the user chose (also honored in the legacy com.cmuxterm.app domain).",
       "title" : "DisableTelemetry",
+      "type" : "boolean"
+    },
+    "DisableTLSTrustBypass" : {
+      "description" : "Offer no way past a certificate warning in browser tabs, and honor no earlier choice to proceed.",
+      "title" : "DisableTLSTrustBypass",
       "type" : "boolean"
     },
     "editor.acceptSuggestionOnEnter" : {
@@ -8046,6 +8084,15 @@
       "description" : "Each workspace is one line, and Cmd-Shift-[ and ] switch workspaces.",
       "title" : "Workspaces as Tabs",
       "type" : "boolean"
+    },
+    "SocketControlMode" : {
+      "description" : "Force who may use the automation socket: off, or cmuxOnly for processes cmux started. Any other forced value means off.",
+      "enum" : [
+        "off",
+        "cmuxOnly"
+      ],
+      "title" : "SocketControlMode",
+      "type" : "string"
     },
     "ssh.linkAllowedHosts" : {
       "default" : [

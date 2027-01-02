@@ -488,6 +488,13 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
 
     let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(4);
     let refused: Refused = Arc::default();
+    {
+        let (refused, stop_tx) = (refused.clone(), stop_tx.clone());
+        crate::host::when_transfer_forbidden(move |why| {
+            *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.to_owned());
+            let _ = stop_tx.try_send(());
+        });
+    }
     let runner = {
         let (socket, at, refused, stop_tx) =
             (args.socket.clone(), args.at.clone(), refused.clone(), stop_tx.clone());

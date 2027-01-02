@@ -35,6 +35,9 @@ public struct TerminalFileTransfer: Sendable {
         return resolved
     }
 
+    /// An organization keeps files on this Mac.
+    public struct TurnedOff: Error {}
+
     @concurrent public func paste(files: [String]?, imageData: Data?, imageMIME: String?) async throws {
         guard let terminal = try await target().terminalResourceID else {
             throw DaemonError.endpointBlocked("terminal identity unavailable")
@@ -48,6 +51,8 @@ public struct TerminalFileTransfer: Sendable {
         let outcome = try await AsyncProcess().run(ProcessRequest(
             binary, ["__terminal-paste"], input: try JSONCoders.encode(request), errorOutput: .separate,
             terminationScope: .processGroup))
+        // The helper's word for `DisableFileTransfer` (cmux-tui terminal_paste.rs).
+        if String(decoding: outcome.errorOutput, as: UTF8.self).contains("file-transfer-disabled") { throw TurnedOff() }
         guard outcome.succeeded else { throw DaemonError.endpointBlocked("file paste could not be confirmed") }
     }
 

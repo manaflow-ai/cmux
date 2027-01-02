@@ -1180,6 +1180,138 @@
         }
       }
     },
+    "teamAgentKeys.error.managedOff": {
+      "comment": "Team Keys page: saving a key is refused by an administrator.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "مؤسستك لا تسمح بحفظ مفاتيح موفّري الذكاء الاصطناعي في cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vaša organizacija ne dozvoljava spremanje ključeva AI pružalaca u cmux."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Din organisation tillader ikke, at nøgler til AI-udbydere gemmes i cmux."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Deine Organisation erlaubt es nicht, Schlüssel von KI-Anbietern in cmux zu speichern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your organization doesn’t allow saving AI provider keys to cmux."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tu organización no permite guardar claves de proveedores de IA en cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Votre organisation n’autorise pas l’enregistrement de clés de fournisseurs d’IA dans cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La tua organizzazione non consente di salvare in cmux le chiavi dei provider di IA."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "組織により、AI プロバイダーのキーを cmux に保存することは許可されていません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ស្ថាប័នរបស់អ្នកមិនអនុញ្ញាតឱ្យរក្សាទុកសោរបស់អ្នកផ្តល់សេវា AI ក្នុង cmux ទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "조직에서 AI 제공업체 키를 cmux에 저장하는 것을 허용하지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Organisasjonen din tillater ikke lagring av nøkler til KI-leverandører i cmux."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Twoja organizacja nie zezwala na zapisywanie kluczy dostawców AI w cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sua organização não permite salvar chaves de provedores de IA no cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваша организация не разрешает сохранять ключи поставщиков ИИ в cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "องค์กรของคุณไม่อนุญาตให้บันทึกคีย์ของผู้ให้บริการ AI ไว้ใน cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kuruluşunuz yapay zekâ sağlayıcı anahtarlarının cmux’a kaydedilmesine izin vermiyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваша організація не дозволяє зберігати ключі постачальників ШІ в cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tổ chức của bạn không cho phép lưu khóa của nhà cung cấp AI vào cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的组织不允许将 AI 提供商的密钥保存到 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的組織不允許將 AI 供應商的金鑰儲存到 cmux。"
+          }
+        }
+      }
+    },
     "teamAgentKeys.error.load": {
       "extractionState": "manual",
       "localizations": {

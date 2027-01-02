@@ -227,7 +227,7 @@ public final class TerminalSession {
         echo?.attach(to: surfaceView)
         localEcho?.adopt(self)
 
-        let pasteQueue = TerminalFilePasteQueue(io: io) { [weak self] in self?.filePasteFailed() }
+        let pasteQueue = TerminalFilePasteQueue(io: io) { [weak self] in self?.filePasteFailed($0) }
         filePasteQueue = pasteQueue
         writerTask = Task.detached(priority: .userInitiated) { [io, pasteQueue] in
             for await item in outgoing {

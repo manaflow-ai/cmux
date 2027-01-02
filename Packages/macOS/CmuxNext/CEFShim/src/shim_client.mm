@@ -372,6 +372,7 @@ class Client : public CefClient,
       EmitAfterNavigationCallback(CMUX_SHIM_EXTERNAL_URL, id, user_gesture && !is_redirect ? 1 : 0, url);
       return true;
     }
+    if (Host& h = host(); h.page_blocked && h.page_blocked(h.ctx, id, url.c_str()) != 0) return true;
     if (!NavigationViolatesGuard(id, url)) return false;
     EmitAfterNavigationCallback(CMUX_SHIM_NAVIGATION_REROUTE, id, is_redirect ? 1 : 0, url);
     return true;
@@ -416,7 +417,13 @@ class Client : public CefClient,
                           CefRefPtr<CefSSLInfo>, CefRefPtr<CefCallback> callback) override {
     CefURLParts parts;
     const std::string host = CefParseURL(request_url, parts) ? CefString(&parts.host).ToString() : std::string();
-    switch (TakeCertificateProceed(browser->GetIdentifier(), host, cert_error)) {
+    const CertificateProceed proceed = TakeCertificateProceed(browser->GetIdentifier(), host, cert_error);
+    if (cmux_shim::host().certificate_bypass_refused) {
+      NoteCertificateError(browser->GetIdentifier(), cert_error, false);
+      callback->Cancel();
+      return true;
+    }
+    switch (proceed) {
       case CertificateProceed::kContinue:
         callback->Continue();
         return true;

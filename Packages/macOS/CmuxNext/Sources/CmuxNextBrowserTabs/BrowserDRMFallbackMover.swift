@@ -38,9 +38,9 @@ public protocol BrowserDRMFallbackHost: AnyObject {
     /// Replaces the tab's page.
     func drmSwap(_ key: String, to page: any BrowserTab)
     /// Shows a note on the tab's page (the learned note with its Settings button).
-    func drmNotice(_ notice: BrowserProtectedMedia.Notice, in key: String)
+    func drmNotice(_ notice: CmuxNextBrowserCore.BrowserProtectedMedia.Notice, in key: String)
     /// Opens the address in a WebKit tab after the tab (behind it when `background`) with the note, and closes the tab.
-    func drmReopen(_ key: String, url: URL, background: Bool, notice: BrowserProtectedMedia.Notice)
+    func drmReopen(_ key: String, url: URL, background: Bool, notice: CmuxNextBrowserCore.BrowserProtectedMedia.Notice)
 }
 
 /// Moves a Chromium tab whose protected (DRM) media cannot play to WebKit (``BrowserDRMFailureMove``),
@@ -117,7 +117,7 @@ public final class BrowserDRMFallbackMover {
     ///
     /// - Returns: The task of an in-place move, nil for a new tab or nothing.
     @discardableResult
-    public func move(_ page: any BrowserTab, to url: URL, background: Bool, notice: BrowserProtectedMedia.Notice) -> Task<Void, Never>? {
+    public func move(_ page: any BrowserTab, to url: URL, background: Bool, notice: CmuxNextBrowserCore.BrowserProtectedMedia.Notice) -> Task<Void, Never>? {
         guard let host = host(), let key = host.drmTabKey(of: page), !host.drmMoved(key), !moving.contains(key) else { return nil }
         guard mode().swapsInPlace, host.drmMovesInPlace(key) else {
             host.drmReopen(key, url: url, background: background, notice: notice)

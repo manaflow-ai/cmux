@@ -100,6 +100,7 @@ impl Hub {
                 // The fresh session/new (or warm pooled entry) already reported this exact
                 // model: enforce lockdown and record it without a redundant RPC round trip.
                 crate::lockdown::check_model(&m)?;
+                crate::particle_lock::check_model(&m)?;
                 super::super::start_defaults::model_applied(session, &m);
             } else {
                 match self.set_model(session, &m).await {

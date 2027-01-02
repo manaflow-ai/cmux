@@ -644,6 +644,10 @@ pub(super) async fn route(
                 crate::lockdown::from_params(&params).map_err(RpcError::invalid_params)?,
             )
             .await;
+            hub.apply_particle_push(
+                crate::particle_lock::from_params(&params).map_err(RpcError::invalid_params)?,
+            )
+            .await;
             hub.set_session_recap(settings.session_recap);
             hub.set_terminal_chat_writable(settings.terminal_chat_writable).await;
             let hub = hub.clone();
