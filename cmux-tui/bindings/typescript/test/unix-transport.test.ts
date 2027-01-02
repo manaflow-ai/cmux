@@ -1203,3 +1203,66 @@ test("Unix transport reports and closes on an oversized fragmented frame", async
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("raw attach reads output that arrived before the Unix socket closed", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cmux-raw-drain-"));
+  const socketPath = join(directory, "session.sock");
+  const server = createServer((socket) => {
+    let input = "";
+    socket.on("data", (chunk) => {
+      input += chunk.toString("utf8");
+      for (let end = input.indexOf("\n"); end >= 0; end = input.indexOf("\n")) {
+        const request = JSON.parse(input.slice(0, end)) as { id: number; cmd: string };
+        input = input.slice(end + 1);
+        const reply = (value: unknown) => socket.write(`${JSON.stringify(value)}\n`);
+        if (request.cmd === "identify") {
+          reply({
+            id: request.id,
+            ok: true,
+            data: {
+              app: "cmux-tui",
+              version: "0.1.2",
+              protocol: 6,
+              session: "main",
+              pid: 1,
+              capabilities: [],
+            },
+          });
+          continue;
+        }
+        reply({ id: request.id, ok: true, data: {} });
+        for (const line of ["building", "error: disk full", "exit 1"]) {
+          reply({
+            event: "output",
+            surface: 7,
+            data: Buffer.from(`${line}\n`).toString("base64"),
+          });
+        }
+        socket.end();
+      }
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, resolve);
+  });
+  const client = new CmuxClient({ socketPath, timeoutMs: 1_000 });
+  try {
+    const stream = await client.attachSurface(7n);
+    let output = "";
+    await assert.rejects(async () => {
+      for await (const event of stream) {
+        if (event.event === "output" && event.data instanceof Uint8Array) {
+          output += Buffer.from(event.data).toString("utf8");
+        }
+        // A reader that does any work per event falls behind the socket.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }, /session transport closed/);
+    assert.equal(output, "building\nerror: disk full\nexit 1\n");
+  } finally {
+    await client.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
