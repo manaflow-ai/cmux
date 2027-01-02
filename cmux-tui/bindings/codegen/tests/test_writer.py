@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
+from unittest.mock import patch
 
 from codegen.ir import load_ir_document
 from codegen.writer import (
@@ -51,6 +54,48 @@ class WriterTests(unittest.TestCase):
             root = Path(raw_directory)
             write_generated(root, tree)
             check_generated(root, tree)
+
+    def test_rewrite_keeps_an_existing_files_mode(self) -> None:
+        tree = generate_twice(self.emitter, self.ir)
+        with tempfile.TemporaryDirectory() as raw_directory:
+            root = Path(raw_directory)
+            write_generated(root, tree)
+            output = root / "test" / "generated" / "z.txt"
+            output.write_bytes(b"old content\n")
+            if os.name == "posix":
+                os.chmod(output, 0o640)
+            write_generated(root, tree)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o640)
+            self.assertEqual(output.read_bytes(), b"protocol=10\n")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file descriptors")
+    def test_write_does_not_require_path_based_chmod_on_posix(self) -> None:
+        tree = generate_twice(self.emitter, self.ir)
+        with tempfile.TemporaryDirectory() as raw_directory:
+            root = Path(raw_directory)
+            with patch("os.chmod", side_effect=PermissionError):
+                write_generated(root, tree)
+            check_generated(root, tree)
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only attribute")
+    def test_read_only_destination_leaves_no_temporary_file(self) -> None:
+        tree = generate_twice(self.emitter, self.ir)
+        with tempfile.TemporaryDirectory() as raw_directory:
+            root = Path(raw_directory)
+            write_generated(root, tree)
+            output = root / "test" / "generated" / "z.txt"
+            output.write_bytes(b"original\n")
+            output.chmod(stat.S_IREAD)
+            try:
+                with self.assertRaises(PermissionError) as error:
+                    write_generated(root, tree)
+                self.assertEqual(list(output.parent.glob(".z.txt.*")), [])
+                self.assertEqual(error.exception.filename2, str(output))
+                self.assertEqual(output.read_bytes(), b"original\n")
+                self.assertFalse(output.stat().st_mode & stat.S_IWRITE)
+            finally:
+                output.chmod(stat.S_IWRITE)
 
     def test_check_reports_changed_and_missing_files(self) -> None:
         tree = generate_twice(self.emitter, self.ir)

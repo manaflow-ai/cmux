@@ -286,16 +286,22 @@ def _atomic_write(path: Path, content: bytes) -> None:
     temporary_path = Path(temporary)
     try:
         with os.fdopen(descriptor, "wb") as handle:
-            os.fchmod(handle.fileno(), mode)
             handle.write(content)
             handle.flush()
+            if os.name == "posix":
+                os.fchmod(handle.fileno(), mode)
             os.fsync(handle.fileno())
+        if os.name == "nt":
+            os.chmod(temporary_path, mode)
         os.replace(temporary_path, path)
-    finally:
+    except BaseException:
         try:
+            if os.name == "nt" and not (mode & stat.S_IWRITE):
+                temporary_path.chmod(stat.S_IWRITE)
             temporary_path.unlink()
         except FileNotFoundError:
             pass
+        raise
 
 
 def _prune_empty_parents(path: Path, *, stop: Path) -> None:
