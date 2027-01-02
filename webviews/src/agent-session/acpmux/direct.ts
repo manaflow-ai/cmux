@@ -722,7 +722,9 @@ const NO_EARLIER_PROMPTS = PromptHeads.EMPTY;
 const ANSWERED_IN_CHAT_MS = 10_000;
 /// Skipped or cancelled with no reject; not a Stop or acpmux end.
 const declined = (question: AgentQuestion) =>
-  question.state.kind === "cancelled" && (question.state.reason === undefined || question.state.reason === "skipped");
+  !question.source.async &&
+  question.state.kind === "cancelled" &&
+  (question.state.reason === undefined || question.state.reason === "skipped");
 const inChat = (question: AgentQuestion): AgentQuestion => ({
   ...question,
   state: { kind: "cancelled", reason: "answeredInChat" },
@@ -10274,7 +10276,7 @@ export class AcpmuxDirectClient {
           })
         : undefined;
       if (asked) this.askedQuestions.set(asked.id, asked);
-      this.openQuestions.add(String(msg.permissionId ?? `permission-${event.seq}`));
+      if (!asked?.source.async) this.openQuestions.add(String(msg.permissionId ?? `permission-${event.seq}`));
       this.markAwaitingPermission(msg.request?.toolCall?.toolCallId);
       this.applyPermission({ ...msg, sessionId: event.sessionId });
       // Single answered card leaves a receipt.
@@ -11776,8 +11778,14 @@ export class AcpmuxDirectClient {
         // Only the daemon's turn-end event completes Stop, never a client-side deadline.
         this.stopAnswered(event);
         if (this.stoppingAfterSeq !== undefined && event.seq > this.stoppingAfterSeq) this.stoppingEnded();
-        this.pendingPermission = undefined;
-        this.waitingPermissions.clear();
+        // A completed turn leaves Codex async cards answerable until the
+        // agent withdraws them. Preserve their order, including on replay.
+        const keepAsync = msg.status !== "cancelled" && msg.status !== "failed" && msg.status !== "error";
+        for (const [id, card] of this.waitingPermissions) {
+          if (!keepAsync || !card.question?.source.async) this.waitingPermissions.delete(id);
+        }
+        if (!keepAsync || !this.pendingPermission?.question?.source.async)
+          this.pendingPermission = this.nextWaitingPermission();
         this.groupedPermissions.clear();
         this.openQuestions.clear();
         this.heldEdits.clear();

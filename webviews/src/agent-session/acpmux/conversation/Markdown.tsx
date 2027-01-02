@@ -49,7 +49,7 @@ import { watchStalledEntrances } from "./entranceClock";
 
 import { type MdBlock, parseMarkdown, footnoteOrder, MAX_REPLY_DATA_URLS, dataUrlsOverBudget } from "./markdownModel";
 import { ReplyScan } from "./replyScan";
-import { type InlineOptions, renderInline } from "./inlineMarkdown";
+import { CODEX_DIRECTIVE, type InlineOptions, renderInline } from "./inlineMarkdown";
 import { InlineImage } from "./InlineImage";
 
 /// A long list number (`1000.`) widens its items' indent so it never draws over their text; a
@@ -477,6 +477,12 @@ function freshDelay(step: Reveal, now: number): { animationDelay: string } {
 function renderFresh(text: string, tail: FreshTail, opts: InlineOptions): ReactNode[] {
   let fresh = tail.text.trimEnd();
   if (!fresh || !text.endsWith(fresh)) return renderInline(text, opts);
+  // Render a completed directive immediately, while ordinary braces and following prose still fade.
+  if (fresh.includes("}") && text.includes(":")) {
+    let end = 0;
+    for (const match of text.matchAll(CODEX_DIRECTIVE)) end = match.index + match[0].length;
+    if (end > text.length - fresh.length) fresh = text.slice(end);
+  }
   if (FRESH_SYNTAX.test(fresh)) {
     let last = fresh.length - 1;
     while (last >= 0 && !FRESH_SYNTAX.test(fresh[last]!)) last -= 1;

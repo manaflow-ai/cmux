@@ -346,7 +346,7 @@ tar.workspace = true
 rustls.workspace = true
 # Codex over `codex app-server` as an ACP agent, in process
 # (src/codex_app_server.rs). Pinned to an exact commit.
-cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "f8413d3ca02f7ac31e354b354ec1539378e78e33", default-features = false }
+cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "eb0db761ebab2e0a47f923ab05a8e17a91053bc8", default-features = false }
 # Cloud/GitHub/identity helpers only; skip cmux-git-cache (axum, axum-macros, matchit).
 cmux-host = { path = "../cmux-host", default-features = false }
 # Listening ports on macOS (src/listening_ports.rs); Linux reads /proc via cmux-host.

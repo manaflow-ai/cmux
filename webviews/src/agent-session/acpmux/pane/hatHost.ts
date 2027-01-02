@@ -13,7 +13,9 @@ export function withdrawForTypedReply<T>(
   send: () => Promise<T>,
 ): Promise<T> {
   const question = permission?.question;
-  const sent = question && isPending(question) ? declineReply(question) : undefined;
+  // A steer or a refused send leaves a background card answerable.
+  // Only the agent knows when a new turn actually starts.
+  const sent = question && !question.source.async && isPending(question) ? declineReply(question) : undefined;
   if (!sent || !permission) return send();
   client?.markAnsweredInChat(permission.permissionId);
   return callNative("chat.permission", replyParams(sent))

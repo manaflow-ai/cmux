@@ -19,8 +19,11 @@ extension AgentQuestion {
         source.answerOption = answerOption
         source.rejectOption = rejectOption
 
-        if let normalized = toolCall.at("_meta/acpmux/question"), let items = Self.normalizedItems(normalized), !items.isEmpty {
+        let normalized = toolCall.at("_meta/acpmux/question")
+        let background = normalized?["delivery"]?.string == "async" || toolCall.at("_meta/codexAppServer/delivery")?.string == "async"
+        if let normalized, let items = Self.normalizedItems(normalized), !items.isEmpty {
             source.harness = normalized["harness"]?.string.flatMap(Harness.init(rawValue:)) ?? .acp
+            if source.harness == .codex, background { source.async = true }
             source.agentName = normalized["agent"]?.text
             self.init(id: permissionId, source: source, items: items)
             return
@@ -40,6 +43,7 @@ extension AgentQuestion {
             let items = questions.enumerated().compactMap { Self.codexItem($1, index: $0) }
             guard !items.isEmpty else { return nil }
             source.harness = .codex
+            if background { source.async = true }
             source.agentName = "Codex"
             self.init(id: permissionId, source: source, items: items)
             return
