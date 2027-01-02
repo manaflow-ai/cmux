@@ -1,10 +1,12 @@
 import AppKit
 import CmuxNextActions
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 @testable import CmuxNextAppCore
 import CmuxNextCompat
 @testable import CmuxNextDaemon
 import CmuxNextHibernation
+import CmuxNextTabs
 import Foundation
 import Testing
 
@@ -217,8 +219,11 @@ struct CmdNPrebuiltWorkspaceViewTests {
                                                       within: .seconds(10), report: { "the window built no next Cmd-N view" })
             let scoped = AgentTabKey(machine: machine, key: try #require(store.reservedWorkspace?.tabKey))
             try #require(tabs.newTabPages[scoped]?.page.cwd?.hasSuffix(folder.lastPathComponent) == true)
-            services.newTabSpares.schedulePrepare()
-            try await Task.sleep(for: .milliseconds(500)) // the prepare of this focus ran: nothing else asks for one
+            // The prepare of this focus ran, so the folder it read is watched.
+            let pool = services.newTabSpares
+            pool.preparedFor = nil
+            pool.schedulePrepare()
+            try await PasswordManagerRouteTests.until({ pool.preparedFor != nil }, within: .seconds(10), report: { "setup: the pool prepared nothing for the focused terminal" })
 
             try #require(controller.focusedPane?.selectedTab).cwd = next.path
             try await PasswordManagerRouteTests.until({ tabs.newTabPages[scoped]?.page.cwd == next.path }, within: .seconds(5),

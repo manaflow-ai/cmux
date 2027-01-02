@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextPagesTestSupport
 import CmuxNextTestSupport
@@ -378,11 +379,12 @@ struct NewTabOwedFrameTests {
     /// out. A page the person sees moves to that pane as it is; one in no window keeps its debt and its cover.
     @Test func aShownPageThatOwesItsFrameStaysShownWhenTheDaemonsTabTakesItsPlace() async throws {
         let (view, _, _) = try await makePage(chromium: true)
+        view.shownPushes.isHidden = { _ in false } // the test window is never in sight by itself
         view.model.newTabOwedFrame.trustRead = { _ in } // a busy daemon: the read has not answered
         let daemons = Pane(frame: NSRect(origin: .zero, size: Self.size))
         view.adoptNewTab(Self.there)
         try #require(view.owesNewTabFrame)
-        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in false })
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         #expect(view.owesNewTabFrame, "a page in no window lost its debt: its pane shows the screen before")
 
         let window = makeWindow(Self.size)
@@ -396,15 +398,17 @@ struct NewTabOwedFrameTests {
         #expect(view.arrivesByMove(into: daemons), "fixture: the debt does not hold the page out of the next pane")
 
         standIn.isHidden = true
-        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in false })
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         #expect(view.owesNewTabFrame, "a page in a hidden pane lost its debt")
         standIn.isHidden = false
-        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in true })
+        view.shownPushes.isHidden = { _ in true }
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         #expect(view.owesNewTabFrame, "a page in a covered window lost its debt: the window comes back with the screen before")
 
+        view.shownPushes.isHidden = { _ in false }
         let deadline = try #require(view.model.newTabOwedFrame.deadline)
         #expect(deadline.isScheduled)
-        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view, unseen: { _ in false })
+        AgentPaneNewTabOwedFrame.shownTabTookDaemonID(view)
         #expect(!view.owesNewTabFrame)
         #expect(!deadline.isScheduled, "the paid debt's deadline still wakes the app")
         #expect(!view.arrivesByMove(into: daemons), "the daemon's pane takes the composer off the screen until the page's read answers")

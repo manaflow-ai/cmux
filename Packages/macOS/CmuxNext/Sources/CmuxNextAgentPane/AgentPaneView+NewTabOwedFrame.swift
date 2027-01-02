@@ -23,6 +23,13 @@ public struct AgentPaneNewTabOwedFrame {
     /// Runs once the owed frame is paid so a WebKit move cover waits for the new screen before revealing.
     var onPaid: (@MainActor () -> Void)?
 
+    /// The debt is paid: nothing waits for it, its deadline included.
+    mutating func settle() {
+        (owed, awaitsTrust) = (false, false)
+        deadline?.cancel()
+        deadline = nil
+    }
+
     mutating func takePaid() -> (@MainActor () -> Void)? {
         let paid = onPaid
         onPaid = nil
@@ -69,11 +76,11 @@ public struct AgentPaneNewTabOwedFrame {
     /// pane takes the page from the stand-in's. A page the person sees already owes that pane no frame: held out of it
     /// for the debt, the composer showed for 0.3 s, went for up to the debt's limit, then came back (the recording of
     /// 2027-01-01). A page that is not on screen yet, or whose window nobody sees (covered, minimized, another Space),
-    /// keeps its debt, and its move its cover. `unseen`: a test's own answer.
+    /// keeps its debt, and its move its cover.
     @MainActor
-    public static func shownTabTookDaemonID(_ view: AgentPaneView, unseen: ((AgentPaneView) -> Bool)? = nil) {
-        guard view.owesNewTabFrame, view.isShownToPerson, !(unseen?(view) ?? AgentPaneFramePacer.nobodySees(view)), !view.holdsPageAway, view.pageContent.alphaValue > 0,
-              view.isOpaqueUpToItsWindow, !(view.superview is PageOffscreenParking) else { return }
+    public static func shownTabTookDaemonID(_ view: AgentPaneView) {
+        guard view.owesNewTabFrame, view.isShownToPerson, !view.shownPushes.isHidden(view), !view.holdsPageAway,
+              view.pageContent.alphaValue > 0, view.isOpaqueUpToItsWindow, !(view.superview is PageOffscreenParking) else { return }
         view.payNewTabFrame(view.model.newTabOwedFrame.serial, by: "shown")
     }
 
@@ -154,9 +161,7 @@ extension AgentPaneView {
     /// (``owedFrameDrew()``). Nothing for a context another one followed, or one paid already.
     fileprivate func payNewTabFrame(_ serial: UInt64, by how: String) {
         guard model.newTabOwedFrame.serial == serial, model.newTabOwedFrame.owed else { return }
-        (model.newTabOwedFrame.owed, model.newTabOwedFrame.awaitsTrust) = (false, false)
-        model.newTabOwedFrame.deadline?.cancel()
-        model.newTabOwedFrame.deadline = nil
+        model.newTabOwedFrame.settle()
         PagePictureJournal.note("new-tab owed-frame end by=\(how) ms=\(Int(AgentPaneSpareOpening.milliseconds(since: model.newTabOwedFrame.began)))")
         model.newTabOwedFrame.takePaid()?()
         owedFrameDrew()
