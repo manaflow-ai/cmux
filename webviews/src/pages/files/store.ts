@@ -766,13 +766,6 @@ export class FilesStore {
     this.emit();
   }
 
-  private hasPendingSave(path: string, baseHash: string): boolean {
-    for (const request of this.pendingSaves) {
-      if (request.path === path && request.baseHash === baseHash) return true;
-    }
-    return false;
-  }
-
   async saveActive(): Promise<void> {
     const file = this.activeFile;
     if (!file || !this.client || file.readOnly || file.saving || !file.dirty) return;
@@ -780,6 +773,7 @@ export class FilesStore {
     const targetPath = file.path;
     const textToSave = file.text;
     const baseHash = file.hash;
+    const seq = this.readSeq;
     const request = { path: targetPath, text: textToSave, baseHash };
     this.pendingSaves.add(request);
     this.activeFile = { ...file, saving: true, error: undefined };
@@ -787,8 +781,14 @@ export class FilesStore {
     try {
       const saved = await this.client.call<FileSaveResult>(FilesOps.save, request);
       if (this.rootEpoch !== epoch) return;
-      const active = this.activeFile;
-      if (active?.path === targetPath && !active.loading && active.hash === baseHash) {
+      const isSameRead = this.readSeq === seq && this.activeFile?.path === targetPath;
+      const isReloadedSameBase =
+        !isSameRead &&
+        this.activeFile?.path === targetPath &&
+        !this.activeFile.loading &&
+        this.activeFile.hash === baseHash;
+      if (isSameRead || isReloadedSameBase) {
+        const active = this.activeFile!;
         const stillDirty = active.text !== textToSave;
         if (!stillDirty) this.drafts.delete(targetPath);
         else if (this.drafts.get(targetPath)?.baseHash === baseHash) {
@@ -799,7 +799,7 @@ export class FilesStore {
           ...active,
           hash: saved.hash,
           savedText: textToSave,
-          saving: false,
+          saving: isSameRead ? false : active.saving,
           dirty: stillDirty,
           error: undefined,
         };
@@ -850,9 +850,11 @@ export class FilesStore {
     } catch (error) {
       if (this.rootEpoch !== epoch) return;
       this.notice = userMessage(error, SENTENCES);
-      const active = this.activeFile;
-      if (active?.path === targetPath && active.saving && active.hash === baseHash) {
-        this.activeFile = { ...active, saving: false };
+      if (this.readSeq === seq && this.activeFile?.path === targetPath) {
+        this.activeFile = {
+          ...this.activeFile,
+          saving: false,
+        };
       }
       this.emit();
     } finally {
@@ -1060,8 +1062,7 @@ export class FilesStore {
         ...(result.readOnlyReason ? { readOnlyReason: result.readOnlyReason } : {}),
         ...(result.dataUrl ? { dataUrl: result.dataUrl } : {}),
         loading: false,
-        // A reopened draft shares the pending write until a read sees a different disk version.
-        saving: this.hasPendingSave(resolvedPath, effectiveHash),
+        saving: false,
         dirty: restored !== undefined && restored !== effectiveText,
       };
       this.emit();
