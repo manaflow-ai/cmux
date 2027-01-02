@@ -69,7 +69,9 @@ extension UpdaterService {
         json["track"] = .string(identity.track.rawValue)
         json["supports_rings"] = .bool(supportsRings)
         if !supportsRings {
-            json["channel_locked_reason"] = .string(UpdaterStrings.channelLockedReason(UpdaterStrings.channel(identity.track)))
+            let channelLabel = UpdaterStrings.channel(identity.track)
+            json["channel_locked_label"] = .string(channelLabel.localizedCapitalized)
+            json["channel_locked_reason"] = .string(UpdaterStrings.channelLockedReason(channelLabel))
         }
         json["schedule"] = .array(settingsSchedule().map { ["id": .string($0.id), "label": .string($0.label), "value": .string($0.value)] })
         json["actions"] = .array(actions.map { ["id": .string($0.rawValue), "title": .string($0.title), "prominent": .bool($0.isProminent)] })

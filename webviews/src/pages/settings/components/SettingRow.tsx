@@ -1,4 +1,5 @@
 import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
+import { Button } from "../../../ui/Button";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { deepEqual, useRowState, useSettingsSelector, useStore, type RowState } from "../context";
 import { labsGateOf, releaseGateOf } from "../labsGates";
@@ -35,7 +36,7 @@ export function useRowMenu(key: string): ContextMenuItem[] {
   return rowMenu(key, useRowState(key), useStore());
 }
 
-function rowMenu(key: string, state: RowState, store: SettingsStore): ContextMenuItem[] {
+function rowMenu(key: string, state: RowState, store: SettingsStore, locked = false): ContextMenuItem[] {
   const { managed, customized } = state;
   return [
     { id: "copyKey", label: t("settingsPage.copySettingKey"), onSelect: () => void store.copy(key) },
@@ -44,7 +45,7 @@ function rowMenu(key: string, state: RowState, store: SettingsStore): ContextMen
       // A color row's default is the theme's color.
       label: rowsByKey.get(key)?.kind === "color" ? t("settingsPage.useThemeColor") : t("settingsPage.resetToDefault"),
       separatorBefore: true,
-      disabled: !customized || managed !== null || !state.connected || !state.readable,
+      disabled: locked || !customized || managed !== null || !state.connected || !state.readable,
       onSelect: () => void store.reset(key),
     },
   ];
@@ -64,7 +65,7 @@ const SettingRowBody = memo(function SettingRowBody({
   searching = false,
   lazyEditor = false,
   lockedReason = null,
-  displayValue,
+  lockedLabel = null,
 }: {
   row: SchemaRow;
   /** A search result: a switch or menu draws its face (EditorFace.tsx) until the pointer enters the
@@ -80,8 +81,8 @@ const SettingRowBody = memo(function SettingRowBody({
   filtered?: boolean;
   /** Host-localized explanation when the running build locks this setting (e.g. fixed update feed). */
   lockedReason?: string | null;
-  /** Overrides the displayed editor value when the running build ignores the stored setting. */
-  displayValue?: unknown;
+  /** Host-localized fixed track label rendered directly in the disabled control when locked. */
+  lockedLabel?: string | null;
 }) {
   const state = useRowState(row.key);
   const condition = PHASE1_CONDITIONAL[row.key];
@@ -91,8 +92,7 @@ const SettingRowBody = memo(function SettingRowBody({
   const isLocked = lockedReason !== null;
   const isInactive = inactive || isLocked || Boolean(condition && !condition.active(parentState.value));
   const disabled = isInactive || !state.connected || !state.readable || state.managed !== null;
-  const shownValue = displayValue !== undefined ? displayValue : state.value;
-  const menu = rowMenu(row.key, state, store);
+  const menu = rowMenu(row.key, state, store, isLocked);
   const beta = useBetaChips() && isExperimentalRow(row);
   const consent = asksConsent(row);
   const [asking, setAsking] = useState(false);
@@ -146,10 +146,12 @@ const SettingRowBody = memo(function SettingRowBody({
         {/* The control has the row's menu too (cx-2lm4); a text field keeps its own Cut, Copy and Paste. */}
         <ContextMenu className="row-control-menu" items={menu} ignore={TEXT_FIELDS}>
           <div className="row-control" ref={frame}>
-            {consent ? (
+            {lockedLabel ? (
+              <LockedChannelControl label={lockedLabel} labelId={labelId} />
+            ) : consent ? (
               // Turning it on asks first (ConsentPrompt.tsx); turning it off never does.
               <Switch
-                checked={shownValue === true}
+                checked={state.value === true}
                 disabled={disabled}
                 labelId={labelId}
                 onToggle={(next) => {
@@ -158,11 +160,11 @@ const SettingRowBody = memo(function SettingRowBody({
                 }}
               />
             ) : face === "switch" ? (
-              <SwitchFace row={row} checked={shownValue === true} disabled={disabled} labelId={labelId} />
+              <SwitchFace row={row} checked={state.value === true} disabled={disabled} labelId={labelId} />
             ) : face === "menu" ? (
-              <MenuFace row={row} value={shownValue} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
+              <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
             ) : (
-              <Editor row={row} value={shownValue} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
+              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
             )}
           </div>
         </ContextMenu>
@@ -184,25 +186,45 @@ const SettingRowBody = memo(function SettingRowBody({
   );
 });
 
-type SettingRowProps = Omit<ComponentProps<typeof SettingRowBody>, "lockedReason" | "displayValue">;
+type SettingRowProps = Omit<ComponentProps<typeof SettingRowBody>, "lockedReason" | "lockedLabel">;
+
+function LockedChannelControl({ label, labelId }: { label: string; labelId: string }) {
+  const valueId = `${labelId}-value`;
+  return (
+    <span className="select" data-channel-locked-control="">
+      <span className="ui-select ui-select-shared">
+        <Button
+          bare
+          type="button"
+          className="ui-button ui-select-button field"
+          aria-labelledby={`${labelId} ${valueId}`}
+          aria-disabled="true"
+          disabled
+          data-disabled=""
+        >
+          <span id={valueId} className="ui-select-value">
+            {label}
+          </span>
+        </Button>
+      </span>
+    </span>
+  );
+}
 
 function UpdatesChannelSettingRow(props: SettingRowProps) {
   const lock = useSettingsSelector((s) => {
     const update = s.host?.app_update;
     return update?.supports_rings === false
-      ? { track: update.track ?? null, reason: update.channel_locked_reason ?? "" }
+      ? { label: update.channel_locked_label ?? null, reason: update.channel_locked_reason ?? "" }
       : null;
   }, deepEqual);
-  const displayValue = lock
-    ? lock.track === "stable" || lock.track === "rc"
-      ? "stable"
-      : lock.track === "nightly"
-        ? "nightly"
-        : lock.track === "development"
-          ? "dev"
-          : undefined
-    : undefined;
-  return <SettingRowBody {...props} lockedReason={lock ? lock.reason : null} displayValue={displayValue} />;
+  return (
+    <SettingRowBody
+      {...props}
+      lockedReason={lock ? lock.reason : null}
+      lockedLabel={lock?.label ?? null}
+    />
+  );
 }
 
 /**

@@ -90,7 +90,9 @@ import Testing
             infoFeedURL: "https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml",
             hasPublicKey: true
         )
-        let defaults = try #require(UserDefaults(testSuiteName: "UpdateRingProbeTests.stable.\(UUID().uuidString)"))
+        let suiteName = "UpdateRingProbeTests.stable.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
         let updater = UpdaterService(
             identity: stableIdentity,
             policy: ManagedUpdatePolicy { false },
@@ -104,15 +106,49 @@ import Testing
         #expect(updater.ring == .stable)
         #expect(updater.settingsPageJSON["track"] == .string("stable"))
         #expect(updater.settingsPageJSON["supports_rings"] == .bool(false))
+        #expect(updater.settingsPageJSON["channel_locked_label"] == .string("Stable"))
         #expect(updater.settingsPageJSON["channel_locked_reason"]?.stringValue?.isEmpty == false)
 
         // Launch value and subsequent user picks must leave the ring alone and trigger no check.
+        // Repeated identical settings reloads must not spam the updater log.
+        updater.follow(ring: "nightly")
         updater.follow(ring: "nightly")
         #expect(updater.ring == .stable)
+        #expect(updater.log.recent.filter { $0.contains("update ring ignored:") }.isEmpty)
+        updater.follow(ring: "canary")
         updater.follow(ring: "canary")
         #expect(updater.ring == .stable)
+        #expect(updater.log.recent.filter { $0.contains("update ring ignored:") }.count == 1)
         #expect(!updater.isProbing)
         #expect(!updater.log.recent.contains { $0.contains("update ring picked:") })
+    }
+
+    @MainActor @Test func rcBuildReportsReleaseCandidateLockedLabel() throws {
+        let rcIdentity = UpdateBuildIdentity(
+            bundleIdentifier: "com.cmuxterm.app.rc",
+            shortVersion: "2.0.0-rc.1",
+            build: "118",
+            minimumSystemVersion: nil,
+            infoFeedURL: "https://files.cmux.com/rc/appcast.xml",
+            hasPublicKey: true
+        )
+        let suiteName = "UpdateRingProbeTests.rc.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let updater = UpdaterService(
+            identity: rcIdentity,
+            policy: ManagedUpdatePolicy { false },
+            prober: UpdateProber(fetcher: StaticFeed(xml: Self.feed), architecture: .arm64),
+            defaults: defaults,
+            enableSparkle: false,
+            recordsUpdates: false
+        )
+        updater.announcementsFetch = false
+
+        #expect(updater.settingsPageJSON["track"] == .string("rc"))
+        #expect(updater.settingsPageJSON["supports_rings"] == .bool(false))
+        #expect(updater.settingsPageJSON["channel_locked_label"] == .string("Release Candidate"))
+        #expect(updater.settingsPageJSON["channel_locked_reason"]?.stringValue?.isEmpty == false)
     }
 
     @MainActor @Test func nightlyNextBuildReportsRingSupportAndUpdatesRing() throws {
@@ -124,7 +160,9 @@ import Testing
             infoFeedURL: "https://files-next.cmux.com/nightly-next/next/appcast-arm64.xml",
             hasPublicKey: true
         )
-        let defaults = try #require(UserDefaults(testSuiteName: "UpdateRingProbeTests.next.\(UUID().uuidString)"))
+        let suiteName = "UpdateRingProbeTests.next.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
         let updater = UpdaterService(
             identity: nightlyNextIdentity,
             policy: ManagedUpdatePolicy { false },
@@ -137,6 +175,7 @@ import Testing
 
         #expect(updater.settingsPageJSON["track"] == .string("nightly-next"))
         #expect(updater.settingsPageJSON["supports_rings"] == .bool(true))
+        #expect(updater.settingsPageJSON["channel_locked_label"] == nil)
         #expect(updater.settingsPageJSON["channel_locked_reason"] == nil)
         updater.follow(ring: "canary")
         #expect(updater.ring == .canary)

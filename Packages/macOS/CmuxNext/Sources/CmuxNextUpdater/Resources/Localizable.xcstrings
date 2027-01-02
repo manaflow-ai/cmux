@@ -44843,25 +44843,25 @@
       "localizations": {
         "ar": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "أحدث من آخر إصدار"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Novije od posljednjeg izdanja"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Nyere end seneste udgivelse"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Neuer als die neueste Version"
           }
         },
@@ -44873,97 +44873,97 @@
         },
         "es": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Más reciente que la última versión"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Plus récent que la dernière version"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Più recente dell’ultima versione"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "最新リリースより新しいバージョンです"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "ថ្មីជាងកំណែចេញផ្សាយចុងក្រោយ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "최신 릴리스보다 새로운 버전"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Nyere enn siste utgivelse"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Nowsza niż najnowsze wydanie"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Mais recente que a última versão"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Новее последнего выпуска"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "ใหม่กว่ารุ่นล่าสุด"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Son sürümden daha yeni"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Новіше за останній випуск"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Mới hơn bản phát hành mới nhất"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "高于最新发布版本"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "高於最新發佈版本"
           }
         }
@@ -44974,25 +44974,25 @@
       "localizations": {
         "ar": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "لديك %1$@؛ أحدث إصدار في هذه القناة هو %2$@."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Imate %1$@; najnovija verzija na ovom feedu je %2$@."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Du har %1$@; den seneste i dette feed er %2$@."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Installiert ist %1$@; die neueste Version in diesem Feed ist %2$@."
           }
         },
@@ -45004,97 +45004,97 @@
         },
         "es": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Tienes %1$@; la última en este canal es %2$@."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Vous avez %1$@ ; la dernière version de ce flux est %2$@."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Hai %1$@; l’ultima su questo feed è %2$@."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "現在のバージョンは %1$@ です。このフィードの最新は %2$@ です。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "អ្នកមាន %1$@; កំណែចុងក្រោយនៅលើ feed នេះគឺ %2$@។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "현재 %1$@ 버전이며, 이 피드의 최신 버전은 %2$@입니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Du har %1$@; den nyeste i denne strømmen er %2$@."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Masz %1$@; najnowsza wersja w tym kanale to %2$@."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Você tem %1$@; a mais recente neste feed é %2$@."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "У вас установлена %1$@; последняя в этом канале — %2$@."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "คุณใช้ %1$@; รุ่นล่าสุดในฟีดนี้คือ %2$@"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Sizde %1$@ var; bu akıştaki en son sürüm %2$@."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "У вас встановлено %1$@; остання в цьому каналі — %2$@."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Bạn đang dùng %1$@; bản mới nhất trên nguồn cấp này là %2$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "当前版本为 %1$@；此更新源最新版本为 %2$@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "目前版本為 %1$@；此更新來源最新版本為 %2$@。"
           }
         }
@@ -45105,25 +45105,25 @@
       "localizations": {
         "ar": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "لديك %@، وهو أحدث من آخر إصدار منشور في هذه القناة."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Imate %@, što je novije od posljednjeg objavljenog izdanja na ovom feedu."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Du har %@, som er nyere end den seneste udgivelse i dette feed."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Installiert ist %@, was neuer ist als die neueste veröffentlichte Version in diesem Feed."
           }
         },
@@ -45135,97 +45135,97 @@
         },
         "es": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Tienes %@, que es más reciente que la última versión publicada en este canal."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Vous avez %@, qui est plus récent que la dernière version publiée sur ce flux."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Hai %@, che è più recente dell’ultima versione pubblicata su questo feed."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "現在のバージョンは %@ で、このフィードの最新リリースより新しいです。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "អ្នកមាន %@ ដែលថ្មីជាងកំណែចេញផ្សាយចុងក្រោយនៅលើ feed នេះ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "현재 %@ 버전이며, 이 피드의 최신 릴리스보다 새롭습니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Du har %@, som er nyere enn siste utgivelse i denne strømmen."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Masz %@, co jest nowsze niż najnowsze wydanie w tym kanale."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Você tem %@, que é mais recente que a última versão publicada neste feed."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "У вас установлена %@, что новее последнего выпуска в этом канале."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "คุณใช้ %@ ซึ่งใหม่กว่ารุ่นล่าสุดที่เผยแพร่ในฟีดนี้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Sizde %@ var; bu akışta yayımlanan en son sürümden daha yeni."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "У вас встановлено %@, що новіше за останній випуск у цьому каналі."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Bạn đang dùng %@, mới hơn bản phát hành mới nhất trên nguồn cấp này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "当前版本为 %@，高于此更新源的最新发布版本。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "目前版本為 %@，高於此更新來源的最新發佈版本。"
           }
         }
@@ -45236,25 +45236,25 @@
       "localizations": {
         "ar": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "يتبع هذا البناء قناة %@ الثابتة. يتطلب تغيير القنوات تثبيت بناء التطبيق الخاص بتلك القناة."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Ova verzija prati fiksni %@ feed. Promjena kanala zahtijeva instalaciju odgovarajuće verzije aplikacije."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Denne version følger det faste %@-feed. At skifte kanal kræver, at du installerer den pågældende app-version."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Dieser Build folgt dem festen Feed „%@“. Zum Wechseln des Kanals muss der entsprechende App-Build installiert werden."
           }
         },
@@ -45266,97 +45266,97 @@
         },
         "es": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Esta compilación sigue el canal fijo %@. Para cambiar de canal hay que instalar la compilación correspondiente."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Cette version suit le flux fixe %@. Changer de canal nécessite d’installer la version correspondante de l’app."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Questa build segue il feed fisso %@. Per cambiare canale occorre installare la build corrispondente dell’app."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "このビルドは固定の %@ フィードに従います。チャンネルを変更するには該当ビルドのインストールが必要です。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Build នេះតាម feed %@ ថេរ។ ការប្ដូរឆានែលត្រូវដំឡើង build កម្មវិធីនោះ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "이 빌드는 고정된 %@ 피드를 따릅니다. 채널을 바꾸려면 해당 앱 빌드를 설치해야 합니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Denne versjonen følger den faste %@-strømmen. For å bytte kanal må du installere den tilsvarende app-versjonen."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Ta kompilacja korzysta ze stałego kanału %@. Zmiana kanału wymaga zainstalowania odpowiedniej kompilacji aplikacji."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Esta compilação segue o feed fixo %@. Para mudar de canal, é preciso instalar a compilação correspondente."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Эта сборка использует фиксированный канал %@. Для смены канала нужно установить соответствующую сборку приложения."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "บิลด์นี้ใช้ฟีด %@ แบบคงที่ การเปลี่ยนช่องต้องติดตั้งบิลด์ของแอปนั้น"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Bu derleme sabit %@ akışını izler. Kanal değiştirmek için ilgili uygulama derlemesinin yüklenmesi gerekir."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Ця збірка використовує фіксований канал %@. Для зміни каналу потрібно встановити відповідну збірку застосунку."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "Bản dựng này theo nguồn cấp %@ cố định. Để đổi kênh cần cài đặt bản dựng ứng dụng tương ứng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "此构建使用固定的 %@ 更新源。切换渠道需要安装对应的应用构建。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "translated",
+            "state": "needs_review",
             "value": "此建置使用固定的 %@ 更新來源。切換頻道需要安裝對應的應用程式建置。"
           }
         }

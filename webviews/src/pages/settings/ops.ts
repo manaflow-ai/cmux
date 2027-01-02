@@ -463,6 +463,8 @@ export type AppUpdateState = {
   track?: "stable" | "nightly" | "rc" | "nightly-next" | "development";
   /** Whether this build's feed uses release rings (`updates.channel`). */
   supports_rings?: boolean;
+  /** Host-localized fixed-track label shown when `supports_rings` is false. */
+  channel_locked_label?: string | null;
   /** Host-localized explanation when `supports_rings` is false. */
   channel_locked_reason?: string | null;
   actions: { id: AppUpdateAction; title: string; prominent: boolean }[];

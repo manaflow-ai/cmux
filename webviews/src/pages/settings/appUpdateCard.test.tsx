@@ -281,7 +281,7 @@ test("the dialog's Cancel brings the button back with no reason; a failed switch
 test("a stable build ignores the nightly default setting, hides Nightly in the hero, and locks the channel row", async () => {
   const page = await renderPage({
     path: "/settings/updates",
-    mock: { values: { "updates.channel": "nightly" } },
+    mock: { values: { "updates.channel": "canary" } },
   });
   await act(async () =>
     page.provider.setHost({
@@ -293,7 +293,8 @@ test("a stable build ignores the nightly default setting, hides Nightly in the h
         detail: null,
         track: "stable",
         supports_rings: false,
-        channel_locked_reason: "This build follows the fixed Stable feed.",
+        channel_locked_label: "Stable",
+        channel_locked_reason: "This build follows the fixed stable feed.",
         actions: [{ id: "check", title: "Check Now", prominent: false }],
       },
     }),
@@ -305,10 +306,56 @@ test("a stable build ignores the nightly default setting, hides Nightly in the h
   expect(element.querySelector("[data-channel]")?.getAttribute("data-channel")).toBe("stable");
   const channelRow = page.container.querySelector<HTMLElement>('[data-row-key="updates.channel"]')!;
   expect(channelRow.hasAttribute("data-channel-locked")).toBe(true);
-  expect(channelRow.textContent).toContain("This build follows the fixed Stable feed.");
+  expect(channelRow.textContent).toContain("This build follows the fixed stable feed.");
   const rowControl = channelRow.querySelector<HTMLElement>(".row-control")!;
   expect(rowControl.textContent).toContain("Stable");
   expect(rowControl.textContent).not.toContain("Nightly");
+  expect(rowControl.textContent).not.toContain("Canary");
+  const control = channelRow.querySelector<HTMLElement>("button, select, input")!;
+  expect(control.hasAttribute("disabled") || control.getAttribute("aria-disabled") === "true").toBe(true);
+
+  await act(async () => {
+    channelRow
+      .querySelector(".row-title")!
+      .dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }));
+  });
+  const resetItem = [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find(
+    (item) => item.textContent === "Reset to Default",
+  )!;
+  expect(resetItem.disabled).toBe(true);
+  page.unmount();
+});
+
+test("an RC build shows Release Candidate in the locked channel control instead of Stable", async () => {
+  const page = await renderPage({
+    path: "/settings/updates",
+    mock: { values: { "updates.channel": "nightly" } },
+  });
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      app_update: {
+        title: "App Update",
+        phase: "idle",
+        status: "You have 2.0.0-rc.1 (118).",
+        detail: null,
+        track: "rc",
+        supports_rings: false,
+        channel_locked_label: "Release Candidate",
+        channel_locked_reason: "This build follows the fixed release candidate feed.",
+        actions: [{ id: "check", title: "Check Now", prominent: false }],
+      },
+    }),
+  );
+  await settle();
+  const element = card(page.container)!;
+  expect(element.querySelector(".update-hero-title")?.textContent).toContain("cmux RC");
+  expect(element.querySelector("[data-channel]")?.getAttribute("data-channel")).toBe("rc");
+  const channelRow = page.container.querySelector<HTMLElement>('[data-row-key="updates.channel"]')!;
+  expect(channelRow.hasAttribute("data-channel-locked")).toBe(true);
+  const rowControl = channelRow.querySelector<HTMLElement>(".row-control")!;
+  expect(rowControl.textContent).toContain("Release Candidate");
+  expect(rowControl.textContent).not.toContain("Stable");
   const control = channelRow.querySelector<HTMLElement>("button, select, input")!;
   expect(control.hasAttribute("disabled") || control.getAttribute("aria-disabled") === "true").toBe(true);
   page.unmount();

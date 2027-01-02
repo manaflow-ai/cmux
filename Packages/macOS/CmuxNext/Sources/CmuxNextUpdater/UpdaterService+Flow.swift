@@ -371,11 +371,15 @@ extension UpdaterService {
         guard identity.feed().channel.supportsRings else {
             // Fixed feeds (stable, classic nightly, RC) have no release rings and cannot cross
             // bundle-ID feeds (#29765). Keep the build's effective ring and skip spurious checks.
-            if picked {
-                log.append("update ring ignored: \(identity.track.rawValue) feed has no release rings")
+            if lastIgnoredRing != ring {
+                lastIgnoredRing = ring
+                if picked {
+                    log.append("update ring ignored: \(identity.track.rawValue) feed has no release rings")
+                }
             }
             return
         }
+        lastIgnoredRing = nil
         guard self.ring != ring else {
             controller?.ring = ring
             return
