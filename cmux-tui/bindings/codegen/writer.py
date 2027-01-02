@@ -293,11 +293,14 @@ def _atomic_write(path: Path, content: bytes) -> None:
         # writer also runs on Windows, where the mode keeps what it supports.
         os.chmod(temporary_path, mode)
         os.replace(temporary_path, path)
-    finally:
+    except BaseException:
         try:
+            if os.name == "nt" and not (mode & stat.S_IWRITE):
+                temporary_path.chmod(stat.S_IWRITE)
             temporary_path.unlink()
         except FileNotFoundError:
             pass
+        raise
 
 
 def _prune_empty_parents(path: Path, *, stop: Path) -> None:
