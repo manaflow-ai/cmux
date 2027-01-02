@@ -227,8 +227,8 @@ const INLINE_EXEC_RE = new RegExp(INLINE_RE.source, INLINE_RE.flags);
 
 // Keep code, emphasis and links in the same left-to-right scan. In particular,
 // a directive inside a code sample must never become an interactive chip.
-const CODEX_DIRECTIVE =
-  /(?<![\\:])(?:::browser-complete\{[ \t]*title=(?<browserTitle>"(?:[^"\\\r\n]|\\.)*")[ \t]*\}|:codex-file-citation\{[ \t]*path=(?<citationPath>"(?:[^"\\\r\n]|\\.)*")(?:[ \t]+purpose="(?:input|output)")?[ \t]*\})/;
+export const CODEX_DIRECTIVE =
+  /(?<![\\:])(?:::browser-complete\{[ \t]*title=(?<browserTitle>"(?:[^"\\\r\n]|\\.)*")[ \t]*\}|:codex-file-citation\{[ \t]*path=(?<citationPath>"(?:[^"\\\r\n]|\\.)*")(?:[ \t]+purpose="(?:input|output)")?[ \t]*\})/g;
 const CODEX_EXEC_RE = new RegExp(INLINE_RE.source + "|" + CODEX_DIRECTIVE.source, INLINE_RE.flags);
 
 function codexDirective(match: RegExpExecArray, opts: InlineOptions, key: number): ReactNode {

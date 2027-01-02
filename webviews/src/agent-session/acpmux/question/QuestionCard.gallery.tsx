@@ -313,7 +313,6 @@ const moveToCloud: AgentQuestion = {
   state: { kind: "pending" },
 };
 
-/// Puts the pointer on option `row`.
 /// Codex's `request_user_input_async` card (cmux-codex-acp `async_questions.rs`, cmux#86578) in each
 /// state it reaches: the agent goes on working while it waits, and a new message expires it.
 const asyncAsk = codexAsync as unknown as AgentQuestion;
@@ -323,6 +322,7 @@ const asyncAnswered = (selection: { optionIDs: string[]; other?: string }): Agen
 });
 const asyncExpired: AgentQuestion = { ...asyncAsk, state: { kind: "cancelled", reason: "expired" } };
 
+/// Puts the pointer on option `row`.
 const hoverRow =
   (row: number): Play =>
   (ctx) =>
@@ -384,7 +384,7 @@ export default componentEntry({
     "codex-async-option-selected": {
       ...variant(asyncAsk, "Codex's async question with Summer highlighted (arrow keys), before it is sent."),
       play: async (ctx) => {
-        await hoverRow(1)(ctx);
+        await ctx.press("ArrowDown");
         await ctx.waitFor(() => ctx.document.querySelector('.acpmux-question-row[data-row="1"][data-highlighted]'));
       },
     },
