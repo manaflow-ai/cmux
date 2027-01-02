@@ -258,13 +258,13 @@ fn a_session_list_under_a_group_word_is_ls() {
 
 #[test]
 fn daemon_blocking_pool_cap_clamps_and_serves_concurrent_bursts() {
-    assert_eq!(daemon_max_blocking_threads(1), 16);
-    assert_eq!(daemon_max_blocking_threads(4), 16);
-    assert_eq!(daemon_max_blocking_threads(8), 16);
-    assert_eq!(daemon_max_blocking_threads(12), 24);
-    assert_eq!(daemon_max_blocking_threads(15), 30);
-    assert_eq!(daemon_max_blocking_threads(16), 32);
-    assert_eq!(daemon_max_blocking_threads(64), 32);
+    assert_eq!(daemon_max_blocking_threads(1), 64);
+    assert_eq!(daemon_max_blocking_threads(4), 64);
+    assert_eq!(daemon_max_blocking_threads(15), 64);
+    assert_eq!(daemon_max_blocking_threads(16), 64);
+    assert_eq!(daemon_max_blocking_threads(24), 96);
+    assert_eq!(daemon_max_blocking_threads(32), 128);
+    assert_eq!(daemon_max_blocking_threads(64), 128);
 
     // Verify bounded blocking pools handle a burst exceeding their cap without deadlocking.
     for rt in

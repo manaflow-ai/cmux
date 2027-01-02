@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CreateThreadRequest, FromControl, HarnessInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import type { CreateThreadRequest, FromControl, HarnessInfo, MachineInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { resolveRoute } from "../apps/web/src/app.tsx";
 import { matchCommands, readAttachment } from "../apps/web/src/composer.tsx";
+import { NewThreadForm } from "../apps/web/src/pages/new-thread.tsx";
 import { usageText } from "../apps/web/src/pages/thread.tsx";
 import { EFFORTS, effortChoices, harnessChoices, harnessName, HARNESSES, modeChoices, modelChoices, modelsOf, MODES, parseRepo, valid } from "../apps/web/src/catalog.ts";
 import { diffStat, lineDiff, looksLikeDiff, parseUnifiedDiff } from "../apps/web/src/diff.ts";
 import { Markdown, parseBlocks, safeHref } from "../apps/web/src/markdown.tsx";
 import { match } from "../apps/web/src/router.tsx";
 import { searchThreads } from "../apps/web/src/search.ts";
-import { forgetSavedThreads, Store } from "../apps/web/src/store.ts";
+import { forgetSavedThreads, Store, type Transport } from "../apps/web/src/store.ts";
 import { apply, emptyTranscript, plainTerminal, splitAttachments, startSteps, withAttachments } from "../apps/web/src/transcript.ts";
 
 // The web app's data layer and renderers, without a browser.
@@ -43,8 +45,112 @@ function harness(kv = new Kv()) {
     kv,
     (f) => f(), // publish at once
   );
-  return { store, sent, kv, created, resolveCreate: (t: ThreadInfo) => resolveCreate(t), receive: (m: FromControl) => store.receive(m) };
+  const submission = (text: string) => {
+    const msg = sent.findLast((m) => m.op === "prompt" && m.text === text);
+    if (msg?.op !== "prompt" || !msg.submissionId) throw new Error("missing submission");
+    return msg.submissionId;
+  };
+  return { store, sent, kv, created, submission, resolveCreate: (t: ThreadInfo) => resolveCreate(t), receive: (m: FromControl) => store.receive(m) };
 }
+
+const source: MachineInfo = { id: "m_source", name: "Source", state: "ready", size: "sm", pooled: false, driver: "local", createdAt: 1, lastActiveAt: 1 };
+
+function newThreadForm(rows: MachineInfo[], loaded = true, search = "?machine=m_source", initialLoadFailed = false) {
+  const machines = Object.fromEntries(rows.map((m) => [m.id, m]));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const drafts = new Kv();
+  drafts.setItem("cloud-ts.draft.new", "Keep this first prompt");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: drafts });
+  try {
+    const lists = { machines, loaded, initialLoadFailed };
+    return renderToStaticMarkup(<NewThreadForm lists={lists} search={search} />);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+}
+
+test("new thread: a missing or ineligible target cannot masquerade as New machine", () => {
+  const other = { ...source, id: "m_other" };
+  for (const row of [null, { ...source, state: "deleted" }, { ...source, state: "error" }, { ...source, pooled: true }] as const) {
+    const html = newThreadForm(row ? [other, row] : [other]);
+    expect(html).toContain("Keep this first prompt");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toMatch(/<option(?=[^>]*value="m_source")(?=[^>]*selected)(?=[^>]*disabled)[^>]*>/);
+    expect(html).toMatch(/role="status"[^>]*>[^<]*another machine/);
+  }
+});
+
+test("new thread: wait for the server to confirm a target even if it was cached", () => {
+  for (const rows of [[], [source]]) {
+    const html = newThreadForm(rows, false);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toContain("Checking machine");
+  }
+});
+
+test("new thread: failed inventory offers an in-place retry without enabling a cached target", () => {
+  for (const rows of [[], [source]]) {
+    const html = newThreadForm(rows, false, "?machine=m_source", true);
+    expect(html).toContain("Could not load the machine list");
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*>Retry machine list<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start<\/button>/);
+    expect(html).toContain("Keep this first prompt");
+    expect(html).not.toContain("Checking machine");
+    expect(html).toContain(rows.length ? "Source (unconfirmed)" : "Unconfirmed machine");
+    expect(html).not.toContain("refresh the page");
+  }
+  expect(newThreadForm([source], false)).not.toContain("Retry machine list");
+});
+
+test("new thread: only a failed initial read needs retry and a late failure cannot undo success", async () => {
+  const kv = new Kv();
+  kv.setItem("cloud-ts.lists", JSON.stringify({ machines: [source], threads: [] }));
+  const reads: ((r: Awaited<ReturnType<Transport["lists"]>>) => void)[] = [];
+  const s = new Store({
+    send: () => {},
+    createThread: async () => { throw new Error("unexpected submit"); },
+    lists: () => new Promise((resolve) => reads.push(resolve)),
+  }, kv);
+  const late = s.refreshLists();
+  for (let i = 0; i < 2; i++) {
+    const pending = s.refreshLists();
+    expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: false });
+    reads.pop()!(null);
+    await pending;
+    expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: true });
+    expect(s.lists.machines[source.id]).toEqual(source);
+  }
+  const retry = s.refreshLists();
+  reads.pop()!({ threads: [], machines: [source] });
+  await retry;
+  reads.pop()!(null);
+  await late;
+  expect(s.lists).toMatchObject({ loaded: true, initialLoadFailed: false, unauthorized: false });
+});
+
+test("new thread: interrupted inventory can retry, unauthorized still requires sign-in", async () => {
+  let reads = 0;
+  const s = new Store({
+    send: () => {},
+    createThread: async () => thread(),
+    lists: async () => {
+      if (++reads === 1) throw new Error("response interrupted");
+      return { unauthorized: true };
+    },
+  });
+  await s.refreshLists();
+  expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: true, unauthorized: false });
+  await s.refreshLists();
+  expect(s.lists).toMatchObject({ loaded: false, initialLoadFailed: false, unauthorized: true });
+});
+
+test("new thread: a confirmed ready or paused machine and an explicit fresh start remain usable", () => {
+  for (const html of [newThreadForm([source]), newThreadForm([{ ...source, state: "paused" }]), newThreadForm([], false, "")]) {
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Start<\/button>/);
+    expect(html).not.toContain("another machine");
+  }
+});
 
 test("transcript: deltas merge, tools update in place, a turn end closes what was open", () => {
   seq = 0;
@@ -119,6 +225,14 @@ test("markdown: blocks, an unclosed fence while streaming, no unsafe links", () 
   expect(safeHref("//evil.example")).toBeNull();
 });
 
+test("machine navigation isolates terminal and file state while thread navigation preserves the chat view", () => {
+  const source = resolveRoute("/app/machines/m_1");
+  const fork = resolveRoute("/app/machines/m_2");
+  expect(source.key).not.toBe(fork.key);
+  expect(resolveRoute("/app/machines/m_1/").key).toBe(source.key);
+  expect(resolveRoute("/t/th_1").key).toBe(resolveRoute("/t/th_2").key);
+});
+
 test("router match, repo parsing, thread search", () => {
   expect(match("/app/machines/:id", "/app/machines/m_1")).toEqual({ id: "m_1" });
   expect(match("/app/machines/:id", "/app/machines")).toBeNull();
@@ -146,15 +260,15 @@ test("store: a new thread is on screen before the server answers, then takes the
   // The server has the thread, but no agent session yet: still held.
   expect(h.store.view("th_9").queue).toMatchObject([{ text: "and then this", held: true }]);
   seq = 0;
-  h.receive({ op: "snapshot", threadId: "th_9", thread: thread({ id: "th_9", status: "working" }), events: [ev({ t: "user", text: "hello", id: "p_1" }), ev({ t: "text", text: "echo: hello" })] });
+  h.receive({ op: "snapshot", promptReceipts: true, threadId: "th_9", thread: thread({ id: "th_9", status: "working" }), events: [ev({ t: "user", text: "hello", id: "p_1" }), ev({ t: "text", text: "echo: hello" })] });
   // The stored message replaced the pending one, and the held one went out by itself: the
   // turn is running, so the server queues it.
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_9", text: "and then this" });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_9", text: "and then this" });
   expect(h.store.view("th_9").queue).toEqual([]);
   expect(h.store.view("th_9").items).toMatchObject([{ k: "user", text: "hello" }, { k: "text" }, { k: "user", text: "and then this", pending: true }]);
   expect(h.store.view("th_9").items[0]).not.toHaveProperty("pending");
   // The server stored it and the machine queued it: it is in the queue, not in the timeline.
-  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "user", text: "and then this", id: "p_2" }) });
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "user", text: "and then this", submissionId: h.submission("and then this"), id: "p_2" }) });
   h.receive({ op: "event", threadId: "th_9", e: ev({ t: "queue", items: [{ id: "p_2", text: "and then this" }] }) });
   expect(h.store.view("th_9").queue).toEqual([{ id: "p_2", text: "and then this" }]);
   expect(h.store.view("th_9").items.map((i) => i.k)).toEqual(["user", "text"]);
@@ -177,15 +291,15 @@ test("store: prompts go straight to the server's queue, steer and unqueue are it
   seq = 0;
   h.receive({ op: "thread", thread: thread({ status: "working" }) });
   h.store.open("th_1");
-  h.receive({ op: "snapshot", threadId: "th_1", thread: thread({ status: "working" }), events: [ev({ t: "user", text: "q" }), ev({ t: "status", status: "working" }), ev({ t: "text", text: "par" })] });
+  h.receive({ op: "snapshot", promptReceipts: true, threadId: "th_1", thread: thread({ status: "working" }), events: [ev({ t: "user", text: "q" }), ev({ t: "status", status: "working" }), ev({ t: "text", text: "par" })] });
   expect(h.store.prompt("th_1", "later")).toBe("sent");
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "later" });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "later" });
   h.store.steer("th_1", "no, do this");
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "no, do this", steer: true });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "no, do this", steer: true });
   expect(h.sent.some((m) => m.op === "cancel")).toBe(false);
-  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "later", id: "a" }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "later", submissionId: h.submission("later"), id: "a" }) });
   h.receive({ op: "event", threadId: "th_1", e: ev({ t: "queue", items: [{ id: "a", text: "later" }] }) });
-  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "no, do this", id: "b", steer: true }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "no, do this", submissionId: h.submission("no, do this"), id: "b", steer: true }) });
   expect(h.store.view("th_1").queue).toEqual([{ id: "a", text: "later" }]);
   // The steered prompt is part of the running turn; the queued one is not in the timeline.
   expect(h.store.view("th_1").items).toMatchObject([{ k: "user", text: "q" }, { k: "text" }, { k: "user", text: "no, do this" }]);
@@ -316,14 +430,14 @@ test("attachments travel as content blocks: an image, a text file and a binary f
   seq = 0;
   h.receive({ op: "thread", thread: thread() });
   h.store.open("th_1");
-  h.receive({ op: "snapshot", threadId: "th_1", thread: thread(), events: [] });
+  h.receive({ op: "snapshot", promptReceipts: true, threadId: "th_1", thread: thread(), events: [] });
   const content = [img, txt] as PromptPart[];
   h.store.prompt("th_1", "look", false, content);
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "look", content });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "look", content });
   const pending = h.store.view("th_1").items[0]!;
   expect(pending).toMatchObject({ k: "user", pending: true, text: "look", attachments: [{ name: "dot.png", mime: "image/png", url: "data:image/png;base64,iVBORwAB" }, { name: "notes.txt", text: "alpha\n" }] });
   // The stored event takes the pending message's place, attachments and all.
-  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "look", id: "p1", content }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "look", submissionId: h.submission("look"), id: "p1", content }) });
   h.store.flush();
   const items = h.store.view("th_1").items;
   expect(items).toHaveLength(1);
@@ -336,7 +450,7 @@ test("attachments travel as content blocks: an image, a text file and a binary f
   expect(h.store.view(id).items[0]).toMatchObject({ k: "user", pending: true, attachments: [{ name: "dot.png" }] });
   // A steer keeps its attachments too.
   h.store.steer("th_1", "and this", [txt as PromptPart]);
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "and this", content: [txt as PromptPart], steer: true });
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "and this", content: [txt as PromptPart], steer: true });
 });
 
 test("store: slash commands reach the view and survive a reload from this browser's copy", () => {

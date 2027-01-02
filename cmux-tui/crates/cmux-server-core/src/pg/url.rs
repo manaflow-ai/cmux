@@ -19,7 +19,7 @@ fn push_encoded(out: &mut String, value: &str) {
             out.push('%');
             out.push(char::from(HEX_UPPER.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
             out.push(char::from(HEX_UPPER.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
-            start = idx + 1;
+            start = idx.saturating_add(1);
         }
     }
     if let Some(tail) = value.get(start..) {
@@ -45,7 +45,7 @@ impl PgPlan {
         let id = app.id.as_str();
         let port = self.spec().port;
         if app.tcp || !self.uses_socket() {
-            let mut out = String::with_capacity(48 + id.len() * 2);
+            let mut out = String::with_capacity(id.len().saturating_mul(2).saturating_add(48));
             out.push_str("postgresql://app_");
             out.push_str(id);
             out.push_str("@127.0.0.1:");
@@ -61,7 +61,9 @@ impl PgPlan {
             out
         } else {
             let socket_dir = self.spec().socket_dir.as_str();
-            let mut out = String::with_capacity(48 + id.len() * 2 + socket_dir.len());
+            let mut out = String::with_capacity(
+                id.len().saturating_mul(2).saturating_add(socket_dir.len()).saturating_add(48),
+            );
             out.push_str("postgresql://app_");
             out.push_str(id);
             out.push_str("@/");

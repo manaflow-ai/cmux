@@ -181,6 +181,11 @@ pub(crate) fn contains_ignore_case_lower(haystack: &str, lower_needle: &str) -> 
         return true;
     }
     if haystack.is_ascii() && lower_needle.is_ascii() {
+        // Bound the zero-alloc byte scan to short queries so long repetitive
+        // needles fall back to std's linear-time Two-Way `str::contains`.
+        if lower_needle.len() > 64 {
+            return haystack.to_ascii_lowercase().contains(lower_needle);
+        }
         let h = haystack.as_bytes();
         let n = lower_needle.as_bytes();
         let Some((&first, _)) = n.split_first() else {
@@ -208,6 +213,20 @@ pub(crate) fn eq_ignore_case_lower(text: &str, lower_wanted: &str) -> bool {
         text.eq_ignore_ascii_case(lower_wanted)
     } else {
         text.to_lowercase() == lower_wanted
+    }
+}
+
+/// Checks whether a set of already-lowercased strings contains `text`
+/// case-insensitively without allocating on lowercase ASCII inputs.
+#[cfg(unix)]
+pub(crate) fn set_contains_ignore_case(
+    set: &std::collections::BTreeSet<String>,
+    text: &str,
+) -> bool {
+    if text.bytes().all(|b| b < 0x80 && !b.is_ascii_uppercase()) {
+        set.contains(text)
+    } else {
+        set.contains(&text.to_lowercase())
     }
 }
 
@@ -259,3 +278,6 @@ pub use store::store_op_mutates;
 pub use subscriptions::{AGENT_INVENTORY_INVALIDATION_CAPABILITY, PROVIDER_CHANGED_CAPABILITY};
 #[cfg(unix)]
 pub use supervisor::{ApiError, Supervisor};
+
+#[cfg(all(test, unix))]
+mod wave174_parity_tests;

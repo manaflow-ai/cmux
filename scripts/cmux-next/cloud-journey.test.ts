@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { ChatClient } from "./cloud-chaos";
 import * as journey from "./cloud-journey";
 import { spawnSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -1180,6 +1181,109 @@ describe("carrier dial step", () => {
   };
   const api = { origin: "https://api.example", bearer: "session-value", team: "team_0123456789abcdef0123" };
 
+  // Unlike the separate identify probe, the first chat can hit its watchdog
+  // before the carrier flushes any route lines (production run 52892492383).
+  async function firstChatDial(script: string) {
+    const { dir, bin } = fakeCmux(`${script}
+for reply in '{"registry_id":"r"}' '{"workspace":1}' '{"surface":7}'; do
+  read -r request || exit 1
+  echo "$request" >> "$REQUESTS"
+  n=$((n+1))
+  printf '{"id":"chaos-%s","ok":true,"data":%s}\\n' "$n" "$reply"
+done
+read -r unused`);
+    const requests = join(dir, "requests");
+    writeFileSync(requests, "");
+    const chat = new ChatClient({
+      cmux: bin, machine: "vm_x", guest: "", session: "", tag: "first", harness: "codex",
+      env: { REQUESTS: requests, CMUX_CARRIER_PROGRESS: "1" },
+      exec: async () => { throw new Error("unexpected exec"); },
+    });
+    // Shorten only the openTab watchdog. Keep the subprocess and pipes real.
+    const timer = globalThis.setTimeout;
+    const clock = spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms: number) =>
+      timer(fn, ms === 90_000 ? 1500 : ms)) as typeof setTimeout);
+    try {
+      const opening = chat.openTab("codex");
+      clock.mockRestore();
+      const error = await opening.then(() => "", (e: Error) => e.message);
+      const commands = readFileSync(requests, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line).cmd);
+      return { error, requests: commands, events: chat.dial.events, late: existsSync(requests + ".late") };
+    } finally {
+      chat.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("first chat opens one tab on the status, with or without preceding progress", async () => {
+    for (const before of ["", `echo '{"progress":{"stage":"machine"}}' >&2`]) {
+      const got = await firstChatDial(`${before}
+echo '{"ok":true,"route":"carrier"}' >&2`);
+      expect(got.error).toBe("");
+      expect(got.requests).toEqual(["identify", "create-workspace", "new-conversation-tab"]);
+    }
+  });
+
+  test.each([
+    '{"ok":false,"error_code":"relay","progress":{"stage":"machine"}}',
+    '{"ok":true,"route":"carrier","progress":null}',
+    '{"progress":"bad"}',
+    '{"ok":true,"route":"other"}',
+    '{"ok":true,"route":"carrier","error_code":"relay"}',
+  ])("first chat rejects a malformed first line even before another status: %s", async (line) => {
+    const got = await firstChatDial(`echo '${line}' >&2
+echo '{"ok":true,"route":"carrier"}' >&2`);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("the client's dial never connected");
+  });
+
+  test("first chat ignores delayed output from a process replaced during redial", async () => {
+    const got = await firstChatDial(`if [ ! -e "$REQUESTS.once" ]; then
+  : > "$REQUESTS.once"
+  (
+    for i in {1..100}; do
+      if [ -e "$REQUESTS.second" ]; then
+        echo '{"progress":{"stage":"desktop"}}' >&2
+        echo '{"ok":true,"route":"carrier"}' >&2
+        echo 'cloud.connect route=carrier machine=vm_x phase=connect outcome=ok ms=1' >&2
+        : > "$REQUESTS.late"
+        break
+      fi
+      sleep 0.01
+    done
+  ) &
+  exit 1
+fi
+: > "$REQUESTS.second"
+echo '{"progress":{"stage":"machine"}}' >&2`);
+    expect(got.late).toBe(true);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("dial 2: machine");
+    expect(got.error).not.toContain("desktop");
+    expect(got.events?.join(" ")).not.toContain("cloud.connect");
+  });
+
+  test("first chat reports a stalled redial without sending or dumping stderr", async () => {
+    const got = await firstChatDial(`if [ ! -e "$REQUESTS.once" ]; then
+  : > "$REQUESTS.once"
+  echo '{"ok":false,"error_code":"relay","error_detail":"PRIVATE"}' >&2
+  echo '{"ok":true}' >&2
+  if read -r -t 0.1 request; then echo "$request" >> "$REQUESTS"; fi
+  exit 1
+fi
+echo '{"progress":{"stage":"machine","text":"PRIVATE"}}' >&2
+echo '{"progress":{"stage":"waking"}}' >&2
+echo '{"progress":{"stage":"waking"}}' >&2
+echo '{"progress":{"stage":"retrying"}}' >&2
+echo '{"progress":{"stage":"PRIVATE"}}' >&2
+echo '{"progress":{"stage":"access"}}' >&2`);
+    expect(got.requests).toEqual([]);
+    expect(got.error).toContain("the client's dial never connected");
+    expect(got.error).toMatch(/dial 1: failed relay.*dial 2: machine.*waking.*retrying.*access/);
+    expect(got.error.match(/waking/g)).toHaveLength(1);
+    expect(got.error).not.toContain("PRIVATE");
+  });
+
   test("passes on the carrier route and the daemon's answer, with the dial's own connect time", async () => {
     const { dir, bin } = fakeCmux(`echo '{"ok":true,"path_state":"relay","route":"carrier"}' >&2
 echo 'cloud.connect route=carrier machine=vm_x phase=connect outcome=ok ms=812' >&2
@@ -1593,6 +1697,108 @@ describe("guest carrier timeline", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  // Run only the existing journal pipeline. No guest, system journal or privileged command.
+  const stream = "a".repeat(32);
+  function journalRow(ms: number, pid: string, message: string, sender = stream) {
+    return JSON.stringify({
+      __MONOTONIC_TIMESTAMP: String(ms * 1000), _PID: pid, _STREAM_ID: sender, MESSAGE: "cmux-tui: " + message,
+    });
+  }
+  function relayFacts(rows: Array<[number, string, string] | string>) {
+    const input = rows.map(row => typeof row === "string" ? row : journalRow(...row)).join("\n") + "\n";
+    const filter = journey.guestCarrierJournal("vm_test");
+    const r = spawnSync("sh", ["-c", filter], { input, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    const out = "guest_now 20000 10000\n" + r.stdout;
+    const facts = journey.guestTimelineFacts(out, 15000, 19950, 20050);
+    expect(facts.uncertainty_ms).toBe(50);
+    expect(JSON.stringify(facts)).not.toMatch(/PRIVATE|vm_test|example/);
+    return facts.events;
+  }
+
+  const admitted = "carrier grants admitted for vm_test";
+  const relay = "relay registration on relay+do://example: ";
+  const registered = relay + "registered on slot PRIVATE after 624 ms";
+  test("failure facts keep registration and retry times even after eight unrelated messages", () => {
+    const rows: Array<[number, string, string]> = [
+      [100, "4", admitted], [200, "4", registered],
+      [210, "4", registered], [250, "4", relay + "attempt 1 failed, retrying in 5000 ms: PRIVATE"],
+      [300, "4", relay + "attempt 2 failed, retrying in 5000 ms: PRIVATE"],
+      [5500, "4", relay + "registered again, 5200 ms after the drop, on slot PRIVATE after 5400 ms and 1 failed attempt"],
+      [5700, "4", relay + "renewing the registration failed, retrying in 5000 ms: PRIVATE"],
+    ];
+    for (let i = 0; i < 12; i++) rows.push([6000 + i, "4", "carrier ticket: issued"]);
+    const events = relayFacts(rows);
+    expect(events.slice(0, 5)).toEqual([
+      { event: "guest boot", ms: -5000 }, { event: "relay_registered", ms: -4800 },
+      { event: "relay_attempt_failed", ms: -4700 }, { event: "relay_registered", ms: 500 },
+      { event: "relay_renewal_failed", ms: 700 },
+    ]);
+    expect(events.slice(5)).toEqual(Array.from({ length: 8 }, (_, i) => ({ event: "journal:carrier", ms: 1004 + i })));
+  });
+
+  test("relay evidence requires a matching admission, sender and time in the retained journal", () => {
+    const cases: Array<Array<[number, string, string]>> = [
+      [[100, "4", registered]],
+      [[100, "4", admitted + "2"], [200, "4", registered]],
+      [[100, "4", admitted], [200, "5", registered]],
+      [[100, "", admitted], [200, "", registered]],
+      [[200, "4", admitted], [100, "4", registered]],
+      [[100, "4", admitted], [200, "4", registered], [300, "4", "carrier grants refused (PRIVATE)"]],
+      [[100, "4", admitted], [200, "4", relay + "attempt failed: registered on slot PRIVATE"]],
+    ];
+    for (const rows of cases) expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("a reused PID cannot carry a grant into a new journal stream", () => {
+    const grant = journalRow(100, "4", admitted);
+    const ack = journalRow(200, "4", registered, "b".repeat(32));
+    for (const rows of [[grant, ack], [journalRow(100, "4", admitted, ""), journalRow(200, "4", registered, "")]]) {
+      expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+    }
+  });
+
+  test("a session host exit closes the inherited stderr stream's grant until the next admission", () => {
+    const exit = journalRow(300, "4", "session host 42 exited after 100 ms").replace("cmux-tui:", "cmux-host:");
+    const events = relayFacts([
+      [100, "4", admitted], [200, "4", registered], exit, [400, "4", registered],
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4800 }]);
+    expect(relayFacts([[100, "4", admitted], exit, [400, "4", admitted], [500, "4", registered]])
+      .filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4500 }]);
+  });
+
+  test("a different service invocation cannot inherit an admission", () => {
+    const grant = JSON.parse(journalRow(100, "4", admitted));
+    const ack = JSON.parse(journalRow(200, "4", registered));
+    const events = relayFacts([
+      JSON.stringify({ ...grant, _SYSTEMD_INVOCATION_ID: "c".repeat(32) }),
+      JSON.stringify({ ...ack, _SYSTEMD_INVOCATION_ID: "d".repeat(32) }),
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("an older grant cannot supersede a newer grant and malformed or truncated rows cannot prove registration", () => {
+    const grant = journalRow(100, "4", admitted);
+    const ack = journalRow(200, "4", registered);
+    const other = journalRow(300, "4", admitted + "2");
+    for (const rows of [
+      [grant, ack, other], [other, grant, ack], [grant, ack, journalRow(150, "4", registered)],
+      [grant, ack.slice(0, -1)], [grant, other.slice(0, -1), ack], [grant, journalRow(NaN, "4", registered)],
+      [grant, journalRow(1e14, "4", registered)], [grant, journalRow(12000, "4", registered)],
+      [grant, ...Array(400).fill(journalRow(150, "4", "carrier ticket: issued")), ack].slice(-400),
+    ]) expect(relayFacts(rows).filter(e => e.event.startsWith("relay_"))).toEqual([]);
+  });
+
+  test("the newest matching admission starts fresh and the journal stays in boot-clock order", () => {
+    const events = relayFacts([
+      [100, "4", admitted], [200, "4", registered], [300, "4", admitted + "2"],
+      [400, "5", admitted], [450, "4", registered], [500, "5", registered],
+    ]);
+    expect(events.filter(e => e.event.startsWith("relay_"))).toEqual([{ event: "relay_registered", ms: -4500 }]);
+    expect(events.map(e => e.ms)).toEqual([-5000, -4900, -4800, -4700, -4600, -4550, -4500, -4500]);
   });
 
   test("the journal field reader reads a message past its escaped quotes", () => {

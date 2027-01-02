@@ -6,7 +6,7 @@
 // (InspectorTiming.tsx), read from acpmux's history when the tab opens.
 // A message that carries a Point at Element pick names the element on its row,
 // and Pointed shows only those rows (inspectorModel.ts pointedElements).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EventRecord } from "./eventRecord";
 import { useT } from "./i18n";
 import { useSessionScopedState } from "./useSessionScopedState";
@@ -27,7 +27,12 @@ export type ExportOutcome = "saved" | "cancelled" | "unavailable";
 
 /** Re-reads the wire log at most once per frame while the inspector is open. */
 function useWireEntries(wire: AcpWireLog): WireEntry[] {
+  const [trackedWire, setTrackedWire] = useState(wire);
   const [entries, setEntries] = useState(() => wire.entries());
+  if (trackedWire !== wire) {
+    setTrackedWire(wire);
+    setEntries(wire.entries());
+  }
   useEffect(() => {
     let frame: number | undefined;
     let pending = false;
@@ -141,10 +146,32 @@ export function Inspector({
   const firstControlRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     mounted.current = true;
-    firstControlRef.current?.focus();
     return () => {
       mounted.current = false;
       exportGeneration.current += 1;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const control = firstControlRef.current;
+    if (!control) return;
+    const doc = control.ownerDocument;
+    const focusControl = () => {
+      if (isPageHidden(doc)) return false;
+      control.focus();
+      return true;
+    };
+    if (focusControl()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusControl();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
     };
   }, []);
   useEffect(() => {

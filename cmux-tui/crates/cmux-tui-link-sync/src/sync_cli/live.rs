@@ -490,8 +490,7 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     let refused: Refused = Arc::default();
     {
         let (refused, stop_tx) = (refused.clone(), stop_tx.clone());
-        crate::link::managed::when_forbidden(move || {
-            let why = crate::localization::catalog().remote_client.cp_managed_off;
+        crate::host::when_transfer_forbidden(move |why| {
             *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.to_owned());
             let _ = stop_tx.try_send(());
         });

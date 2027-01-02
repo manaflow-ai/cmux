@@ -179,7 +179,7 @@ impl UpstreamSender {
     /// Records a frame the caller dropped before sending (for example its
     /// send queue was full): the reference chain breaks as for a paced drop.
     pub fn drop_frame(&mut self) {
-        self.frames_dropped += 1;
+        self.frames_dropped = self.frames_dropped.saturating_add(1);
         self.chain_broken = true;
         self.keyframe_requested = true;
     }
@@ -209,8 +209,9 @@ impl UpstreamSender {
             ltr_token: None,
             access_unit: access_unit.to_vec(),
         };
-        let data_shards =
-            (FRAME_PREFIX_LEN + access_unit.len()).div_ceil(self.packetizer.shard_len());
+        let data_shards = FRAME_PREFIX_LEN
+            .saturating_add(access_unit.len())
+            .div_ceil(self.packetizer.shard_len());
         let parity = if self.fec { parity_for(data_shards, self.loss, independent) } else { 0 };
         let frame = self.next_frame;
         let frame_flags = if independent { flags::KEYFRAME } else { 0 };
@@ -218,10 +219,11 @@ impl UpstreamSender {
         self.next_frame = self.next_frame.wrapping_add(1).max(1);
         let mut bits = 0i64;
         for (i, d) in packets.datagrams.iter().enumerate() {
-            let seq = packets.first_transport_seq.wrapping_add(i as u16);
+            let seq =
+                packets.first_transport_seq.wrapping_add(u16::try_from(i).unwrap_or(u16::MAX));
             self.cc.on_sent_bytes(seq, now_us, d.len());
             self.loss_meter.on_sent(seq);
-            bits = bits.saturating_add(d.len() as i64 * 8);
+            bits = bits.saturating_add((d.len() as i64).saturating_mul(8));
         }
         self.budget_bits = self.budget_bits.saturating_sub(bits);
         if self.last_sent.is_none_or(|last| last <= self.acked_frame) {
@@ -234,7 +236,7 @@ impl UpstreamSender {
             self.chain_broken = false;
             self.keyframe_requested = false;
         }
-        self.frames_sent += 1;
+        self.frames_sent = self.frames_sent.saturating_add(1);
         self.remember(frame, &packets.datagrams);
         Ok(Some(packets.datagrams))
     }
@@ -279,7 +281,9 @@ impl UpstreamSender {
                     break;
                 }
                 let datagrams = entry.remove();
-                self.history_bytes -= datagrams.iter().map(Vec::len).sum::<usize>();
+                self.history_bytes = self
+                    .history_bytes
+                    .saturating_sub(datagrams.iter().map(Vec::len).sum::<usize>());
             }
         }
         // Requests that predate the host's receipt of the last keyframe are
@@ -307,7 +311,8 @@ impl UpstreamSender {
                     if let Ok((header, _)) = DatagramHeader::decode(d) {
                         self.cc.on_retransmitted(header.transport_seq);
                     }
-                    self.budget_bits = self.budget_bits.saturating_sub(d.len() as i64 * 8);
+                    self.budget_bits =
+                        self.budget_bits.saturating_sub((d.len() as i64).saturating_mul(8));
                     resends.push(d.clone());
                 }
             }
@@ -327,11 +332,13 @@ impl UpstreamSender {
     /// [`BURST_US`] worth (at least one datagram).
     fn refill(&mut self, now_us: u64) {
         let target = self.target_bps(now_us);
-        let cap = (target.saturating_mul(BURST_US) / 1_000_000)
-            .max(self.packetizer.shard_len() as u64 * 8) as i64;
+        let cap_u64 = (target.saturating_mul(BURST_US) / 1_000_000)
+            .max((self.packetizer.shard_len() as u64).saturating_mul(8));
+        let cap = i64::try_from(cap_u64).unwrap_or(i64::MAX);
         let earned = self.last_refill_us.map_or(cap, |last| {
             let elapsed = now_us.saturating_sub(last);
-            (u128::from(target) * u128::from(elapsed) / 1_000_000).min(cap as u128) as i64
+            let raw = u128::from(target).saturating_mul(u128::from(elapsed)) / 1_000_000;
+            i64::try_from(raw.min(u128::from(cap_u64))).unwrap_or(cap)
         });
         self.last_refill_us = Some(now_us);
         self.budget_bits = self.budget_bits.saturating_add(earned).min(cap);
@@ -343,10 +350,11 @@ impl UpstreamSender {
             return;
         }
         self.history.insert(frame, datagrams.to_vec());
-        self.history_bytes += bytes;
+        self.history_bytes = self.history_bytes.saturating_add(bytes);
         while self.history.len() > HISTORY_FRAMES || self.history_bytes > HISTORY_BYTES {
             let Some((_, old)) = self.history.pop_first() else { break };
-            self.history_bytes -= old.iter().map(Vec::len).sum::<usize>();
+            self.history_bytes =
+                self.history_bytes.saturating_sub(old.iter().map(Vec::len).sum::<usize>());
         }
     }
 }

@@ -104,8 +104,8 @@ env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
-# The publish, publish-tree and mark-tree-commits jobs use the nightly runners
-# on the first attempt of a tree request or a push to either nightly branch.
+# The publish and marker jobs use the credentialed deploy route; other trunk
+# controls use the nightly-owned labels on either nightly branch.
 jobs:
   reject-untrusted-pin-ref:
     name: refuse cmux-tui pin ref
@@ -657,7 +657,7 @@ jobs:
           VARIANT: ${{ steps.variant.outputs.variant }}
           # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
           # label, anything else follows the Linux overflow switch.
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-need-secret-nightly', 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-need-xl', 'cmux-linux') }}
         run: |
           set -euo pipefail
           superseded=false
@@ -1214,7 +1214,7 @@ jobs:
           TREE_READY: ${{ needs.tree-preflight.outputs.tree_ready }}
           DAEMON_TESTED: ${{ needs.tree-preflight.outputs.daemon_tested }}
           # As noted above ("Only defer to a publisher queued on ...").
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-need-secret-nightly', 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-need-xl', 'cmux-linux') }}
           # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-more-owner-lease-duration.md
           OWNER_LEASE_MINUTES: 55
         run: |
@@ -1764,7 +1764,7 @@ jobs:
       # min into the fat-LTO legs on attempts 1 and 2 alike (cmuxterm-hq#36618), so no tree published from 07:42Z
       # and the Cloud image roll was never requested (deploy lag 259 min, bound 180). runner_pool.py keeps the
       # nightly JIT label on-demand: "a long or one-off job there costs more to re-run than spot saves".
-      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       # FEED_LEGS_OFF_SHARED_POOL: on the feed refs (NIGHTLY, RC, release, the base's tree) the legs take the
       # retry runner (the nightly's one-job label) from attempt 1, never the shared cmux-linux queue: RC
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
@@ -1929,7 +1929,7 @@ jobs:
       build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
       linux_runner: cmux-linux
-      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       linux_retry_now: true
 
   queued-leg-watch:
@@ -1954,7 +1954,7 @@ jobs:
     needs: [tree-preflight, tree-owner-wait]
     # The trunk run's own one-job label, never plain cmux-linux behind the bulk backlog
     # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 45
     # The watch runs on push only and reads pool tokens: a push names the routing environment
     # (tests/test_supplychain_security.py).
@@ -2073,7 +2073,7 @@ jobs:
       cold_darwin_reroute: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') }}
       linux_runner: cmux-linux
       # As noted above ("LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on ...").
-      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       # FEED_LEGS_OFF_SHARED_POOL: on the feed refs (NIGHTLY, RC, release, the base's tree) the legs take the
       # retry runner (the nightly's one-job label) from attempt 1, never the shared cmux-linux queue: RC
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
@@ -2116,7 +2116,7 @@ jobs:
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
       cold_darwin_reroute: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') }}
       linux_runner: cmux-linux
-      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
 
 
@@ -2560,7 +2560,7 @@ jobs:
     needs: [tree-preflight, build, build-intel]
     # One API read and at most one post. Pull requests take the shared pool; trunk runs take their own one-job
     # label, never plain cmux-linux behind the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 2
     permissions:
       statuses: write # read and post the non-required cmux-tui/linux-cross status
@@ -2639,7 +2639,7 @@ jobs:
       macos_stubs_ref: ${{ needs.darwin-fallback-plan.outputs.stubs_ref }}
       linux_runner: cmux-linux
       # As noted above ("LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on ...").
-      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       # FEED_LEGS_OFF_SHARED_POOL: on the feed refs (NIGHTLY, RC, release, the base's tree) the legs take the
       # retry runner (the nightly's one-job label) from attempt 1, never the shared cmux-linux queue: RC
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
@@ -2674,7 +2674,7 @@ jobs:
       darwin_builder: ${{ needs.darwin-fallback-plan-intel.outputs.builder }}
       macos_stubs_ref: ${{ needs.darwin-fallback-plan-intel.outputs.stubs_ref }}
       linux_runner: cmux-linux
-      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
 
 
@@ -2706,7 +2706,7 @@ jobs:
       cancel-in-progress: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !(startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel')) && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') }}
     name: cmux_next_ daemon tests
     # Why: docs/ci/cmux-tui-artifacts-workflow-notes/daemon-tests.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
     # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-daemon-job-time-budget.md
     timeout-minutes: 90
     # A feat-cmux-next push saves this job's cargo build to the CI cache bucket for ci/steps.toml's
@@ -6196,8 +6196,9 @@ jobs:
     name: mark the commits whose tree is ready
     needs: [tree-preflight, publish-tree]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') && inputs.rc_dry != 'intel' && !inputs.no_publish }}
-    # This gate writes the exact commit marker and uses the nightly Linux release signing key.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # This gate writes R2 objects and signed Linux release aliases. Keep it on the same
+    # credentialed deploy route as publish, away from Nightly's promotion controls (owner #11696; staged test #11700).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # frozen-label: credentialed job (R2 publish and release aliases)
     timeout-minutes: 10
     permissions:
       contents: read

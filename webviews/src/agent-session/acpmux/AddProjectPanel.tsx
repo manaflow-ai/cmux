@@ -1,8 +1,9 @@
 import { KeyHint } from "../../ui/KeyHint";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Dialog } from "../../ui/Dialog";
 import { KeyboardScope } from "../../ui/KeyboardScope";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useAutoRetry } from "./autoRetry";
 import { browseFailureMessage } from "./browseFailureModel";
 import { useT } from "./i18n";
@@ -20,18 +21,20 @@ export type BrowseRequest = { deferPick?: boolean };
 export type AddProjectPanelProps = {
   host?: ProjectDirectoryHost;
   localName?: string;
-  peers?: string[];
+  peers?: readonly string[];
   /** Existing native folder chooser, used until a reviewed directory-list host operation exists. */
   onBrowse?(request?: BrowseRequest): Promise<BrowseResult> | BrowseResult | void;
   onPick(path: string): void;
   onClose(): void;
 };
 
+const EMPTY_PEERS: readonly string[] = [];
+
 /** One command panel: its header, input and footer stay in place while its list changes. */
 export function AddProjectPanel({
   host = projectDirectoryHost,
   localName,
-  peers = [],
+  peers = EMPTY_PEERS,
   onBrowse,
   onPick,
   onClose,
@@ -60,8 +63,28 @@ export function AddProjectPanel({
       revealRequest.current += 1;
     };
   }, []);
-  useEffect(() => {
-    input.current?.focus();
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const doc = field.ownerDocument;
+    const focusInput = () => {
+      if (isPageHidden(doc)) return false;
+      field.focus();
+      return true;
+    };
+    if (focusInput()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusInput();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [step, directory?.path]);
   useEffect(() => {
     if (step !== "directory") return;
@@ -136,10 +159,15 @@ export function AddProjectPanel({
             disabled: false,
           }));
   const typed = query.trim().toLocaleLowerCase();
-  const shown = choices.filter((choice) => choice.label.toLocaleLowerCase().includes(typed));
   // By id: the Combobox asks whether each suggestion is disabled on every key, and a folder of
   // thousands asked by a scan of the list each time cost a key half a second.
-  const choiceById = new Map(choices.map((choice) => [choice.id, choice]));
+  const choiceById = new Map<string, (typeof choices)[number]>();
+  const suggestionIds: string[] = [];
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    choiceById.set(choice.id, choice);
+    if (!typed || choice.label.toLocaleLowerCase().includes(typed)) suggestionIds.push(choice.id);
+  }
   const chooseFolder = () => {
     if (host.list) {
       setStep("directory");
@@ -247,7 +275,7 @@ export function AddProjectPanel({
         <Combobox
           key={`${step}:${directory?.path ?? ""}`}
           inputRef={input}
-          suggestions={shown.map((choice) => choice.id)}
+          suggestions={suggestionIds}
           onQuery={setQuery}
           onSubmit={select}
           onCancel={onClose}
@@ -292,7 +320,7 @@ export function AddProjectPanel({
             </>
           ) : revealError ? (
             <span>{revealError}</span>
-          ) : shown.length === 0 ? (
+          ) : suggestionIds.length === 0 ? (
             t("project.emptyFolder")
           ) : null}
         </output>

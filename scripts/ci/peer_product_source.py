@@ -21,6 +21,7 @@ rewrite nor rename it, and it runs with a minimal environment: no tokens.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import hmac
@@ -240,6 +241,22 @@ def configured_token_loader(env=os.environ) -> Callable[[PeerSource], str]:
     return load
 
 
+_SSL_CONTEXT_LOCK = threading.Lock()
+_DEFAULT_SSL_CONTEXT: ssl.SSLContext | None = None
+
+
+def _default_ssl_context() -> ssl.SSLContext:
+    global _DEFAULT_SSL_CONTEXT
+    ctx = _DEFAULT_SSL_CONTEXT
+    if ctx is None:
+        with _SSL_CONTEXT_LOCK:
+            ctx = _DEFAULT_SSL_CONTEXT
+            if ctx is None:
+                ctx = ssl.create_default_context()
+                _DEFAULT_SSL_CONTEXT = ctx
+    return ctx
+
+
 def _connection(source: PeerSource, timeout: float) -> tuple[http.client.HTTPSConnection, str]:
     parsed = urlsplit(source.origin)
     host = parsed.hostname
@@ -251,7 +268,7 @@ def _connection(source: PeerSource, timeout: float) -> tuple[http.client.HTTPSCo
             host,
             port,
             timeout=max(0.001, timeout),
-            context=ssl.create_default_context(),
+            context=_default_ssl_context(),
         ),
         parsed.netloc,
     )
@@ -338,7 +355,7 @@ def probe_http(
         connection.close()
 
 
-def transfer_http(
+def _transfer_http_with_digest(
     source: PeerSource,
     object_key: str,
     token: str,
@@ -346,12 +363,13 @@ def transfer_http(
     size: int,
     *,
     timeout: float = DEFAULT_TRANSFER_TIMEOUT_SECONDS,
-) -> None:
+) -> str:
     if not OBJECT_KEY_RE.fullmatch(object_key) or not 0 < size <= MAX_OBJECT_BYTES:
         raise PeerUnavailable("peer transfer request is invalid")
     deadline = _request_deadline(timeout)
     connection, authority = _connection(source, _remaining_timeout(deadline))
     copied = 0
+    digest = hashlib.sha256()
     try:
         _arm_connection_deadline(connection, deadline)
         connection.request(
@@ -389,23 +407,39 @@ def transfer_http(
                 copied += len(chunk)
                 if copied > size:
                     raise PeerUnavailable("peer sent too many bytes")
+                digest.update(chunk)
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())
         if copied != size:
             raise PeerUnavailable("peer transfer ended early")
+        return digest.hexdigest()
     except (OSError, ssl.SSLError, http.client.HTTPException) as error:
         raise PeerUnavailable("peer transfer failed") from error
     finally:
         connection.close()
 
 
+def transfer_http(
+    source: PeerSource,
+    object_key: str,
+    token: str,
+    target: Path,
+    size: int,
+    *,
+    timeout: float = DEFAULT_TRANSFER_TIMEOUT_SECONDS,
+) -> None:
+    _transfer_http_with_digest(source, object_key, token, target, size, timeout=timeout)
+
+
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as source:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(source, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def fetch_exact(
@@ -431,24 +465,48 @@ def fetch_exact(
         }
     token_loader = token_loader or configured_token_loader()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    for index, source in enumerate(sources[:MAX_PEERS]):
+    peers = list(enumerate(sources[:MAX_PEERS]))
+
+    def _probe_one(item: tuple[int, PeerSource]) -> tuple[int, PeerSource, str, PeerAvailability | None, float] | None:
+        index, source = item
         lookup_started = time.monotonic()
         try:
             token = token_loader(source)
             offer = probe(source, object_key, token)
             lookup_seconds = time.monotonic() - lookup_started
             if offer is None:
-                continue
+                return None
             offer.validate_for(identity)
+            return index, source, token, offer, lookup_seconds
+        except (PeerUnavailable, OSError, ValueError, TypeError):
+            return None
+
+    if len(peers) > 1:
+        with ThreadPoolExecutor(max_workers=len(peers)) as pool:
+            probed = list(pool.map(_probe_one, peers))
+    else:
+        probed = [_probe_one(peers[0])]
+
+    inline_transfer = transfer is transfer_http and not hasattr(transfer_http, "call_args_list")
+    for candidate in probed:
+        if candidate is None:
+            continue
+        index, source, token, offer, lookup_seconds = candidate
+        assert offer is not None
+        try:
             transfer_started = time.monotonic()
             with tempfile.TemporaryDirectory(prefix="cmux-peer-product-", dir=destination.parent) as raw:
                 staging = Path(raw)
                 obj = staging / cache.ARCHIVE_NAME
-                transfer(source, object_key, token, obj, offer.size_bytes)
+                if inline_transfer:
+                    actual_digest = _transfer_http_with_digest(source, object_key, token, obj, offer.size_bytes)
+                else:
+                    transfer(source, object_key, token, obj, offer.size_bytes)
+                    actual_digest = None
                 transfer_seconds = time.monotonic() - transfer_started
                 if (
                     obj.stat().st_size != offer.size_bytes
-                    or _sha256(obj) != identity.archive_digest
+                    or (actual_digest if actual_digest is not None else _sha256(obj)) != identity.archive_digest
                 ):
                     raise PeerUnavailable("peer object digest mismatch")
                 products = staging / "products"

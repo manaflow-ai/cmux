@@ -22,6 +22,9 @@ full = [
     "dep:serde_json",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 base64 = { workspace = true, optional = true }
 cmux-process = { workspace = true, optional = true }

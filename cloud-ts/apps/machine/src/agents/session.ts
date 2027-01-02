@@ -29,7 +29,7 @@ export class AcpSession implements AgentSession {
   private queue: Item[] = [];
   private busy = false;
   private cancelled = false; // cancel arrived during the current turn
-  private closed = false;
+  private readonly lifetime = new AbortController();
   /** A session/load is replaying history: dropped ("drop"), or shown past the turns the thread already has. */
   private replay: "drop" | { skip: number; turns: number; user: string | null } | null = null;
   private lastConfig = "";
@@ -209,7 +209,7 @@ export class AcpSession implements AgentSession {
   // ---------- coming back ----------
 
   private ensure(reason: string): Promise<void> {
-    if (this.closed) return Promise.reject(new Error("session closed"));
+    if (this.lifetime.signal.aborted) return Promise.reject(new Error("session closed"));
     if (this.acp && !this.acp.exited) return Promise.resolve();
     this.reviving ??= this.revive(reason).finally(() => {
       this.reviving = null;
@@ -232,7 +232,12 @@ export class AcpSession implements AgentSession {
     const wanted = o.acpSessionId ?? this.acpSessionId;
     mkdirSync(cwd, { recursive: true });
     const watch = o.replay?.watch;
-    const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch));
+    const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch, this.lifetime.signal));
+    // A move can release this session after initialize answered but before we own the process.
+    if (this.lifetime.signal.aborted) {
+      acp.abortInitialization();
+      throw new Error("session closed");
+    }
     watch?.step("program_answered", acp);
     const mcpServers = this.host.mcpServers(cwd) as unknown as Json[];
     this.acp = acp;
@@ -307,7 +312,7 @@ export class AcpSession implements AgentSession {
     this.busy = true;
     this.emit({ t: "status", status: "working" });
     let item: Item | undefined = first;
-    while (item && !this.closed) {
+    while (item && !this.lifetime.signal.aborted) {
       await this.turn(item);
       item = this.queue.shift();
       if (item) this.emitQueue();
@@ -413,7 +418,7 @@ export class AcpSession implements AgentSession {
   }
 
   close() {
-    this.closed = true;
+    this.lifetime.abort();
     this.settleCards();
     const acp = this.acp;
     this.acp = null;

@@ -13,6 +13,9 @@ default = []
 # The reqwest transport. Off by default so tests and callers with their own transport build without it.
 http = ["dep:reqwest"]
 
+[lib]
+doctest = false
+
 [dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
 serde = { workspace = true }

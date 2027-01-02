@@ -68,12 +68,12 @@ fn is_help(word: &str) -> bool {
 
 /// Runs `stop` once an administrator forbids file transfer, for a server that goes on copying after
 /// its command was let through (`live serve`, `project serve`).
-pub(super) fn when_forbidden(stop: impl FnOnce() + Send + 'static) {
+pub(super) fn when_forbidden(stop: Box<dyn FnOnce(&'static str) + Send>) {
     let watch = move || {
         while !cmux_config::managed::locked(POLICY) {
             std::thread::sleep(RECHECK);
         }
-        stop();
+        stop(crate::localization::catalog().remote_client.cp_managed_off);
     };
     if let Err(error) = std::thread::Builder::new().name("managed-transfer".into()).spawn(watch) {
         eprintln!("cmux link: the file transfer policy is not watched: {error}");

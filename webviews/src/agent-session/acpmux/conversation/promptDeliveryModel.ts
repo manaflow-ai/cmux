@@ -78,9 +78,7 @@ export function usePendingShown(delivery: PromptDelivery | undefined, queued = f
   // Once it went again by itself, its next try keeps the row from its first frame: no footer
   // flashing between tries.
   const again = resendsItself(delivery);
-  useEffect(() => {
-    if (again && !late) setLate(true);
-  }, [again, late]);
+  if (again && !late) setLate(true);
   if (again) return true;
   return sending && late && !queued;
 }

@@ -251,7 +251,7 @@ pub(super) fn secret_at(top: &Path, relative: &str) -> Option<Why> {
 /// `AgentPaneCloudFolderRefusal.secretFolders`, which refuses home's as a
 /// selected folder (a test reads that list and compares): one list for both.
 /// A project's own `.cargo/` and `.docker/` stay here too.
-const CREDENTIAL_FOLDERS: &[&str] = &[
+pub(super) const CREDENTIAL_FOLDERS: &[&str] = &[
     ".ssh",
     ".aws",
     ".gnupg",
@@ -414,8 +414,26 @@ pub fn secret_text(top: &Path, relative: &str) -> Option<&'static str> {
 /// a selected folder the App refuses too (`AgentPaneCloudFolderRefusal.secretFolder`), which
 /// `cloud start-chat --from-folder` checks before any machine is made.
 pub fn home_credential_folder(folder: &str, home: &str) -> Option<&'static str> {
+    let home_trimmed = home.trim_end_matches('/');
+    if within(home_trimmed, folder) {
+        return CREDENTIAL_FOLDERS.first().copied();
+    }
+    if !within(folder, home_trimmed) {
+        return None;
+    }
+    if folder.is_ascii() && home_trimmed.is_ascii() {
+        let rel_folder = if home_trimmed.is_empty() {
+            folder.strip_prefix('/').unwrap_or(folder)
+        } else {
+            folder.get(home_trimmed.len().saturating_add(1)..).unwrap_or("")
+        };
+        return CREDENTIAL_FOLDERS
+            .iter()
+            .copied()
+            .find(|relative| within(relative, rel_folder) || within(rel_folder, relative));
+    }
     CREDENTIAL_FOLDERS.iter().copied().find(|relative| {
-        let secret = format!("{}/{relative}", home.trim_end_matches('/'));
+        let secret = format!("{home_trimmed}/{relative}");
         within(&secret, folder) || within(folder, &secret)
     })
 }

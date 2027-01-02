@@ -253,6 +253,10 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
     count: 2,
     what: "the composer field grows and shrinks on one spring as a draft gains or loses lines; the field, never a menu",
   },
+  "src/agent-session/acpmux/list/jumpDockMotion.ts": {
+    count: 1,
+    what: "Jump to latest, Jump up, and Needs you ride the composer field's growth curve above the composer hat; never a menu",
+  },
   "src/agent-session/acpmux/composer/composerHandover.ts": {
     count: 3,
     what: "a started chat's composer, its card and its field glide from where New Tab's drew to their place at the bottom; the composer, never a menu",

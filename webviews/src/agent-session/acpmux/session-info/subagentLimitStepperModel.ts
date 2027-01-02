@@ -6,6 +6,7 @@ import { nextSubagentLimitAsk, type SubagentLimitAsk } from "./native/limit";
 
 /// How long a refused change says so.
 const REFUSAL_MS = 4_000;
+const NOOP = () => {};
 
 export type SubagentLimitController = {
   /// The effective value to display, including the latest optimistic request.
@@ -53,15 +54,19 @@ export function useSubagentLimitController({
       askedRef.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  const [trackedChatId, setTrackedChatId] = useState(chatId);
+  if (trackedChatId !== chatId) {
+    setTrackedChatId(chatId);
+    if (asked !== undefined) setAsked(undefined);
+    if (inFlightCount !== 0) setInFlightCount(0);
+    if (refused !== undefined) setRefused(undefined);
+  }
+  useLayoutEffect(() => {
     chatGeneration.current += 1;
     inFlight.current = 0;
     requestSeq.current = 0;
     latestSuccessSeq.current = 0;
     askedRef.current = undefined;
-    setAsked(undefined);
-    setInFlightCount(0);
-    setRefused(undefined);
   }, [chatId]);
   useEffect(() => {
     if (!refused) return;
@@ -69,7 +74,7 @@ export function useSubagentLimitController({
     const dueAt = start + REFUSAL_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
-    let unsubscribe = () => {};
+    let unsubscribe = NOOP;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -153,14 +158,8 @@ export function useSubagentLimitController({
         () => answered(false),
       );
   };
-  return {
+  const controller: SubagentLimitController = {
     max,
-    ...(pendingMax !== undefined ? { pendingMax } : {}),
-    ...(refused !== undefined && refused.chat === chatId
-      ? { state: "failed" as const }
-      : inFlightCount > 0
-        ? { state: "pending" as const }
-        : {}),
     set,
     step: (by) => {
       const from = latestMax.current;
@@ -171,4 +170,8 @@ export function useSubagentLimitController({
     },
     reset: () => set(null),
   };
+  if (pendingMax !== undefined) controller.pendingMax = pendingMax;
+  if (refused !== undefined && refused.chat === chatId) controller.state = "failed";
+  else if (inFlightCount > 0) controller.state = "pending";
+  return controller;
 }

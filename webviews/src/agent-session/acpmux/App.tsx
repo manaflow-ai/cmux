@@ -1444,10 +1444,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Keyed on the chats, not on a snapshot coming in: a new chat resets its snapshot on the handshake
   // (still no chats) a task before the host's arrives.
   const [toolsBeatOver, setToolsBeatOver] = useState(false);
+  if (!toolsBeatOver && clientSnapshot.sessions.length > 0) setToolsBeatOver(true);
   const headerToolsWait = !toolsBeatOver && !initialChat && clientSnapshot.sessions.length === 0;
-  useEffect(() => {
-    if (!toolsBeatOver && clientSnapshot.sessions.length > 0) setToolsBeatOver(true);
-  }, [toolsBeatOver, clientSnapshot]);
   // Publish known host/peer names to `sessionRefs` once the local machine name is known so inline
   // code spans like `org/repo` or `dir/subdir` do not spam `_acpmux/resolve`.
   useEffect(() => {
@@ -1881,14 +1879,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot.origin === "local" && snapshot.summary?.cwd
       ? `${snapshot.sessionId ?? snapshot.summary.sessionId}:local:${snapshot.summary.cwd}`
       : undefined;
+  const githubCwd = snapshot.summary?.cwd;
+  const [trackedGithubContext, setTrackedGithubContext] = useState(() => ({
+    context: githubRepositoryContext,
+    cwd: githubCwd,
+  }));
+  if (trackedGithubContext.context !== githubRepositoryContext || trackedGithubContext.cwd !== githubCwd) {
+    setTrackedGithubContext({ context: githubRepositoryContext, cwd: githubCwd });
+    const immediateRepo = githubRepositoryContext && githubCwd ? knownGithubRepositories.get(githubCwd) : undefined;
+    if (githubRepository !== immediateRepo) setGithubRepository(immediateRepo);
+  }
   useEffect(() => {
-    const cwd = snapshot.summary?.cwd;
-    if (!githubRepositoryContext || !cwd) {
-      setGithubRepository(undefined);
-      return;
-    }
-    // The folder's repo from its last read draws now (no stale links from the previous chat, none popping in late); unknown, nothing links until the read answers.
-    setGithubRepository(knownGithubRepositories.get(cwd));
+    const cwd = githubCwd;
+    if (!githubRepositoryContext || !cwd) return;
     let current = true;
     void callNative<{ repository?: unknown }>("git.githubRepository", { cwd })
       .then((value) => {

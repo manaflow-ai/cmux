@@ -68,7 +68,7 @@ impl Motion {
     /// Reads an `animation` value; `Err` names what is wrong.
     pub fn parse(value: &Value) -> Result<Self, String> {
         if let Some(name) = value.as_str() {
-            return known(MOTION_TOKENS, name).map(Self::Token).ok_or_else(|| {
+            return known_motion_token(name).map(Self::Token).ok_or_else(|| {
                 format!("unknown motion token {name:?} (one of {})", MOTION_TOKENS.join(" "))
             });
         }
@@ -92,7 +92,7 @@ impl Motion {
                 finite(fields.get("duration"), "duration")?.ok_or("duration is a number")?;
             let curve = match fields.get("curve") {
                 None | Some(Value::Null) => CURVES.first().copied().unwrap_or("easeOut"),
-                Some(Value::String(name)) => known(CURVES, name).ok_or_else(|| {
+                Some(Value::String(name)) => known_curve(name).ok_or_else(|| {
                     format!("unknown curve {name:?} (one of {})", CURVES.join(" "))
                 })?,
                 Some(_) => return Err("curve is a string".into()),
@@ -100,6 +100,27 @@ impl Motion {
             return Ok(Self::Timed { duration: clamp(duration, TIME_RANGE), curve });
         }
         Err("a motion object has spring or duration".into())
+    }
+
+    /// True when `value` is already bit-for-bit identical to [`Self::to_value`].
+    fn is_canonical(&self, value: &Value) -> bool {
+        match *self {
+            Self::Token(name) => value.as_str() == Some(name),
+            Self::Spring { response, damping_fraction } => value.as_object().is_some_and(|outer| {
+                outer.len() == 1
+                    && outer.get("spring").and_then(Value::as_object).is_some_and(|s| {
+                        s.len() == 2
+                            && s.get("response").is_some_and(|v| is_canonical_f64(v, response))
+                            && s.get("dampingFraction")
+                                .is_some_and(|v| is_canonical_f64(v, damping_fraction))
+                    })
+            }),
+            Self::Timed { duration, curve } => value.as_object().is_some_and(|m| {
+                m.len() == 2
+                    && m.get("duration").is_some_and(|v| is_canonical_f64(v, duration))
+                    && m.get("curve").and_then(Value::as_str) == Some(curve)
+            }),
+        }
     }
 
     /// The canonical wire value.
@@ -140,17 +161,26 @@ impl Loop {
         let fields = value.as_object().ok_or("a loop is {effect, period?, amount?}")?;
         only_keys(fields, &["effect", "period", "amount"])?;
         let name = fields.get("effect").and_then(Value::as_str).ok_or("loop.effect is a string")?;
-        let &(effect, default_period) =
-            LOOP_EFFECTS.iter().find(|(e, _)| *e == name).ok_or_else(|| {
-                let names: Vec<&str> = LOOP_EFFECTS.iter().map(|(e, _)| *e).collect();
-                format!("unknown loop effect {name:?} (one of {})", names.join(" "))
-            })?;
+        let (effect, default_period) = known_loop_effect(name).ok_or_else(|| {
+            let names: Vec<&str> = LOOP_EFFECTS.iter().map(|(e, _)| *e).collect();
+            format!("unknown loop effect {name:?} (one of {})", names.join(" "))
+        })?;
         let period = finite(fields.get("period"), "loop.period")?.unwrap_or(default_period);
         let amount = finite(fields.get("amount"), "loop.amount")?.unwrap_or(1.0);
         Ok(Self {
             effect,
             period: clamp(period, LOOP_PERIOD_RANGE),
             amount: clamp(amount, LOOP_AMOUNT_RANGE),
+        })
+    }
+
+    /// True when `value` is already bit-for-bit identical to [`Self::to_value`].
+    fn is_canonical(&self, value: &Value) -> bool {
+        value.as_object().is_some_and(|m| {
+            m.len() == 3
+                && m.get("effect").and_then(Value::as_str) == Some(self.effect)
+                && m.get("period").is_some_and(|v| is_canonical_f64(v, self.period))
+                && m.get("amount").is_some_and(|v| is_canonical_f64(v, self.amount))
         })
     }
 
@@ -178,7 +208,7 @@ impl Transition {
     /// Reads a `transition` value: a kind, or `{kind, motion?}`; `Err` names what is wrong.
     pub fn parse(value: &Value) -> Result<Self, String> {
         let kind = |name: &str| {
-            known(TRANSITIONS, name).ok_or_else(|| {
+            known_transition(name).ok_or_else(|| {
                 format!("unknown transition {name:?} (one of {})", TRANSITIONS.join(" "))
             })
         };
@@ -194,6 +224,18 @@ impl Transition {
             Some(m) => Some(Motion::parse(m).map_err(|e| format!("transition.motion: {e}"))?),
         };
         Ok(Self { kind: kind(name)?, motion })
+    }
+
+    /// True when `value` is already bit-for-bit identical to [`Self::to_value`].
+    fn is_canonical(&self, value: &Value) -> bool {
+        match &self.motion {
+            None => value.as_str() == Some(self.kind),
+            Some(motion) => value.as_object().is_some_and(|m| {
+                m.len() == 2
+                    && m.get("kind").and_then(Value::as_str) == Some(self.kind)
+                    && m.get("motion").is_some_and(|mv| motion.is_canonical(mv))
+            }),
+        }
     }
 
     /// The canonical wire value: the bare kind without a motion, else `{kind, motion}`.
@@ -226,6 +268,113 @@ pub fn normalize_prop(key: &str, value: &Value) -> Option<Result<Value, String>>
     })
 }
 
+#[inline]
+fn is_canonical_motion_fast(value: &Value) -> bool {
+    if let Some(name) = value.as_str() {
+        return known_motion_token(name).is_some();
+    }
+    let Some(fields) = value.as_object() else { return false };
+    if fields.len() == 1
+        && let Some(spring) = fields.get("spring").and_then(Value::as_object)
+        && spring.len() == 2
+        && let (Some(r_val), Some(d_val)) = (spring.get("response"), spring.get("dampingFraction"))
+        && let (Some(r), Some(d)) = (r_val.as_f64(), d_val.as_f64())
+    {
+        return r.is_finite()
+            && d.is_finite()
+            && (TIME_RANGE.0..=TIME_RANGE.1).contains(&r)
+            && (DAMPING_RANGE.0..=DAMPING_RANGE.1).contains(&d)
+            && is_canonical_f64(r_val, r)
+            && is_canonical_f64(d_val, d);
+    }
+    if fields.len() == 2
+        && let (Some(dur_val), Some(curve_val)) = (fields.get("duration"), fields.get("curve"))
+        && let (Some(dur), Some(curve)) = (dur_val.as_f64(), curve_val.as_str())
+    {
+        return dur.is_finite()
+            && (TIME_RANGE.0..=TIME_RANGE.1).contains(&dur)
+            && known_curve(curve).is_some()
+            && is_canonical_f64(dur_val, dur);
+    }
+    false
+}
+
+#[inline]
+fn is_canonical_loop_fast(value: &Value) -> bool {
+    let Some(fields) = value.as_object() else { return false };
+    if fields.len() != 3 {
+        return false;
+    }
+    let (Some(eff), Some(per_val), Some(amt_val)) =
+        (fields.get("effect").and_then(Value::as_str), fields.get("period"), fields.get("amount"))
+    else {
+        return false;
+    };
+    let (Some(per), Some(amt)) = (per_val.as_f64(), amt_val.as_f64()) else {
+        return false;
+    };
+    known_loop_effect(eff).is_some()
+        && per.is_finite()
+        && amt.is_finite()
+        && (LOOP_PERIOD_RANGE.0..=LOOP_PERIOD_RANGE.1).contains(&per)
+        && (LOOP_AMOUNT_RANGE.0..=LOOP_AMOUNT_RANGE.1).contains(&amt)
+        && is_canonical_f64(per_val, per)
+        && is_canonical_f64(amt_val, amt)
+}
+
+#[inline]
+fn is_canonical_transition_fast(value: &Value) -> bool {
+    if let Some(name) = value.as_str() {
+        return known_transition(name).is_some();
+    }
+    let Some(fields) = value.as_object() else { return false };
+    fields.len() == 2
+        && fields.get("kind").and_then(Value::as_str).is_some_and(|k| known_transition(k).is_some())
+        && fields.get("motion").is_some_and(is_canonical_motion_fast)
+}
+
+fn sanitize_prop_in_place(prop_key: &'static str, value: &mut Value) -> Result<(), String> {
+    match prop_key {
+        "animation" => {
+            if is_canonical_motion_fast(value) {
+                return Ok(());
+            }
+            let parsed = Motion::parse(value)?;
+            if !parsed.is_canonical(value) {
+                *value = parsed.to_value();
+            }
+            Ok(())
+        }
+        "loop" => {
+            if is_canonical_loop_fast(value) {
+                return Ok(());
+            }
+            let parsed = Loop::parse(value)?;
+            if !parsed.is_canonical(value) {
+                *value = parsed.to_value();
+            }
+            Ok(())
+        }
+        "transition" => {
+            if is_canonical_transition_fast(value) {
+                return Ok(());
+            }
+            let parsed = Transition::parse(value)?;
+            if !parsed.is_canonical(value) {
+                *value = parsed.to_value();
+            }
+            Ok(())
+        }
+        "contentTransition" => {
+            if value.as_str().is_some_and(|name| known_content_transition(name).is_some()) {
+                return Ok(());
+            }
+            Err(format!("{value} is not one of {}", CONTENT_TRANSITIONS.join(" ")))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Normalizes the motion props of every op in a scene batch in place: a valid value in its
 /// canonical form, an invalid one as `null` (no motion, as an unknown value always drew). `null`
 /// stays `null` (an update's delete). Returns one log line per refused prop.
@@ -248,25 +397,9 @@ pub fn sanitize_scene_ops(ops: &mut Value) -> Vec<String> {
                     "contentTransition" => "contentTransition",
                     _ => continue,
                 };
-                // Already-canonical string tokens need no allocation or replacement.
-                match (prop_key, value.as_str()) {
-                    ("animation", Some(name)) if known(MOTION_TOKENS, name).is_some() => continue,
-                    ("transition", Some(name)) if known(TRANSITIONS, name).is_some() => continue,
-                    ("contentTransition", Some(name))
-                        if known(CONTENT_TRANSITIONS, name).is_some() =>
-                    {
-                        continue;
-                    }
-                    _ => {}
-                }
-                if let Some(result) = normalize_prop(prop_key, value) {
-                    match result {
-                        Ok(canonical) => *value = canonical,
-                        Err(error) => {
-                            op_errors.push((prop_key, error));
-                            *value = Value::Null;
-                        }
-                    }
+                if let Err(error) = sanitize_prop_in_place(prop_key, value) {
+                    op_errors.push((prop_key, error));
+                    *value = Value::Null;
                 }
             }
         }
@@ -280,8 +413,157 @@ pub fn sanitize_scene_ops(ops: &mut Value) -> Vec<String> {
     refused
 }
 
+/// Single-pass scene batch sanitizer covering both `particles` choreography validation and
+/// `cmux.motion/1` prop normalization in one walk over `ops` and each op's `props` map.
+/// Preserves exact refusal ordering (particles messages first, then motion messages).
+#[cfg(feature = "engine")]
+pub(crate) fn sanitize_scene_batch(ops: &mut Value) -> Vec<String> {
+    let mut refused = Vec::new();
+    let mut motion_refused = Vec::new();
+    let Some(list) = ops.as_array_mut() else { return refused };
+    let mut op_errors: Vec<(&'static str, String)> = Vec::new();
+    for op in list {
+        let Some(op_map) = op.as_object_mut() else { continue };
+        let mut bad_top: Option<crate::particles::ChoreographyError> = None;
+        let mut bad_ind: Option<crate::particles::ChoreographyError> = None;
+        op_errors.clear();
+        if let Some(props) = op_map.get_mut("props").and_then(Value::as_object_mut) {
+            for (key, value) in props.iter_mut() {
+                if value.is_null() {
+                    continue;
+                }
+                match key.as_str() {
+                    "choreography" => {
+                        if let Err(error) = crate::particles::validate(value) {
+                            *value = Value::Null;
+                            bad_top = Some(error);
+                        }
+                    }
+                    "indicator" => {
+                        if let Some(doc) = value
+                            .as_object_mut()
+                            .and_then(|indicator| indicator.get_mut("choreography"))
+                            .filter(|doc| !doc.is_string() && !doc.is_null())
+                            && let Err(error) = crate::particles::validate(doc)
+                        {
+                            *doc = Value::Null;
+                            bad_ind = Some(error);
+                        }
+                    }
+                    "animation" => {
+                        if let Err(error) = sanitize_prop_in_place("animation", value) {
+                            op_errors.push(("animation", error));
+                            *value = Value::Null;
+                        }
+                    }
+                    "loop" => {
+                        if let Err(error) = sanitize_prop_in_place("loop", value) {
+                            op_errors.push(("loop", error));
+                            *value = Value::Null;
+                        }
+                    }
+                    "transition" => {
+                        if let Err(error) = sanitize_prop_in_place("transition", value) {
+                            op_errors.push(("transition", error));
+                            *value = Value::Null;
+                        }
+                    }
+                    "contentTransition" => {
+                        if let Err(error) = sanitize_prop_in_place("contentTransition", value) {
+                            op_errors.push(("contentTransition", error));
+                            *value = Value::Null;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if bad_top.is_some() || bad_ind.is_some() || !op_errors.is_empty() {
+            let id = op_map.get("id").and_then(Value::as_str).unwrap_or("?");
+            if let Some(error) = bad_top {
+                refused.push(format!("Particles {id}: choreography refused: {error}"));
+            }
+            if let Some(error) = bad_ind {
+                refused.push(format!("row {id}: indicator.choreography refused: {error}"));
+            }
+            for (key, error) in op_errors.drain(..) {
+                motion_refused.push(format!("node {id}: {key} refused ({SCHEMA}): {error}"));
+            }
+        }
+    }
+    if !motion_refused.is_empty() {
+        refused.extend(motion_refused);
+    }
+    refused
+}
+
+#[inline]
+fn is_canonical_f64(value: &Value, expected: f64) -> bool {
+    value.is_f64() && value.as_f64().is_some_and(|n| n.to_bits() == expected.to_bits())
+}
+
 fn f64_value(n: f64) -> Value {
     Number::from_f64(n).map_or(Value::Null, Value::Number)
+}
+
+#[inline]
+fn known_motion_token(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "smooth" => "smooth",
+        "snappy" => "snappy",
+        "none" => "none",
+        "move" => "move",
+        "appear" => "appear",
+        "disappear" => "disappear",
+        "fade" => "fade",
+        "bouncy" => "bouncy",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_curve(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "easeOut" => "easeOut",
+        "easeInOut" => "easeInOut",
+        "linear" => "linear",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_transition(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "opacity" => "opacity",
+        "slide" => "slide",
+        "scale" => "scale",
+        "move" => "move",
+        "pop" => "pop",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_content_transition(value: &str) -> Option<&'static str> {
+    Some(match value {
+        "numericText" => "numericText",
+        "opacity" => "opacity",
+        _ => return None,
+    })
+}
+
+#[inline]
+fn known_loop_effect(value: &str) -> Option<(&'static str, f64)> {
+    Some(match value {
+        "pulse" => ("pulse", 1.2),
+        "breathe" => ("breathe", 3.0),
+        "spin" => ("spin", 2.0),
+        "float" => ("float", 3.0),
+        "wiggle" => ("wiggle", 0.6),
+        "bounce" => ("bounce", 0.9),
+        "shimmer" => ("shimmer", 1.6),
+        _ => return None,
+    })
 }
 
 fn known(table: &[&'static str], name: &str) -> Option<&'static str> {

@@ -232,17 +232,19 @@ async function flushHeldPrompts({
         (error as { handedBack?: unknown } | null)?.handedBack === true ||
         latest.current.keptElsewhere?.(error) === true;
       const waits = chat !== undefined && latest.current.refusedForTrust(error);
-      const rest = waits
-        ? []
-        : now.current.held.filter((item) =>
-            chat === undefined ? item.chat === undefined && item.cwd === entry.cwd : item.chat === chat,
-          );
-      if (rest.length) {
-        const back = new Set(rest.map((item) => item.id));
-        now.current = { ...now.current, held: now.current.held.filter((item) => !back.has(item.id)) };
-        setHeld((list) => list.filter((item) => !back.has(item.id)));
+      let rest: TrustHeldPrompt[] = [];
+      if (!waits && now.current.held.length > 0) {
+        const parted = partitionHeld(now.current.held, (item) =>
+          chat === undefined ? item.chat === undefined && item.cwd === entry.cwd : item.chat === chat,
+        );
+        if (parted.taken.length > 0) {
+          rest = parted.taken;
+          const back = parted.ids;
+          now.current = { ...now.current, held: parted.remaining };
+          setHeld((list) => list.filter((item) => !back.has(item.id)));
+        }
       }
-      const given = [...(handedBack ? [] : [entry]), ...rest];
+      const given = handedBack ? rest : rest.length > 0 ? [entry, ...rest] : [entry];
       if (given.length) latest.current.putBack(given, handedBack);
       break;
     } finally {
@@ -251,6 +253,35 @@ async function flushHeldPrompts({
   }
   flushing.current = false;
   setRounds((count) => count + 1);
+}
+
+const EMPTY_STRINGS: string[] = [];
+
+function partitionHeld(
+  list: readonly TrustHeldPrompt[],
+  match: (entry: TrustHeldPrompt) => boolean,
+): { taken: TrustHeldPrompt[]; remaining: TrustHeldPrompt[]; ids: Set<string> } {
+  const taken: TrustHeldPrompt[] = [];
+  let remaining: TrustHeldPrompt[] | undefined;
+  let ids: Set<string> | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i]!;
+    if (match(item)) {
+      if (!ids) {
+        ids = new Set<string>();
+        remaining = list.slice(0, i);
+      }
+      taken.push(item);
+      ids.add(item.id);
+    } else if (remaining) {
+      remaining.push(item);
+    }
+  }
+  return {
+    taken,
+    remaining: remaining ?? (list as TrustHeldPrompt[]),
+    ids: ids ?? new Set<string>(),
+  };
 }
 
 export function useTrustHeldPrompts({
@@ -369,10 +400,17 @@ export function useTrustHeldPrompts({
   // Same rows until a held prompt comes, goes or changes (the composer's snapshot keeps them).
   const rows = useMemo(() => heldQueueRows(held, chat, cwd), [held, chat, cwd]);
   // Every new chat's held text, whichever folder: the tab's one new chat keeps them.
-  const newChatTexts = useMemo(
-    () => held.filter((entry) => entry.chat === undefined).map((entry) => entry.text),
-    [held],
-  );
+  const newChatTexts = useMemo(() => {
+    let out: string[] | undefined;
+    for (let i = 0; i < held.length; i += 1) {
+      const entry = held[i]!;
+      if (entry.chat === undefined) {
+        if (!out) out = [];
+        out.push(entry.text);
+      }
+    }
+    return out ?? EMPTY_STRINGS;
+  }, [held]);
   return {
     /// Every held prompt, the same list until one comes, goes or changes (`wakingStartingSends`).
     all: held,
@@ -392,7 +430,11 @@ export function useTrustHeldPrompts({
     /// tickets end with it, so they go back into drafts. The one going may still reach acpmux; its draft
     /// copy is only a draft, never sent twice.
     release: () => {
-      const all = [...(going.current ? [going.current] : []), ...now.current.held];
+      const all = going.current
+        ? now.current.held.length > 0
+          ? [going.current, ...now.current.held]
+          : [going.current]
+        : now.current.held.slice();
       going.current = undefined;
       for (const entry of all) released.current.add(entry.id);
       now.current = { ...now.current, held: [] };
@@ -402,13 +444,14 @@ export function useTrustHeldPrompts({
     /// Takes the shown chat's held prompts out, in order, for a start that leaves its folder (Trust's
     /// "continue without folder", #28198): they return to the composer first.
     takeShown: () => {
-      const { chat: shownChat, cwd: shownCwd } = now.current;
-      const taken = now.current.held.filter((entry) => sentIn(entry, shownChat, shownCwd));
-      if (!taken.length) return taken;
-      const ids = new Set(taken.map((entry) => entry.id));
-      now.current = { ...now.current, held: now.current.held.filter((entry) => !ids.has(entry.id)) };
+      const { chat: shownChat, cwd: shownCwd, held: currentHeld } = now.current;
+      if (currentHeld.length === 0) return [];
+      const parted = partitionHeld(currentHeld, (entry) => sentIn(entry, shownChat, shownCwd));
+      if (parted.taken.length === 0) return parted.taken;
+      const ids = parted.ids;
+      now.current = { ...now.current, held: parted.remaining };
       setHeld((list) => list.filter((entry) => !ids.has(entry.id)));
-      return taken;
+      return parted.taken;
     },
     remove: (id: string) => {
       now.current = { ...now.current, held: now.current.held.filter((entry) => entry.id !== id) };
@@ -439,13 +482,18 @@ export function useTrustHeldPrompts({
         going.current = undefined;
         released.current.add(inFlight.id);
       }
-      const held = now.current.held.filter((entry) => entry.chat === undefined);
-      if (held.length) {
-        const ids = new Set(held.map((entry) => entry.id));
-        now.current = { ...now.current, held: now.current.held.filter((entry) => !ids.has(entry.id)) };
-        setHeld((list) => list.filter((entry) => !ids.has(entry.id)));
+      const currentHeld = now.current.held;
+      let taken: TrustHeldPrompt[] = [];
+      if (currentHeld.length > 0) {
+        const parted = partitionHeld(currentHeld, (entry) => entry.chat === undefined);
+        if (parted.taken.length > 0) {
+          taken = parted.taken;
+          const ids = parted.ids;
+          now.current = { ...now.current, held: parted.remaining };
+          setHeld((list) => list.filter((entry) => !ids.has(entry.id)));
+        }
       }
-      return inFlight ? [inFlight, ...held] : held;
+      return inFlight ? (taken.length > 0 ? [inFlight, ...taken] : [inFlight]) : taken;
     },
     /// The held prompts of chat `shownChat` as queue rows, for a chat shown under the id its tab recorded
     /// while unlisted (a waking Cloud machine, cloudWake.ts). Same rows until a prompt comes, goes or
@@ -462,12 +510,14 @@ export function useTrustHeldPrompts({
     /// Takes every prompt waiting for a Cloud machine out, in order: the wake failed, so they go back
     /// into the composer.
     takeWaking: () => {
-      const taken = now.current.held.filter((entry) => entry.waking);
-      if (!taken.length) return taken;
-      const ids = new Set(taken.map((entry) => entry.id));
-      now.current = { ...now.current, held: now.current.held.filter((entry) => !ids.has(entry.id)) };
+      const currentHeld = now.current.held;
+      if (currentHeld.length === 0) return [];
+      const parted = partitionHeld(currentHeld, (entry) => Boolean(entry.waking));
+      if (parted.taken.length === 0) return parted.taken;
+      const ids = parted.ids;
+      now.current = { ...now.current, held: parted.remaining };
       setHeld((list) => list.filter((entry) => !ids.has(entry.id)));
-      return taken;
+      return parted.taken;
     },
     /// The held prompt `id`, for an edit that takes it back into the composer.
     get: (id: string) => now.current.held.find((entry) => entry.id === id),

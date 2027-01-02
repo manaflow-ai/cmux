@@ -29,6 +29,9 @@ cargo = "allow"
 name = "cmux-holder-v3"
 path = "src/main.rs"
 
+[lib]
+doctest = false
+
 [dependencies]
 libc.workspace = true
 

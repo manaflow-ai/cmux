@@ -16,9 +16,14 @@ export function summarizeConnectors(
   servers: readonly { status?: ConnectorStatus }[],
   pendingShown = true,
 ): ConnectorSummary {
-  const failed = servers.filter((server) => server.status === "failed").length;
+  let failed = 0;
+  let pending = 0;
+  for (let i = 0; i < servers.length; i += 1) {
+    const status = servers[i]!.status;
+    if (status === "failed") failed += 1;
+    else if (status === "pending") pending += 1;
+  }
   if (failed > 0) return { kind: "reconnect", count: failed };
-  const pending = servers.filter((server) => server.status === "pending").length;
   if (pending > 0 && pendingShown) return { kind: "connecting", count: pending };
   return { kind: "loaded", count: servers.length };
 }

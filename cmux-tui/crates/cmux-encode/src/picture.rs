@@ -12,12 +12,9 @@ pub struct I420 {
 
 impl I420 {
     pub fn new(width: usize, height: usize) -> Self {
-        Self {
-            width,
-            y: vec![16; width * height],
-            u: vec![128; width * height / 4],
-            v: vec![128; width * height / 4],
-        }
+        let pixels = width.saturating_mul(height);
+        let chroma = pixels >> 2;
+        Self { width, y: vec![16; pixels], u: vec![128; chroma], v: vec![128; chroma] }
     }
 }
 
@@ -34,7 +31,7 @@ pub fn convert_threads() -> usize {
 /// the session's loop thread (a 2-vCPU VM: 1080p convert p95 14.1 ms on two threads, 5.1
 /// on one); half the cores past that, at most four (8 cores: 1.3 ms on one, 0.65 on four).
 pub fn threads_for_cores(cores: usize) -> usize {
-    if cores <= 2 { 1 } else { (cores / 2).min(4) }
+    if cores <= 2 { 1 } else { (cores >> 1).min(4) }
 }
 
 /// Converts a BGRX rectangle (rows of `w * 4` bytes, `h` rows) into `dst` at (`x`, `y`).
@@ -51,32 +48,42 @@ pub fn bgrx_rect_to_i420(
     if w == 0 || h == 0 {
         return;
     }
-    let (dw, cw) = (dst.width, dst.width / 2);
-    let bands = h / 2;
-    let src_band_bytes = 2 * w * 4;
-    let y_band_bytes = 2 * dw;
+    let (dw, cw) = (dst.width, dst.width >> 1);
+    let bands = h >> 1;
+    let src_band_bytes = w.saturating_mul(8);
+    let y_band_bytes = dw.saturating_mul(2);
     let Some(src_used) = src.get(..bands.saturating_mul(src_band_bytes)) else {
         return;
     };
-    let Some(y_area) = dst.y.get_mut(y * dw..(y + h) * dw) else {
+    let y_end = y.saturating_add(h);
+    let Some(y_area) = dst.y.get_mut(y.saturating_mul(dw)..y_end.saturating_mul(dw)) else {
         return;
     };
-    let Some(u_area) = dst.u.get_mut((y / 2) * cw..((y + h) / 2) * cw) else {
+    let Some(u_area) = dst.u.get_mut((y >> 1).saturating_mul(cw)..(y_end >> 1).saturating_mul(cw))
+    else {
         return;
     };
-    let Some(v_area) = dst.v.get_mut((y / 2) * cw..((y + h) / 2) * cw) else {
+    let Some(v_area) = dst.v.get_mut((y >> 1).saturating_mul(cw)..(y_end >> 1).saturating_mul(cw))
+    else {
         return;
     };
     // Small rects (the marker) are cheaper on one thread than the spawn cost.
-    if threads <= 1 || w * h < 256 * 1024 {
+    if threads <= 1 || w.saturating_mul(h) < 256 * 1024 {
         convert_strip(src_used, y_area, u_area, v_area, dw, cw, x, w);
         return;
     }
     let per_bands = bands.div_ceil(threads);
-    let s_chunks = src_used.chunks(per_bands * src_band_bytes);
-    let y_chunks = y_area.chunks_mut(per_bands * y_band_bytes);
-    let u_chunks = u_area.chunks_mut(per_bands * cw);
-    let v_chunks = v_area.chunks_mut(per_bands * cw);
+    let s_chunk_len = per_bands.saturating_mul(src_band_bytes);
+    let y_chunk_len = per_bands.saturating_mul(y_band_bytes);
+    let c_chunk_len = per_bands.saturating_mul(cw);
+    if s_chunk_len == 0 || y_chunk_len == 0 || c_chunk_len == 0 {
+        convert_strip(src_used, y_area, u_area, v_area, dw, cw, x, w);
+        return;
+    }
+    let s_chunks = src_used.chunks(s_chunk_len);
+    let y_chunks = y_area.chunks_mut(y_chunk_len);
+    let u_chunks = u_area.chunks_mut(c_chunk_len);
+    let v_chunks = v_area.chunks_mut(c_chunk_len);
     std::thread::scope(|scope| {
         for (((sc, yc), uc), vc) in s_chunks.zip(y_chunks).zip(u_chunks).zip(v_chunks) {
             scope.spawn(move || convert_strip(sc, yc, uc, vc, dw, cw, x, w));
@@ -95,25 +102,67 @@ fn convert_strip(
     x: usize,
     w: usize,
 ) {
-    let cx = x / 2;
-    let cend = (x + w) / 2;
+    let cx = x >> 1;
+    let x_end = x.saturating_add(w);
+    let cend = x_end >> 1;
+    let row_bytes = w.saturating_mul(4);
+    let band_bytes = w.saturating_mul(8);
+    let y_band_bytes = dw.saturating_mul(2);
+    if band_bytes == 0 || y_band_bytes == 0 || cw == 0 {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    let use_avx2 = crate::picture_simd::has_avx2();
+
     for (((s_band, yy), u_row), v_row) in src
-        .chunks_exact(2 * w * 4)
-        .zip(y_area.chunks_exact_mut(2 * dw))
+        .chunks_exact(band_bytes)
+        .zip(y_area.chunks_exact_mut(y_band_bytes))
         .zip(u_area.chunks_exact_mut(cw))
         .zip(v_area.chunks_exact_mut(cw))
     {
-        let (s0, s1) = s_band.split_at(w * 4);
+        let (s0, s1) = s_band.split_at(row_bytes);
         let (y0_full, y1_full) = yy.split_at_mut(dw);
         let (Some(y0), Some(y1), Some(u), Some(v)) = (
-            y0_full.get_mut(x..x + w),
-            y1_full.get_mut(x..x + w),
+            y0_full.get_mut(x..x_end),
+            y1_full.get_mut(x..x_end),
             u_row.get_mut(cx..cend),
             v_row.get_mut(cx..cend),
         ) else {
             continue;
         };
-        convert_band(s0, s1, y0, y1, u, v);
+        let done = {
+            #[cfg(target_arch = "x86_64")]
+            {
+                if use_avx2 {
+                    // SAFETY: runtime AVX2 feature verified above.
+                    unsafe { crate::picture_simd::convert_band_avx2(s0, s1, y0, y1, u, v) }
+                } else {
+                    0
+                }
+            }
+            #[cfg(target_arch = "aarch64")]
+            {
+                crate::picture_simd::convert_band_neon(s0, s1, y0, y1, u, v)
+            }
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            {
+                0
+            }
+        };
+        if done < w {
+            let sdone = done.saturating_mul(4);
+            let cdone = done >> 1;
+            if let (Some(s0t), Some(s1t), Some(y0t), Some(y1t), Some(ut), Some(vt)) = (
+                s0.get(sdone..),
+                s1.get(sdone..),
+                y0.get_mut(done..),
+                y1.get_mut(done..),
+                u.get_mut(cdone..),
+                v.get_mut(cdone..),
+            ) {
+                convert_band_swar(s0t, s1t, y0t, y1t, ut, vt);
+            }
+        }
     }
 }
 
@@ -140,23 +189,31 @@ fn swar_2x2(w0: u64, w1: u64) -> ([u8; 2], [u8; 2], u64, u64, u64) {
         .wrapping_add(g4.wrapping_mul(157))
         .wrapping_add(b4 << 4)
         .wrapping_add(ROUND_128);
-    let y4 = ((y_sum >> 8) & MASK_BYTE) + ADD_16;
-    let ya = [y4 as u8, (y4 >> 32) as u8];
-    let yb = [(y4 >> 16) as u8, (y4 >> 48) as u8];
+    let y4 = ((y_sum >> 8) & MASK_BYTE).wrapping_add(ADD_16);
+    let [y00, _, y10, _, y01, _, y11, _] = y4.to_le_bytes();
+    let ya = [y00, y01];
+    let yb = [y10, y11];
 
-    let rs = r4 + (r4 >> 32);
-    let r_avg = ((rs + (rs >> 16) + 2) >> 2) & 0xFF;
-    let gs = g4 + (g4 >> 32);
-    let g_avg = ((gs + (gs >> 16) + 2) >> 2) & 0xFF;
-    let bs = b4 + (b4 >> 32);
-    let b_avg = ((bs + (bs >> 16) + 2) >> 2) & 0xFF;
+    let rs = r4.wrapping_add(r4 >> 32);
+    let r_avg = (rs.wrapping_add(rs >> 16).wrapping_add(2) >> 2) & 0xFF;
+    let gs = g4.wrapping_add(g4 >> 32);
+    let g_avg = (gs.wrapping_add(gs >> 16).wrapping_add(2) >> 2) & 0xFF;
+    let bs = b4.wrapping_add(b4 >> 32);
+    let b_avg = (bs.wrapping_add(bs >> 16).wrapping_add(2) >> 2) & 0xFF;
 
     (ya, yb, r_avg, g_avg, b_avg)
 }
 
 /// Converts one 2-row BGRX band to I420 using 4-lane `u16` SWAR inside `u64` (8 pixels / 4 chroma
-/// pairs per iteration) so both luma and chroma run 4-wide even under `opt-level = "z"`.
-fn convert_band(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+/// pairs per iteration) as portable fallback and SIMD tail.
+fn convert_band_swar(
+    s0: &[u8],
+    s1: &[u8],
+    y0: &mut [u8],
+    y1: &mut [u8],
+    u: &mut [u8],
+    v: &mut [u8],
+) {
     // 0x8080 = 32896 = 128 * 256 + 128 per u16 lane: keeps chroma sums in [4336, 61456],
     // preventing negative borrow or positive overflow across all 4 u16 lanes.
     const CHROMA_BIAS: u64 = 0x8080_8080_8080_8080;
@@ -197,8 +254,10 @@ fn convert_band(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8]
             .wrapping_sub(g4.wrapping_mul(102))
             .wrapping_sub(b4.wrapping_mul(10));
 
-        *uc = [(u4 >> 8) as u8, (u4 >> 24) as u8, (u4 >> 40) as u8, (u4 >> 56) as u8];
-        *vc = [(v4 >> 8) as u8, (v4 >> 24) as u8, (v4 >> 40) as u8, (v4 >> 56) as u8];
+        let [_, u0, _, u1, _, u2, _, u3] = u4.to_le_bytes();
+        let [_, v0, _, v1, _, v2, _, v3] = v4.to_le_bytes();
+        *uc = [u0, u1, u2, u3];
+        *vc = [v0, v1, v2, v3];
     }
 
     // Remaining 2-pixel pairs (at most 3 pairs when width is not a multiple of 8).
@@ -215,8 +274,18 @@ fn convert_band(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8]
         let (y_top, y_bot, r, g, b) = swar_2x2(u64::from_le_bytes(*a), u64::from_le_bytes(*c));
         *ya = y_top;
         *yb = y_bot;
-        *uo = ((32896u64 + 112 * b - 26 * r - 86 * g) >> 8) as u8;
-        *vo = ((32896u64 + 112 * r - 102 * g - 10 * b) >> 8) as u8;
+        let u_val = 32896u64
+            .wrapping_add(112u64.wrapping_mul(b))
+            .wrapping_sub(26u64.wrapping_mul(r))
+            .wrapping_sub(86u64.wrapping_mul(g));
+        let v_val = 32896u64
+            .wrapping_add(112u64.wrapping_mul(r))
+            .wrapping_sub(102u64.wrapping_mul(g))
+            .wrapping_sub(10u64.wrapping_mul(b));
+        let [_, ub, ..] = u_val.to_le_bytes();
+        let [_, vb, ..] = v_val.to_le_bytes();
+        *uo = ub;
+        *vo = vb;
     }
 }
 

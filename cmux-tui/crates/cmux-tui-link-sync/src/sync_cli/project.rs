@@ -606,7 +606,7 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
             .to_owned()
     });
     let served = at.clone();
-    crate::link::managed::when_forbidden(move || {
+    crate::host::when_transfer_forbidden(move |_| {
         eprintln!("cmux link project: file transfer is turned off by the organization; stopping");
         if let Err(error) = stop_server(&served) {
             eprintln!("cmux link project: could not stop: {error:#}");

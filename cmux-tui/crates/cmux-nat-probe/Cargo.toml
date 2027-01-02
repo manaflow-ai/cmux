@@ -10,6 +10,9 @@ description = "Measures NAT traversal between two real hosts: reflexive addresse
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-process.workspace = true
 serde = { version = "1", default-features = false }

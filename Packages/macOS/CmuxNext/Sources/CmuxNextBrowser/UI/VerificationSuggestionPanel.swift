@@ -26,9 +26,17 @@ final class VerificationSuggestionPanel: NativePopupPanel {
         }
     }
 
+    private struct SizeKey: Equatable {
+        let isSelected: Bool
+        let userScale: CGFloat
+        let padding: CGFloat
+    }
+
     private let row: PopupRowView
     private let keyHint: ThemedLabel
     private let style = PopupStyle.standard
+    private var cachedCardSize: (key: SizeKey, size: CGSize)?
+    private(set) var sizeMeasureCount = 0
 
     init(prompt: BrowserPrompt, offer: VerificationOffer) {
         self.prompt = prompt
@@ -73,9 +81,14 @@ final class VerificationSuggestionPanel: NativePopupPanel {
     /// The card's size: the row's natural size inside the popup padding, never narrower than a
     /// page menu.
     var cardSize: CGSize {
+        let key = SizeKey(isSelected: isSelected, userScale: Typography.userScale, padding: style.padding)
+        if let cached = cachedCardSize, cached.key == key { return cached.size }
         let fitting = row.fittingSize
-        return CGSize(width: max(200, ceil(fitting.width) + 2 * style.padding),
-                      height: ceil(fitting.height) + 2 * style.padding)
+        let size = CGSize(width: max(200, ceil(fitting.width) + 2 * style.padding),
+                          height: ceil(fitting.height) + 2 * style.padding)
+        cachedCardSize = (key, size)
+        sizeMeasureCount += 1
+        return size
     }
 
     /// The code as it reads best: six or eight characters in two groups ("482 913").

@@ -176,7 +176,10 @@ def _catches_import_error(handler: ast.ExceptHandler) -> bool:
     return False
 
 
-def imported_names(source: str) -> set[tuple[int, str]]:
+# Many sparse lists reach the same scripts. Cache only the syntax, since identical
+# imports can resolve to different siblings depending on the importing folder.
+@lru_cache(maxsize=128)
+def imported_names(source: str) -> frozenset[tuple[int, str]]:
     """(level, module name) pairs imported anywhere in `source`, minus those guarded by an ImportError try.
 
     Level 0 is an absolute name. Level n > 0 is relative to the importing module's package, n - 1
@@ -209,7 +212,7 @@ def imported_names(source: str) -> set[tuple[int, str]]:
             # python -I. A literal loader name is a static sibling dependency just like import.
             if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                 names.add((0, node.args[0].value))
-    return names
+    return frozenset(names)
 
 
 def _resolve_under(base: str, parts: list[str], root: Path) -> list[str]:
@@ -790,6 +793,27 @@ class SparseCheckoutImportTests(unittest.TestCase):
 
     def block(self, *lines: str) -> str:
         return "|\n" + "\n".join(" " * 12 + line for line in lines)
+
+    def test_identical_sources_share_a_parse_but_resolve_their_own_siblings(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = f"import shared_sibling  # {root.name}\n"
+            for folder in ("left", "right"):
+                directory = root / "scripts" / folder
+                directory.mkdir(parents=True)
+                (directory / "run.py").write_text(source, encoding="utf-8")
+                (directory / "shared_sibling.py").touch()
+            with mock.patch.object(ast, "parse", wraps=ast.parse) as parse:
+                for folder in ("left", "right"):
+                    script = f"scripts/{folder}/run.py"
+                    self.assertEqual(import_closure(script, root), {f"scripts/{folder}/shared_sibling.py": script})
+                (root / script).write_text("import replacement\n", encoding="utf-8")
+                (root / "scripts/right/replacement.py").touch()
+                self.assertEqual(import_closure(script, root), {"scripts/right/replacement.py": script})
+            sources = [call.args[0] for call in parse.call_args_list]
+            self.assertEqual(sources.count(source), 1)
 
     def test_fixture_reports_a_missing_transitive_import(self) -> None:
         # runner imports helper at load; helper imports deadline_http lazily inside a function.

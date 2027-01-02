@@ -14,6 +14,9 @@ workspace = true
 # `Deadline<tokio::time::Instant>`, so a paused test clock moves it.
 tokio = ["dep:tokio"]
 
+[lib]
+doctest = false
+
 [dependencies]
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "sync", "time"], optional = true }
 

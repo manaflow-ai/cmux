@@ -69,6 +69,7 @@ pub(crate) fn install_sync_hooks() {
         platform_origin: crate::cli::platform_origin,
         app_access_token: crate::cli::app_access_token,
         seed_fetch: seed_cli_fetch::run,
+        when_transfer_forbidden: managed::when_forbidden,
     });
 }
 

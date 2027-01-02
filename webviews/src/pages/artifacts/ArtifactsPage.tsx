@@ -2,7 +2,7 @@
 // tree (ui/Tree), the chosen file's preview and its history. HTML previews draw in a scriptless,
 // sandboxed srcdoc, as the agent pane's passive artifacts do, so a saved document can never reach
 // the page, its bridge or the network. Choosing a revision shows its change against its parent.
-import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import { galleryArtifactDocument } from "../../agent-session/acpmux/conversation/artifactSandbox";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
@@ -86,6 +86,19 @@ function foldersOf(paths: readonly string[]): Set<string> {
   return folders;
 }
 
+const HTML_CONTENT_TYPE_RE = /^text\/html\b/i;
+const HTML_PATH_RE = /\.html?$/i;
+const COMMIT_TIME_OPTIONS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+const ROW_STYLE_CACHE = new Map<number, { readonly paddingInlineStart: number }>();
+
+function artifactRowStyle(item: { depth: number }): { readonly paddingInlineStart: number } {
+  const cached = ROW_STYLE_CACHE.get(item.depth);
+  if (cached) return cached;
+  const style = { paddingInlineStart: 8 + item.depth * 14 };
+  if (ROW_STYLE_CACHE.size < 64) ROW_STYLE_CACHE.set(item.depth, style);
+  return style;
+}
+
 function FileTree({
   snapshot,
   store,
@@ -97,38 +110,59 @@ function FileTree({
 }) {
   const { paths, selected } = snapshot;
   const [expanded, setExpanded] = useState(() => foldersOf(paths));
+  const [trackedSelected, setTrackedSelected] = useState(selected);
   const [focused, setFocused] = useState(selected);
+  if (trackedSelected !== selected) {
+    setTrackedSelected(selected);
+    if (focused !== selected) setFocused(selected);
+  }
   // A refresh opens only folders it had not seen, so ones the person closed stay closed.
-  const [seen, setSeen] = useState(() => foldersOf(paths));
-  useEffect(() => {
-    const folders = foldersOf(paths);
-    const fresh: string[] = [];
-    for (const folder of folders) {
-      if (!seen.has(folder)) fresh.push(folder);
+  const seenRef = useRef<Set<string> | null>(null);
+  const lastPathsRef = useRef<readonly string[] | null>(null);
+  useLayoutEffect(() => {
+    if (seenRef.current === null) {
+      seenRef.current = foldersOf(paths);
+      lastPathsRef.current = paths;
+      return;
     }
-    if (fresh.length === 0) return;
-    const nextSeen = new Set(seen);
-    for (let i = 0; i < fresh.length; i += 1) nextSeen.add(fresh[i]!);
-    setSeen(nextSeen);
+    if (lastPathsRef.current === paths) return;
+    lastPathsRef.current = paths;
+    const seen = seenRef.current;
+    let fresh: string[] | undefined;
+    for (let i = 0; i < paths.length; i += 1) {
+      const path = paths[i]!;
+      for (let slash = path.indexOf("/"); slash >= 0; slash = path.indexOf("/", slash + 1)) {
+        const folder = path.slice(0, slash);
+        if (!seen.has(folder)) {
+          seen.add(folder);
+          if (!fresh) fresh = [];
+          fresh.push(folder);
+        }
+      }
+    }
+    if (!fresh) return;
+    const added = fresh;
     setExpanded((current) => {
       const next = new Set(current);
-      for (let i = 0; i < fresh.length; i += 1) next.add(fresh[i]!);
+      for (let i = 0; i < added.length; i += 1) next.add(added[i]!);
       return next;
     });
-  }, [paths, seen]);
-  // The store may choose another file (a refresh removed this one): the tree follows it.
-  useEffect(() => setFocused(selected), [selected]);
+  }, [paths]);
+  // Focused row follows store selection synchronously during render above.
   const files = useMemo(() => new Set(paths), [paths]);
   // Children by folder, folders before files, each sorted by name: once per listing, not per expand.
   const children = useMemo(() => {
     const byFolder = new Map<string, { name: string; path: string; folder: boolean }[]>();
     const known = new Set<string>();
     for (let p = 0; p < paths.length; p += 1) {
-      const parts = paths[p]!.split("/");
+      const fullPath = paths[p]!;
       let parent = "";
-      for (let index = 0; index < parts.length; index += 1) {
-        const name = parts[index]!;
-        const child = parent ? `${parent}/${name}` : name;
+      let start = 0;
+      while (true) {
+        const slash = fullPath.indexOf("/", start);
+        const isFolder = slash >= 0;
+        const name = isFolder ? fullPath.slice(start, slash) : fullPath.slice(start);
+        const child = isFolder ? fullPath.slice(0, slash) : fullPath;
         if (!known.has(child)) {
           known.add(child);
           let list = byFolder.get(parent);
@@ -136,9 +170,11 @@ function FileTree({
             list = [];
             byFolder.set(parent, list);
           }
-          list.push({ name, path: child, folder: index < parts.length - 1 });
+          list.push({ name, path: child, folder: isFolder });
         }
+        if (!isFolder) break;
         parent = child;
+        start = slash + 1;
       }
     }
     for (const list of byFolder.values())
@@ -196,6 +232,17 @@ function FileTree({
       else next.delete(path);
       return next;
     });
+  const treeHandlers = useStableHandlers({
+    onSelect: (path: string) => {
+      setFocused(path);
+      if (files.has(path)) void store.select(path);
+    },
+    onExpand: toggle,
+    onActivate: (item: { key: string; expandable?: boolean; expanded?: boolean }) => {
+      if (item.expandable) toggle(item.key, !item.expanded);
+      else void store.select(item.key);
+    },
+  });
   return (
     <div className="artifacts-scroll">
       <Tree
@@ -204,16 +251,10 @@ function FileTree({
         label={strings.t("artifacts.page.title")}
         className="artifacts-tree"
         rowClassName="artifacts-row"
-        rowStyle={(item) => ({ paddingInlineStart: 8 + item.depth * 14 })}
-        onSelect={(path) => {
-          setFocused(path);
-          if (files.has(path)) void store.select(path);
-        }}
-        onExpand={toggle}
-        onActivate={(item) => {
-          if (item.expandable) toggle(item.key, !item.expanded);
-          else void store.select(item.key);
-        }}
+        rowStyle={artifactRowStyle}
+        onSelect={treeHandlers.onSelect}
+        onExpand={treeHandlers.onExpand}
+        onActivate={treeHandlers.onActivate}
       />
     </div>
   );
@@ -281,7 +322,7 @@ function FileText({ text }: { text: string }) {
 }
 
 function isHtml(file: ArtifactFile): boolean {
-  return /^text\/html\b/i.test(file.contentType) || /\.html?$/i.test(file.path);
+  return HTML_CONTENT_TYPE_RE.test(file.contentType) || HTML_PATH_RE.test(file.path);
 }
 
 function History({
@@ -374,11 +415,15 @@ function Change({ before, after, strings }: { before?: string; after: string; st
 /** Who saved a revision: its harness, machine and session, as the saver gave them. */
 function trailers(commit: ArtifactCommit): string {
   const { harness, machine, session } = commit.trailers;
-  return [harness, machine, session].filter(Boolean).join(" · ") || commit.authorName;
+  let out = "";
+  if (harness) out = harness;
+  if (machine) out = out ? `${out} · ${machine}` : machine;
+  if (session) out = out ? `${out} · ${session}` : session;
+  return out || commit.authorName;
 }
 
 function formatTime(time: number, language: string): string {
-  return intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+  return intl.DateTimeFormat(language, COMMIT_TIME_OPTIONS).format(time);
 }
 
 /** The app's own words for a failure (it words them in the person's language), else the page's. */

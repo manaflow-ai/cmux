@@ -2643,14 +2643,13 @@ async fn dispatch_method(
         | "_acpmux/place_undo"
         | "_acpmux/place_get"
         | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
-        // Where a new Auto chat runs, from this machine's budget: the same clients as
-        // `_acpmux/place` (its reason names this machine's numbers).
+        // Auto chat placement (local unix socket / app pane only).
         method::MUX_PLACE_CHAT if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => {
             Err(RpcError::invalid_params(
                 "_acpmux/place_chat answers on this machine's unix socket and the app's own pane only",
             ))
         }
-        method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
+        method::MUX_PLACE_CHAT => Ok(super::place::place_chat(hub, &params).await),
         method::MUX_FORK_MERGE => super::fork_merge::dispatch(hub, conn, &params).await,
         "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",
@@ -3345,7 +3344,7 @@ async fn dispatch_method(
             }
             // `settled`: the chat's settled view first, read before any log wait; a restart's
             // queue then comes from it (`settled_attach.rs`, cmuxterm-hq#9655).
-            let settled = settled_attach::saved(hub, &s, &params);
+            let settled = settled_attach::saved(hub, &s, &params).await;
             let answered_settled = settled.as_ref().is_some_and(|(_, view)| view.is_some());
             // A restart reads the chat logs after its ready line: the queue, turn and status
             // shown here come from this chat's (`hub/log_load.rs`). A chat opened on screen
@@ -3366,9 +3365,7 @@ async fn dispatch_method(
             let settled_key = match settled {
                 Some((_, Some(view))) => {
                     let key = view.key.clone();
-                    if let Some(mut reply) =
-                        crate::qos::off_worker(|| settled_attach::reply(hub, conn, &s, view))?
-                    {
+                    if let Some(mut reply) = settled_attach::reply(hub, conn, &s, view).await? {
                         time_breakdown_gate::apply(&mut reply, &params, conn);
                         return Ok(reply);
                     }
@@ -3397,25 +3394,20 @@ async fn dispatch_method(
                 .omitting_superseded(params.get("maxBytes").is_some_and(|b| !b.is_null()))
                 .cutting_tool_output(events::tool_output_max(&params))
                 .joining_chunks(events::joins_chunks(&params));
-            let read = || {
-                hub.events_page(
-                    &s.id,
-                    after.unwrap_or(0),
-                    before,
-                    limit,
-                    max_bytes,
-                    newest,
-                    &page_filter,
-                )
-            };
-            // The page and its turn's prompt (`turn_opener.rs`) read the log from disk: off the
-            // runtime's workers, so a hello never waits behind them (`qos::off_worker`).
-            let (page, opener) = crate::qos::off_worker(|| {
-                let page = if hidden { read() } else { crate::qos::on_screen(read) }?;
-                let opener = turn_opener::turn_opener(hub, &s.id, &page);
-                anyhow::Ok((page, opener))
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
+            // Run on the blocking pool so a slow read or saturated pool never detaches a runtime
+            // worker core (`block_in_place`).
+            let (page, opener) = settled_attach::read_attach_page(
+                hub,
+                s.id.clone(),
+                after.unwrap_or(0),
+                before,
+                limit,
+                max_bytes,
+                newest,
+                page_filter,
+                hidden,
+            )
+            .await?;
             // The newest page holds to the log's end, whether it was asked with no beforeSeq or
             // with one past the end (the app's tail-first attach sends a sentinel): the records
             // after its newest are of kinds it did not ask for. A page of older records, or a
@@ -3608,7 +3600,7 @@ async fn dispatch_method(
         // `acpmux last`'s pages in one reply, or the chat's reply slot (`requests/last.rs`).
         method::MUX_LAST | method::MUX_LAST_REPLIES => last::handle(hub, m, &params, conn.caller()),
         // A read, for whoever may read the log, as `_acpmux/events` (`hub/queue_text.rs`).
-        method::MUX_QUEUE_TEXT => Box::pin(queue_text(hub, &params)).await,
+        method::MUX_QUEUE_TEXT => Box::pin(queued::text(hub, &params)).await,
         method::MUX_ROWS => Box::pin(rows(hub, conn, &params)).await,
         method::MUX_MAIL_SEND
         | method::MUX_MAIL_READ
@@ -3735,25 +3727,7 @@ async fn dispatch_method(
         method::MUX_RELEASE_TO_WATCH => {
             super::chats::release_to_watch(hub, &params, conn.origin, conn.socket_peer).await
         }
-        method::MUX_QUEUE_EDIT => {
-            let s = hub.resolve(session_key(&params)?)?;
-            // The queue a restart rebuilds from the logs.
-            hub.session_log(&s).await;
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            // A peer read the prompt masked (`peer_text.rs`): it may move or send one
-            // with a secret, not rewrite it.
-            if super::peer_text::masks(conn.origin)
-                && str_param(&params, "op") == Some("update")
-                && hub.queued_holds_secret(&s, str_param(&params, "promptId").unwrap_or_default())
-            {
-                return Err(RpcError::invalid_params(
-                    "this queued prompt holds a masked secret: edit it on the machine that runs the session",
-                ));
-            }
-            let device = super::remote_guard::sending_device(conn, &params);
-            let gated = super::trust_gate::gated(conn.origin, &params);
-            hub.queue_edit(&s, &params, control, gated, device.as_deref()).await
-        }
+        method::MUX_QUEUE_EDIT => queued::edit(hub, conn, &params).await,
         m if queued::handles(m) => queued::handle(hub, conn, m, &params).await,
         method::MUX_SEND_HOP => heap(|| super::send_hop::serve(hub, conn, &params)).await,
         method::MUX_SEND_QUEUE | method::MUX_SEND_STATUS => {
@@ -4064,17 +4038,6 @@ async fn rows(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcE
         sub.rows = Some(following);
     }
     Ok(reply)
-}
-
-/// `_acpmux/queue_text` (`hub/queue_text.rs`), out of `dispatch_request` and boxed there, so its
-/// wait adds nothing to that future's size.
-async fn queue_text(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
-    let s = hub.resolve(session_key(params)?)?;
-    // The queue a restart rebuilds from the log.
-    hub.session_log(&s).await;
-    let prompt_id = str_param(params, "promptId")
-        .ok_or_else(|| RpcError::invalid_params("promptId is required"))?;
-    hub.queued_text(&s, prompt_id)
 }
 
 /// An agent message's provenance with which session sent it and on what harness, for display

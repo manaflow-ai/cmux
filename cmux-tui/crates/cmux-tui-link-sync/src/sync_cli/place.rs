@@ -777,13 +777,13 @@ impl Transaction {
             }
         }
         for relative in &self.deleted {
-            let parts: Vec<&str> = relative.split('/').collect();
-            for end in (1..parts.len()).rev() {
-                let folder = parts[..end].join("/");
-                let Ok(Some((parent, name))) = parent_of(&self.root, &folder) else { break };
+            let mut cursor = relative.as_str();
+            while let Some((folder, _)) = cursor.rsplit_once('/') {
+                let Ok(Some((parent, name))) = parent_of(&self.root, folder) else { break };
                 if parent.unlink(&name, true).is_err() {
                     break;
                 }
+                cursor = folder;
             }
         }
     }
@@ -795,10 +795,14 @@ impl Transaction {
 
     /// The folder for `relative`, opened, with folders made on the way.
     fn folder_for(&mut self, relative: &str) -> anyhow::Result<(Dir, String)> {
-        let mut parts: Vec<&str> = relative.split('/').collect();
-        let name = parts.pop().unwrap_or_default().to_string();
+        let Some((parent_path, name)) = relative.rsplit_once('/') else {
+            return Ok((self.root.dup()?, relative.to_string()));
+        };
         let mut at: Option<Dir> = None;
-        for (index, part) in parts.iter().enumerate() {
+        let mut prefix_end = 0usize;
+        for (index, part) in parent_path.split('/').enumerate() {
+            prefix_end =
+                prefix_end.saturating_add(usize::from(index > 0)).saturating_add(part.len());
             let parent = at.as_ref().unwrap_or(&self.root);
             let next = match parent.child(part) {
                 Ok(Some(next)) => next,
@@ -806,8 +810,8 @@ impl Transaction {
                     parent
                         .mkdir(part)
                         .with_context(|| format!("cannot make a folder for {relative}"))?;
-                    self.undo.push(Undo::MadeDir { folder: parts[..=index].join("/") });
-                    let parent = at.as_ref().unwrap_or(&self.root);
+                    let folder = parent_path.get(..prefix_end).unwrap_or(parent_path).to_string();
+                    self.undo.push(Undo::MadeDir { folder });
                     parent.child(part)?.with_context(|| format!("{part} went away"))?
                 }
                 Err(error) => {
@@ -816,11 +820,7 @@ impl Transaction {
             };
             at = Some(next);
         }
-        let dir = match at {
-            Some(dir) => dir,
-            None => self.root.dup()?,
-        };
-        Ok((dir, name))
+        Ok((at.map_or_else(|| self.root.dup(), Ok)?, name.to_string()))
     }
 
     /// Moves the file `name` in `dir` aside and checks it is `expected`

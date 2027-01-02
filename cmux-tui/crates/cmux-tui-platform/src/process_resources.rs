@@ -54,7 +54,16 @@ impl Sampler {
     /// The process tree under `root`, capped at
     /// [`MAX_PROCESSES_PER_TERMINAL`].
     pub fn tree(&self, root: u32) -> ProcessTree {
-        walk_tree(root, MAX_PROCESSES_PER_TERMINAL, |pid| self.inner.children(pid))
+        #[cfg(target_os = "linux")]
+        {
+            tree::walk_tree_slice(root, MAX_PROCESSES_PER_TERMINAL, |pid| {
+                self.inner.children_slice(pid)
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            walk_tree(root, MAX_PROCESSES_PER_TERMINAL, |pid| self.inner.children(pid))
+        }
     }
 
     /// The parent pid, when the process still exists.
@@ -184,9 +193,9 @@ mod start_imp {
                     return super::tree::parse_proc_stat_bytes(buf.get(..len)?);
                 }
                 Ok(n) => {
-                    len += n;
+                    len = len.saturating_add(n);
                     if len < buf.len()
-                        && buf.get(len - 1) == Some(&b'\n')
+                        && len.checked_sub(1).and_then(|i| buf.get(i)) == Some(&b'\n')
                         && let Some(stat) = super::tree::parse_proc_stat_bytes(buf.get(..len)?)
                     {
                         return Some(stat);
@@ -241,12 +250,14 @@ impl Default for Sampler {
 
 #[cfg(all(target_os = "linux", feature = "full"))]
 mod imp {
-    use std::collections::HashMap;
+    use std::ffi::CStr;
     use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
 
+    use super::tree::{BuildPidHasher, PidMap};
     use super::{ChildIndex, ProcStat, ProcessSample};
 
     fn ticks_per_second() -> u64 {
@@ -294,9 +305,9 @@ mod imp {
                     return super::tree::parse_statm_resident_pages_bytes(buf.get(..len)?);
                 }
                 Ok(n) => {
-                    len += n;
+                    len = len.saturating_add(n);
                     if len < buf.len()
-                        && buf.get(len - 1) == Some(&b'\n')
+                        && len.checked_sub(1).and_then(|i| buf.get(i)) == Some(&b'\n')
                         && let Some(pages) =
                             super::tree::parse_statm_resident_pages_bytes(buf.get(..len)?)
                     {
@@ -315,7 +326,10 @@ mod imp {
 
     fn sample_from_stat(pid: u32, name: String, cpu_ticks: u64) -> Option<ProcessSample> {
         let pages = read_statm_resident_pages(pid)?;
-        let cpu_ns = u128::from(cpu_ticks) * 1_000_000_000 / u128::from(ticks_per_second());
+        let cpu_ns = u128::from(cpu_ticks)
+            .saturating_mul(1_000_000_000)
+            .checked_div(u128::from(ticks_per_second()))
+            .unwrap_or(0);
         Some(ProcessSample {
             name,
             cpu_ns: u64::try_from(cpu_ns).unwrap_or(u64::MAX),
@@ -346,31 +360,128 @@ mod imp {
 
     type OwnExeInfo = (PathBuf, Option<(u64, u64)>);
 
+    struct ProcDir(*mut libc::DIR);
+
+    impl Drop for ProcDir {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was returned by `libc::opendir` and is closed once on drop.
+                unsafe {
+                    libc::closedir(self.0);
+                }
+            }
+        }
+    }
+
+    /// Read `<name>/stat` relative to an open `/proc` directory fd using a reusable stack
+    /// buffer, avoiding `/proc/` VFS prefix walks, `OsString` allocations, and `std::fs::File`
+    /// path formatting for every PID on the machine.
+    fn read_stat_at(
+        dir_fd: libc::c_int,
+        pid_name: &[u8],
+        read_buf: &mut [u8; 512],
+    ) -> Option<ProcStat> {
+        const SUFFIX: &[u8] = b"/stat\0";
+        let mut rel = [0u8; 32];
+        let total = pid_name.len().checked_add(SUFFIX.len())?;
+        let head = rel.get_mut(..pid_name.len())?;
+        head.copy_from_slice(pid_name);
+        let tail = rel.get_mut(pid_name.len()..total)?;
+        tail.copy_from_slice(SUFFIX);
+        // SAFETY: `dir_fd` is an open `/proc` directory fd and `rel` is nul-terminated.
+        let raw_fd =
+            unsafe { libc::openat(dir_fd, rel.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        if raw_fd < 0 {
+            return None;
+        }
+        // SAFETY: `raw_fd` is a newly opened descriptor owned exclusively here.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+        let mut len = 0usize;
+        while let Some(slot) = read_buf.get_mut(len..) {
+            if slot.is_empty() {
+                break;
+            }
+            // SAFETY: `slot` is a valid writable slice and `fd` is open.
+            let n = unsafe { libc::read(fd.as_raw_fd(), slot.as_mut_ptr().cast(), slot.len()) };
+            if n == 0 {
+                return super::tree::parse_proc_stat_bytes(read_buf.get(..len)?);
+            }
+            if n > 0 {
+                let Ok(n_usize) = usize::try_from(n) else {
+                    return None;
+                };
+                len = len.saturating_add(n_usize);
+                if len < read_buf.len()
+                    && len.checked_sub(1).and_then(|i| read_buf.get(i)) == Some(&b'\n')
+                    && let Some(stat) = super::tree::parse_proc_stat_bytes(read_buf.get(..len)?)
+                {
+                    return Some(stat);
+                }
+            } else {
+                let err = std::io::Error::last_os_error();
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return None;
+            }
+        }
+        let mut full = Vec::with_capacity(1024);
+        full.extend_from_slice(read_buf);
+        let mut file = std::fs::File::from(fd);
+        file.read_to_end(&mut full).ok()?;
+        super::tree::parse_proc_stat_bytes(&full)
+    }
+
     pub(super) struct Sampler {
-        stats: HashMap<u32, ProcStat>,
+        stats: PidMap<ProcStat>,
         children: ChildIndex,
         own_exe: OnceLock<Option<OwnExeInfo>>,
     }
 
     impl Sampler {
         pub(super) fn new() -> Self {
-            let mut stats = HashMap::with_capacity(256);
-            for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-                let name = entry.file_name();
-                let Some(pid) = super::tree::parse_u32_ascii(name.as_encoded_bytes()) else {
-                    continue;
-                };
-                // A process that exits during the scan has no stat file left.
-                if let Some(stat) = read_stat(pid) {
-                    stats.insert(pid, stat);
+            let mut stats = PidMap::with_capacity_and_hasher(512, BuildPidHasher);
+            // SAFETY: static C string literal passed to `opendir`.
+            let dir = unsafe { libc::opendir(c"/proc".as_ptr()) };
+            if !dir.is_null() {
+                let proc_dir = ProcDir(dir);
+                // SAFETY: `proc_dir.0` is a valid open `DIR*`.
+                let dir_fd = unsafe { libc::dirfd(proc_dir.0) };
+                let mut read_buf = [0u8; 512];
+                loop {
+                    // SAFETY: `proc_dir.0` is exclusively borrowed on this stack frame.
+                    let entry = unsafe { libc::readdir(proc_dir.0) };
+                    if entry.is_null() {
+                        break;
+                    }
+                    // SAFETY: `entry` is non-null and valid until the next `readdir` call.
+                    let (d_type, name_bytes) = unsafe {
+                        let d_type = (*entry).d_type;
+                        let name = CStr::from_ptr((*entry).d_name.as_ptr()).to_bytes();
+                        (d_type, name)
+                    };
+                    if d_type != libc::DT_DIR && d_type != libc::DT_UNKNOWN {
+                        continue;
+                    }
+                    // Fast reject non-PID entries (e.g. `self`, `fs`, `net`) before parsing.
+                    if !name_bytes.first().is_some_and(u8::is_ascii_digit) {
+                        continue;
+                    }
+                    let Some(pid) = super::tree::parse_u32_ascii(name_bytes) else {
+                        continue;
+                    };
+                    // A process that exits during the scan has no stat file left.
+                    if let Some(stat) = read_stat_at(dir_fd, name_bytes, &mut read_buf) {
+                        stats.insert(pid, stat);
+                    }
                 }
             }
             let children = ChildIndex::from_stats(&stats);
             Self { children, stats, own_exe: OnceLock::new() }
         }
 
-        pub(super) fn children(&self, pid: u32) -> Vec<u32> {
-            self.children.children(pid)
+        pub(super) fn children_slice(&self, pid: u32) -> &[u32] {
+            self.children.children_slice(pid)
         }
 
         pub(super) fn parent(&self, pid: u32) -> Option<u32> {

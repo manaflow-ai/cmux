@@ -239,7 +239,8 @@ impl RoleProc {
         if self.stop_pending {
             self.stop_pending = false;
             self.phase = Phase::Stopping { pid, killed: false };
-            return vec![Action::Terminate { pid }, Action::WakeAt(now + self.grace)];
+            let wake = now.checked_add(self.grace).unwrap_or(now);
+            return vec![Action::Terminate { pid }, Action::WakeAt(wake)];
         }
         self.status_text = None;
         self.phase = match self.ready {
@@ -270,8 +271,8 @@ impl RoleProc {
             }
             (RestartPolicy::Always, true) => {
                 // A clean exit is not a crash: restart after the first step.
-                self.restarts += 1;
-                let until = now + BACKOFF_FIRST;
+                self.restarts = self.restarts.saturating_add(1);
+                let until = now.checked_add(BACKOFF_FIRST).unwrap_or(now);
                 self.phase = Phase::Backoff { until };
                 vec![Action::WakeAt(until)]
             }
@@ -296,10 +297,11 @@ impl RoleProc {
             ));
             return Vec::new();
         }
-        self.restarts += 1;
-        let doublings = u32::try_from(self.failures.len() - 1).unwrap_or(u32::MAX).min(16);
+        self.restarts = self.restarts.saturating_add(1);
+        let doublings =
+            u32::try_from(self.failures.len().saturating_sub(1)).unwrap_or(u32::MAX).min(16);
         let delay = BACKOFF_FIRST.saturating_mul(1 << doublings).min(BACKOFF_CAP);
-        let until = now + delay;
+        let until = now.checked_add(delay).unwrap_or(now);
         self.phase = Phase::Backoff { until };
         vec![Action::WakeAt(until)]
     }
@@ -328,7 +330,8 @@ impl RoleProc {
             }
             Phase::Starting { pid: Some(pid) } | Phase::Ready { pid } => {
                 self.phase = Phase::Stopping { pid, killed: false };
-                vec![Action::Terminate { pid }, Action::WakeAt(now + self.grace)]
+                let wake = now.checked_add(self.grace).unwrap_or(now);
+                vec![Action::Terminate { pid }, Action::WakeAt(wake)]
             }
             Phase::Backoff { .. } => {
                 self.phase = Phase::Stopped;

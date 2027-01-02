@@ -130,7 +130,7 @@ mod ask_first;
 mod askable;
 /// `chat-folder-add-v1`: a folder put among a running chat's folders.
 pub mod chat_folders;
-mod history_later;
+pub mod history_later;
 pub(super) mod landed;
 mod reply;
 use reply::reply;
@@ -1217,7 +1217,7 @@ fn run(mux: &Arc<Mux>, client: u64, socket: &Path, prepared: Prepared) -> Result
                 CALL_TIMEOUT,
             )?;
             let mut kept = Map::new();
-            for key in ["harness", "family", "ownershipEpoch", "manifestEnv"] {
+            for &key in history_later::INFO_KEYS {
                 if let Some(value) = info.get(key) {
                     kept.insert(key.to_owned(), value.clone());
                 }

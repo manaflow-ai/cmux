@@ -10,23 +10,30 @@ import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterva
 /// On a fixed-height output box while text lies under its bottom edge.
 export const MORE_BELOW = "data-more-below";
 
+/// On a fixed-height output box while text lies above its top edge.
+export const MORE_ABOVE = "data-more-above";
+
 /// Whether `box` has text under its bottom edge (a pixel of slack: zoomed pages and fractional line
 /// heights end a scroll a fraction short of the content's height).
 export const moreBelow = (box: Element) => box.scrollTop + box.clientHeight < box.scrollHeight - 1;
 
-function setMoreBelow(box: HTMLElement, next: boolean): void {
-  if (box.hasAttribute(MORE_BELOW) !== next) box.toggleAttribute(MORE_BELOW, next);
+/// Whether `box` has text scrolled past its top edge (a pixel of slack for fractional scroll positions).
+export const moreAbove = (box: Element) => box.scrollTop > 1;
+
+function setMoreEdges(box: HTMLElement, below: boolean, above: boolean): void {
+  if (box.hasAttribute(MORE_BELOW) !== below) box.toggleAttribute(MORE_BELOW, below);
+  if (box.hasAttribute(MORE_ABOVE) !== above) box.toggleAttribute(MORE_ABOVE, above);
 }
 
 /// Two-phase read-then-write pass across `boxes`: reads every box's scroll geometry before mutating
-/// any `data-more-below` attribute so sibling tool cards never force interleaved layouts.
+/// any edge attribute so sibling tool cards never force interleaved layouts.
 function flushMoreBelow(boxes: Iterable<HTMLElement>): void {
-  const reads: Array<[HTMLElement, boolean]> = [];
+  const reads: Array<[HTMLElement, boolean, boolean]> = [];
   for (const box of boxes) {
     if (!box.isConnected) continue;
-    reads.push([box, moreBelow(box)]);
+    reads.push([box, moreBelow(box), moreAbove(box)]);
   }
-  for (const [box, next] of reads) setMoreBelow(box, next);
+  for (const [box, below, above] of reads) setMoreEdges(box, below, above);
 }
 
 type DocPool = {
@@ -156,10 +163,10 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
       if (view?.requestAnimationFrame) {
         scrollFrame = view.requestAnimationFrame(() => {
           scrollFrame = 0;
-          if (box.isConnected) setMoreBelow(box, moreBelow(box));
+          if (box.isConnected) setMoreEdges(box, moreBelow(box), moreAbove(box));
         });
       } else {
-        setMoreBelow(box, moreBelow(box));
+        setMoreEdges(box, moreBelow(box), moreAbove(box));
       }
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {

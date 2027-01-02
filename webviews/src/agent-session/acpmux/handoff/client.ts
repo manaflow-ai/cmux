@@ -4,6 +4,8 @@ import { reviewedContinuation, type HandoffReviewInput } from "./review";
 import { translate, type StringKey } from "../i18n";
 
 const clientUtf8 = utf8Encoder;
+const SWALLOW = () => undefined;
+const DEFAULT_KEY = () => crypto.randomUUID();
 
 /// A failure the pane worded itself (the continuation is too large), which the review says as it is.
 class HandoffNotice extends Error {}
@@ -42,7 +44,7 @@ export class HandoffClient {
   constructor(
     private request: Request,
     private changed: () => void,
-    private key: () => string = () => crypto.randomUUID(),
+    private key: () => string = DEFAULT_KEY,
   ) {}
 
   select(sessionId?: string): void {
@@ -84,7 +86,7 @@ export class HandoffClient {
       .finally(() => {
         if (this.preparing === attempt) this.preparing = undefined;
       })
-      .catch(() => undefined);
+      .catch(SWALLOW);
     return promise;
   }
   private async prepareOnce(harness: string): Promise<Handoff | undefined> {
@@ -145,7 +147,15 @@ export class HandoffClient {
       this.changed();
       let revision = review.revision ?? record.revision;
       const revisions = this.ownRevisions.get(record.handoffId);
-      while (revisions?.has(revision) && revisions.get(revision)! > revision) revision = revisions.get(revision)!;
+      if (revisions) {
+        for (
+          let next = revisions.get(revision);
+          next !== undefined && next > revision;
+          next = revisions.get(revision)
+        ) {
+          revision = next;
+        }
+      }
       let params = {
         handoffId: id,
         revision,
@@ -189,7 +199,7 @@ export class HandoffClient {
       }
     };
     const result = this.saved.then(write);
-    this.saved = result.catch(() => undefined);
+    this.saved = result.catch(SWALLOW);
     return result;
   }
 
@@ -202,7 +212,7 @@ export class HandoffClient {
       .finally(() => {
         if (this.starting === attempt) this.starting = undefined;
       })
-      .catch(() => undefined);
+      .catch(SWALLOW);
     return promise;
   }
   private async startOnce(review: HandoffReviewInput): Promise<StartReceipt | undefined> {
@@ -255,7 +265,7 @@ export class HandoffClient {
         receipt.handoffId !== record.handoffId ||
         receipt.targetSessionId !== record.target.sessionId ||
         receipt.promptId !== params.promptId ||
-        !["started", "already_started"].includes(receipt.outcome)
+        (receipt.outcome !== "started" && receipt.outcome !== "already_started")
       )
         // l10n-allow: a malformed host reply; the user sees it only as the generic failure
         throw new Error("Invalid continuation acknowledgement.");

@@ -126,13 +126,64 @@ fn mask_byte_01(w: u64) -> u64 {
     x.wrapping_sub(ONE) & !x & HIGH
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_start_code_avx2(data: &[u8], hay: &[u8]) -> (Option<usize>, usize) {
+    use std::arch::x86_64::*;
+
+    let v_one = _mm256_set1_epi8(1);
+    let mut base = 0usize;
+    let (blocks, _) = hay.as_chunks::<64>();
+    for block in blocks {
+        let ptr = block.as_ptr();
+        // SAFETY: `block` is `&[u8; 64]`.
+        let v0 = unsafe { _mm256_loadu_si256(ptr.cast::<__m256i>()) };
+        // SAFETY: `ptr.add(32)` is within `&[u8; 64]`.
+        let v1 = unsafe { _mm256_loadu_si256(ptr.add(32).cast::<__m256i>()) };
+        let m0 = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v0, v_one)).cast_unsigned();
+        let m1 = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v1, v_one)).cast_unsigned();
+        if (m0 | m1) != 0 {
+            let mut m = m0;
+            while m != 0 {
+                let lane = usize::try_from(m.trailing_zeros()).unwrap_or(0);
+                let off = base.saturating_add(lane);
+                if data.get(off..off.saturating_add(3)) == Some([0, 0, 1].as_slice()) {
+                    return (Some(off), base);
+                }
+                m &= m.wrapping_sub(1);
+            }
+            let mut m = m1;
+            while m != 0 {
+                let lane = usize::try_from(m.trailing_zeros()).unwrap_or(0);
+                let off = base.saturating_add(32).saturating_add(lane);
+                if data.get(off..off.saturating_add(3)) == Some([0, 0, 1].as_slice()) {
+                    return (Some(off), base);
+                }
+                m &= m.wrapping_sub(1);
+            }
+        }
+        base = base.saturating_add(64);
+    }
+    (None, base)
+}
+
 /// Finds the offset `i` of the first `[0, 0, 1]` start code in `data`, or `None`.
-/// Scans 32 bytes per iteration in pure safe Rust using SWAR `0x01` detection.
+/// Uses AVX2 64-byte/iter scanning when available, falling back to 32-byte SWAR.
 #[inline]
 fn find_start_code(data: &[u8]) -> Option<usize> {
     let hay = data.get(2..)?;
-    let (blocks, rem) = hay.as_chunks::<32>();
     let mut base = 0usize;
+    #[cfg(target_arch = "x86_64")]
+    if hay.len() >= 64 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: runtime AVX2 feature verified above.
+        let (found, scanned) = unsafe { find_start_code_avx2(data, hay) };
+        if found.is_some() {
+            return found;
+        }
+        base = scanned;
+    }
+    let rem_hay = hay.get(base..).unwrap_or(&[]);
+    let (blocks, rem) = rem_hay.as_chunks::<32>();
     for block in blocks {
         let (words, _) = block.as_chunks::<8>();
         if let [c0, c1, c2, c3] = words {
@@ -143,35 +194,35 @@ fn find_start_code(data: &[u8]) -> Option<usize> {
             if (m0 | m1 | m2 | m3) != 0 {
                 for (wi, mut m) in [m0, m1, m2, m3].into_iter().enumerate() {
                     while m != 0 {
-                        let lane = (m.trailing_zeros() / 8) as usize;
-                        let off = base + wi * 8 + lane;
-                        if data.get(off..off + 3) == Some([0, 0, 1].as_slice()) {
+                        let lane = usize::try_from(m.trailing_zeros() >> 3).unwrap_or(0);
+                        let off = base.saturating_add(wi.saturating_mul(8)).saturating_add(lane);
+                        if data.get(off..off.saturating_add(3)) == Some([0, 0, 1].as_slice()) {
                             return Some(off);
                         }
-                        m &= m - 1;
+                        m &= m.wrapping_sub(1);
                     }
                 }
             }
         }
-        base += 32;
+        base = base.saturating_add(32);
     }
     let (words, tail) = rem.as_chunks::<8>();
     for word in words {
         let mut m = mask_byte_01(u64::from_le_bytes(*word));
         while m != 0 {
-            let lane = (m.trailing_zeros() / 8) as usize;
-            let off = base + lane;
-            if data.get(off..off + 3) == Some([0, 0, 1].as_slice()) {
+            let lane = usize::try_from(m.trailing_zeros() >> 3).unwrap_or(0);
+            let off = base.saturating_add(lane);
+            if data.get(off..off.saturating_add(3)) == Some([0, 0, 1].as_slice()) {
                 return Some(off);
             }
-            m &= m - 1;
+            m &= m.wrapping_sub(1);
         }
-        base += 8;
+        base = base.saturating_add(8);
     }
     for (i, &b) in tail.iter().enumerate() {
         if b == 1 {
-            let off = base + i;
-            if data.get(off..off + 2) == Some([0, 0].as_slice()) {
+            let off = base.saturating_add(i);
+            if data.get(off..off.saturating_add(2)) == Some([0, 0].as_slice()) {
                 return Some(off);
             }
         }
@@ -197,17 +248,17 @@ impl<'a> Iterator for AnnexBNals<'a> {
         } else {
             self.started = true;
             let first = find_start_code(self.au)?;
-            first + 3
+            first.saturating_add(3)
         };
         let rest = self.au.get(start..)?;
         if let Some(rel) = find_start_code(rest) {
-            let code_pos = start + rel;
-            let end = if code_pos > 0 && self.au.get(code_pos - 1) == Some(&0) {
-                code_pos - 1
+            let code_pos = start.saturating_add(rel);
+            let end = if code_pos > 0 && self.au.get(code_pos.saturating_sub(1)) == Some(&0) {
+                code_pos.saturating_sub(1)
             } else {
                 code_pos
             };
-            self.next_start = Some(code_pos + 3);
+            self.next_start = Some(code_pos.saturating_add(3));
             self.au.get(start..end.max(start))
         } else {
             self.next_start = None;
@@ -226,9 +277,9 @@ fn h264_is_idr(au: &[u8]) -> bool {
     // an empty NAL only occurs when the next start code begins at `start` (`00 00 01`) or
     // `start + 1` with `au[start] == 0` (`00 00 00 01`), in which case `au[start] == 0` so
     // `au[start] & 0x1f != 5`.
-    let mut pos = 0;
+    let mut pos = 0usize;
     while let Some(rel) = find_start_code(au.get(pos..).unwrap_or(&[])) {
-        let start = pos + rel + 3;
+        let start = pos.saturating_add(rel).saturating_add(3);
         if au.get(start).is_some_and(|&b| b & 0x1f == 5) {
             return true;
         }
@@ -245,24 +296,21 @@ fn vp9_is_keyframe(au: &[u8]) -> bool {
         return false;
     }
     let profile = ((b >> 5) & 1) | (((b >> 4) & 1) << 1);
-    let mut bit = 4;
-    if profile == 3 {
-        bit -= 1;
-    }
-    let show_existing = (b >> (bit - 1)) & 1;
+    let bit = if profile == 3 { 3u8 } else { 4u8 };
+    let show_existing = (b >> bit.saturating_sub(1)) & 1;
     if show_existing == 1 {
         return false;
     }
-    (b >> (bit - 2)) & 1 == 0
+    (b >> bit.saturating_sub(2)) & 1 == 0
 }
 
 /// Reads one LEB128 value from `data` at `*pos`.
 fn leb128(data: &[u8], pos: &mut usize) -> Option<u64> {
     let mut value = 0u64;
-    for i in 0..8 {
+    for i in 0u32..8 {
         let byte = *data.get(*pos)?;
-        *pos += 1;
-        value |= u64::from(byte & 0x7f) << (i * 7);
+        *pos = pos.saturating_add(1);
+        value |= u64::from(byte & 0x7f) << i.saturating_mul(7);
         if byte & 0x80 == 0 {
             return Some(value);
         }
@@ -272,17 +320,20 @@ fn leb128(data: &[u8], pos: &mut usize) -> Option<u64> {
 
 /// AV1 OBUs of a low-overhead temporal unit: (obu_type, payload).
 pub fn av1_obus(au: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
-    let mut pos = 0;
+    let mut pos = 0usize;
     std::iter::from_fn(move || {
         let header = *au.get(pos)?;
         let obu_type = (header >> 3) & 0x0f;
         let has_extension = header & 0x04 != 0;
         let has_size = header & 0x02 != 0;
-        pos += 1 + usize::from(has_extension);
-        let size =
-            if has_size { leb128(au, &mut pos)? as usize } else { au.len().checked_sub(pos)? };
+        pos = pos.saturating_add(1usize.saturating_add(usize::from(has_extension)));
+        let size = if has_size {
+            usize::try_from(leb128(au, &mut pos)?).ok()?
+        } else {
+            au.len().checked_sub(pos)?
+        };
         let payload = au.get(pos..pos.checked_add(size)?)?;
-        pos += size;
+        pos = pos.saturating_add(size);
         Some((obu_type, payload))
     })
 }

@@ -92,11 +92,19 @@ let chatPick: string | undefined;
 let latest: string | undefined;
 let state: HarnessSetups = { setups: new Map() };
 const listeners = new Set<() => void>();
+const SWALLOW = () => undefined;
+const RETURN_FALSE = () => false;
+const getSnapshot = () => state;
 
 function publish() {
   const setups = new Map<string, HarnessSetup>();
   for (const [id, slot] of slots) setups.set(id, slot.setup);
   state = chatPick && slots.has(chatPick) ? { setups, chatPick } : { setups };
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 }
 
@@ -175,7 +183,7 @@ async function health(
   } catch (error) {
     return { health: undefined, error };
   } finally {
-    if (alive(id, run)) await setup.refreshCatalog?.().catch(() => undefined);
+    if (alive(id, run)) await setup.refreshCatalog?.().catch(SWALLOW);
   }
 }
 
@@ -255,7 +263,7 @@ async function signIn(run: number, setup: SetupDeps, id: string) {
   if (!login) return;
   // Signing in from here on, so a second click while the host opens the tab opens no second one.
   phase(id, run, { kind: "signingIn" });
-  if (!(await setup.logIn(login).catch(() => false))) {
+  if (!(await setup.logIn(login).catch(RETURN_FALSE))) {
     phase(id, run, { kind: "signIn" });
     return;
   }
@@ -315,15 +323,24 @@ export function retryHarnessSetup(harness: string): void {
 /// Drops `harness`'s setup (Cancel, Dismiss, or the composer took its ready pick); with none named,
 /// every setup.
 export function clearHarnessSetup(harness?: string): void {
-  const ids = harness === undefined ? [...slots.keys()] : [harness];
   let changed = false;
-  for (const id of ids) {
-    const slot = slots.get(id);
-    if (!slot) continue;
-    if (slot.timer) clearTimeout(slot.timer);
-    slots.delete(id);
-    if (chatPick === id) chatPick = undefined;
-    changed = true;
+  if (harness === undefined) {
+    if (slots.size > 0) {
+      for (const slot of slots.values()) {
+        if (slot.timer) clearTimeout(slot.timer);
+      }
+      slots.clear();
+      chatPick = undefined;
+      changed = true;
+    }
+  } else {
+    const slot = slots.get(harness);
+    if (slot) {
+      if (slot.timer) clearTimeout(slot.timer);
+      slots.delete(harness);
+      if (chatPick === harness) chatPick = undefined;
+      changed = true;
+    }
   }
   runs++;
   if (changed) publish();
@@ -344,11 +361,7 @@ function subscribe(listener: () => void): () => void {
 
 /// Every setup running now, and the one carrying the chat's pick.
 export function useHarnessSetups(): HarnessSetups {
-  return useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => state,
-  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /// Non-hook snapshot read of `harness`'s setup, for pure callers and fast regression tests.

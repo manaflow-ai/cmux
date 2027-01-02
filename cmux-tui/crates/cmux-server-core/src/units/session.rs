@@ -56,8 +56,8 @@ pub fn parse_session_unit(text: &str) -> Option<SessionUnit> {
         let (binary, rest) = line.split_once('"')?;
         let rest = rest.strip_prefix(" daemon start --session ")?;
         // An earlier install wrote no reap grace; nothing else may follow.
-        let grace = format!(" {}", REAP_GRACE_ARGS.join(" "));
-        let session = rest.strip_suffix(grace.as_str()).unwrap_or(rest);
+        const REAP_GRACE_SUFFIX: &str = " --terminal-reap-grace-seconds 30";
+        let session = rest.strip_suffix(REAP_GRACE_SUFFIX).unwrap_or(rest);
         return valid_session_name(session)
             .then(|| SessionUnit { binary: binary.to_owned(), session: session.to_owned() });
     }
@@ -69,7 +69,7 @@ pub fn parse_session_unit(text: &str) -> Option<SessionUnit> {
     let at = strings
         .windows(4)
         .position(|w| w.get(1..) == Some(&["daemon", "start", "--session"][..]))?;
-    let session = strings.get(at + 4)?;
+    let session = strings.get(at.checked_add(4)?)?;
     let binary = *strings.get(at)?;
     (valid_session_name(session) && binary.starts_with('/') && !binary.contains('&'))
         .then(|| SessionUnit { binary: binary.to_owned(), session: (*session).to_owned() })

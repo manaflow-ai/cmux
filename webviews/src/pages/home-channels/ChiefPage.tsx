@@ -8,6 +8,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -145,7 +146,7 @@ export function ChiefPage({
       mountedRef.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!embedded || !chief || chief.rev === lastRev.current) return;
     lastRev.current = chief.rev;
     if (pendingTools.current === 0) setGrant(grantOf(chief));

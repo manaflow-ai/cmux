@@ -950,12 +950,20 @@ function remoteRun(
   if (!destination?.literal || destination.text.startsWith("-") || !inner.length) return undefined;
   // `user@host`, `ssh://user@host:22`: the session lives on the host. ssh takes the user up to the
   // last `@`; only the URI form has a port.
-  const uri = destination.text.match(/^ssh:\/\/(.*?)(?::\d+)?$/);
-  const host = name === "ssh" ? (uri ? uri[1]! : destination.text).replace(/^.*@/, "") : destination.text;
+  const uri = name === "ssh" ? SSH_URI_RE.exec(destination.text) : null;
+  let host = destination.text;
+  if (name === "ssh") {
+    const rawHost = uri ? uri[1]! : destination.text;
+    const atIndex = rawHost.lastIndexOf("@");
+    host = atIndex >= 0 ? rawHost.slice(atIndex + 1) : rawHost;
+  }
   if (!host) return undefined;
   return { host, inner, stdin };
 }
 /// `acpmux send`'s value options and flags (`acpmux send --help`).
+const SSH_URI_RE = /^ssh:\/\/(.*?)(?::\d+)?$/;
+const SHELL_VAR_EXPAND_RE = /\$(?:\{(\w+)\}|(\d|[A-Za-z_]\w*))/g;
+const SHELL_VAR_META_RE = /[$`]/;
 const SEND_VALUES = new Set(["--timeout", "--on-permission", "--stall", "--prompt-id", "--from", "--supersede"]);
 /// Values clap checks (`--timeout 30`, `--on-permission deny`).
 const SEND_VALUE_FORMS: Record<string, RegExp> = {
@@ -968,8 +976,15 @@ const SEND_FLAGS = new Set(["--json", "--steer", "--no-steer", "--suppress-reads
 const ACPMUX_FLAGS = new Set(["--json", "--suppress-reads"]);
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+const ACP_WORD_RE = /\bacp/;
+const TIMEOUT_DURATION_RE = /^\d+(?:\.\d+)?[smhd]?$/;
+const SHORT_HELP_FLAG_RE = /^-[a-zA-Z]*h/;
 const own = (record: object, key: string) => Object.prototype.hasOwnProperty.call(record, key);
-const program = (word: ShellWord | undefined) => (word?.literal ? (word.text.split("/").pop() ?? "") : "");
+const program = (word: ShellWord | undefined) => {
+  if (!word?.literal) return "";
+  const slash = word.text.lastIndexOf("/");
+  return slash >= 0 ? word.text.slice(slash + 1) : word.text;
+};
 
 /// The command a wrapper runs, minus assignments, `env`, `timeout`, `nohup` and the like.
 function unwrapped(words: readonly ShellWord[]): readonly ShellWord[] {
@@ -994,7 +1009,7 @@ function unwrapped(words: readonly ShellWord[]): readonly ShellWord[] {
       const after = afterOptions(rest.slice(1), runner, name === "env");
       if (!after) return rest;
       // `timeout [OPTIONS] DURATION COMMAND…`: duration is a number with optional unit.
-      if (runner === RUNNERS.timeout && !/^\d+(?:\.\d+)?[smhd]?$/.test(after[0]?.text ?? "")) return rest;
+      if (runner === RUNNERS.timeout && !TIMEOUT_DURATION_RE.test(after[0]?.text ?? "")) return rest;
       rest = runner === RUNNERS.timeout ? after.slice(1) : after;
     } else if (name === "perl") {
       // `perl -e 'alarm N; exec @ARGV' COMMAND…`: a script that only runs its arguments.
@@ -1015,12 +1030,13 @@ function afterOptions(words: ShellWord[], runner: Runner, assignments = false): 
   while (index < words.length) {
     const text = words[index]!.text;
     if (text === "--") return words.slice(index + 1);
-    const name = text.split("=", 1)[0]!;
+    const eq = text.indexOf("=");
+    const name = eq >= 0 ? text.slice(0, eq) : text;
     if (assignments && ASSIGNMENT.test(text)) index += 1;
     else if (runner.values.has(name)) {
       // A value that looks like an option is missing: the runner refuses the line.
-      if (!text.includes("=") && (words[index + 1]?.text ?? "-").startsWith("-")) return undefined;
-      index += text.includes("=") ? 1 : 2;
+      if (eq < 0 && (words[index + 1]?.text ?? "-").startsWith("-")) return undefined;
+      index += eq >= 0 ? 1 : 2;
     } else if (text.startsWith("-") && (text.length > 1 || assignments)) {
       if (!runner.flags.test(text)) return undefined;
       index += 1;
@@ -1168,17 +1184,19 @@ function readAcpmuxSend(
         }
       }
       const script = flag > 0 ? words[flag + 1] : undefined;
-      if (script?.literal)
+      if (script?.literal) {
+        const filesMap = new Map<string, string>();
+        for (const [path, body] of recordedFiles) filesMap.set(path, body.text);
         send = readAcpmuxSend(
           script.text,
           host,
           depth + 1,
-          new Map([...recordedFiles].map(([path, body]) => [path, body.text])),
+          filesMap,
           stdinOf(commands, index, recordedFiles, inheritedStdin),
           provenance,
           sendScan,
         );
-      else if (flag > 0) sendScan.opaque = true;
+      } else if (flag > 0) sendScan.opaque = true;
     } else if (name === "acpmux" || name === "acpmux-debug-cli") {
       let sub = 1;
       while (ACPMUX_FLAGS.has(words[sub]?.text ?? "")) sub += 1;
@@ -1206,11 +1224,15 @@ function readAcpmuxSend(
   }
   if (!found) {
     // A substitution can hold a send the nested parser can't resolve (dynamic target). Scan its runs so an outer send isn't taken as the only message; quoted mentions give no runs.
-    for (const command of commands) {
-      const busy = (command.runs ?? []).filter((script) => !onlyReads(script, depth));
-      if (busy.some((script) => /\bacp/.test(script))) {
-        sendScan.opaque = true;
-        break;
+    outer: for (let i = 0; i < commands.length; i += 1) {
+      const runs = commands[i]!.runs;
+      if (!runs) continue;
+      for (let j = 0; j < runs.length; j += 1) {
+        const script = runs[j]!;
+        if (!onlyReads(script, depth) && ACP_WORD_RE.test(script)) {
+          sendScan.opaque = true;
+          break outer;
+        }
       }
     }
   }
@@ -1220,18 +1242,26 @@ function readAcpmuxSend(
   let pipedFromSend = false;
   for (const [index, command] of commands.entries()) {
     pipedFromSend = index > at && commands[index - 1]!.op === "|" && (index === at + 1 || pipedFromSend);
-    const runs = command.runs ?? [];
-    if (runs.includes(UNCLOSED)) return undefined;
-    const busy = runs.filter((script) => !onlyReads(script, depth));
-    if (busy.some((script) => /\bacp/.test(script))) {
-      // A substitution or unquoted here-document can run a nested send, so the descriptor is unsafe to resolve; mark the outer scan opaque so a later send isn't taken as the only message.
-      sendScan.opaque = true;
-      return undefined;
+    const runs = command.runs;
+    let hasBusy = false;
+    if (runs) {
+      for (let j = 0; j < runs.length; j += 1) {
+        const script = runs[j]!;
+        if (script === UNCLOSED) return undefined;
+        if (!onlyReads(script, depth)) {
+          if (ACP_WORD_RE.test(script)) {
+            // A substitution or unquoted here-document can run a nested send, so the descriptor is unsafe to resolve; mark the outer scan opaque so a later send isn't taken as the only message.
+            sendScan.opaque = true;
+            return undefined;
+          }
+          hasBusy = true;
+        }
+      }
     }
     const words = unwrapped(command.words);
     const name = program(words[0]);
     if (name === "exit" && index < at) return undefined;
-    if (command.writes || busy.length) others += 1;
+    if (command.writes || hasBusy) others += 1;
     else if (index === at) continue;
     else if (SETUP.has(name) || command.words.every((word) => word.literal && ASSIGNMENT.test(word.text))) continue;
     else if (forwardingPipeline && index < at) continue;
@@ -1362,11 +1392,12 @@ function sendArgs(
     const text = word.text;
     if (options && text === "--") options = false;
     else if (options && text.startsWith("-") && text !== "-") {
-      const name = text.split("=", 1)[0]!;
+      const eq = text.indexOf("=");
+      const name = eq >= 0 ? text.slice(0, eq) : text;
       // `--status ID` reads a delivery's state; help prints usage. Neither sends.
-      if (name === "--status" || name === "--help" || /^-[a-zA-Z]*h/.test(name)) return undefined;
+      if (name === "--status" || name === "--help" || SHORT_HELP_FLAG_RE.test(name)) return undefined;
       // An unknown option, a value on a flag, or both --steer and --no-steer fail the call: nothing is sent.
-      if (SEND_FLAGS.has(name) ? text.includes("=") : !SEND_VALUES.has(name)) return undefined;
+      if (SEND_FLAGS.has(name) ? eq >= 0 : !SEND_VALUES.has(name)) return undefined;
       if (name === "--steer" || name === "--no-steer") {
         if (steer && steer !== name) return undefined;
         steer = name;
@@ -1499,11 +1530,11 @@ function splitFunctions(line: string): { rest: string; functions: ReadonlyMap<st
 /// A word with known batch values put in (`$1`…`$9`, loop `$NAME`, `${NAME}`); literal again when no expansion is left.
 function bound(word: ShellWord, values: ReadonlyMap<string, string>): ShellWord {
   if (word.literal || !values.size) return word;
-  const text = word.text.replace(/\$(?:\{(\w+)\}|(\d|[A-Za-z_]\w*))/g, (whole, braced, bare) => {
+  const text = word.text.replace(SHELL_VAR_EXPAND_RE, (whole, braced, bare) => {
     const value = values.get(braced ?? bare);
     return value ?? whole;
   });
-  return { text, literal: !/[$`]/.test(text) };
+  return { text, literal: !SHELL_VAR_META_RE.test(text) };
 }
 
 /// The messages a shell call sends as a batch; nil unless it can be named in full.
@@ -1585,17 +1616,28 @@ function readAcpmuxSendBatch(line: string, parsedCommands?: readonly ShellComman
             ? words.slice(3)
             : undefined;
       // A substitution doing more than read is its own work and may send; a wrapper running a script with a send isn't read as a batch.
-      const busy = runs.filter((script) => !onlyReads(script, depth) && !READS_FILE.test(script));
-      if (
-        busy.some((script) => /\bacp/.test(script)) ||
-        ((SHELLS.has(name) || REMOTES.has(name)) && command.words.some((word) => /\bacp/.test(word.text)))
-      ) {
-        refused = true;
-        return;
+      let hasBusy = false;
+      for (let j = 0; j < runs.length; j += 1) {
+        const script = runs[j]!;
+        if (!onlyReads(script, depth) && !READS_FILE.test(script)) {
+          if (ACP_WORD_RE.test(script)) {
+            refused = true;
+            return;
+          }
+          hasBusy = true;
+        }
+      }
+      if (SHELLS.has(name) || REMOTES.has(name)) {
+        for (let j = 0; j < command.words.length; j += 1) {
+          if (ACP_WORD_RE.test(command.words[j]!.text)) {
+            refused = true;
+            return;
+          }
+        }
       }
       if (args) {
         // A send that also writes a file or runs a non-reading substitution is other work, counted as for a single send.
-        if (command.writes || busy.length) others += 1;
+        if (command.writes || hasBusy) others += 1;
         const send = sendArgs(args, stdinOf(commands, index, EMPTY_RECORDED_FILES), undefined, pathOf(command));
         if (!send) {
           // `--status`, `--help`, a malformed line, or a target still an expansion.
@@ -1609,7 +1651,7 @@ function readAcpmuxSendBatch(line: string, parsedCommands?: readonly ShellComman
         sends.push(send);
         continue;
       }
-      if (command.writes || busy.length) others += 1;
+      if (command.writes || hasBusy) others += 1;
       else if (!words.length) continue;
       else if (SETUP.has(name) || name === "done" || name === "sleep") continue;
       else if (

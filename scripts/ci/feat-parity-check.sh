@@ -459,6 +459,15 @@ if j is None:
 print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
 ' "$plan" "$workspace")" || { echo "error: $workspace is not a run = true root of .github/rust-workspaces.toml" >&2; exit 2; }
   IFS=$'\t' read -r uses_ghostty apt < <(printf '%s\n' "$needs")
+  rw_prism_state="$(mktemp -t rust-workspace-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode rust-workspace --extra "$workspace" \
+        --state "$rw_prism_state"; then
+    step_rows+=("clippy and tests ($workspace)"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$rw_prism_state"
+    finish
+  fi
   # Its own target dir per root, inside the checkout: a warm slot keeps .build between steps.
   CARGO_TARGET_DIR="$root/.build/rust-workspace-target/${workspace//\//__}"
   export CARGO_TARGET_DIR
@@ -489,10 +498,22 @@ print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
   step "toolchain cargo" use_root_cargo "$workspace"
   cargo_mem_cap
   step "clippy and tests" cargo_kache_heal_run python3 .github/scripts/rust-workspaces.py run "$workspace"
+  if [[ "$first_rc" -eq 0 && -s "$rw_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$rw_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$rw_prism_state"
   finish
 fi
 
 if [[ "$mode" == sdk-rust ]]; then
+  sdk_prism_state="$(mktemp -t sdk-rust-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode sdk-rust --state "$sdk_prism_state"; then
+    step_rows+=("sdk-rust"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$sdk_prism_state"
+    finish
+  fi
   export CARGO_TARGET_DIR="$root/.build/cmux-tui-rust-target"
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
   cargo_mem_cap
@@ -507,10 +528,22 @@ if [[ "$mode" == sdk-rust ]]; then
   step "rustdoc" env RUSTDOCFLAGS="-D warnings" cargo doc -p cmux-sdk -p cmux-sidebar --locked --no-deps
   step "package cmux-sdk" cargo package -p cmux-sdk --locked
   step "package cmux-sidebar (list)" cargo package -p cmux-sidebar --locked --list
+  if [[ "$first_rc" -eq 0 && -s "$sdk_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$sdk_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$sdk_prism_state"
   finish
 fi
 
 if [[ "$mode" == sdk-msrv ]]; then
+  msrv_prism_state="$(mktemp -t sdk-msrv-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode sdk-msrv --state "$msrv_prism_state"; then
+    step_rows+=("sdk-msrv"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$msrv_prism_state"
+    finish
+  fi
   export CARGO_TARGET_DIR="$root/.build/sdk-msrv-target"
   step "rust $msrv" rustup toolchain install "$msrv" --profile minimal --component clippy --component rustfmt
   cargo_mem_cap
@@ -521,6 +554,10 @@ if [[ "$mode" == sdk-msrv ]]; then
   step "test rust-agent-screen-detection" rustup run "$msrv" cargo test --manifest-path "$b/examples/rust-agent-screen-detection/Cargo.toml" --locked
   step "clippy rust-agent-dashboard" rustup run "$msrv" cargo clippy --manifest-path "$b/examples/rust-agent-dashboard/Cargo.toml" --locked --all-targets -- -D warnings
   step "clippy rust-sidebar-monitor" rustup run "$msrv" cargo clippy --manifest-path "$b/examples/rust-sidebar-monitor/Cargo.toml" --locked --all-targets -- -D warnings
+  if [[ "$first_rc" -eq 0 && -s "$msrv_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$msrv_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$msrv_prism_state"
   finish
 fi
 
@@ -529,6 +566,14 @@ if [[ "$mode" == cef-shim-cpp ]]; then
   tests=("$root"/scripts/cmux-next/test-*-cpp.sh)
   shopt -u nullglob
   [[ "${#tests[@]}" -gt 0 ]] || { echo "error: no scripts/cmux-next/test-*-cpp.sh at this commit" >&2; exit 2; }
+  cef_prism_state="$(mktemp -t cef-shim-cpp-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode cef-shim-cpp --state "$cef_prism_state"; then
+    step_rows+=("cef-shim-cpp"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$cef_prism_state"
+    finish
+  fi
   for t in "${tests[@]}"; do
     step "$(basename "$t" .sh)" "$t"
   done
@@ -542,10 +587,22 @@ if [[ "$mode" == cef-shim-cpp ]]; then
       echo "cef-shim-cpp: no scripts/cmux-next/tests/$t.test.sh at this commit"
     fi
   done
+  if [[ "$first_rc" -eq 0 && -s "$cef_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$cef_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$cef_prism_state"
   finish
 fi
 
 if [[ "$mode" == notices ]]; then
+  notices_prism_state="$(mktemp -t notices-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode notices --state "$notices_prism_state"; then
+    step_rows+=("notices from the tree"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$notices_prism_state"
+    finish
+  fi
   # The crate cache stays in .build (a warm slot keeps it between steps); the trees are written fresh.
   notices_dir="$root/.build/notices"
   rm -rf "$notices_dir/cargo-trees"
@@ -554,6 +611,10 @@ if [[ "$mode" == notices ]]; then
   step "notices from the tree" env CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$notices_dir/cache" \
     ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
     --cargo-trees "$notices_dir/cargo-trees" --write-cargo-trees
+  if [[ "$first_rc" -eq 0 && -s "$notices_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$notices_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$notices_prism_state"
   finish
 fi
 
@@ -586,10 +647,36 @@ PY
     exit 78
   fi
   export CMUX_SWIFTPM_TARGET_LINUX=1
+  sp_prism_state=""
+  sp_prism_hit=0
+  sp_prism_filter="swift-portable-linux:CMUX_SWIFTPM_TARGET_LINUX=1"
+  if [[ -f "$root/scripts/ci/reuse_package_results.py" ]]; then
+    sp_prism_state="$(mktemp -t swift-portable-prism-state.XXXXXX)"
+    sp_prism_hits="$(mktemp -t swift-portable-prism-hits.XXXXXX)"
+    python3 -I "$root/scripts/ci/reuse_package_results.py" \
+      --suite-check --repo "$root" --package "$pkg" \
+      --state "$sp_prism_state" --hits-out "$sp_prism_hits" \
+      --overlay-scope swift-portable \
+      --filter "$sp_prism_filter" >/dev/null 2>&1 || true
+    if [[ -s "$sp_prism_hits" ]] && grep -qxF -- "$sp_prism_filter" "$sp_prism_hits"; then
+      sp_prism_hit=1
+    fi
+    rm -f "$sp_prism_hits"
+  fi
+  if [[ "$sp_prism_hit" -eq 1 ]]; then
+    step_rows+=("swift build+test $pkg"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$sp_prism_state"
+    finish
+  fi
   step "swift build $pkg" swift build --package-path "$pkg" --build-tests
   if [[ "$first_rc" -eq 0 && -d "$pkg/Tests" ]]; then
     step "swift test $pkg" swift test --package-path "$pkg" --skip-build --parallel
   fi
+  if [[ "$first_rc" -eq 0 && -n "$sp_prism_state" && -s "$sp_prism_state" && -f "$root/scripts/ci/reuse_package_results.py" ]]; then
+    python3 -I "$root/scripts/ci/reuse_package_results.py" \
+      --suite-record "$sp_prism_filter" --repo "$root" --state "$sp_prism_state" >/dev/null 2>&1 || true
+  fi
+  [[ -z "$sp_prism_state" ]] || rm -f "$sp_prism_state"
   finish
 fi
 
@@ -1149,17 +1236,88 @@ if [[ "$mode" == land-gates ]]; then
   # label, so pr-pipeline.yml's linux job, the only place next-checks-structure (land_gate) ran, never started, and 17
   # reds sat on feat-cmux-next until #75260. This runs the routed land_gate steps at every landing head instead.
   tip="$workspace"
+  lg_dir="$(mktemp -d)"
+  tree="$lg_dir/merge"
+  lg_ls_remote_pid=""
+  lg_ls_remote_remote=""
+  lg_fast_remove_tree() {
+    local target="$1"
+    if [[ -d "$target" ]]; then
+      if command -v python3 >/dev/null 2>&1; then
+        python3 -I - "$target" <<'PY' >/dev/null 2>&1 || rm -rf "$target" >/dev/null 2>&1 || true
+import concurrent.futures, os, shutil, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+def _rm(p: Path) -> None:
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p, ignore_errors=True)
+    else:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+if root.exists():
+    items = []
+    top_dirs = []
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            try:
+                children = list(entry.iterdir())
+            except OSError:
+                children = []
+            if len(children) >= 4:
+                items.extend(children)
+                top_dirs.append(entry)
+            else:
+                items.append(entry)
+        else:
+            items.append(entry)
+    if len(items) >= 8:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4, len(items))) as pool:
+            list(pool.map(_rm, items))
+    else:
+        for it in items:
+            _rm(it)
+    for d in top_dirs:
+        shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(root, ignore_errors=True)
+PY
+      else
+        rm -rf "$target" >/dev/null 2>&1 || true
+      fi
+    fi
+    git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree prune >/dev/null 2>&1 || true
+  }
+  lg_cleanup() {
+    if [[ -n "${lg_ls_remote_pid:-}" ]]; then
+      kill "$lg_ls_remote_pid" >/dev/null 2>&1 || true
+      wait "$lg_ls_remote_pid" >/dev/null 2>&1 || true
+      lg_ls_remote_pid=""
+    fi
+    lg_fast_remove_tree "$tree"
+    rm -rf "$lg_dir"
+  }
+  trap lg_cleanup EXIT
+  # Start the base-branch tip ls-remote in the background so its network RTT overlaps required_base.
+  lg_ls_remote_remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+  if [[ -z "$lg_ls_remote_remote" ]]; then
+    lg_ls_remote_remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
+    [[ "$lg_ls_remote_remote" == */cmux || "$lg_ls_remote_remote" == */cmux.git ]] || lg_ls_remote_remote="${lg_ls_remote_remote%/}/manaflow-ai/cmux.git"
+  fi
+  (
+    rc=0
+    git -C "$root" ls-remote "$lg_ls_remote_remote" "refs/heads/$requiredChecksBranch" > "$lg_dir/ls-remote.out" 2>"$lg_dir/ls-remote.err" || rc=$?
+    printf '%s
+' "$rc" > "$lg_dir/ls-remote.rc"
+  ) &
+  lg_ls_remote_pid=$!
   base="$(required_base "$workspace")" || exit 3
   echo "base: $base (merge base of $tip)"
   head="$(git -C "$root" rev-parse HEAD)"
-  lg_dir="$(mktemp -d)"
   git -C "$root" diff --no-renames --name-only "$base" HEAD > "$lg_dir/changed" || exit 3
   echo "changed files: $(wc -l < "$lg_dir/changed" | tr -d ' ')"
   # The merge the land makes: BASE's tip with HEAD merged in. Its step table routes (a head cut before a step was
   # added is still judged by it), and new_red_only.sh's HEAD^1 there is the base it compares with.
-  tree="$lg_dir/merge"
-  lg_cleanup() { git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
-  trap lg_cleanup EXIT
   # When the launcher provides ci-stable (RFD 0284), each fresh worktree lays its scripts and tests directly from
   # that checkout. Older launchers only overlaid scripts/ci on the initial checkout, so snapshot those files.
   stable_root="${CMUX_CI_STABLE_ROOT:-}"
@@ -1196,10 +1354,30 @@ if [[ "$mode" == land-gates ]]; then
         exit 3
       fi
     fi
-    git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true
-    git -C "$root" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$1" || exit 3
-    git -C "$tree" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+    lg_fast_remove_tree "$tree"
+    # Fast in-memory 3-way merge via `git merge-tree --write-tree` (git >= 2.38): detects conflicts in ~10ms
+    # without checking out 94k files, and checks out the merged commit once instead of checkout(TIP) + merge(HEAD).
+    local mt_out="" mt_rc=0 merged_tree="" merge_commit=""
+    mt_out="$(git -C "$root" merge-tree --write-tree --no-messages "$1" "$head" 2>/dev/null)" || mt_rc=$?
+    if [[ "$mt_rc" -eq 1 ]]; then
       return 1
+    fi
+    merged_tree="$(printf '%s
+' "$mt_out" | head -n 1)"
+    if [[ "$mt_rc" -eq 0 && "$merged_tree" =~ ^[0-9a-f]{40}$ ]]; then
+      if git -C "$root" merge-base --is-ancestor "$head" "$1" 2>/dev/null; then
+        merge_commit="$1"
+      else
+        merge_commit="$(git -C "$root" -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com commit-tree "$merged_tree" -p "$1" -p "$head" -m "Merge $head into $1" 2>/dev/null || true)"
+      fi
+    fi
+    if [[ "$merge_commit" =~ ^[0-9a-f]{40}$ ]]; then
+      git -C "$root" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$merge_commit" || exit 3
+    else
+      git -C "$root" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$1" || exit 3
+      git -C "$tree" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+        return 1
+    fi
     if [[ -n "$stable_root" ]]; then
       # Before the overlay replaces them: a changed tests/ or scripts/ci file ci-stable owns with other bytes (and no
       # staged copy of those bytes) would run as ci-stable's, never as the pull request's. Fail early, naming the step.
@@ -1251,7 +1429,20 @@ if [[ "$mode" == land-gates ]]; then
     # packfile taking 10-13 min on owned workers); advertise $tip via --negotiation-tip so only the
     # delta transfers, and use a progressive depth ladder (25 -> 200 -> 1000) on shallow checkouts.
     # A remote that does not answer is said, not read as an unmoved tip (cmux's origin-net.test.sh lints for it).
-    if ! refs="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch")"; then
+    local ls_rc=0
+    if [[ -n "${lg_ls_remote_pid:-}" && "$remote" == "${lg_ls_remote_remote:-}" ]]; then
+      wait "$lg_ls_remote_pid" >/dev/null 2>&1 || true
+      lg_ls_remote_pid=""
+      ls_rc="$(cat "$lg_dir/ls-remote.rc" 2>/dev/null || echo 1)"
+      refs="$(cat "$lg_dir/ls-remote.out" 2>/dev/null || true)"
+      if [[ "$ls_rc" -ne 0 && -s "$lg_dir/ls-remote.err" ]]; then
+        cat "$lg_dir/ls-remote.err" >&2
+      fi
+      rm -f "$lg_dir/ls-remote.out" "$lg_dir/ls-remote.err" "$lg_dir/ls-remote.rc"
+    else
+      refs="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch")" || ls_rc=$?
+    fi
+    if [[ "$ls_rc" -ne 0 ]]; then
       echo "land gates: the remote did not answer for $requiredChecksBranch; judged at the recorded base ${tip:0:12}" >&2
       return 0
     fi
@@ -1492,6 +1683,14 @@ fi
 # web: the bun webviews/package.json pins (the web job's bun, ci-web.yml `Setup Bun`), read
 # by the one shared reader beside this script's folder; installed into the step's own
 # .build when the host has another. No pin the reader accepts stops the step.
+web_prism_state="$(mktemp -t web-parity-prism-state.XXXXXX)"
+if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+    && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+      --repo "$root" --mode web --state "$web_prism_state"; then
+  step_rows+=("web"$'\t'"pass (prismd)"$'\t'"0")
+  rm -f "$web_prism_state"
+  finish
+fi
 web_bun_pin="$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/../webviews_bun_version.py" "$root/webviews/package.json")" || exit 3
 ensure_web_bun() {
   local tools_dir dir stage
@@ -1536,5 +1735,9 @@ web_typecheck() {
 step "typecheck" web_typecheck
 step "lint:complexity" bun run lint:complexity
 step "unit tests" ./scripts/run-tests.sh
+if [[ "$first_rc" -eq 0 && -s "$web_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+  python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$web_prism_state" >/dev/null 2>&1 || true
+fi
+rm -f "$web_prism_state"
 finish
 

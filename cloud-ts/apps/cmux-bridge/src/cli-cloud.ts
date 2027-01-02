@@ -155,6 +155,9 @@ async function selectedMachine(c: CloudContext, id: string): Promise<MachineInfo
 }
 
 async function startChat(c: CloudContext, a: Json): Promise<Json> {
+  // Only an omitted machine lets Cloud choose placement. An empty shell variable is still an explicit selector.
+  const machineSel = str(a, "machine");
+  if (a.machine !== undefined && !machineSel?.trim()) throw new OpError("usage", "--machine needs a value", EXIT.usage);
   const folderArg = str(a, "folder");
   const repo = str(a, "repo");
   const environment = str(a, "environment");
@@ -165,7 +168,6 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     if (!existsSync(p) || !statSync(p).isDirectory()) throw new OpError("folder.not_found", `no folder ${p} on this computer`, EXIT.notFound);
     folderPath = realpathSync(p);
   }
-  const machineSel = str(a, "machine");
   // With CMUX_CLOUD_V2_TIMING=1: where this command's own seconds go, one line per step on stderr (timing.ts).
   const t = timing(c.env);
   t.mark("cli.start");

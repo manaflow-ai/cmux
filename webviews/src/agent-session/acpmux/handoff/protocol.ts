@@ -53,8 +53,13 @@ export type StartReceipt = {
   outcome: "started" | "already_started";
 };
 
+const HANDOFF_OP_VALUES = Object.values(HANDOFF_OPS);
+
 export function supportsHandoff(initialized: unknown): boolean {
-  return Object.values(HANDOFF_OPS).every((op) => servesOperation(initialized, op));
+  for (let i = 0; i < HANDOFF_OP_VALUES.length; i += 1) {
+    if (!servesOperation(initialized, HANDOFF_OP_VALUES[i]!)) return false;
+  }
+  return true;
 }
 
 function object(value: unknown): Record<string, any> {

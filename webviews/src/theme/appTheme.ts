@@ -104,6 +104,8 @@ export const UI_MINIMUM = 3;
 const PLAIN_SURFACES: AppTokenName[] = ["window", "sidebar", "content", "elevated"];
 const TEXT_SURFACES: AppTokenName[] = [...PLAIN_SURFACES, "control", "hover", "pressed", "selection"];
 const STATUS_SURFACES: AppTokenName[] = [...PLAIN_SURFACES, "hover"];
+const CONTROL_STROKE_SURFACES: AppTokenName[] = [...PLAIN_SURFACES, "control"];
+const ACCENT_TEXT_SURFACES: AppTokenName[] = [...STATUS_SURFACES, "selection"];
 
 export type ContrastPair = { token: AppTokenName; on: AppTokenName; min: number };
 
@@ -205,12 +207,14 @@ export function fit(color: RGB, constraints: Constraint[], prefer?: "lighter" | 
   const start = quantized(color);
   if (meets(start, constraints)) return start;
   const lch = toOklch(start);
-  const darkBackgrounds =
-    constraints.reduce((sum, constraint) => sum + luminance(constraint.on), 0) / Math.max(constraints.length, 1) < 0.18;
+  let lumSum = 0;
+  for (let i = 0; i < constraints.length; i += 1) lumSum += luminance(constraints[i]!.on);
+  const darkBackgrounds = lumSum / Math.max(constraints.length, 1) < 0.18;
   const first = prefer ?? (darkBackgrounds ? "lighter" : "darker");
-  for (const direction of [first, first === "lighter" ? "darker" : "lighter"] as const) {
+  for (let d = 0; d < 2; d += 1) {
+    const direction = d === 0 ? first : first === "lighter" ? "darker" : "lighter";
     const pole = direction === "lighter" ? 1 : 0;
-    const at = (t: number) => quantized(fromOklch({ ...lch, l: lch.l + (pole - lch.l) * t }));
+    const at = (t: number) => quantized(fromOklch({ l: lch.l + (pole - lch.l) * t, c: lch.c, h: lch.h }));
     if (!meets(at(1), constraints)) continue;
     let low = 0;
     let high = 1;
@@ -298,7 +302,11 @@ export function namedAccent(name: keyof typeof ACCENT_SLOTS, palette: ReadonlyAr
 
 /** The 16 ANSI colors of `colors`, with Ghostty's defaults for missing slots. */
 export function resolvedPalette(colors: TerminalColors): RGB[] {
-  return GHOSTTY_DEFAULT_PALETTE.map((fallback, index) => rgbOf(colors.palette[index], fallback));
+  const out: RGB[] = [];
+  for (let index = 0; index < GHOSTTY_DEFAULT_PALETTE.length; index += 1) {
+    out.push(rgbOf(colors.palette[index], GHOSTTY_DEFAULT_PALETTE[index]!));
+  }
+  return out;
 }
 
 /** The accent's starting color: the theme's own, else see APP_ACCENTS. */
@@ -311,11 +319,19 @@ function accentSeed(accent: AppAccent, fg: RGB, palette: ReadonlyArray<RGB>, own
 }
 
 /** The app tokens of a terminal palette. Every pair in APP_THEME_CONTRACT meets its minimum. */
+function allContrastPairsPass(theme: AppTheme): boolean {
+  for (let i = 0; i < APP_THEME_CONTRACT.length; i += 1) {
+    const pair = APP_THEME_CONTRACT[i]!;
+    if (contrast(parseHex(theme.tokens[pair.token])!, parseHex(theme.tokens[pair.on])!) < pair.min) return false;
+  }
+  return true;
+}
+
 export function deriveAppTheme(colors: TerminalColors, accent: AppAccent = "neutral"): AppTheme {
   let theme = derive(colors, accent, 1);
-  for (const scale of TINT_SCALES.slice(1)) {
-    if (contrastReport(theme).every((result) => result.pass)) break;
-    theme = derive(colors, accent, scale);
+  for (let i = 1; i < TINT_SCALES.length; i += 1) {
+    if (allContrastPairsPass(theme)) break;
+    theme = derive(colors, accent, TINT_SCALES[i]!);
   }
   return theme;
 }
@@ -335,7 +351,11 @@ function derive(colors: TerminalColors, accent: AppAccent, tint: number): AppThe
   tokens.hover = quantized(mix(bg, fg, (isDark ? 0.06 : 0.045) * tint));
   tokens.pressed = quantized(mix(bg, fg, (isDark ? 0.12 : 0.09) * tint));
   tokens.separator = quantized(mix(bg, fg, isDark ? 0.13 : 0.11));
-  const on = (names: AppTokenName[], min: number): Constraint[] => names.map((name) => ({ on: tokens[name], min }));
+  const on = (names: AppTokenName[], min: number): Constraint[] => {
+    const out: Constraint[] = [];
+    for (let i = 0; i < names.length; i += 1) out.push({ on: tokens[names[i]!], min });
+    return out;
+  };
 
   // The accent (accentSeed: a neutral from the foreground by default, else the theme's own hue),
   // light enough (dark themes) or dark enough (light themes) to read as a mark on every surface
@@ -359,13 +379,9 @@ function derive(colors: TerminalColors, accent: AppAccent, tint: number): AppThe
     isDark ? "lighter" : "darker",
   );
   tokens.icon = fit(mix(tokens.text, bg, 0.3), on(TEXT_SURFACES, UI_MINIMUM), isDark ? "lighter" : "darker");
-  tokens.controlStroke = fit(
-    mix(bg, fg, 0.42),
-    on([...PLAIN_SURFACES, "control"], UI_MINIMUM),
-    isDark ? "lighter" : "darker",
-  );
+  tokens.controlStroke = fit(mix(bg, fg, 0.42), on(CONTROL_STROKE_SURFACES, UI_MINIMUM), isDark ? "lighter" : "darker");
   const away = isDark ? "lighter" : "darker";
-  tokens.accentText = fit(tokens.accent, on([...STATUS_SURFACES, "selection"], TEXT_MINIMUM), away);
+  tokens.accentText = fit(tokens.accent, on(ACCENT_TEXT_SURFACES, TEXT_MINIMUM), away);
   tokens.danger = fit(colorful(palette, 1, 9), on(STATUS_SURFACES, TEXT_MINIMUM), away);
   tokens.warning = fit(colorful(palette, 3, 11), on(STATUS_SURFACES, TEXT_MINIMUM), away);
   tokens.success = fit(colorful(palette, 2, 10), on(STATUS_SURFACES, TEXT_MINIMUM), away);

@@ -74,11 +74,11 @@ impl ClockEstimator {
             i128::from(pong.t_host_tx_us),
             i128::from(now_us),
         );
-        let rtt = (t3 - t0) - (t2 - t1);
+        let rtt = t3.saturating_sub(t0).saturating_sub(t2.saturating_sub(t1));
         if t2 < t1 || t3 < t0 || rtt < 0 {
             return false;
         }
-        let offset = ((t1 - t0) + (t2 - t3)) / 2;
+        let offset = t1.saturating_sub(t0).saturating_add(t2.saturating_sub(t3)) / 2;
         let (Ok(offset_us), Ok(rtt_us)) = (i64::try_from(offset), u32::try_from(rtt)) else {
             return false;
         };

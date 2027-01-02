@@ -37,7 +37,7 @@ impl TerminalPredictionEngine {
             let mut exit_at = None;
             for (index, &byte) in bytes.iter().enumerate() {
                 if matches!(probe.next(byte), Some(OutputSignal::AlternateScreen(false))) {
-                    exit_at = Some(index + 1);
+                    exit_at = Some(index.saturating_add(1));
                     break;
                 }
             }

@@ -55,7 +55,7 @@ struct Freezes {
 impl Freezes {
     fn threshold_us(&self) -> u64 {
         let mean = self.mean_interval_us.unwrap_or(0.0);
-        FREEZE_FLOOR_US.max((3.0 * mean) as u64)
+        FREEZE_FLOOR_US.max(crate::num::f64_to_u64_clamped(3.0 * mean))
     }
 
     fn on_presented(&mut self, presented_us: u64, display_us: Option<u64>) {
@@ -111,12 +111,12 @@ impl Histogram {
     /// The bucket's upper edge at nearest rank `p` (0 to 1), in ms; the
     /// largest sample when the rank falls above 2 s.
     fn rank_ms(&self, p: f64) -> f64 {
-        let rank = ((p * f64::from(self.n)).ceil() as u64).max(1);
+        let rank = crate::num::f64_to_u64_clamped((p * f64::from(self.n)).ceil()).max(1);
         let mut seen = 0u64;
         for (i, c) in self.counts.iter().enumerate() {
-            seen += u64::from(*c);
+            seen = seen.saturating_add(u64::from(*c));
             if seen >= rank {
-                let edge = i as u64 * BUCKET_US;
+                let edge = (i as u64).saturating_mul(BUCKET_US);
                 return edge.min(self.max_us) as f64 / 1000.0;
             }
         }
@@ -265,8 +265,8 @@ impl SessionReport {
         }
         let display = row.host.map(|h| h.display_us).filter(|t| *t != 0);
         if let (Some(display), Some(offset)) = (display, offset_us) {
-            let on_host = i128::from(presented_us) + i128::from(offset);
-            if let Ok(us) = u64::try_from(on_host - i128::from(display)) {
+            let on_host = i128::from(presented_us).saturating_add(i128::from(offset));
+            if let Ok(us) = u64::try_from(on_host.saturating_sub(i128::from(display))) {
                 self.total.add(us);
             }
         }

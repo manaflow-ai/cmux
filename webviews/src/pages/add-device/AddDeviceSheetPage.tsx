@@ -190,10 +190,29 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
   }, [showingExpiry, refresh]);
 
   // Focus pairing code input when navigating to Enter a pairing code.
-  useEffect(() => {
-    if (snapshot?.screen === "enterCode") {
-      focusRoute(codeInputRef.current, "person", "Add a Device opened pairing code input");
-    }
+  useLayoutEffect(() => {
+    if (snapshot?.screen !== "enterCode") return;
+    const input = codeInputRef.current;
+    if (!input) return;
+    const doc = input.ownerDocument;
+    const focusCode = () => {
+      if (isPageHidden(doc)) return false;
+      focusRoute(input, "person", "Add a Device opened pairing code input");
+      return true;
+    };
+    if (focusCode()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusCode();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [snapshot?.screen]);
 
   const navigate = useCallback(

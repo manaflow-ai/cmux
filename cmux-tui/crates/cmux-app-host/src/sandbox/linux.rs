@@ -183,17 +183,17 @@ fn landlock() -> Result<Option<u32>, String> {
     if abi < 1 {
         return Ok(None);
     }
-    let abi = abi as u32;
-    let index = (abi as usize).min(FS_RIGHTS_BY_ABI.len()) - 1;
+    let abi = u32::try_from(abi).unwrap_or(u32::MAX);
+    let index = (abi as usize).min(FS_RIGHTS_BY_ABI.len()).saturating_sub(1);
     let attr = RulesetAttr {
-        handled_access_fs: FS_RIGHTS_BY_ABI[index],
+        handled_access_fs: FS_RIGHTS_BY_ABI.get(index).copied().unwrap_or(0),
         handled_access_net: if abi >= 4 { NET_RIGHTS } else { 0 },
         scoped: if abi >= 6 { SCOPES } else { 0 },
     };
     // Older kernels reject fields they do not know, so pass only the known prefix.
     let size = match abi {
         1..=3 => size_of::<u64>(),
-        4 | 5 => 2 * size_of::<u64>(),
+        4 | 5 => size_of::<u64>().saturating_mul(2),
         _ => size_of::<RulesetAttr>(),
     };
     // SAFETY: `attr` outlives the call and `size` never exceeds it.
@@ -203,7 +203,8 @@ fn landlock() -> Result<Option<u32>, String> {
     if fd < 0 {
         return Err(format!("landlock ruleset: {}", std::io::Error::last_os_error()));
     }
-    let fd = fd as libc::c_int;
+    let fd =
+        libc::c_int::try_from(fd).map_err(|_| "landlock ruleset fd out of range".to_owned())?;
     // SAFETY: `fd` is the ruleset descriptor created above.
     let restricted = unsafe { libc::syscall(libc::SYS_landlock_restrict_self, fd, 0u32) };
     let error = std::io::Error::last_os_error();
@@ -230,11 +231,13 @@ fn seccomp() -> Result<(), String> {
         stmt(BPF_RET_K, SECCOMP_RET_KILL_PROCESS),
     ]);
     for nr in denied_syscalls() {
-        program.push(jump(nr as u32, 0, 1));
+        let Ok(nr) = u32::try_from(nr) else { continue };
+        program.push(jump(nr, 0, 1));
         program.push(stmt(BPF_RET_K, SECCOMP_RET_ERRNO | libc::EPERM as u32));
     }
     program.push(stmt(BPF_RET_K, SECCOMP_RET_ALLOW));
-    let fprog = libc::sock_fprog { len: program.len() as u16, filter: program.as_mut_ptr() };
+    let len = u16::try_from(program.len()).map_err(|_| "seccomp filter too large".to_owned())?;
+    let fprog = libc::sock_fprog { len, filter: program.as_mut_ptr() };
     // SAFETY: `fprog` points at `program`, which lives until the call returns;
     // the kernel copies the filter.
     let rc = unsafe {

@@ -59,8 +59,7 @@ export class AcpProcess {
     void this.proc.exited.then(() => {
       this.exited = true;
       this.its.ended();
-      for (const p of this.pending.values()) p.reject(new Error("agent process exited"));
-      this.pending.clear();
+      this.rejectPending("agent process exited");
       this.onExit();
     });
   }
@@ -159,6 +158,25 @@ export class AcpProcess {
 
   notify(method: string, params: Json) {
     this.write({ jsonrpc: "2.0", method, params });
+  }
+
+  private rejectPending(message: string) {
+    for (const p of this.pending.values()) p.reject(new Error(message));
+    this.pending.clear();
+  }
+
+  /** A released session will never adopt this child. Cancel the wait even if the adapter ignores SIGTERM. */
+  abortInitialization() {
+    this.rejectPending("session closed");
+    this.onNotify = () => {};
+    if (this.exited) return;
+    this.proc.kill("SIGTERM");
+    // Same grace as terminal close. Keep the child handle, never look up a replacement by session or PID.
+    const timer = setTimeout(() => {
+      if (!this.exited) this.proc.kill("SIGKILL");
+    }, 3000);
+    timer.unref?.();
+    void this.proc.exited.then(() => clearTimeout(timer));
   }
 
   kill() {
@@ -292,20 +310,27 @@ export class AcpHost implements AgentHost {
     (this.refillTimer as { unref?: () => void }).unref?.();
   }
 
-  async spawnInitialized(cwd: string, env?: Record<string, string>, watch?: LoadWatch): Promise<AcpProcess> {
+  async spawnInitialized(cwd: string, env?: Record<string, string>, watch?: LoadWatch, signal?: AbortSignal): Promise<AcpProcess> {
+    signal?.throwIfAborted();
     const acp = new AcpProcess(harnessCommand(this.harness, this.env, env), { ...this.env, ...env }, cwd);
-    watch?.step("program_started", acp);
     acp.onNotify = (method, params) => this.preNotify(method, params);
+    const stop = () => acp.abortInitialization();
+    signal?.addEventListener("abort", stop);
     try {
+      watch?.step("program_started", acp);
+      signal?.throwIfAborted();
       acp.init = await acp.request("initialize", {
         protocolVersion: 1,
         clientInfo: { name: "cmux-cloud", title: "cmux Cloud", version: "0.1.0" },
         clientCapabilities: CLIENT_CAPABILITIES,
       });
     } catch (e) {
-      acp.kill();
+      if (!signal?.aborted) acp.kill();
       throw e;
+    } finally {
+      signal?.removeEventListener("abort", stop);
     }
+    signal?.throwIfAborted();
     const info = acp.init.agentInfo as Json | undefined;
     if (typeof info?.version === "string") this.known.version = info.version;
     this.known.caps = acp.caps;

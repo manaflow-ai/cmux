@@ -12,13 +12,48 @@ enum BrailleSpinnerImage {
     /// indicator keeps the first.
     static let frames: [Character] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
-    private struct Key: Hashable {
+    struct Key: Hashable {
         var pixels: Int
         var scale: Int
         var family: String?
     }
 
-    private static var cache: [Key: [CGImage]] = [:]
+    static let maxCacheEntries = 16
+
+    struct Cache {
+        let maxEntries: Int
+        private var entries: [Key: [CGImage]] = [:]
+        private var order: [Key] = []
+        private var orderHead = 0
+
+        init(maxEntries: Int = BrailleSpinnerImage.maxCacheEntries) {
+            self.maxEntries = max(1, maxEntries)
+        }
+
+        var count: Int { entries.count }
+
+        func value(for key: Key) -> [CGImage]? { entries[key] }
+
+        mutating func insert(_ images: [CGImage], for key: Key) {
+            if entries[key] != nil {
+                entries[key] = images
+                return
+            }
+            while entries.count >= maxEntries, orderHead < order.count {
+                let evicted = order[orderHead]
+                orderHead += 1
+                entries.removeValue(forKey: evicted)
+            }
+            if orderHead >= 16, orderHead * 2 >= order.count {
+                order.removeFirst(orderHead)
+                orderHead = 0
+            }
+            entries[key] = images
+            order.append(key)
+        }
+    }
+
+    private static var cache = Cache()
 
     /// The frames for a `side`-point square at `scale`, in `family` (the
     /// `terminal.fontFamily` override; nil or unknown falls back to the
@@ -29,11 +64,10 @@ enum BrailleSpinnerImage {
         let pixels = Int((side * scale).rounded())
         guard pixels > 0 else { return [] }
         let key = Key(pixels: pixels, scale: Int(scale.rounded()), family: family)
-        if let cached = cache[key] { return cached }
+        if let cached = cache.value(for: key) { return cached }
         let images = render(pixels: pixels, family: family)
         guard images.count == frames.count else { return [] }
-        if cache.count > 16 { cache.removeAll() }
-        cache[key] = images
+        cache.insert(images, for: key)
         return images
     }
 

@@ -262,7 +262,11 @@ export function BillingCardView({
               </span>
               <p className="row-help m-0" data-billing-plan-terms="">
                 {summary.has_plan
-                  ? [priceWords, ends].filter(Boolean).join(" · ")
+                  ? priceWords
+                    ? ends
+                      ? `${priceWords} · ${ends}`
+                      : priceWords
+                    : (ends ?? "")
                   : t("settingsPage.billing.noPlanHelp")}
               </p>
             </div>

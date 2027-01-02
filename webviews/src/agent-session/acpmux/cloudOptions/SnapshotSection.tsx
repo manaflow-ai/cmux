@@ -32,7 +32,12 @@ export function SnapshotSection({
   onOpenSettings?(): void;
 }) {
   const t = useT();
+  const [loadedTeam, setLoadedTeam] = useState(team);
   const [rows, setRows] = useState<CloudSnapshotRow[] | undefined>(undefined);
+  if (loadedTeam !== team) {
+    setLoadedTeam(team);
+    if (rows !== undefined) setRows(undefined);
+  }
   const loadRef = useRef(load);
   const onLoadedRef = useRef(onLoaded);
   useEffect(() => {
@@ -42,7 +47,6 @@ export function SnapshotSection({
   // mount-read: snapshot list is read once each time the submenu popup opens or the picked team changes.
   useEffect(() => {
     let live = true;
-    setRows(undefined);
     loadRef.current(team).then(
       (reply) => {
         if (!live) return;

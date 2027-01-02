@@ -45,6 +45,8 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import atexit
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -53,6 +55,15 @@ import time
 import urllib.request
 import urllib.error
 from pathlib import Path
+
+_CI_DIR = str(Path(__file__).resolve().parent)
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+import deadline_http  # noqa: E402
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
 
 TITLE = re.compile(r"^cmux-next-ios INTERNAL ([0-9a-f]{40})\b")
 LEGS = ("pair", "attach", "stream", "reconnect")
@@ -114,7 +125,11 @@ def fetch_runs(repo: str, token: str, *, opener=urllib.request.urlopen, sleep=ti
     attempt = 0
     while True:
         try:
-            with opener(runs_request(repo, tokens[0]), timeout=30) as r:
+            req = runs_request(repo, tokens[0])
+            if opener is _STDLIB_URLOPEN:
+                _, raw, _ = _HTTP_POOL.request(req, 30, follow_redirects=True, raise_errors=True)
+                return json.loads(raw).get("workflow_runs", [])
+            with opener(req, timeout=30) as r:
                 return json.load(r).get("workflow_runs", [])
         except urllib.error.HTTPError as e:
             body = e.read()[:300].decode("utf-8", "replace")
@@ -235,13 +250,25 @@ def verdict(root: Path) -> tuple[list[str], bool]:
     cells = sorted(p for p in root.glob("*/*") if p.is_dir())
     if not cells:
         return ["no legs ran"], True
-    for cell in cells:
+    def _eval_cell(cell: Path) -> tuple[str, bool]:
         meta = json.loads((cell / "meta.json").read_text()) if (cell / "meta.json").exists() else {}
         v = judge_leg_set(json_lines(cell / "pair.out"), json_lines(cell / "hold.out"), meta)
-        failed |= any(x.startswith("FAIL") for x in v.values())
-        lines.append(f"| {meta.get('api', '?')} | {cell.parent.name} {meta.get('mac_sha', '')[:10]} | "
-                     f"{cell.name[:10]} ({meta.get('phone_created', '')}) | "
-                     + " | ".join(v[leg] for leg in LEGS) + " |")
+        cell_failed = any(x.startswith("FAIL") for x in v.values())
+        row = (
+            f"| {meta.get('api', '?')} | {cell.parent.name} {meta.get('mac_sha', '')[:10]} | "
+            f"{cell.name[:10]} ({meta.get('phone_created', '')}) | "
+            + " | ".join(v[leg] for leg in LEGS) + " |"
+        )
+        return row, cell_failed
+
+    if len(cells) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(cells))) as pool:
+            evaluated = list(pool.map(_eval_cell, cells))
+    else:
+        evaluated = [_eval_cell(cell) for cell in cells]
+    for row, cell_failed in evaluated:
+        failed |= cell_failed
+        lines.append(row)
     return lines, failed
 
 

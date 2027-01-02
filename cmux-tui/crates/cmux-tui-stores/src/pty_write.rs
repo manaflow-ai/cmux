@@ -31,7 +31,7 @@ pub fn write_bounded(
             let Some(remaining) = bytes.get(delivered..) else { break };
             let written = unsafe { libc::write(fd, remaining.as_ptr().cast(), remaining.len()) };
             if written > 0 {
-                delivered += written as usize;
+                delivered = delivered.saturating_add(usize::try_from(written).unwrap_or(0));
                 continue;
             }
             if written == 0 {
@@ -51,8 +51,13 @@ pub fn write_bounded(
             }
             let millis = wait.as_nanos().saturating_add(999_999) / 1_000_000;
             let mut poll_fd = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
-            let ready =
-                unsafe { libc::poll(&mut poll_fd, 1, millis.clamp(1, i32::MAX as u128) as i32) };
+            let ready = unsafe {
+                libc::poll(
+                    &mut poll_fd,
+                    1,
+                    i32::try_from(millis.clamp(1, i32::MAX as u128)).unwrap_or(i32::MAX),
+                )
+            };
             if ready == 0 {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, timeout_message));
             }

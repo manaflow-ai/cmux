@@ -67,5 +67,8 @@ export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
 export function terminalSignIn(family: AccountFamily, account: string | null, name?: string): HarnessesRun {
   if (family === "github") return { action: "accountAdd", family, way: "new" };
   if (account) return { action: "accountSignIn", account };
-  return { action: "accountAdd", family, way: "new", ...(name?.trim() ? { name: name.trim() } : {}) };
+  const trimmed = name?.trim();
+  return trimmed
+    ? { action: "accountAdd", family, way: "new", name: trimmed }
+    : { action: "accountAdd", family, way: "new" };
 }

@@ -18,6 +18,8 @@
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then echo "usage: fetch-xcodegen.sh VERSION SHA256 DEST_DIR" >&2; exit 2; fi
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+xcodegen_prism="$script_dir/xcodegen_prism_cache.py"
 version="$1" want="$2" dest="$3"
 cache_dir="${CMUX_CI_CACHE:-$HOME/Library/Caches/cmux-ci}/xcodegen/$version"
 cached="$cache_dir/xcodegen.zip"
@@ -49,6 +51,14 @@ if [[ -f "$cached" && "$(sha_of "$cached")" == "$want" ]]; then
   echo "fetch-xcodegen: $version from cache $cached" >&2
 fi
 
+if [[ -z "$have" && -f "$xcodegen_prism" ]] && command -v python3 >/dev/null 2>&1; then
+  if python3 -I "$xcodegen_prism" restore --version "$version" --sha256 "$want" --dest "$zip" >/dev/null 2>&1 \
+      && [[ -f "$zip" && "$(sha_of "$zip")" == "$want" ]]; then
+    have=1
+    echo "fetch-xcodegen: $version from prism-cas" >&2
+  fi
+fi
+
 if [[ -z "$have" ]]; then
   token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
   if [[ -n "$token" ]]; then
@@ -68,6 +78,9 @@ if [[ -z "$have" ]]; then
     { echo "error: xcodegen $version zip has sha256 $got, expected $want" >&2; exit 3; }
   mkdir -p "$cache_dir" && cp "$zip" "$cached.$$" && mv "$cached.$$" "$cached" ||
     echo "fetch-xcodegen: could not cache in $cache_dir" >&2
+  if [[ -f "$xcodegen_prism" ]] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$xcodegen_prism" store --version "$version" --sha256 "$want" --src "$zip" >/dev/null 2>&1 || true
+  fi
 fi
 
 unzip -q -o "$zip" -d "$dest"

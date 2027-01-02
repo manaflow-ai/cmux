@@ -176,31 +176,58 @@ function planFitList(list: HTMLElement): string | undefined {
   // The list's own window (a test's DOM has no global one).
   const style = list.ownerDocument.defaultView?.getComputedStyle(list);
   if (!style) return undefined;
-  const items = [...list.children].filter((el) => !el.hasAttribute("hidden"));
+  const children = list.children;
+  const items: Element[] = [];
+  let rowCount = 0;
+  let firstRowItemIndex = -1;
+  let thirdRowEl: Element | undefined;
+  for (let i = 0; i < children.length; i += 1) {
+    const el = children[i]!;
+    if (el.hasAttribute("hidden")) continue;
+    const itemIndex = items.length;
+    items.push(el);
+    if (el.classList.contains("acpmux-queued")) {
+      if (rowCount === 0) firstRowItemIndex = itemIndex;
+      else if (rowCount === 2) thirdRowEl = el;
+      rowCount += 1;
+    }
+  }
   // Ignore hidden-tab 0x0 collapse so the queue keeps its fitted maxHeight across tab switches
   // without breaking unit tests that stub only row rects without clientWidth/clientHeight.
   if (list.style.maxHeight && list.clientWidth <= 0 && list.clientHeight <= 0) {
     const listRect = list.getBoundingClientRect();
-    if (
-      listRect.width <= 0 &&
-      listRect.height <= 0 &&
-      items.every((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.width <= 0 && rect.height <= 0;
-      })
-    ) {
-      return undefined;
+    if (listRect.width <= 0 && listRect.height <= 0) {
+      let allZero = true;
+      for (let i = 0; i < items.length; i += 1) {
+        const rect = items[i]!.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          allZero = false;
+          break;
+        }
+      }
+      if (allZero) return undefined;
     }
   }
   const pad = parseFloat(style.paddingBottom) || 0;
-  const rows = items.filter((el) => el.classList.contains("acpmux-queued"));
-  const opened = list.hasAttribute("data-unfolded") && rows.length > 3;
+  const opened = list.hasAttribute("data-unfolded") && rowCount > 3;
   // Where the list would end after each part: its bottom, or for the last, below the padding (padding under a cut row would show the next row's top).
-  const ends = items.map((el, index) => offsets(list, el).bottom + (index === items.length - 1 ? pad : 0));
-  let cap = opened ? offsets(list, rows[2]).bottom : parseFloat(style.getPropertyValue("--acpmux-queue-max")) || 132;
+  const ends: number[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    ends.push(offsets(list, items[index]!).bottom + (index === items.length - 1 ? pad : 0));
+  }
+  let cap =
+    opened && thirdRowEl
+      ? offsets(list, thirdRowEl).bottom
+      : parseFloat(style.getPropertyValue("--acpmux-queue-max")) || 132;
   // The paused note and next prompt always show whole, even past the cap.
-  if (rows[0]) cap = Math.max(cap, ends[items.indexOf(rows[0])]);
-  const fit = ends.filter((end) => end <= cap + 0.5).at(-1) ?? cap;
+  if (firstRowItemIndex >= 0) cap = Math.max(cap, ends[firstRowItemIndex]!);
+  let fit = cap;
+  for (let i = ends.length - 1; i >= 0; i -= 1) {
+    if (ends[i]! <= cap + 0.5) {
+      fit = ends[i]!;
+      break;
+    }
+  }
   const height = `${fit}px`;
   return list.style.maxHeight !== height ? height : undefined;
 }
@@ -236,8 +263,17 @@ function reveal(list: HTMLElement, row: HTMLElement) {
     const anchor = before && !before.classList.contains("acpmux-queued") ? before : row;
     to = anchor === list.firstElementChild ? 0 : offsets(list, anchor).top;
   } else if (bottom > to + view + 0.5) {
-    const starts = [...list.children].map((el) => offsets(list, el).top);
-    to = starts.find((start) => start >= bottom - view - 0.5) ?? bottom - view;
+    const target = bottom - view - 0.5;
+    let found: number | undefined;
+    const children = list.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const start = offsets(list, children[i]!).top;
+      if (start >= target) {
+        found = start;
+        break;
+      }
+    }
+    to = found ?? bottom - view;
   }
   if (Math.abs(to - list.scrollTop) > 0.5) list.scrollTop = to;
 }
@@ -274,9 +310,13 @@ function heldCap(list: HTMLElement, now: number): number {
 
 /** Row `id` of `list` by prompt id (no selector escaping: an id may hold any character). */
 function rowOf(list: HTMLElement | null | undefined, id: string): HTMLElement | undefined {
-  return [...(list?.querySelectorAll<HTMLElement>(":scope > .acpmux-queued") ?? [])].find(
-    (row) => row.dataset.promptId === id,
-  );
+  if (!list) return undefined;
+  const rows = list.querySelectorAll<HTMLElement>(":scope > .acpmux-queued");
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.dataset.promptId === id) return row;
+  }
+  return undefined;
 }
 
 /** Sets the row's whole text as tooltip only when its one line is cut off. */
@@ -347,7 +387,9 @@ class TranscriptSeenCache {
 
   constructor(chat: string | undefined, queue: AcpmuxSnapshot["queue"]) {
     this.chat = chat;
-    this.ids = new Set(queue.map((entry) => entry.id));
+    const ids = new Set<string>();
+    for (let i = 0; i < queue.length; i += 1) ids.add(queue[i]!.id);
+    this.ids = ids;
   }
 
   commit(chat: string | undefined, queue: AcpmuxSnapshot["queue"]): void {
@@ -818,6 +860,25 @@ function useAttachList(
   );
 }
 
+type QueueSaveTracker = {
+  saveGeneration: Map<string, number>;
+  savesPending: Map<string, number>;
+  recovered: Map<string, { text: string; original: string; initial?: string; generation: number }>;
+};
+
+const EMPTY_QUEUE_STRING_SET: ReadonlySet<string> = new Set();
+
+function ensureQueueSaveTracker(ref: { current: QueueSaveTracker | null }): QueueSaveTracker {
+  if (!ref.current) {
+    ref.current = {
+      saveGeneration: new Map(),
+      savesPending: new Map(),
+      recovered: new Map(),
+    };
+  }
+  return ref.current;
+}
+
 export const ComposerQueue = React.memo(function ComposerQueue({
   queue,
   chat,
@@ -933,30 +994,28 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       mounted.current = false;
     };
   }, []);
-  // Each row's latest Save: an older one settling after a newer began must not reopen superseded text.
-  const saveGeneration = useRef(new Map<string, number>());
-  // Unanswered Saves per row. Cancel and edit waits for them: a Save in flight changes the text it hands the composer, and one failing after the row was taken back would restore its text beside it.
-  const savesPending = useRef(new Map<string, number>());
+  // Lazily allocated maps for per-row Save generations, in-flight Save counts, and failed Save recovery.
+  const saveTrackerRef = useRef<QueueSaveTracker | null>(null);
   const settleSave = (id: string) => {
-    const left = (savesPending.current.get(id) ?? 1) - 1;
-    if (left > 0) savesPending.current.set(id, left);
-    else savesPending.current.delete(id);
+    const savesPending = saveTrackerRef.current?.savesPending;
+    if (!savesPending) return;
+    const left = (savesPending.get(id) ?? 1) - 1;
+    if (left > 0) savesPending.set(id, left);
+    else savesPending.delete(id);
   };
   // The authoritative queue and rows hidden pending removal, for calls settling later.
   const queueNow = useRef(queue);
   useLayoutEffect(() => {
     queueNow.current = queue;
   });
-  // Typed text of Saves that failed before acpmux had them while another editor was open (or a sibling's recovery was claimed): each waits per row for a free editor.
-  const recovered = useRef(new Map<string, { text: string; original: string; initial?: string; generation: number }>());
   // The images the open edit drops from its prompt.
-  const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(EMPTY_QUEUE_STRING_SET);
   const setEditing = (id: string | undefined) => {
-    setDropped(new Set());
+    setDropped(EMPTY_QUEUE_STRING_SET);
     setEditingId(id);
   };
   // Rows opened to their whole text (a row shows two lines until opened).
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(EMPTY_QUEUE_STRING_SET);
   // Whether a long queue shows whole (the composer keys this component by chat).
   const [unfolded, setUnfolded] = useState(() => chat !== undefined && openQueues.has(chat));
   // The person's prompts only: another agent's message draws in the transcript.
@@ -1170,14 +1229,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // Reopens the next waiting recovery once the editor is free; a row gone by then hands its text to
   // the composer, and one saved again since is dropped (the newer save counts).
   const reopenRecovered = () => {
-    for (const [id, waiting] of recovered.current) {
+    const tracker = saveTrackerRef.current;
+    if (!tracker || tracker.recovered.size === 0) return;
+    for (const [id, waiting] of tracker.recovered) {
       // The authoritative queue decides if a row is gone, never what is drawn: a row hidden for a pending
       // removal may come back if refused, so its text waits for the answer.
       const row = queueNow.current.find((entry) => entry.id === id && entry.author === undefined);
       if (row && leavingNow.current.has(id)) continue;
-      recovered.current.delete(id);
+      tracker.recovered.delete(id);
       if (!row) onLost?.(restoredWireText(waiting.original, waiting.text, skills), id);
-      else if (saveGeneration.current.get(id) === waiting.generation) {
+      else if (tracker.saveGeneration.get(id) === waiting.generation) {
         editingNow.current = id;
         draft.current = { id, original: waiting.original, initial: waiting.initial, text: waiting.text };
         setEditInitial({ id, text: waiting.text });
@@ -1194,7 +1255,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // Revisit a waiting recovery when the queue, the pending-removal rows, or the editor change: a
   // refused removal restores the row and text, an accepted one hands the text to the composer.
   useLayoutEffect(() => {
-    if (editing === undefined && recovered.current.size > 0) reopenRecoveredRef.current();
+    const rec = saveTrackerRef.current?.recovered;
+    if (editing === undefined && rec && rec.size > 0) reopenRecoveredRef.current();
   }, [queue, leaving, editing]);
   // The row a move keeps focus on, once the new order draws.
   const refocus = useRef<string>(undefined);
@@ -1232,8 +1294,21 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   }, []);
   useEffect(() => {
     setLeaving((current) => {
-      const kept = [...current].filter((id) => queue.some((entry) => entry.id === id));
-      return kept.length === current.size ? current : new Set(kept);
+      if (current.size === 0) return current;
+      const queueIds = new Set<string>();
+      for (let i = 0; i < queue.length; i += 1) queueIds.add(queue[i]!.id);
+      let next: Set<string> | undefined;
+      current.forEach((id) => {
+        if (queueIds.has(id)) {
+          if (next) next.add(id);
+        } else if (!next) {
+          next = new Set<string>();
+          current.forEach((prev) => {
+            if (prev !== id && queueIds.has(prev)) next!.add(prev);
+          });
+        }
+      });
+      return next ?? current;
     });
     // The edited prompt left or became a teammate's (authored record arrived): close the editor and
     // return the typed text to the composer.
@@ -1502,7 +1577,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     return () => view.removeEventListener("keydown", onKey);
   }, [canShortcutStopAndSend]);
   // Prompts sent now come first; queued prompts count after them.
-  const steering = shown.filter((entry) => entry.next).length;
+  let steering = 0;
+  for (let i = 0; i < shown.length; i += 1) {
+    if (shown[i]!.next) steering += 1;
+  }
   // A long queue folds to its next prompts; shown rows are always the first, in order.
   const foldable = !inTranscript && shown.length - steering > FOLD_AT;
   const folded = foldable && !unfolded;
@@ -1574,14 +1652,19 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     (async (entry: QueuedEntry) => {
       // A Save of this row is still out: its answer decides the text (failure returns it to the row's
       // editor), so the row is taken back after the answer.
-      if (savesPending.current.has(entry.id)) return;
-      const began = saveGeneration.current.get(entry.id);
+      if (saveTrackerRef.current?.savesPending.has(entry.id)) return;
+      const began = saveTrackerRef.current?.saveGeneration.get(entry.id);
       const restored = await restoreEntry(entry);
       if (!restored || !mounted.current) return;
       // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
-      if (!now || theirs(now) || !sameRestorablePrompt(now, entry) || saveGeneration.current.get(entry.id) !== began)
+      if (
+        !now ||
+        theirs(now) ||
+        !sameRestorablePrompt(now, entry) ||
+        saveTrackerRef.current?.saveGeneration.get(entry.id) !== began
+      )
         return;
       // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
       noteUnpopOrigin(rowOf(listRef.current, entry.id));
@@ -1632,14 +1715,20 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       },
       pullAllToComposer: (restoreAll) => {
         if (!(onPullAll || (onRemove && restoreAll) || onCancelEdit) || pullingAll.current) return false;
+        const savesPending = saveTrackerRef.current?.savesPending;
         const targets = shown.filter(
-          (entry) => !theirs(entry) && !leavingNow.current.has(entry.id) && !savesPending.current.has(entry.id),
+          (entry) => !theirs(entry) && !leavingNow.current.has(entry.id) && !savesPending?.has(entry.id),
         );
         if (targets.length === 0) return false;
         pullingAll.current = true;
         runWithCleanup(
           async () => {
-            const began = new Map(targets.map((entry) => [entry.id, saveGeneration.current.get(entry.id)]));
+            const began = new Map<string, number | undefined>();
+            const currentGens = saveTrackerRef.current?.saveGeneration;
+            for (let i = 0; i < targets.length; i += 1) {
+              const id = targets[i]!.id;
+              began.set(id, currentGens?.get(id));
+            }
             const loaded = await Promise.all(
               targets.map((entry) =>
                 tryAsync(
@@ -1662,7 +1751,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                   !theirs(now) &&
                   sameRestorablePrompt(now, entry) &&
                   !leavingNow.current.has(entry.id) &&
-                  saveGeneration.current.get(entry.id) === began.get(entry.id),
+                  saveTrackerRef.current?.saveGeneration.get(entry.id) === began.get(entry.id),
                 );
               },
             );
@@ -1803,7 +1892,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     setEditing(undefined);
     editingNow.current = undefined;
     // A save supersedes this row's own waiting text; the others get the editor next.
-    recovered.current.delete(entry.id);
+    saveTrackerRef.current?.recovered.delete(entry.id);
     reopenRecovered();
     focusRow(shown.indexOf(entry));
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
@@ -1822,10 +1911,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const edit: QueueEdit = removed
       ? { op: "update", text: next, images: kept.map((image) => image.id) }
       : { op: "update", text: next };
-    const generation = (saveGeneration.current.get(entry.id) ?? 0) + 1;
-    saveGeneration.current.set(entry.id, generation);
-    const latest = () => saveGeneration.current.get(entry.id) === generation;
-    savesPending.current.set(entry.id, (savesPending.current.get(entry.id) ?? 0) + 1);
+    const tracker = ensureQueueSaveTracker(saveTrackerRef);
+    const generation = (tracker.saveGeneration.get(entry.id) ?? 0) + 1;
+    tracker.saveGeneration.set(entry.id, generation);
+    const latest = () => tracker.saveGeneration.get(entry.id) === generation;
+    tracker.savesPending.set(entry.id, (tracker.savesPending.get(entry.id) ?? 0) + 1);
     // A refused edit (acpmux said no: already started) returns the text to the composer. A call that
     // failed before reaching acpmux (not connected, typed refusal) leaves the row queued, so text goes
     // back to the row's editor (the composer too would show it twice). If the row is gone at the next
@@ -1843,7 +1933,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         // Another edit is open (or a sibling recovery just claimed the editor): its draft isn't ours to
         // drop, so this text waits and the row stays queued.
         if (editingNow.current !== undefined || leavingNow.current.has(entry.id)) {
-          recovered.current.set(entry.id, { text: clean, original: entry.prompt, initial, generation });
+          tracker.recovered.set(entry.id, { text: clean, original: entry.prompt, initial, generation });
           return;
         }
         editingNow.current = entry.id;

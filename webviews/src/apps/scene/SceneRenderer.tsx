@@ -176,15 +176,17 @@ function SceneTextField({
 }) {
   const external = sceneText(node.props.text);
   const [text, setText] = useState(external);
+  const [prevExternal, setPrevExternal] = useState(external);
+  if (prevExternal !== external) {
+    setPrevExternal(external);
+    setText(external);
+  }
   const input = useRef<HTMLInputElement>(null);
   const autofocusAllowed = useContext(AutofocusContext);
   const autofocus = autofocusAllowed && node.props.autofocus === true;
   useEffect(() => {
     if (autofocus) input.current?.focus();
   }, [autofocus]);
-  useEffect(() => {
-    setText(external);
-  }, [external]);
   return (
     <input
       ref={input}
@@ -229,9 +231,11 @@ function SceneTextField({
 function SceneToggle({ node, dispatch, disabled }: { node: SceneNode; dispatch: SceneDispatch; disabled: boolean }) {
   const external = node.props.value === true;
   const [shown, setShown] = useState(external);
-  useEffect(() => {
+  const [prevExternal, setPrevExternal] = useState(external);
+  if (prevExternal !== external) {
+    setPrevExternal(external);
     setShown(external);
-  }, [external]);
+  }
   const label = typeof node.props.label === "string" ? node.props.label : undefined;
   const live = node.props.onChange === true && !disabled;
   return (
@@ -290,7 +294,7 @@ function SceneSlider({ node, dispatch, disabled }: { node: SceneNode; dispatch: 
   // The last value sent or shown, so each snapped value is sent once even between two renders.
   const last = useRef(appValue);
   const dragging = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (dragging.current) return;
     last.current = appValue;
     setShown(appValue);

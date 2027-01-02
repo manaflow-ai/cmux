@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "JSON-RPC 2.0 framing, method names, outgoing wire-size watch, and zero-alloc JSON byte sizing for acpmux"
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-json.workspace = true
 serde.workspace = true

@@ -415,7 +415,8 @@ impl ConversationStore {
         let transaction = self.connection.transaction()?;
         let head = load_head(&transaction, conversation)?
             .ok_or_else(|| rejected(Reject::UnknownConversation))?;
-        let messages = load_page(&transaction, conversation, head.last_seq + 1, tail)?;
+        let messages =
+            load_page(&transaction, conversation, head.last_seq.saturating_add(1), tail)?;
         let summary = summary(&head, messages.last());
         Ok((summary, messages))
     }
@@ -638,7 +639,7 @@ impl Sha256Writer {
 
 impl std::io::Write for Sha256Writer {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.len + bytes.len() > self.buf.len() {
+        if self.len.saturating_add(bytes.len()) > self.buf.len() {
             if let Some(filled) = self.buf.get(..self.len) {
                 self.hasher.update(filled);
             }
@@ -648,9 +649,10 @@ impl std::io::Write for Sha256Writer {
                 return Ok(bytes.len());
             }
         }
-        if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+        let end = self.len.saturating_add(bytes.len());
+        if let Some(dst) = self.buf.get_mut(self.len..end) {
             dst.copy_from_slice(bytes);
-            self.len += bytes.len();
+            self.len = end;
         }
         Ok(bytes.len())
     }

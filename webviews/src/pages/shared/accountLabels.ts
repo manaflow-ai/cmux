@@ -106,23 +106,29 @@ function parseMap(raw: string | null | undefined, empty: Record<string, string>)
 }
 
 function notify() {
-  if (listeners.size === 0) return;
-  if (listenersSnapshot === null) {
-    const snap: (() => void)[] = [];
-    for (const listener of listeners) snap.push(listener);
-    listenersSnapshot = snap;
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
   }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snap = listenersSnapshot;
   for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 function notifyEmails() {
-  if (emailListeners.size === 0) return;
-  if (emailListenersSnapshot === null) {
-    const snap: (() => void)[] = [];
-    for (const listener of emailListeners) snap.push(listener);
-    emailListenersSnapshot = snap;
+  const size = emailListeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of emailListeners) {
+      listener();
+      return;
+    }
   }
+  if (emailListenersSnapshot === null) emailListenersSnapshot = Array.from(emailListeners);
   const snap = emailListenersSnapshot;
   for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
